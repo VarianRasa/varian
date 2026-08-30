@@ -88,7 +88,7 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
               color: mutedForeground,
             ),
           ),
-          if (!compact) ...[
+          if (!compact && !titleBarStyle) ...[
             const SizedBox(width: 7),
             Text(
               'DOCUMENTS',

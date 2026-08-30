@@ -236,6 +236,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('varian'), findsOneWidget);
+      expect(find.text('DOCUMENTS'), findsNothing);
       expect(
         find.byKey(const ValueKey('document-tab-windows-title-bar-doc')),
         findsOneWidget,
