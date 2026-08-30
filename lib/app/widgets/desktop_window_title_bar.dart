@@ -41,6 +41,10 @@ class DesktopWindowTitleBar extends ConsumerStatefulWidget {
 
 class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
   bool _maximized = false;
+  int _dragSession = 0;
+  Offset? _dragPointerPosition;
+  Offset _pendingDragDelta = Offset.zero;
+  bool _dragUpdateScheduled = false;
 
   bool get _isWindows =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
@@ -88,8 +92,6 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
           await desktopWindowManager.toggleMaximize();
         case 'close':
           await desktopWindowManager.close();
-        case 'startDragging':
-          await desktopWindowManager.startDragging();
       }
     } on MissingPluginException {
       // Widget tests and older runners do not expose the native plugin.
@@ -98,7 +100,53 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
     }
   }
 
-  void _startDragging() => unawaited(_invokeWindowMethod('startDragging'));
+  void _beginDragging(DragStartDetails details) {
+    _dragSession++;
+    _dragPointerPosition = details.globalPosition;
+    _pendingDragDelta = Offset.zero;
+  }
+
+  void _updateDragging(DragUpdateDetails details) {
+    final previousPointer = _dragPointerPosition;
+    if (previousPointer == null) return;
+
+    final currentPointer = details.globalPosition;
+    _dragPointerPosition = currentPointer;
+    _pendingDragDelta += currentPointer - previousPointer;
+    if (_dragUpdateScheduled) return;
+
+    _dragUpdateScheduled = true;
+    unawaited(_flushDragUpdate(_dragSession));
+  }
+
+  Future<void> _flushDragUpdate(int session) async {
+    try {
+      final delta = _pendingDragDelta;
+      _pendingDragDelta = Offset.zero;
+      if (delta == Offset.zero) return;
+
+      final windowPosition = await desktopWindowManager.getPosition();
+      if (!mounted || session != _dragSession) return;
+
+      await desktopWindowManager.setPosition(windowPosition + delta);
+    } on MissingPluginException {
+      // Widget tests and older runners do not expose the native plugin.
+    } on PlatformException {
+      // Keep the editor usable if the native plugin cannot move the window.
+    } finally {
+      _dragUpdateScheduled = false;
+      if (mounted &&
+          session == _dragSession &&
+          _pendingDragDelta != Offset.zero) {
+        _dragUpdateScheduled = true;
+        unawaited(_flushDragUpdate(session));
+      }
+    }
+  }
+
+  void _endDragging() {
+    _dragPointerPosition = null;
+  }
 
   void _toggleMaximize() => unawaited(_invokeWindowMethod('toggleMaximize'));
 
@@ -192,7 +240,10 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
   Widget _buildBrand(BuildContext context) => GestureDetector(
     behavior: HitTestBehavior.opaque,
     onDoubleTap: _toggleMaximize,
-    onPanStart: (_) => _startDragging(),
+    onPanStart: _beginDragging,
+    onPanUpdate: _updateDragging,
+    onPanEnd: (_) => _endDragging(),
+    onPanCancel: _endDragging,
     child: Semantics(
       label: 'varian window title bar',
       child: SizedBox(

@@ -2,7 +2,6 @@
 
 #include <dwmapi.h>
 #include <flutter_windows.h>
-#include <windowsx.h>
 
 #include "resource.h"
 
@@ -135,10 +134,10 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
-  // Keep the system menu and sizing frame while letting Flutter render the
-  // title bar inside the client area.
+  // Keep the system menu and window controls while letting Flutter render the
+  // fixed-size title bar inside the client area.
   constexpr DWORD kWindowStyle = WS_OVERLAPPED | WS_SYSMENU | WS_MINIMIZEBOX |
-                                 WS_MAXIMIZEBOX | WS_THICKFRAME;
+                                 WS_MAXIMIZEBOX;
   HWND window = CreateWindow(
       window_class, title.c_str(), kWindowStyle,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
@@ -185,60 +184,14 @@ Win32Window::MessageHandler(HWND hwnd,
                             LPARAM const lparam) noexcept {
   switch (message) {
     case WM_NCCALCSIZE:
-      // Remove the native non-client area so the Flutter view can draw over
-      // the former caption area. WS_THICKFRAME remains available through the
-      // explicit hit testing below.
+      // Remove the native non-client area so Flutter can render the complete
+      // title bar inside the client area.
       return 0;
 
-    case WM_NCHITTEST: {
-      RECT window_rect;
-      GetWindowRect(hwnd, &window_rect);
-
-      UINT dpi = GetDpiForWindow(hwnd);
-      if (dpi == 0) {
-        dpi = USER_DEFAULT_SCREEN_DPI;
-      }
-      const int resize_border_x = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) +
-                                  GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-      const int resize_border_y = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) +
-                                  GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-      const int x = GET_X_LPARAM(lparam);
-      const int y = GET_Y_LPARAM(lparam);
-      const bool left = x >= window_rect.left &&
-                        x < window_rect.left + resize_border_x;
-      const bool right = x < window_rect.right &&
-                         x >= window_rect.right - resize_border_x;
-      const bool top = y >= window_rect.top &&
-                       y < window_rect.top + resize_border_y;
-      const bool bottom = y < window_rect.bottom &&
-                          y >= window_rect.bottom - resize_border_y;
-
-      if (left && top) {
-        return HTTOPLEFT;
-      }
-      if (right && top) {
-        return HTTOPRIGHT;
-      }
-      if (left && bottom) {
-        return HTBOTTOMLEFT;
-      }
-      if (right && bottom) {
-        return HTBOTTOMRIGHT;
-      }
-      if (left) {
-        return HTLEFT;
-      }
-      if (right) {
-        return HTRIGHT;
-      }
-      if (top) {
-        return HTTOP;
-      }
-      if (bottom) {
-        return HTBOTTOM;
-      }
+    case WM_NCHITTEST:
+      // A restored window is intentionally fixed-size. Keep every point in the
+      // client area so no edge or corner can start a resize.
       return HTCLIENT;
-    }
 
     case WM_DESTROY:
       window_handle_ = nullptr;
