@@ -42,8 +42,8 @@ class DesktopWindowTitleBar extends ConsumerStatefulWidget {
 class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
   bool _maximized = false;
   int _dragSession = 0;
-  Offset? _dragPointerPosition;
   Offset _pendingDragDelta = Offset.zero;
+  Offset? _dragWindowPosition;
   bool _dragUpdateScheduled = false;
 
   bool get _isWindows =>
@@ -100,19 +100,14 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
     }
   }
 
-  void _beginDragging(DragStartDetails details) {
+  void _beginDragging(DragStartDetails _) {
     _dragSession++;
-    _dragPointerPosition = details.globalPosition;
     _pendingDragDelta = Offset.zero;
+    _dragWindowPosition = null;
   }
 
   void _updateDragging(DragUpdateDetails details) {
-    final previousPointer = _dragPointerPosition;
-    if (previousPointer == null) return;
-
-    final currentPointer = details.globalPosition;
-    _dragPointerPosition = currentPointer;
-    _pendingDragDelta += currentPointer - previousPointer;
+    _pendingDragDelta += details.delta;
     if (_dragUpdateScheduled) return;
 
     _dragUpdateScheduled = true;
@@ -125,10 +120,13 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
       _pendingDragDelta = Offset.zero;
       if (delta == Offset.zero) return;
 
-      final windowPosition = await desktopWindowManager.getPosition();
+      final windowPosition =
+          _dragWindowPosition ?? await desktopWindowManager.getPosition();
       if (!mounted || session != _dragSession) return;
 
-      await desktopWindowManager.setPosition(windowPosition + delta);
+      final nextPosition = windowPosition + delta;
+      _dragWindowPosition = nextPosition;
+      await desktopWindowManager.setPosition(nextPosition);
     } on MissingPluginException {
       // Widget tests and older runners do not expose the native plugin.
     } on PlatformException {
@@ -142,10 +140,6 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
         unawaited(_flushDragUpdate(session));
       }
     }
-  }
-
-  void _endDragging() {
-    _dragPointerPosition = null;
   }
 
   void _toggleMaximize() => unawaited(_invokeWindowMethod('toggleMaximize'));
@@ -198,7 +192,10 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
       height: 36,
       child: Row(
         children: [
-          _buildBrand(context),
+          _buildDragRegion(
+            key: const ValueKey('desktop-window-brand-drag-area'),
+            child: _buildBrand(context),
+          ),
           Expanded(
             child: DesktopDocumentTabStrip(
               activeProjectId: widget.activeProjectId,
@@ -208,6 +205,10 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
               showHeading: true,
               embedded: true,
               titleBarStyle: true,
+              trailing: _buildDragRegion(
+                key: const ValueKey('desktop-window-empty-drag-area'),
+                child: const SizedBox.expand(),
+              ),
             ),
           ),
           _buildWindowButton(
@@ -237,39 +238,41 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
     ),
   );
 
-  Widget _buildBrand(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onDoubleTap: _toggleMaximize,
-    onPanStart: _beginDragging,
-    onPanUpdate: _updateDragging,
-    onPanEnd: (_) => _endDragging(),
-    onPanCancel: _endDragging,
-    child: Semantics(
-      label: 'varian window title bar',
-      child: SizedBox(
-        width: 108,
-        height: 36,
-        child: Padding(
-          padding: const EdgeInsets.only(left: 8, right: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.change_history,
-                size: 13,
+  Widget _buildDragRegion({required Key key, required Widget child}) =>
+      GestureDetector(
+        key: key,
+        behavior: HitTestBehavior.opaque,
+        onDoubleTap: _toggleMaximize,
+        onPanStart: _beginDragging,
+        onPanUpdate: _updateDragging,
+        child: child,
+      );
+
+  Widget _buildBrand(BuildContext context) => Semantics(
+    label: 'varian window title bar',
+    child: SizedBox(
+      width: 108,
+      height: 36,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 8, right: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.change_history,
+              size: 13,
+              color: _windowTokens(context).text,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              'varian',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: _windowTokens(context).text,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.3,
               ),
-              const SizedBox(width: 5),
-              Text(
-                'varian',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: _windowTokens(context).text,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     ),

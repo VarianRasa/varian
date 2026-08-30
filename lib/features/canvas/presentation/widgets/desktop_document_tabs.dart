@@ -55,6 +55,7 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
   final bool showHeading;
   final bool embedded;
   final bool titleBarStyle;
+  final Widget? trailing;
 
   const DesktopDocumentTabStrip({
     super.key,
@@ -65,6 +66,7 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
     this.showHeading = true,
     this.embedded = false,
     this.titleBarStyle = false,
+    this.trailing,
   });
 
   @override
@@ -150,6 +152,7 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
           ),
           SizedBox(width: titleBarStyle ? 4 : 8),
         ],
+        if (trailing != null) Expanded(child: trailing!),
       ],
     );
 

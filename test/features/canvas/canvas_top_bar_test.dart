@@ -238,6 +238,14 @@ void main() {
       expect(find.text('varian'), findsOneWidget);
       expect(find.text('DOCUMENTS'), findsNothing);
       expect(
+        find.byKey(const ValueKey('desktop-window-brand-drag-area')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('desktop-window-empty-drag-area')),
+        findsOneWidget,
+      );
+      expect(
         find.byKey(const ValueKey('document-tab-windows-title-bar-doc')),
         findsOneWidget,
       );
