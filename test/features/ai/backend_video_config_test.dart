@@ -30,7 +30,10 @@ void main() {
   });
 
   test('video mode defaults to OpenAI videos', () {
-    expect(BackendConfig().videoProviderMode, VideoProviderMode.openAiVideos);
+    expect(
+      const BackendConfig().videoProviderMode,
+      VideoProviderMode.openAiVideos,
+    );
   });
 
   test('video settings reject an invalid base URL', () {
@@ -56,7 +59,7 @@ void main() {
 
   test('rejects video base URLs with userinfo when normalized', () {
     expect(
-      () => BackendConfig(
+      () => const BackendConfig(
         videoApiBaseUrl: 'https://user@provider.test/v1',
         videoModel: 'video-model',
       ).normalized(),

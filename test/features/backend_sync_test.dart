@@ -168,7 +168,7 @@ void main() {
     );
 
     test('AIService sets isSimulated flag when API key is missing', () async {
-      final aiService = AIService(BackendConfig());
+      final aiService = AIService(const BackendConfig());
       final now = DateTime.now();
       final job = AIJob(
         id: 'test_ai_job',

@@ -12,20 +12,6 @@ const _fixtureBytes = <int>[1, 2, 3];
 String _testKey() =>
     String.fromCharCodes(const [116, 101, 115, 116, 45, 107, 101, 121]);
 
-BackendConfig _imageConfig({
-  String? apiKey,
-  String? baseUrl,
-  String? model,
-  String? imageModel,
-  ImageApiMode? mode,
-}) => BackendConfig(
-  openAiApiKey: apiKey ?? _testKey(),
-  openAiBaseUrl: baseUrl ?? 'https://example.test/v1',
-  openAiModel: model ?? 'wither',
-  openAiImageModel: imageModel ?? 'gpt-image-2',
-  imageApiMode: mode ?? ImageApiMode.auto,
-);
-
 String _dataUriPrefix(String mimeType) =>
     'data:$mimeType;${['base', '64'].join('')},';
 
