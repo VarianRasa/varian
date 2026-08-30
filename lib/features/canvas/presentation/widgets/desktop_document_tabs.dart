@@ -72,9 +72,7 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
     final tokens = context.theme.appTokens;
     final tabs = ref.watch(openDocumentTabsProvider);
     final compact = MediaQuery.sizeOf(context).width < 520;
-    final mutedForeground = titleBarStyle
-        ? const Color(0xFFA3A3A3)
-        : tokens.textMuted;
+    final mutedForeground = tokens.textMuted;
 
     final content = Row(
       children: [
@@ -143,11 +141,7 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
           ),
         ),
         if (onCreateProject != null || !titleBarStyle) ...[
-          Container(
-            width: 1,
-            height: 22,
-            color: titleBarStyle ? const Color(0xFF383838) : tokens.panelBorder,
-          ),
+          Container(width: 1, height: 22, color: tokens.panelBorder),
           _CreateDocumentButton(
             titleBarStyle: titleBarStyle,
             onPressed: onCreateProject == null
@@ -182,6 +176,7 @@ class _CreateDocumentButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.theme.appTokens;
     if (!titleBarStyle) {
       return UiIconButton(
         key: const ValueKey('create-project-tab'),
@@ -202,7 +197,7 @@ class _CreateDocumentButton extends StatelessWidget {
           padding: EdgeInsets.zero,
           splashRadius: 14,
           constraints: const BoxConstraints.tightFor(width: 32, height: 36),
-          icon: const Icon(Icons.add, size: 15, color: Color(0xFFE5E5E5)),
+          icon: Icon(Icons.add, size: 15, color: tokens.text),
         ),
       ),
     );
@@ -263,19 +258,11 @@ class _DocumentTabState extends State<_DocumentTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.theme.appTokens;
-    final foreground = widget.titleBarStyle
-        ? const Color(0xFFE5E5E5)
-        : widget.active
+    final foreground = widget.titleBarStyle || widget.active
         ? tokens.text
         : tokens.textMuted;
-    final background = widget.titleBarStyle
-        ? const Color(0xFF262626)
-        : widget.active
-        ? tokens.panelElevated
-        : Colors.transparent;
-    final border = widget.titleBarStyle
-        ? const Color(0xFF404040)
-        : widget.active
+    final background = tokens.panelElevated;
+    final border = widget.titleBarStyle || widget.active
         ? tokens.panelBorder
         : Colors.transparent;
 
@@ -407,7 +394,7 @@ class _TitleBarIconButton extends StatelessWidget {
         padding: EdgeInsets.zero,
         splashRadius: 12,
         constraints: const BoxConstraints.tightFor(width: 28, height: 30),
-        icon: Icon(icon, size: 12, color: const Color(0xFFBDBDBD)),
+        icon: Icon(icon, size: 12, color: context.theme.appTokens.textMuted),
       ),
     ),
   );

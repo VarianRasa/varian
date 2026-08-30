@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/platform/desktop_window_manager.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 
@@ -127,10 +128,23 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
     );
   }
 
+  AppTokens _windowTokens(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? AppTokens.dark
+      : AppTokens.light;
+
+  Color _windowSurface(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? AppTokens.dark.canvas
+      : AppTokens.light.panel;
+
   Widget _buildWindowsTitleBar(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
-      color: Color(0xFF0A0A0A),
-      border: Border(bottom: BorderSide(color: Color(0xFF2C2C2C))),
+    key: const ValueKey('desktop-window-title-bar'),
+    decoration: BoxDecoration(
+      color: _windowSurface(context),
+      border: Border(
+        bottom: BorderSide(color: _windowTokens(context).panelBorder),
+      ),
     ),
     child: SizedBox(
       height: 36,
@@ -149,18 +163,21 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
             ),
           ),
           _buildWindowButton(
+            context,
             key: const ValueKey('window-minimize'),
             icon: Icons.remove,
             tooltip: 'Minimize window',
             method: 'minimize',
           ),
           _buildWindowButton(
+            context,
             key: const ValueKey('window-maximize'),
             icon: _maximized ? Icons.filter_none : Icons.crop_square,
             tooltip: _maximized ? 'Restore window' : 'Maximize window',
             method: 'toggleMaximize',
           ),
           _buildWindowButton(
+            context,
             key: const ValueKey('window-close'),
             icon: Icons.close,
             tooltip: 'Close window',
@@ -186,16 +203,16 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.change_history,
                 size: 13,
-                color: Color(0xFFE5E5E5),
+                color: _windowTokens(context).text,
               ),
               const SizedBox(width: 5),
               Text(
                 'varian',
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: const Color(0xFFE5E5E5),
+                  color: _windowTokens(context).text,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.3,
                 ),
@@ -207,7 +224,8 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
     ),
   );
 
-  Widget _buildWindowButton({
+  Widget _buildWindowButton(
+    BuildContext context, {
     required Key key,
     required IconData icon,
     required String tooltip,
@@ -223,9 +241,13 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
         onPressed: () => unawaited(_invokeWindowMethod(method)),
         padding: EdgeInsets.zero,
         splashRadius: 15,
-        hoverColor: close ? const Color(0xFF8B1E1E) : const Color(0xFF2C2C2C),
+        hoverColor: close
+            ? Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0xFF8B1E1E)
+                  : const Color(0xFFFEE2E2)
+            : _windowTokens(context).accentSoft,
         constraints: const BoxConstraints.tightFor(width: 42, height: 36),
-        icon: Icon(icon, size: 14, color: const Color(0xFFE5E5E5)),
+        icon: Icon(icon, size: 14, color: _windowTokens(context).text),
       ),
     ),
   );

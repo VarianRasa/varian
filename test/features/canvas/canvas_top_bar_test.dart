@@ -257,6 +257,65 @@ void main() {
     }
   });
 
+  testWidgets('uses light theme colors for the Windows title bar', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      final tabs = OpenDocumentTabsNotifier(LocalStorageService());
+      await tabs.open(
+        projectId: 'light-title-bar-doc',
+        name: 'Light title bar document',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [openDocumentTabsProvider.overrideWith((ref) => tabs)],
+          child: testForuiApp(
+            const DesktopWindowTitleBar(
+              activeProjectId: 'light-title-bar-doc',
+              child: SizedBox.expand(),
+            ),
+            data: AppTheme.lightForui,
+            materialTheme: AppTheme.lightTheme,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final titleBar = tester.widget<DecoratedBox>(
+        find.byKey(const ValueKey('desktop-window-title-bar')),
+      );
+      final titleBarDecoration = titleBar.decoration as BoxDecoration;
+      expect(titleBarDecoration.color, AppTokens.light.panel);
+      expect(
+        (titleBarDecoration.border! as Border).bottom.color,
+        AppTokens.light.panelBorder,
+      );
+
+      final activeTabDecorations = tester
+          .widgetList<DecoratedBox>(
+            find.descendant(
+              of: find.byKey(
+                const ValueKey('document-tab-shell-light-title-bar-doc'),
+              ),
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .map((widget) => widget.decoration)
+          .whereType<BoxDecoration>();
+      expect(
+        activeTabDecorations.any(
+          (decoration) => decoration.color == AppTokens.light.panelElevated,
+        ),
+        isTrue,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('keeps primary actions visible and groups secondary actions', (
     tester,
   ) async {
