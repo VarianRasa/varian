@@ -1,0 +1,105 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:varian/domain/models/connector_edge.dart';
+import 'package:varian/domain/models/document.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/vector_path_payload.dart';
+import 'package:varian/features/export/export_service.dart';
+import 'package:varian/features/import/import_service.dart';
+
+void main() {
+  group('Format Importer & SVG Exporter Tests', () {
+    test(
+      'ImportService parses Mermaid flowchart with diamond, circle, rectangle, and labeled edges',
+      () {
+        const sampleMermaid = '''
+graph TD
+A[Start Login] --> B{Is Authenticated}
+B -->|Yes| C(Enter Dashboard)
+B -->|No| D[Show Error]
+''';
+
+        final result = ImportService.importFromMermaid(sampleMermaid);
+        expect(result.isSuccess, isTrue);
+        expect(result.nodes.length, 4);
+        expect(result.edges.length, 3);
+
+        expect(
+          result.nodes.any((n) => n.id == 'A' && n.type == NodeType.rectangle),
+          isTrue,
+        );
+        expect(
+          result.nodes.any((n) => n.id == 'B' && n.type == NodeType.diamond),
+          isTrue,
+        );
+        expect(
+          result.nodes.any((n) => n.id == 'C' && n.type == NodeType.ellipse),
+          isTrue,
+        );
+        expect(
+          result.nodes.any((n) => n.id == 'D' && n.type == NodeType.rectangle),
+          isTrue,
+        );
+
+        final labeledEdge = result.edges.firstWhere((e) => e.label == 'Yes');
+        expect(labeledEdge.sourceNodeId, 'B');
+        expect(labeledEdge.targetNodeId, 'C');
+      },
+    );
+
+    test(
+      'ExportService exportVectorSvg generates well-formed SVG XML string',
+      () {
+        final rect = CanvasNode(
+          id: 'rect_1',
+          type: NodeType.rectangle,
+          x: 10,
+          y: 20,
+          width: 120,
+          height: 80,
+          payload: ShapePayload(fill: const Color(0xFF2563EB)),
+        );
+
+        final vectorPath = CanvasNode(
+          id: 'vec_1',
+          type: NodeType.vectorPath,
+          x: 200,
+          y: 100,
+          width: 100,
+          height: 100,
+          payload: VectorPathPayload(
+            points: const [
+              BezierPoint(point: Offset(0, 0)),
+              BezierPoint(point: Offset(50, 50)),
+              BezierPoint(point: Offset(100, 0)),
+            ],
+            isClosed: true,
+          ),
+        );
+
+        const edge = CanvasEdge(
+          id: 'e1',
+          sourceNodeId: 'rect_1',
+          targetNodeId: 'vec_1',
+          label: 'Flow Link',
+        );
+
+        final doc = CanvasDocument(
+          projectId: 'test_p',
+          nodes: [rect, vectorPath],
+          edges: [edge],
+          updatedAt: DateTime.now(),
+        );
+
+        final svgXml = ExportService.exportVectorSvg(doc);
+        expect(svgXml, contains('<?xml version="1.0" encoding="UTF-8"?>'));
+        expect(svgXml, contains('<svg xmlns="http://www.w3.org/2000/svg"'));
+        expect(svgXml, contains('<rect x="10.0" y="20.0"'));
+        expect(svgXml, contains('<path d="M 200.0 100.0'));
+        expect(svgXml, contains('Flow Link'));
+        expect(svgXml, contains('</svg>'));
+      },
+    );
+  });
+}
