@@ -38,6 +38,25 @@ void main() {
     expect(surface.colorAt(6, 6), const Color(0xFFFFFFFF));
   });
 
+  test('transform moves selected pixels without duplicating the source', () {
+    final surface = RasterSurface.solid(8, 4, const Color(0xFFFFFFFF));
+    surface.setColor(1, 1, const Color(0xFF000000));
+    const selection = SelectionMask(
+      toolType: SelectionToolType.rectangle,
+      boundingBox: Rect.fromLTWH(1, 1, 1, 1),
+    );
+
+    final changed = RasterCanvasEngine(surface).transform(
+      bounds: const Rect.fromLTWH(1, 1, 1, 1),
+      translation: const Offset(3, 0),
+      selection: selection,
+    );
+
+    expect(changed, greaterThan(0));
+    expect(surface.colorAt(1, 1), const Color(0x00000000));
+    expect(surface.colorAt(4, 1), const Color(0xFF000000));
+  });
+
   test('raster edit operation round-trips through JSON', () {
     final operation = RasterEditOperation.bucketFill(
       seedPoint: const Offset(3, 4),

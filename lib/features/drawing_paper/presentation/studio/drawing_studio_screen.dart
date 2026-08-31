@@ -46,6 +46,10 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   int _decodedRasterRevision = -1;
   bool _rasterDecodePending = false;
   Offset? _shapeStartPos;
+  bool _isTransforming = false;
+  Offset? _transformStartPos;
+  Offset? _transformCurrentPos;
+  Rect? _transformBounds;
   final TextEditingController _textController = TextEditingController();
   final FocusNode _textFocusNode = FocusNode();
   TextObjectData? _editingTextObject;
@@ -446,6 +450,21 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       }
 
                                       if (state.activeTool ==
+                                          StudioTool.transform) {
+                                        final bounds =
+                                            state.selection?.boundingBox ??
+                                            notifier.activeLayerBounds;
+                                        if (bounds != null &&
+                                            bounds.contains(paperPos)) {
+                                          _isTransforming = true;
+                                          _transformStartPos = paperPos;
+                                          _transformCurrentPos = paperPos;
+                                          _transformBounds = bounds;
+                                        }
+                                        return;
+                                      }
+
+                                      if (state.activeTool ==
                                           StudioTool.shapes) {
                                         _shapeStartPos = paperPos;
                                         return;
@@ -499,6 +518,13 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                         state.payload.pixelSize,
                                       );
 
+                                      if (_isTransforming) {
+                                        setState(
+                                          () => _transformCurrentPos = paperPos,
+                                        );
+                                        return;
+                                      }
+
                                       if (_isSelecting) {
                                         setState(() {
                                           _selectionPoints.add(paperPos);
@@ -525,15 +551,70 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                     onPanEnd: (details) {
                                       _isPanning = false;
 
+                                      if (_isTransforming) {
+                                        final bounds = _transformBounds;
+                                        final start = _transformStartPos;
+                                        final end = _transformCurrentPos;
+                                        if (bounds != null &&
+                                            start != null &&
+                                            end != null) {
+                                          final translation = end - start;
+                                          final current =
+                                              state.selection ??
+                                              SelectionMask(
+                                                toolType:
+                                                    SelectionToolType.rectangle,
+                                                boundingBox: bounds,
+                                              );
+                                          final changed = notifier
+                                              .applyRasterOperation(
+                                                RasterEditOperation.transform(
+                                                  bounds: bounds,
+                                                  translation: translation,
+                                                  selection: current,
+                                                ),
+                                              );
+                                          if (changed > 0) {
+                                            notifier.setSelection(
+                                              current.copyWith(
+                                                outlinePoints: current
+                                                    .outlinePoints
+                                                    .map(
+                                                      (point) =>
+                                                          point + translation,
+                                                    )
+                                                    .toList(),
+                                                boundingBox: current.boundingBox
+                                                    ?.shift(translation),
+                                              ),
+                                            );
+                                          }
+                                        }
+                                        _isTransforming = false;
+                                        _transformStartPos = null;
+                                        _transformCurrentPos = null;
+                                        _transformBounds = null;
+                                        setState(() {});
+                                        return;
+                                      }
+
                                       if (_isSelecting &&
                                           _selectionPoints.length >= 2) {
                                         _isSelecting = false;
+                                        final selectionTool =
+                                            state.activeSelectionTool;
+                                        final selectionPoints =
+                                            selectionTool ==
+                                                    SelectionToolType
+                                                        .rectangle ||
+                                                selectionTool ==
+                                                    SelectionToolType.ellipse
+                                            ? const <Offset>[]
+                                            : List.of(_selectionPoints);
                                         notifier.setSelection(
                                           SelectionMask(
-                                            toolType: state.activeSelectionTool,
-                                            outlinePoints: List.of(
-                                              _selectionPoints,
-                                            ),
+                                            toolType: selectionTool,
+                                            outlinePoints: selectionPoints,
                                             boundingBox: SelectionMask.boundsOf(
                                               _selectionPoints,
                                             ),

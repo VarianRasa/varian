@@ -10,11 +10,8 @@ class RasterSurface {
   final int height;
   final Uint8List pixels;
 
-  RasterSurface({
-    required this.width,
-    required this.height,
-    Uint8List? pixels,
-  }) : pixels = pixels ?? Uint8List(width * height * 4) {
+  RasterSurface({required this.width, required this.height, Uint8List? pixels})
+    : pixels = pixels ?? Uint8List(width * height * 4) {
     if (width <= 0 || height <= 0) {
       throw ArgumentError('Raster surface dimensions must be positive.');
     }
@@ -106,8 +103,7 @@ class RasterSurface {
     for (int y = bounds.top.floor(); y <= bounds.bottom.ceil(); y++) {
       for (int x = bounds.left.floor(); x <= bounds.right.ceil(); x++) {
         final point = Offset(x + 0.5, y + 0.5);
-        if ((point - center).distance <= radius &&
-            _allows(point, selection)) {
+        if ((point - center).distance <= radius && _allows(point, selection)) {
           setColor(x, y, Colors.transparent);
         }
       }
@@ -156,8 +152,7 @@ class RasterSurface {
       final b = polygon[j];
       final intersects =
           ((a.dy > point.dy) != (b.dy > point.dy)) &&
-          (point.dx <
-              (b.dx - a.dx) * (point.dy - a.dy) / (b.dy - a.dy) + a.dx);
+          (point.dx < (b.dx - a.dx) * (point.dy - a.dy) / (b.dy - a.dy) + a.dx);
       if (intersects) inside = !inside;
     }
     return inside;
@@ -166,7 +161,8 @@ class RasterSurface {
   static int _red(Color color) => (color.toARGB32() >> 16) & 0xff;
   static int _green(Color color) => (color.toARGB32() >> 8) & 0xff;
   static int _blue(Color color) => color.toARGB32() & 0xff;
-  static double _alpha(Color color) => ((color.toARGB32() >> 24) & 0xff) / 255.0;
+  static double _alpha(Color color) =>
+      ((color.toARGB32() >> 24) & 0xff) / 255.0;
 
   static int _compositeChannel(
     int source,
@@ -206,7 +202,10 @@ class RasterCanvasEngine {
       final start = i == 0 ? points[i] : points[i - 1];
       final end = points[i];
       final distance = (end - start).distance;
-      final steps = math.max(1, (distance / math.max(1.0, radius * 0.5)).ceil());
+      final steps = math.max(
+        1,
+        (distance / math.max(1.0, radius * 0.5)).ceil(),
+      );
       for (int step = 0; step <= steps; step++) {
         final t = step / steps;
         final center = Offset(
@@ -352,6 +351,21 @@ class RasterCanvasEngine {
     final sinA = math.sin(-rotation);
     var changed = 0;
     final targetRect = bounds.shift(translation);
+    final sourceLeft = bounds.left.floor().clamp(0, surface.width - 1);
+    final sourceTop = bounds.top.floor().clamp(0, surface.height - 1);
+    final sourceRight = bounds.right.ceil().clamp(0, surface.width - 1);
+    final sourceBottom = bounds.bottom.ceil().clamp(0, surface.height - 1);
+
+    // Clear the selected source before writing the translated copy. The
+    // painter's paper background remains visible through transparent pixels.
+    for (int y = sourceTop; y <= sourceBottom; y++) {
+      for (int x = sourceLeft; x <= sourceRight; x++) {
+        if (_allows(x, y, selection)) {
+          surface.setColor(x, y, Colors.transparent);
+        }
+      }
+    }
+
     final left = targetRect.left.floor().clamp(0, surface.width - 1);
     final top = targetRect.top.floor().clamp(0, surface.height - 1);
     final right = targetRect.right.ceil().clamp(0, surface.width - 1);
@@ -360,7 +374,6 @@ class RasterCanvasEngine {
     for (int y = top; y <= bottom; y++) {
       for (int x = left; x <= right; x++) {
         final targetPoint = Offset(x + 0.5, y + 0.5);
-        if (!_allows(x, y, selection)) continue;
         var local = targetPoint - center - translation;
         local = Offset(
           local.dx * cosA - local.dy * sinA,
@@ -370,7 +383,14 @@ class RasterCanvasEngine {
         if (flipH) local = Offset(2 * center.dx - local.dx, local.dy);
         if (flipV) local = Offset(local.dx, 2 * center.dy - local.dy);
         if (!bounds.contains(local)) continue;
-        surface.setColor(x, y, source.sample(local));
+        if (!_allows(local.dx.floor(), local.dy.floor(), selection)) {
+          continue;
+        }
+        surface.setColor(
+          x,
+          y,
+          source.colorAt(local.dx.floor(), local.dy.floor()),
+        );
         changed++;
       }
     }
@@ -459,8 +479,7 @@ class RasterCanvasEngine {
       final b = polygon[j];
       final intersects =
           ((a.dy > point.dy) != (b.dy > point.dy)) &&
-          (point.dx <
-              (b.dx - a.dx) * (point.dy - a.dy) / (b.dy - a.dy) + a.dx);
+          (point.dx < (b.dx - a.dx) * (point.dy - a.dy) / (b.dy - a.dy) + a.dx);
       if (intersects) inside = !inside;
     }
     return inside;
@@ -488,7 +507,8 @@ class RasterCanvasEngine {
   }
 
   bool _matches(Color a, Color b, double tolerance) {
-    final delta = (_red(a) - _red(b)).abs() +
+    final delta =
+        (_red(a) - _red(b)).abs() +
         (_green(a) - _green(b)).abs() +
         (_blue(a) - _blue(b)).abs() +
         (_alpha(a) - _alpha(b)).abs();
@@ -505,5 +525,6 @@ class RasterCanvasEngine {
   static int _red(Color color) => (color.toARGB32() >> 16) & 0xff;
   static int _green(Color color) => (color.toARGB32() >> 8) & 0xff;
   static int _blue(Color color) => color.toARGB32() & 0xff;
-  static double _alpha(Color color) => ((color.toARGB32() >> 24) & 0xff) / 255.0;
+  static double _alpha(Color color) =>
+      ((color.toARGB32() >> 24) & 0xff) / 255.0;
 }

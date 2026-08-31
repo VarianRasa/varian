@@ -766,6 +766,11 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     state = state.copyWith(payload: state.payload.copyWith(layers: layers));
   }
 
+  Rect? get activeLayerBounds {
+    final layer = state.activeLayer;
+    return layer == null ? null : _layerBounds(layer);
+  }
+
   Rect? _layerBounds(DrawingLayer layer) {
     Rect? result;
     void expandRect(Rect? r) {
