@@ -165,6 +165,8 @@ class DrawingStudioState {
   final List<VectorShapeObject> shapeClipboard;
   final List<TextObjectData> textClipboard;
   final ShapeKind activeShapeKind;
+  final RulerType activeRulerType;
+  final SpeechBalloonType activeBalloonType;
   final ScreenToneType activeScreenTone;
   final double screenToneFrequency;
   final double screenToneAngle;
@@ -207,6 +209,8 @@ class DrawingStudioState {
     this.shapeClipboard = const [],
     this.textClipboard = const [],
     this.activeShapeKind = ShapeKind.rectangle,
+    this.activeRulerType = RulerType.straight,
+    this.activeBalloonType = SpeechBalloonType.speechOval,
     this.activeScreenTone = ScreenToneType.none,
     this.screenToneFrequency = 24.0,
     this.screenToneAngle = 45.0,
@@ -256,6 +260,8 @@ class DrawingStudioState {
     List<VectorShapeObject>? shapeClipboard,
     List<TextObjectData>? textClipboard,
     ShapeKind? activeShapeKind,
+    RulerType? activeRulerType,
+    SpeechBalloonType? activeBalloonType,
     ScreenToneType? activeScreenTone,
     double? screenToneFrequency,
     double? screenToneAngle,
@@ -300,6 +306,8 @@ class DrawingStudioState {
       shapeClipboard: shapeClipboard ?? this.shapeClipboard,
       textClipboard: textClipboard ?? this.textClipboard,
       activeShapeKind: activeShapeKind ?? this.activeShapeKind,
+      activeRulerType: activeRulerType ?? this.activeRulerType,
+      activeBalloonType: activeBalloonType ?? this.activeBalloonType,
       activeScreenTone: activeScreenTone ?? this.activeScreenTone,
       screenToneFrequency: screenToneFrequency ?? this.screenToneFrequency,
       screenToneAngle: screenToneAngle ?? this.screenToneAngle,
@@ -462,6 +470,16 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   void setShapeStrokeWidth(double width) =>
       state = state.copyWith(shapeStrokeWidth: width.clamp(0.0, 80.0));
+
+  void setRulerType(RulerType type) => state = state.copyWith(
+    activeRulerType: type,
+    activeTool: StudioTool.ruler,
+  );
+
+  void setBalloonType(SpeechBalloonType type) => state = state.copyWith(
+    activeBalloonType: type,
+    activeTool: StudioTool.speechBalloon,
+  );
 
   void setSelectionTool(SelectionToolType tool) =>
       state = state.copyWith(activeSelectionTool: tool);
@@ -816,6 +834,55 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   }
 
   // --- Stroke & Layer Editing ---
+  DrawingStroke _snapStrokeToRuler(DrawingStroke stroke) {
+    final ruler = state.rulers.firstWhere(
+      (ruler) => ruler.active && ruler.visible,
+      orElse: () =>
+          const RulerGuide(id: '', type: RulerType.straight, active: false),
+    );
+    if (!ruler.active || stroke.points.isEmpty) return stroke;
+
+    Offset snap(Offset point) {
+      switch (ruler.type) {
+        case RulerType.straight:
+          final vector = ruler.target - ruler.origin;
+          final lengthSquared = vector.distanceSquared;
+          if (lengthSquared == 0) return ruler.origin;
+          final t =
+              ((point - ruler.origin).dx * vector.dx +
+                  (point - ruler.origin).dy * vector.dy) /
+              lengthSquared;
+          final clamped = t.clamp(0.0, 1.0).toDouble();
+          return ruler.origin + vector * clamped;
+        case RulerType.circular:
+          final delta = point - ruler.origin;
+          if (delta.distance == 0) {
+            return ruler.origin + Offset(ruler.radius, 0);
+          }
+          return ruler.origin + delta / delta.distance * ruler.radius;
+        case RulerType.radialFocus:
+        case RulerType.symmetryMirror:
+        case RulerType.perspective1Point:
+        case RulerType.perspective2Point:
+        case RulerType.perspective3Point:
+          return point;
+      }
+    }
+
+    return stroke.copyWith(
+      points: stroke.points.map((point) {
+        final snapped = snap(point.offset);
+        return DrawingStrokePoint(
+          x: snapped.dx,
+          y: snapped.dy,
+          pressure: point.pressure,
+          tilt: point.tilt,
+          timestamp: point.timestamp,
+        );
+      }).toList(),
+    );
+  }
+
   void addStrokeToActiveLayer(DrawingStroke stroke) {
     if (state.payload.layers.isEmpty) return;
     final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
@@ -823,22 +890,26 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     if (target.locked || !target.visible || target.type == LayerType.folder) {
       return;
     }
+    final committedStroke = _snapStrokeToRuler(stroke);
 
     final raster = state.rasterSurface?.clone();
     if (raster != null) {
       RasterCanvasEngine(raster).drawStroke(
-        points: stroke.points
+        points: committedStroke.points
             .map((point) => point.offset * state.rasterPreviewScale)
             .toList(),
-        pressures: stroke.points.map((point) => point.pressure).toList(),
-        color: stroke.color,
-        size: stroke.size * state.rasterPreviewScale,
-        opacity: stroke.opacity * target.opacity,
-        eraser: stroke.isEraser,
+        pressures: committedStroke.points
+            .map((point) => point.pressure)
+            .toList(),
+        color: committedStroke.color,
+        size: committedStroke.size * state.rasterPreviewScale,
+        opacity: committedStroke.opacity * target.opacity,
+        eraser: committedStroke.isEraser,
         soft:
-            stroke.brush == StudioBrushCategory.airbrush ||
-            stroke.brush == StudioBrushCategory.watercolor ||
-            stroke.brush == StudioBrushCategory.eraserSoft,
+            committedStroke.brush == StudioBrushCategory.airbrush ||
+            committedStroke.brush == StudioBrushCategory.watercolor ||
+            committedStroke.brush == StudioBrushCategory.eraserSoft,
+        brush: committedStroke.brush,
         selection: state.selection,
       );
     }
@@ -846,7 +917,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
     final layers = List<DrawingLayer>.from(state.payload.layers);
     layers[idx] = target.copyWith(
-      strokes: List<DrawingStroke>.from(target.strokes)..add(stroke),
+      strokes: List<DrawingStroke>.from(target.strokes)..add(committedStroke),
     );
     state = state.copyWith(
       payload: state.payload.copyWith(
@@ -1025,6 +1096,15 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     );
   }
 
+  void addMangaPanel(MangaPanelCut panel) {
+    _recordHistory('Add Manga Panel');
+    final struct = state.payload.mangaStructure ?? const MangaStructure();
+    final updated = struct.copyWith(panels: List.of(struct.panels)..add(panel));
+    state = state.copyWith(
+      payload: state.payload.copyWith(mangaStructure: updated),
+    );
+  }
+
   void addSpeechBalloon(SpeechBalloon balloon) {
     _recordHistory('Add Speech Balloon');
     final struct = state.payload.mangaStructure ?? const MangaStructure();
@@ -1038,6 +1118,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   // --- Rulers & Guides ---
   void addRuler(RulerGuide ruler) {
+    _recordHistory('Add Ruler');
     final list = List<RulerGuide>.from(state.rulers)..add(ruler);
     state = state.copyWith(
       rulers: list,

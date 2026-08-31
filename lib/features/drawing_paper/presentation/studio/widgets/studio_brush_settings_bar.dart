@@ -4,6 +4,9 @@ import 'package:forui/forui.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/forui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
+import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
+import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
 class StudioBrushSettingsBar extends ConsumerWidget {
@@ -78,6 +81,81 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                     label: 'SHAPE',
                     onChanged: (kind) {
                       if (kind != null) notifier.setShapeKind(kind);
+                    },
+                  ),
+                ),
+                _StudioDivider(color: tokens.panelBorder),
+              ],
+              if (state.activeTool == StudioTool.selection) ...[
+                SizedBox(
+                  width: 125,
+                  child: UiSelect<SelectionToolType>(
+                    items: const {
+                      'Rectangle': SelectionToolType.rectangle,
+                      'Ellipse': SelectionToolType.ellipse,
+                      'Lasso': SelectionToolType.lasso,
+                    },
+                    value: state.activeSelectionTool,
+                    label: 'SELECT',
+                    onChanged: (tool) {
+                      if (tool != null) notifier.setSelectionTool(tool);
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: 110,
+                  child: UiSelect<SelectionOperation>(
+                    items: const {
+                      'Replace': SelectionOperation.replace,
+                      'Add': SelectionOperation.add,
+                      'Subtract': SelectionOperation.subtract,
+                      'Intersect': SelectionOperation.intersect,
+                    },
+                    value: state.activeSelectionOp,
+                    label: 'MODE',
+                    onChanged: (mode) {
+                      if (mode != null) notifier.setSelectionOperation(mode);
+                    },
+                  ),
+                ),
+                _StudioDivider(color: tokens.panelBorder),
+              ],
+              if (state.activeTool == StudioTool.ruler) ...[
+                SizedBox(
+                  width: 150,
+                  child: UiSelect<RulerType>(
+                    items: const {
+                      'Straight': RulerType.straight,
+                      'Circular': RulerType.circular,
+                      'Radial Focus': RulerType.radialFocus,
+                      'Symmetry': RulerType.symmetryMirror,
+                      '1-Point Perspective': RulerType.perspective1Point,
+                      '2-Point Perspective': RulerType.perspective2Point,
+                      '3-Point Perspective': RulerType.perspective3Point,
+                    },
+                    value: state.activeRulerType,
+                    label: 'RULER',
+                    onChanged: (type) {
+                      if (type != null) notifier.setRulerType(type);
+                    },
+                  ),
+                ),
+                _StudioDivider(color: tokens.panelBorder),
+              ],
+              if (state.activeTool == StudioTool.speechBalloon) ...[
+                SizedBox(
+                  width: 135,
+                  child: UiSelect<SpeechBalloonType>(
+                    items: const {
+                      'Speech Oval': SpeechBalloonType.speechOval,
+                      'Thought Cloud': SpeechBalloonType.thoughtCloud,
+                      'Shout': SpeechBalloonType.shoutExplosion,
+                      'Whisper': SpeechBalloonType.squareWhisper,
+                    },
+                    value: state.activeBalloonType,
+                    label: 'BALLOON',
+                    onChanged: (type) {
+                      if (type != null) notifier.setBalloonType(type);
                     },
                   ),
                 ),

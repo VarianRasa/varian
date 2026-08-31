@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
+import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
 void main() {
@@ -60,5 +62,65 @@ void main() {
 
     expect(notifier.state.payload.layers.single.texts.single.text, 'After');
     expect(notifier.state.undoCount, 1);
+  });
+
+  test('manga panels and rulers are undoable payload objects', () {
+    final notifier = DrawingStudioNotifier(
+      DrawingPaperPayload(pixelWidth: 64, pixelHeight: 64),
+    );
+
+    notifier.addMangaPanel(
+      const MangaPanelCut(id: 'panel_1', rect: Rect.fromLTWH(4, 6, 24, 30)),
+    );
+    expect(notifier.state.payload.mangaStructure!.panels, hasLength(1));
+    expect(notifier.state.undoCount, 1);
+
+    notifier.addRuler(
+      const RulerGuide(
+        id: 'ruler_1',
+        type: RulerType.straight,
+        origin: Offset(2, 2),
+        target: Offset(40, 20),
+      ),
+    );
+    expect(notifier.state.payload.rulers, hasLength(1));
+    expect(notifier.state.undoCount, 2);
+
+    notifier.undo();
+    expect(notifier.state.payload.rulers, isEmpty);
+    notifier.undo();
+    expect(notifier.state.payload.mangaStructure, isNull);
+  });
+
+  test('active straight ruler snaps committed stroke points', () {
+    final notifier = DrawingStudioNotifier(
+      DrawingPaperPayload(pixelWidth: 64, pixelHeight: 64),
+    );
+    notifier.addRuler(
+      const RulerGuide(
+        id: 'ruler_1',
+        type: RulerType.straight,
+        origin: Offset(4, 4),
+        target: Offset(40, 4),
+      ),
+    );
+
+    notifier.addStrokeToActiveLayer(
+      const DrawingStroke(
+        id: 'stroke_1',
+        brush: StudioBrushCategory.gPen,
+        color: Colors.black,
+        size: 4,
+        opacity: 1,
+        points: [
+          DrawingStrokePoint(x: 8, y: 12),
+          DrawingStrokePoint(x: 32, y: 20),
+        ],
+      ),
+    );
+
+    final points = notifier.state.payload.layers.single.strokes.single.points;
+    expect(points[0].y, 4);
+    expect(points[1].y, 4);
   });
 }

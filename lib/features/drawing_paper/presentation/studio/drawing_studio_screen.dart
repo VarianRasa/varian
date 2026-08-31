@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
+import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import '../../domain/services/stroke_stabilizer.dart';
 import '../../state/drawing_paper_provider.dart';
@@ -477,7 +479,13 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       }
 
                                       if (state.activeTool ==
-                                          StudioTool.shapes) {
+                                              StudioTool.ruler ||
+                                          state.activeTool ==
+                                              StudioTool.mangaPanel ||
+                                          state.activeTool ==
+                                              StudioTool.speechBalloon ||
+                                          state.activeTool ==
+                                              StudioTool.shapes) {
                                         _shapeStartPos = paperPos;
                                         return;
                                       }
@@ -641,7 +649,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       }
 
                                       if (_shapeStartPos != null) {
-                                        final paperPos = _screenToPaperCoord(
+                                        final rawPaperPos = _screenToPaperCoord(
                                           details.localPosition,
                                           viewportSize,
                                           state.viewZoom,
@@ -649,21 +657,155 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                           state.viewPan,
                                           state.payload.pixelSize,
                                         );
-                                        final shapeObj = VectorShapeObject(
-                                          id: 'shape_${DateTime.now().microsecondsSinceEpoch}',
-                                          kind: state.activeShapeKind,
-                                          points: [_shapeStartPos!, paperPos],
-                                          fill: state.shapeFillColor,
-                                          stroke: state.shapeStrokeColor,
-                                          strokeWidth: state.shapeStrokeWidth,
-                                          toneType: state.activeScreenTone,
-                                          toneFrequency:
-                                              state.screenToneFrequency,
-                                          toneAngle: state.screenToneAngle,
+                                        final paperPos = Offset(
+                                          rawPaperPos.dx
+                                              .clamp(
+                                                0.0,
+                                                state.payload.pixelWidth,
+                                              )
+                                              .toDouble(),
+                                          rawPaperPos.dy
+                                              .clamp(
+                                                0.0,
+                                                state.payload.pixelHeight,
+                                              )
+                                              .toDouble(),
                                         );
-                                        notifier.addShapeToActiveLayer(
-                                          shapeObj,
+                                        final start = _shapeStartPos!;
+                                        final bounds = Rect.fromPoints(
+                                          start,
+                                          paperPos,
                                         );
+                                        switch (state.activeTool) {
+                                          case StudioTool.shapes:
+                                            notifier.addShapeToActiveLayer(
+                                              VectorShapeObject(
+                                                id: 'shape_${DateTime.now().microsecondsSinceEpoch}',
+                                                kind: state.activeShapeKind,
+                                                points: [start, paperPos],
+                                                fill: state.shapeFillColor,
+                                                stroke: state.shapeStrokeColor,
+                                                strokeWidth:
+                                                    state.shapeStrokeWidth,
+                                                toneType:
+                                                    state.activeScreenTone,
+                                                toneFrequency:
+                                                    state.screenToneFrequency,
+                                                toneAngle:
+                                                    state.screenToneAngle,
+                                              ),
+                                            );
+                                            break;
+                                          case StudioTool.ruler:
+                                            final ruler = switch (state
+                                                .activeRulerType) {
+                                              RulerType.straight => RulerGuide(
+                                                id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                                                type: RulerType.straight,
+                                                origin: start,
+                                                target: paperPos,
+                                              ),
+                                              RulerType.circular => RulerGuide(
+                                                id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                                                type: RulerType.circular,
+                                                origin: start,
+                                                radius:
+                                                    (paperPos - start).distance,
+                                              ),
+                                              RulerType.radialFocus => RulerGuide(
+                                                id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                                                type: RulerType.radialFocus,
+                                                origin: start,
+                                                target: paperPos,
+                                              ),
+                                              RulerType.symmetryMirror =>
+                                                RulerGuide(
+                                                  id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                                                  type:
+                                                      RulerType.symmetryMirror,
+                                                  origin: start,
+                                                  target: paperPos,
+                                                ),
+                                              RulerType.perspective1Point =>
+                                                RulerGuide(
+                                                  id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                                                  type: RulerType
+                                                      .perspective1Point,
+                                                  origin: start,
+                                                  target: paperPos,
+                                                  vanishingPoints: [start],
+                                                ),
+                                              RulerType.perspective2Point =>
+                                                RulerGuide(
+                                                  id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                                                  type: RulerType
+                                                      .perspective2Point,
+                                                  origin: start,
+                                                  target: paperPos,
+                                                  vanishingPoints: [
+                                                    start,
+                                                    paperPos,
+                                                  ],
+                                                ),
+                                              RulerType.perspective3Point =>
+                                                RulerGuide(
+                                                  id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                                                  type: RulerType
+                                                      .perspective3Point,
+                                                  origin: start,
+                                                  target: paperPos,
+                                                  vanishingPoints: [
+                                                    start,
+                                                    paperPos,
+                                                    bounds.center,
+                                                  ],
+                                                ),
+                                            };
+                                            notifier.addRuler(ruler);
+                                            break;
+                                          case StudioTool.mangaPanel:
+                                            if (bounds.width >= 8 &&
+                                                bounds.height >= 8) {
+                                              notifier.addMangaPanel(
+                                                MangaPanelCut(
+                                                  id: 'panel_${DateTime.now().microsecondsSinceEpoch}',
+                                                  rect: bounds,
+                                                  borderWidth:
+                                                      state.shapeStrokeWidth,
+                                                  borderColor:
+                                                      state.shapeStrokeColor,
+                                                ),
+                                              );
+                                            }
+                                            break;
+                                          case StudioTool.speechBalloon:
+                                            if (bounds.width >= 8 &&
+                                                bounds.height >= 8) {
+                                              notifier.addSpeechBalloon(
+                                                SpeechBalloon(
+                                                  id: 'balloon_${DateTime.now().microsecondsSinceEpoch}',
+                                                  position: bounds.topLeft,
+                                                  size: bounds.size,
+                                                  tailTarget: Offset(
+                                                    bounds.center.dx,
+                                                    min(
+                                                      state.payload.pixelHeight,
+                                                      bounds.bottom + 32,
+                                                    ),
+                                                  ),
+                                                  type: state.activeBalloonType,
+                                                  fontSize:
+                                                      state.activeFontSize,
+                                                  textColor: state.primaryColor,
+                                                  borderColor:
+                                                      state.shapeStrokeColor,
+                                                ),
+                                              );
+                                            }
+                                            break;
+                                          default:
+                                            break;
+                                        }
                                         _shapeStartPos = null;
                                         return;
                                       }
