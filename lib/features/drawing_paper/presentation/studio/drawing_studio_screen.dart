@@ -282,6 +282,36 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     notifier.replacePayload(page.payload);
   }
 
+  Rect _pageRect(DrawingPaperPage page) => Rect.fromLTWH(
+    page.position.dx,
+    page.position.dy,
+    page.payload.pixelWidth,
+    page.payload.pixelHeight,
+  );
+
+  bool _hasAdjacentPage(DrawingPaperPage page, Offset direction) {
+    const edgeTolerance = 0.5;
+    final pageRect = _pageRect(page);
+    for (final other in _pages) {
+      if (other.id == page.id) continue;
+      final otherRect = _pageRect(other);
+      final touchesEdge = direction.dx > 0
+          ? (otherRect.left - pageRect.right).abs() <= edgeTolerance
+          : direction.dx < 0
+          ? (otherRect.right - pageRect.left).abs() <= edgeTolerance
+          : direction.dy > 0
+          ? (otherRect.top - pageRect.bottom).abs() <= edgeTolerance
+          : (otherRect.bottom - pageRect.top).abs() <= edgeTolerance;
+      final overlapsOnOtherAxis = direction.dx != 0
+          ? otherRect.bottom > pageRect.top + edgeTolerance &&
+                otherRect.top < pageRect.bottom - edgeTolerance
+          : otherRect.right > pageRect.left + edgeTolerance &&
+                otherRect.left < pageRect.right - edgeTolerance;
+      if (touchesEdge && overlapsOnOtherAxis) return true;
+    }
+    return false;
+  }
+
   DrawingPaperPayload _newStudioPagePayload(DrawingPaperPayload source) {
     return source.copyWith(
       rasterDocumentId: const Uuid().v4(),
@@ -304,20 +334,19 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   ) {
     _commitActivePage(state);
     final source = _activePage;
-    const gap = 32.0;
     final size = source.payload.pixelSize;
     final position = Offset(
       source.position.dx +
           (direction.dx > 0
-              ? size.width + gap
+              ? size.width
               : direction.dx < 0
-              ? -size.width - gap
+              ? -size.width
               : 0),
       source.position.dy +
           (direction.dy > 0
-              ? size.height + gap
+              ? size.height
               : direction.dy < 0
-              ? -size.height - gap
+              ? -size.height
               : 0),
     );
     final page = DrawingPaperPage(
@@ -361,7 +390,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     return [
       for (final page in _pages)
         for (final direction in directions)
-          _buildPageControl(page, direction, viewportSize, state, notifier),
+          if (!_hasAdjacentPage(page, direction))
+            _buildPageControl(page, direction, viewportSize, state, notifier),
     ];
   }
 

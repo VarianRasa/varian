@@ -199,7 +199,7 @@ void main() {
     expect(state.activeTool, StudioTool.brush);
   });
 
-  testWidgets('adds and saves embedded adjacent Focus Studio pages', (
+  testWidgets('joins embedded Focus Studio pages without seam controls', (
     tester,
   ) async {
     final payload = _payload();
@@ -215,7 +215,7 @@ void main() {
     await tester.tap(addButtons.first);
     await tester.pump();
 
-    expect(find.byTooltip('Add same-size paper'), findsNWidgets(8));
+    expect(find.byTooltip('Add same-size paper'), findsNWidgets(6));
     final state = container.read(drawingStudioProviderFamily(payload));
     expect(state.payload.presetName, payload.presetName);
     expect(state.payload.pixelSize, payload.pixelSize);
@@ -244,7 +244,7 @@ void main() {
     expect(saved, isNotNull);
     expect(saved!.studioPages, hasLength(1));
     final embedded = saved!.studioPages.single;
-    expect(embedded.position, const Offset(272, 0));
+    expect(embedded.position, const Offset(240, 0));
     expect(embedded.payload.pixelSize, payload.pixelSize);
     expect(embedded.payload.layers.single.strokes, hasLength(1));
     expect(embedded.payload.layers.single.strokes.single.id, 'embedded-stroke');

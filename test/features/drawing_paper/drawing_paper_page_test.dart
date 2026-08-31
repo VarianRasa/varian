@@ -10,7 +10,7 @@ void main() {
       studioPages: [
         DrawingPaperPage(
           id: 'right-page',
-          position: const Offset(272, 0),
+          position: const Offset(240, 0),
           payload: DrawingPaperPayload(
             rasterDocumentId: 'right-page-raster',
             presetName: 'Test Paper',
@@ -25,7 +25,7 @@ void main() {
 
     expect(restored.studioPages, hasLength(1));
     expect(restored.studioPages.single.id, 'right-page');
-    expect(restored.studioPages.single.position, const Offset(272, 0));
+    expect(restored.studioPages.single.position, const Offset(240, 0));
     expect(
       restored.studioPages.single.payload.rasterDocumentId,
       'right-page-raster',
