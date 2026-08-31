@@ -6,6 +6,20 @@ import 'package:varian/app/widgets/forui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
+int _layerDepth(List<DrawingLayer> layers, DrawingLayer layer) {
+  final byId = {for (final candidate in layers) candidate.id: candidate};
+  final visited = <String>{};
+  var depth = 0;
+  var parentId = layer.parentFolderId;
+  while (parentId != null && visited.add(parentId)) {
+    final parent = byId[parentId];
+    if (parent == null) break;
+    depth++;
+    parentId = parent.parentFolderId;
+  }
+  return depth;
+}
+
 class StudioLayerPanel extends ConsumerWidget {
   final DrawingPaperPayload initialPayload;
 
@@ -173,11 +187,14 @@ class StudioLayerPanel extends ConsumerWidget {
               itemBuilder: (context, index) {
                 final layer = state.payload.layers[index];
                 final isSelected = index == state.activeLayerIndex;
+                final depth = _layerDepth(state.payload.layers, layer);
 
                 return UiSurface(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
+                  padding: EdgeInsets.only(
+                    left: 10 + depth * 16.0,
+                    right: 10,
+                    top: 6,
+                    bottom: 6,
                   ),
                   color: isSelected ? tokens.panelElevated : Colors.transparent,
                   bordered: false,
@@ -199,6 +216,14 @@ class StudioLayerPanel extends ConsumerWidget {
                           },
                         ),
                         const SizedBox(width: 8),
+                        Icon(
+                          layer.type == LayerType.folder
+                              ? Icons.folder_outlined
+                              : Icons.layers_outlined,
+                          size: 15,
+                          color: isSelected ? tokens.accent : tokens.textMuted,
+                        ),
+                        const SizedBox(width: 6),
 
                         // Layer Name
                         Expanded(

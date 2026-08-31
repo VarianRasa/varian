@@ -37,6 +37,38 @@ enum StudioTransformMode {
   meshWarp,
 }
 
+bool _isLayerVisible(DrawingPaperPayload payload, DrawingLayer layer) {
+  if (!layer.visible) return false;
+  final visited = <String>{};
+  var parentId = layer.parentFolderId;
+  while (parentId != null && visited.add(parentId)) {
+    final parent = payload.layers.firstWhere(
+      (candidate) => candidate.id == parentId,
+      orElse: () => const DrawingLayer(id: '', name: '', visible: false),
+    );
+    if (!parent.visible) return false;
+    parentId = parent.parentFolderId;
+  }
+  return true;
+}
+
+bool _isLayerEditable(DrawingPaperPayload payload, DrawingLayer layer) {
+  if (layer.locked || !_isLayerVisible(payload, layer)) return false;
+  final visited = <String>{};
+  var parentId = layer.parentFolderId;
+  while (parentId != null && visited.add(parentId)) {
+    final parent = payload.layers.firstWhere(
+      (candidate) => candidate.id == parentId,
+      orElse: () => const DrawingLayer(id: '', name: '', locked: true),
+    );
+    if (parent.locked || parent.type == LayerType.folder && !parent.visible) {
+      return false;
+    }
+    parentId = parent.parentFolderId;
+  }
+  return true;
+}
+
 ({RasterSurface surface, double scale}) _buildPreviewRaster(
   DrawingPaperPayload payload,
 ) {
@@ -54,7 +86,9 @@ enum StudioTransformMode {
 
   for (int i = payload.layers.length - 1; i >= 0; i--) {
     final layer = payload.layers[i];
-    if (!layer.visible || layer.type == LayerType.folder) continue;
+    if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
+      continue;
+    }
     for (final stroke in layer.strokes) {
       engine.drawStroke(
         points: stroke.points.map((point) => point.offset * scale).toList(),
@@ -551,7 +585,8 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     if (state.payload.layers.isEmpty) return;
     final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
     final target = state.payload.layers[idx];
-    if (target.locked || !target.visible || target.type == LayerType.folder) {
+    if (target.type == LayerType.folder ||
+        !_isLayerEditable(state.payload, target)) {
       return;
     }
     _recordHistory('Add Vector Shape');
@@ -567,7 +602,8 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     if (state.payload.layers.isEmpty) return;
     final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
     final target = state.payload.layers[idx];
-    if (target.locked || !target.visible || target.type == LayerType.folder) {
+    if (target.type == LayerType.folder ||
+        !_isLayerEditable(state.payload, target)) {
       return;
     }
     _recordHistory('Add Text');
@@ -887,7 +923,8 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     if (state.payload.layers.isEmpty) return;
     final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
     final target = state.payload.layers[idx];
-    if (target.locked || !target.visible || target.type == LayerType.folder) {
+    if (target.type == LayerType.folder ||
+        !_isLayerEditable(state.payload, target)) {
       return;
     }
     final committedStroke = _snapStrokeToRuler(stroke);
@@ -932,9 +969,8 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     if (state.payload.layers.isEmpty) return 0;
     final layer = state.activeLayer;
     if (layer == null ||
-        layer.locked ||
-        !layer.visible ||
-        layer.type == LayerType.folder) {
+        layer.type == LayerType.folder ||
+        !_isLayerEditable(state.payload, layer)) {
       return 0;
     }
     final raster = state.rasterSurface?.clone();
@@ -1010,20 +1046,34 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     rect.height * scale,
   );
 
+  void _rebuildRasterPreview() {
+    final preview = _buildPreviewRaster(state.payload);
+    state = state.copyWith(
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
+    );
+  }
+
   void addLayer({String? name, LayerType type = LayerType.raster}) {
     _recordHistory('Add Layer');
     final layers = List<DrawingLayer>.from(state.payload.layers);
+    final active = state.activeLayer;
+    final parentFolderId = active?.type == LayerType.folder
+        ? active?.id
+        : active?.parentFolderId;
     final newId = 'layer_${DateTime.now().microsecondsSinceEpoch}';
     final newLayer = DrawingLayer(
       id: newId,
       name: name ?? 'Layer ${layers.length + 1}',
       type: type,
+      parentFolderId: parentFolderId,
     );
     layers.insert(0, newLayer);
     state = state.copyWith(
       payload: state.payload.copyWith(layers: layers),
       activeLayerIndex: 0,
     );
+    _rebuildRasterPreview();
   }
 
   void removeLayer(int index) {
@@ -1036,6 +1086,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       payload: state.payload.copyWith(layers: layers),
       activeLayerIndex: nextIdx,
     );
+    _rebuildRasterPreview();
   }
 
   void reorderLayers(int oldIndex, int newIndex) {
@@ -1044,6 +1095,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     final item = layers.removeAt(oldIndex);
     layers.insert(newIndex > oldIndex ? newIndex - 1 : newIndex, item);
     state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+    _rebuildRasterPreview();
   }
 
   void setActiveLayerIndex(int index) {
@@ -1059,6 +1111,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     final idx = state.activeLayerIndex.clamp(0, layers.length - 1);
     layers[idx] = updater(layers[idx]);
     state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+    _rebuildRasterPreview();
   }
 
   void mergeLayerDown(int index) {
@@ -1070,13 +1123,22 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
     final mergedStrokes = List<DrawingStroke>.from(lower.strokes)
       ..addAll(upper.strokes);
-    layers[index + 1] = lower.copyWith(strokes: mergedStrokes);
+    final mergedShapes = List<VectorShapeObject>.from(lower.shapes)
+      ..addAll(upper.shapes);
+    final mergedTexts = List<TextObjectData>.from(lower.texts)
+      ..addAll(upper.texts);
+    layers[index + 1] = lower.copyWith(
+      strokes: mergedStrokes,
+      shapes: mergedShapes,
+      texts: mergedTexts,
+    );
     layers.removeAt(index);
 
     state = state.copyWith(
       payload: state.payload.copyWith(layers: layers),
       activeLayerIndex: index.clamp(0, layers.length - 1),
     );
+    _rebuildRasterPreview();
   }
 
   void clearActiveLayer() {
@@ -1084,8 +1146,15 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     _recordHistory('Clear Layer');
     final layers = List<DrawingLayer>.from(state.payload.layers);
     final idx = state.activeLayerIndex.clamp(0, layers.length - 1);
-    layers[idx] = layers[idx].copyWith(strokes: []);
-    state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+    layers[idx] = layers[idx].copyWith(strokes: [], shapes: [], texts: []);
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        layers: layers,
+        rasterRevision: state.payload.rasterRevision + 1,
+        rasterOperations: const [],
+      ),
+    );
+    _rebuildRasterPreview();
   }
 
   // --- Manga & Comic Panels ---

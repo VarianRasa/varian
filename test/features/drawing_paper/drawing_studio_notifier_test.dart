@@ -123,4 +123,95 @@ void main() {
     expect(points[0].y, 4);
     expect(points[1].y, 4);
   });
+
+  test('clear layer removes raster, shape, and text content', () {
+    const layer = DrawingLayer(
+      id: 'layer_1',
+      name: 'Layer',
+      strokes: [
+        DrawingStroke(
+          id: 'stroke_1',
+          brush: StudioBrushCategory.gPen,
+          color: Colors.black,
+          size: 4,
+          opacity: 1,
+          points: [
+            DrawingStrokePoint(x: 4, y: 4),
+            DrawingStrokePoint(x: 12, y: 12),
+          ],
+        ),
+      ],
+      shapes: [
+        VectorShapeObject(
+          id: 'shape_1',
+          kind: ShapeKind.rectangle,
+          points: [Offset(2, 2), Offset(10, 10)],
+        ),
+      ],
+      texts: [TextObjectData(id: 'text_1')],
+    );
+    final notifier = DrawingStudioNotifier(
+      DrawingPaperPayload(pixelWidth: 64, pixelHeight: 64, layers: [layer]),
+    );
+
+    notifier.clearActiveLayer();
+
+    final cleared = notifier.state.payload.layers.single;
+    expect(cleared.strokes, isEmpty);
+    expect(cleared.shapes, isEmpty);
+    expect(cleared.texts, isEmpty);
+  });
+
+  test('new layers created with a folder active are parented to it', () {
+    final notifier = DrawingStudioNotifier(
+      DrawingPaperPayload(pixelWidth: 64, pixelHeight: 64),
+    );
+
+    notifier.addFolderLayer(name: 'Panels');
+    final folderId = notifier.state.activeLayer!.id;
+    notifier.addLayer(name: 'Ink');
+
+    expect(notifier.state.activeLayer!.name, 'Ink');
+    expect(notifier.state.activeLayer!.parentFolderId, folderId);
+  });
+
+  test('hidden folders hide their child raster content', () {
+    const child = DrawingLayer(
+      id: 'child',
+      name: 'Ink',
+      parentFolderId: 'folder',
+      strokes: [
+        DrawingStroke(
+          id: 'stroke_1',
+          brush: StudioBrushCategory.gPen,
+          color: Colors.black,
+          size: 4,
+          opacity: 1,
+          points: [
+            DrawingStrokePoint(x: 8, y: 8),
+            DrawingStrokePoint(x: 16, y: 16),
+          ],
+        ),
+      ],
+    );
+    const folder = DrawingLayer(
+      id: 'folder',
+      name: 'Folder',
+      type: LayerType.folder,
+      visible: false,
+    );
+    final notifier = DrawingStudioNotifier(
+      DrawingPaperPayload(
+        pixelWidth: 32,
+        pixelHeight: 32,
+        paperColor: Colors.white,
+        layers: [child, folder],
+      ),
+    );
+
+    expect(
+      notifier.state.rasterSurface!.sample(const Offset(8, 8)).toARGB32(),
+      Colors.white.toARGB32(),
+    );
+  });
 }
