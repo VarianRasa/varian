@@ -9,7 +9,6 @@ import 'package:varian/domain/models/document.dart';
 import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/home/presentation/widgets/backend_settings_dialog.dart';
 import 'package:varian/features/import/presentation/import_dialog.dart';
-import 'package:varian/features/search/presentation/search_dialog.dart';
 import 'package:varian/features/templates/data/diagram_templates.dart';
 import '../../canvas/presentation/canvas_screen.dart';
 import '../../canvas/state/document_nodes_provider.dart';
@@ -93,14 +92,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             tooltip: 'Refresh projects',
             onPressed: () =>
                 ref.read(homeProjectsProvider.notifier).loadProjects(),
-          ),
-          UiIconButton(
-            icon: Icons.search,
-            tooltip: 'Search',
-            onPressed: () => showUiDialog(
-              context: context,
-              builder: (_) => const SearchDialog(),
-            ),
           ),
           const UiThemeModeButton(),
           UiIconButton(

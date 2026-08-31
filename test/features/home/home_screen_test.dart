@@ -198,6 +198,15 @@ void main() {
     expect(find.text('Moodboard'), findsOneWidget);
   });
 
+  testWidgets('keeps search only in the project library toolbar', (
+    tester,
+  ) async {
+    await pumpHome(tester, []);
+
+    expect(find.byTooltip('Search'), findsNothing);
+    expect(find.byKey(const ValueKey('project-search-field')), findsOneWidget);
+  });
+
   testWidgets('uses the light and dark Forui surfaces without exceptions', (
     tester,
   ) async {
