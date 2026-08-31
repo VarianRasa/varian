@@ -274,6 +274,19 @@ class DrawingPaperRenderer {
     );
     canvas.save();
     canvas.translate(text.x, text.y);
+    final localCenter = Offset(
+      text.width / 2,
+      math.max(
+            text.fontSize * 1.2,
+            text.fontSize * text.text.split('\n').length * 1.2,
+          ) /
+          2,
+    );
+    if (text.rotation != 0.0) {
+      canvas.translate(localCenter.dx, localCenter.dy);
+      canvas.rotate(text.rotation);
+      canvas.translate(-localCenter.dx, -localCenter.dy);
+    }
     if (text.isVertical) {
       double y = 0;
       for (final character in text.text.split('')) {
@@ -313,6 +326,10 @@ class DrawingPaperRenderer {
 
   static void _paintMangaStructure(Canvas canvas, MangaStructure structure) {
     for (final panel in structure.panels) {
+      canvas.save();
+      canvas.translate(panel.rect.center.dx, panel.rect.center.dy);
+      canvas.rotate(panel.rotation);
+      canvas.translate(-panel.rect.center.dx, -panel.rect.center.dy);
       if (panel.backgroundColor.a > 0) {
         canvas.drawRect(panel.rect, Paint()..color = panel.backgroundColor);
       }
@@ -323,6 +340,7 @@ class DrawingPaperRenderer {
           ..style = PaintingStyle.stroke
           ..strokeWidth = panel.borderWidth,
       );
+      canvas.restore();
     }
 
     for (final balloon in structure.balloons) {
@@ -337,6 +355,12 @@ class DrawingPaperRenderer {
       balloon.size.width,
       balloon.size.height,
     );
+    canvas.save();
+    if (balloon.rotation != 0.0) {
+      canvas.translate(rect.center.dx, rect.center.dy);
+      canvas.rotate(balloon.rotation);
+      canvas.translate(-rect.center.dx, -rect.center.dy);
+    }
     final body = _balloonPath(balloon, rect);
     canvas.drawPath(body, Paint()..color = balloon.balloonColor);
     canvas.drawPath(
@@ -347,9 +371,12 @@ class DrawingPaperRenderer {
         ..strokeWidth = balloon.borderWidth,
     );
 
+    final tailTarget = balloon.rotation == 0.0
+        ? balloon.tailTarget
+        : _rotate(balloon.tailTarget, rect.center, -balloon.rotation);
     final tail = Path()
       ..moveTo(rect.center.dx - 8, rect.bottom - 2)
-      ..lineTo(balloon.tailTarget.dx, balloon.tailTarget.dy)
+      ..lineTo(tailTarget.dx, tailTarget.dy)
       ..lineTo(rect.center.dx + 8, rect.bottom - 2)
       ..close();
     canvas.drawPath(tail, Paint()..color = balloon.balloonColor);
@@ -378,6 +405,7 @@ class DrawingPaperRenderer {
         painter.paint(canvas, Offset(rect.center.dx - painter.width / 2, y));
         y += painter.height * 0.9;
       }
+      canvas.restore();
       return;
     }
 
@@ -400,6 +428,7 @@ class DrawingPaperRenderer {
         rect.center.dy - painter.height / 2,
       ),
     );
+    canvas.restore();
   }
 
   static Path _balloonPath(SpeechBalloon balloon, Rect rect) {
@@ -507,5 +536,16 @@ class DrawingPaperRenderer {
       }
     }
     canvas.restore();
+  }
+
+  static Offset _rotate(Offset point, Offset center, double angle) {
+    final dx = point.dx - center.dx;
+    final dy = point.dy - center.dy;
+    final cosA = math.cos(angle);
+    final sinA = math.sin(angle);
+    return Offset(
+      center.dx + dx * cosA - dy * sinA,
+      center.dy + dx * sinA + dy * cosA,
+    );
   }
 }

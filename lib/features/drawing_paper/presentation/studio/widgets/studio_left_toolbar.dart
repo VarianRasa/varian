@@ -61,9 +61,15 @@ class StudioLeftToolbar extends ConsumerWidget {
           Divider(color: tokens.panelBorder, height: 16),
           _ToolButton(
             icon: Icons.crop_free,
-            label: 'Lasso / Selection',
+            label: 'Lasso / Pixel Selection',
             isActive: state.activeTool == StudioTool.selection,
             onTap: () => notifier.setTool(StudioTool.selection),
+          ),
+          _ToolButton(
+            icon: Icons.near_me_outlined,
+            label: 'Select Items (V): move, resize, rotate, copy, delete',
+            isActive: state.activeTool == StudioTool.itemSelection,
+            onTap: () => notifier.setTool(StudioTool.itemSelection),
           ),
           _ToolButton(
             icon: Icons.transform_outlined,

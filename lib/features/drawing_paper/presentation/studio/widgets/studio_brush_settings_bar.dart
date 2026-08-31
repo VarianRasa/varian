@@ -120,6 +120,41 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                 ),
                 _StudioDivider(color: tokens.panelBorder),
               ],
+              if (state.activeTool == StudioTool.itemSelection) ...[
+                UiIconButton(
+                  icon: Icons.select_all,
+                  tooltip: 'Select all items',
+                  onPressed: notifier.selectAllItems,
+                ),
+                UiIconButton(
+                  icon: Icons.copy_outlined,
+                  tooltip: 'Copy selected items',
+                  onPressed: notifier.copySelectedItems,
+                ),
+                UiIconButton(
+                  icon: Icons.content_cut_outlined,
+                  tooltip: 'Cut selected items',
+                  onPressed: notifier.cutSelectedItems,
+                ),
+                UiIconButton(
+                  icon: Icons.control_point_duplicate_outlined,
+                  tooltip: 'Duplicate selected items',
+                  onPressed: notifier.duplicateSelectedItems,
+                ),
+                UiIconButton(
+                  icon: Icons.content_paste_outlined,
+                  tooltip: 'Paste items',
+                  onPressed: state.itemClipboard.isEmpty
+                      ? null
+                      : notifier.pasteSelectedItems,
+                ),
+                UiIconButton(
+                  icon: Icons.delete_outline,
+                  tooltip: 'Delete selected items',
+                  onPressed: notifier.deleteSelectedItems,
+                ),
+                _StudioDivider(color: tokens.panelBorder),
+              ],
               if (state.activeTool == StudioTool.ruler) ...[
                 SizedBox(
                   width: 150,

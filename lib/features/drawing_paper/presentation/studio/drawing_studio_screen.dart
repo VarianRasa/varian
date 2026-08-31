@@ -13,7 +13,9 @@ import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/domain/models/studio_item_selection.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import '../../domain/services/stroke_stabilizer.dart';
 import '../../state/drawing_paper_provider.dart';
 import 'painters/studio_brush_cursor_painter.dart';
@@ -24,6 +26,18 @@ import 'widgets/studio_color_panel.dart';
 import 'widgets/studio_layer_panel.dart';
 import 'widgets/studio_left_toolbar.dart';
 import 'widgets/studio_top_bar.dart';
+
+enum _ItemTransformHandle {
+  topLeft,
+  top,
+  topRight,
+  left,
+  right,
+  bottomLeft,
+  bottom,
+  bottomRight,
+  rotation,
+}
 
 class DrawingStudioScreen extends ConsumerStatefulWidget {
   final DrawingPaperPayload initialPayload;
@@ -59,6 +73,19 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   Offset? _transformStartPos;
   Offset? _transformCurrentPos;
   Rect? _transformBounds;
+  bool _isItemMarquee = false;
+  bool _isItemMoving = false;
+  bool _isItemResizing = false;
+  bool _isItemRotating = false;
+  Offset? _itemMarqueeStart;
+  Offset? _itemMarqueeCurrent;
+  Offset? _itemDragStart;
+  Offset _itemDragDelta = Offset.zero;
+  Rect? _itemInitialBounds;
+  _ItemTransformHandle? _itemTransformHandle;
+  double? _itemLastRotationAngle;
+  bool _shiftPressed = false;
+  bool _itemGestureAdditive = false;
   final TextEditingController _textController = TextEditingController();
   final FocusNode _textFocusNode = FocusNode();
   TextObjectData? _editingTextObject;
@@ -68,6 +95,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   double _pointerTilt = 0.0;
   Offset? _lastPointerPosition;
   Offset? _brushCursorPosition;
+  Offset? _pointerDownScreenPosition;
 
   bool _initializedFit = false;
 
@@ -184,11 +212,15 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
         setState(() => _spacePressed = isDown);
       }
     }
+    if (event.logicalKey == LogicalKeyboardKey.shiftLeft ||
+        event.logicalKey == LogicalKeyboardKey.shiftRight) {
+      _shiftPressed = isDown;
+    }
 
     if (!isDown) return false;
-    final notifier = ref.read(
-      drawingStudioProviderFamily(widget.initialPayload).notifier,
-    );
+    final provider = drawingStudioProviderFamily(widget.initialPayload);
+    final currentState = ref.read(provider);
+    final notifier = ref.read(provider.notifier);
 
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       final wasEditing = _editingTextObject != null || _editingBalloon != null;
@@ -197,9 +229,99 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
       } else if (_editingBalloon != null) {
         _finishInlineBalloonEdit(notifier, cancel: true);
       }
-      return wasEditing;
+      if (wasEditing) return true;
+      if (currentState.activeTool == StudioTool.itemSelection) {
+        notifier.clearItemSelection();
+        return true;
+      }
+      return false;
     }
 
+    if (_editingTextObject != null || _editingBalloon != null) return false;
+
+    final pressedKeys = HardwareKeyboard.instance.logicalKeysPressed;
+    final hasCommandModifier =
+        pressedKeys.contains(LogicalKeyboardKey.controlLeft) ||
+        pressedKeys.contains(LogicalKeyboardKey.controlRight) ||
+        pressedKeys.contains(LogicalKeyboardKey.metaLeft) ||
+        pressedKeys.contains(LogicalKeyboardKey.metaRight);
+    final hasShiftModifier =
+        _shiftPressed ||
+        pressedKeys.contains(LogicalKeyboardKey.shiftLeft) ||
+        pressedKeys.contains(LogicalKeyboardKey.shiftRight);
+
+    if (hasCommandModifier && event.logicalKey == LogicalKeyboardKey.keyA) {
+      notifier.selectAllItems();
+      return true;
+    }
+    if (hasCommandModifier && event.logicalKey == LogicalKeyboardKey.keyC) {
+      if (currentState.activeTool == StudioTool.itemSelection) {
+        notifier.copySelectedItems();
+      } else {
+        notifier.copySelection();
+      }
+      return true;
+    }
+    if (hasCommandModifier && event.logicalKey == LogicalKeyboardKey.keyX) {
+      if (currentState.activeTool == StudioTool.itemSelection) {
+        notifier.cutSelectedItems();
+      } else {
+        notifier.cutSelection();
+      }
+      return true;
+    }
+    if (hasCommandModifier && event.logicalKey == LogicalKeyboardKey.keyV) {
+      if (currentState.activeTool == StudioTool.itemSelection) {
+        notifier.pasteSelectedItems();
+      } else {
+        notifier.pasteClipboard();
+      }
+      return true;
+    }
+    if (hasCommandModifier && event.logicalKey == LogicalKeyboardKey.keyD) {
+      if (currentState.activeTool == StudioTool.itemSelection) {
+        notifier.duplicateSelectedItems();
+        return true;
+      }
+    }
+    if (hasCommandModifier && event.logicalKey == LogicalKeyboardKey.keyZ) {
+      if (hasShiftModifier) {
+        notifier.redo();
+      } else {
+        notifier.undo();
+      }
+      return true;
+    }
+    if (hasCommandModifier && event.logicalKey == LogicalKeyboardKey.keyY) {
+      notifier.redo();
+      return true;
+    }
+    if (currentState.activeTool == StudioTool.itemSelection &&
+        (event.logicalKey == LogicalKeyboardKey.delete ||
+            event.logicalKey == LogicalKeyboardKey.backspace)) {
+      notifier.deleteSelectedItems();
+      return true;
+    }
+    if (currentState.activeTool == StudioTool.itemSelection &&
+        currentState.selectedItems.isNotEmpty) {
+      final step = hasShiftModifier ? 10.0 : 1.0;
+      final delta = switch (event.logicalKey) {
+        LogicalKeyboardKey.arrowLeft => Offset(-step, 0),
+        LogicalKeyboardKey.arrowRight => Offset(step, 0),
+        LogicalKeyboardKey.arrowUp => Offset(0, -step),
+        LogicalKeyboardKey.arrowDown => Offset(0, step),
+        _ => null,
+      };
+      if (delta != null) {
+        notifier.moveSelectedItems(delta);
+        return true;
+      }
+    }
+
+    if (event.logicalKey == LogicalKeyboardKey.keyV) {
+      notifier.setTool(StudioTool.itemSelection);
+      return true;
+    }
     if (event.logicalKey == LogicalKeyboardKey.keyH) {
       notifier.setTool(StudioTool.hand);
       return true;
@@ -248,6 +370,19 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
           relative.dy * cos(state.viewRotation),
     );
     return unrotated / state.viewZoom + _workspaceBounds().center;
+  }
+
+  Offset _screenDeltaToPaperDelta(
+    Offset screenDelta,
+    DrawingStudioState state,
+  ) {
+    final unrotated = Offset(
+      screenDelta.dx * cos(state.viewRotation) +
+          screenDelta.dy * sin(state.viewRotation),
+      -screenDelta.dx * sin(state.viewRotation) +
+          screenDelta.dy * cos(state.viewRotation),
+    );
+    return unrotated / state.viewZoom;
   }
 
   Offset _workspaceToScreenCoord(
@@ -460,25 +595,23 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   }
 
   TextObjectData? _textAt(DrawingStudioState state, Offset paperPos) {
-    for (final layer in state.payload.layers) {
-      if (!layer.visible || layer.type == LayerType.folder) continue;
-      for (final text in layer.texts.reversed) {
-        if (text.bounds.contains(paperPos)) return text;
+    for (final entry in FocusStudioItemCatalog.all(state.payload)) {
+      final item = entry.item;
+      if (item is TextObjectData &&
+          FocusStudioItemGeometry.hitTest(item, paperPos, tolerance: 4.0)) {
+        return item;
       }
     }
     return null;
   }
 
   SpeechBalloon? _balloonAt(DrawingStudioState state, Offset paperPos) {
-    final balloons = state.payload.mangaStructure?.balloons ?? const [];
-    for (final balloon in balloons.reversed) {
-      final rect = Rect.fromLTWH(
-        balloon.position.dx,
-        balloon.position.dy,
-        balloon.size.width,
-        balloon.size.height,
-      );
-      if (rect.contains(paperPos)) return balloon;
+    for (final entry in FocusStudioItemCatalog.all(state.payload)) {
+      final item = entry.item;
+      if (item is SpeechBalloon &&
+          FocusStudioItemGeometry.hitTest(item, paperPos, tolerance: 4.0)) {
+        return item;
+      }
     }
     return null;
   }
@@ -676,6 +809,203 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     );
   }
 
+  FocusStudioItemReference? _itemAt(DrawingStudioState state, Offset paperPos) {
+    const hitTolerance = 6.0;
+    for (final entry in FocusStudioItemCatalog.editable(state.payload)) {
+      if (FocusStudioItemGeometry.hitTest(
+        entry.item,
+        paperPos,
+        tolerance: hitTolerance / state.viewZoom,
+      )) {
+        return entry.reference;
+      }
+    }
+    return null;
+  }
+
+  _ItemTransformHandle? _itemHandleAt(
+    Rect bounds,
+    Offset paperPos,
+    double zoom,
+  ) {
+    final tolerance = 10.0 / zoom;
+    final points = <_ItemTransformHandle, Offset>{
+      _ItemTransformHandle.topLeft: bounds.topLeft,
+      _ItemTransformHandle.top: Offset(bounds.center.dx, bounds.top),
+      _ItemTransformHandle.topRight: bounds.topRight,
+      _ItemTransformHandle.left: Offset(bounds.left, bounds.center.dy),
+      _ItemTransformHandle.right: Offset(bounds.right, bounds.center.dy),
+      _ItemTransformHandle.bottomLeft: bounds.bottomLeft,
+      _ItemTransformHandle.bottom: Offset(bounds.center.dx, bounds.bottom),
+      _ItemTransformHandle.bottomRight: bounds.bottomRight,
+      _ItemTransformHandle.rotation: Offset(
+        bounds.center.dx,
+        bounds.top - 28.0 / zoom,
+      ),
+    };
+    for (final entry in points.entries) {
+      if ((entry.value - paperPos).distance <= tolerance) return entry.key;
+    }
+    return null;
+  }
+
+  Rect _resizeItemBounds(
+    Rect initial,
+    _ItemTransformHandle handle,
+    Offset delta,
+  ) {
+    var left = initial.left;
+    var top = initial.top;
+    var right = initial.right;
+    var bottom = initial.bottom;
+    switch (handle) {
+      case _ItemTransformHandle.topLeft:
+        left += delta.dx;
+        top += delta.dy;
+        break;
+      case _ItemTransformHandle.top:
+        top += delta.dy;
+        break;
+      case _ItemTransformHandle.topRight:
+        right += delta.dx;
+        top += delta.dy;
+        break;
+      case _ItemTransformHandle.left:
+        left += delta.dx;
+        break;
+      case _ItemTransformHandle.right:
+        right += delta.dx;
+        break;
+      case _ItemTransformHandle.bottomLeft:
+        left += delta.dx;
+        bottom += delta.dy;
+        break;
+      case _ItemTransformHandle.bottom:
+        bottom += delta.dy;
+        break;
+      case _ItemTransformHandle.bottomRight:
+        right += delta.dx;
+        bottom += delta.dy;
+        break;
+      case _ItemTransformHandle.rotation:
+        return initial;
+    }
+    const minimumSize = 2.0;
+    if (right - left < minimumSize) {
+      if (handle == _ItemTransformHandle.left ||
+          handle == _ItemTransformHandle.topLeft ||
+          handle == _ItemTransformHandle.bottomLeft) {
+        left = right - minimumSize;
+      } else {
+        right = left + minimumSize;
+      }
+    }
+    if (bottom - top < minimumSize) {
+      if (handle == _ItemTransformHandle.top ||
+          handle == _ItemTransformHandle.topLeft ||
+          handle == _ItemTransformHandle.topRight) {
+        top = bottom - minimumSize;
+      } else {
+        bottom = top + minimumSize;
+      }
+    }
+    return Rect.fromLTRB(left, top, right, bottom);
+  }
+
+  double _angleFromCenter(Offset point, Offset center) =>
+      atan2(point.dy - center.dy, point.dx - center.dx);
+
+  double _normalizedAngleDelta(double angle) {
+    var value = angle;
+    while (value > pi) {
+      value -= 2 * pi;
+    }
+    while (value < -pi) {
+      value += 2 * pi;
+    }
+    return value;
+  }
+
+  void _beginItemGesture(
+    Offset paperPos,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    _itemMarqueeStart = null;
+    _itemMarqueeCurrent = null;
+    _itemDragStart = paperPos;
+    _itemDragDelta = Offset.zero;
+    _itemInitialBounds = notifier.selectedItemsBounds;
+    _itemTransformHandle = _itemInitialBounds == null
+        ? null
+        : _itemHandleAt(_itemInitialBounds!, paperPos, state.viewZoom);
+    _itemLastRotationAngle = null;
+    _isItemMarquee = false;
+    _isItemMoving = false;
+    _isItemResizing = false;
+    _isItemRotating = false;
+    _shiftPressed =
+        HardwareKeyboard.instance.logicalKeysPressed.contains(
+          LogicalKeyboardKey.shiftLeft,
+        ) ||
+        HardwareKeyboard.instance.logicalKeysPressed.contains(
+          LogicalKeyboardKey.shiftRight,
+        );
+    _itemGestureAdditive = _shiftPressed;
+
+    if (_itemTransformHandle == _ItemTransformHandle.rotation &&
+        _itemInitialBounds != null) {
+      _isItemRotating = true;
+      _itemLastRotationAngle = _angleFromCenter(
+        paperPos,
+        _itemInitialBounds!.center,
+      );
+      notifier.beginItemTransform();
+      return;
+    }
+    if (_itemTransformHandle != null &&
+        _itemTransformHandle != _ItemTransformHandle.rotation) {
+      _isItemResizing = true;
+      notifier.beginItemTransform();
+      return;
+    }
+    final reference = _itemAt(state, paperPos);
+    if (reference != null) {
+      final alreadySelected = state.selectedItems.contains(reference);
+      if (_shiftPressed) {
+        notifier.toggleItemSelection(reference);
+        return;
+      }
+      if (!alreadySelected) {
+        notifier.selectItems([reference]);
+      }
+      _isItemMoving = true;
+      _itemInitialBounds = notifier.selectedItemsBounds;
+      notifier.beginItemTransform();
+      return;
+    }
+
+    if (!_shiftPressed) notifier.clearItemSelection();
+    _isItemMarquee = true;
+    _itemMarqueeStart = paperPos;
+    _itemMarqueeCurrent = paperPos;
+  }
+
+  void _finishItemGesture(DrawingStudioNotifier notifier) {
+    notifier.endItemTransform();
+    _isItemMarquee = false;
+    _isItemMoving = false;
+    _isItemResizing = false;
+    _isItemRotating = false;
+    _itemMarqueeStart = null;
+    _itemMarqueeCurrent = null;
+    _itemDragStart = null;
+    _itemInitialBounds = null;
+    _itemTransformHandle = null;
+    _itemLastRotationAngle = null;
+    _itemGestureAdditive = false;
+  }
+
   void _handleTapUp(
     TapUpDetails details,
     Size viewportSize,
@@ -697,6 +1027,16 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     final paperPos = workspacePos - page.position;
 
     switch (state.activeTool) {
+      case StudioTool.itemSelection:
+        final reference = _itemAt(state, paperPos);
+        if (reference == null) {
+          if (!_shiftPressed) notifier.clearItemSelection();
+        } else if (_shiftPressed) {
+          notifier.toggleItemSelection(reference);
+        } else if (!state.selectedItems.contains(reference)) {
+          notifier.selectItems([reference]);
+        }
+        break;
       case StudioTool.text:
         _beginInlineTextEdit(paperPos, state);
         break;
@@ -789,6 +1129,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                               children: [
                                 Listener(
                                   onPointerDown: (event) {
+                                    _pointerDownScreenPosition =
+                                        event.localPosition;
                                     _capturePointer(event);
                                     _updateBrushCursor(
                                       event.localPosition,
@@ -830,7 +1172,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
                                       final workspacePos =
                                           _screenToWorkspaceCoord(
-                                            details.localPosition,
+                                            _pointerDownScreenPosition ??
+                                                details.localPosition,
                                             viewportSize,
                                             state,
                                           );
@@ -842,6 +1185,16 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       }
                                       final paperPos =
                                           workspacePos - page.position;
+
+                                      if (state.activeTool ==
+                                          StudioTool.itemSelection) {
+                                        _beginItemGesture(
+                                          paperPos,
+                                          state,
+                                          notifier,
+                                        );
+                                        return;
+                                      }
 
                                       if (state.activeTool ==
                                           StudioTool.selection) {
@@ -926,6 +1279,58 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                           );
                                       final paperPos =
                                           workspacePos - _activePage.position;
+                                      final paperDelta =
+                                          _screenDeltaToPaperDelta(
+                                            details.delta,
+                                            state,
+                                          );
+                                      _itemDragDelta += paperDelta;
+
+                                      if (_isItemMarquee) {
+                                        setState(
+                                          () => _itemMarqueeCurrent = paperPos,
+                                        );
+                                        return;
+                                      }
+                                      if (_isItemMoving) {
+                                        notifier.moveSelectedItems(paperDelta);
+                                        return;
+                                      }
+                                      if (_isItemResizing) {
+                                        final bounds = _itemInitialBounds;
+                                        final handle = _itemTransformHandle;
+                                        if (bounds != null && handle != null) {
+                                          notifier
+                                              .resizeSelectedItemsFromGesture(
+                                                _resizeItemBounds(
+                                                  bounds,
+                                                  handle,
+                                                  _itemDragDelta,
+                                                ),
+                                              );
+                                        }
+                                        return;
+                                      }
+                                      if (_isItemRotating) {
+                                        final bounds = _itemInitialBounds;
+                                        final previous = _itemLastRotationAngle;
+                                        if (bounds != null &&
+                                            previous != null &&
+                                            _itemDragStart != null) {
+                                          final current = _angleFromCenter(
+                                            _itemDragStart! + _itemDragDelta,
+                                            bounds.center,
+                                          );
+                                          notifier.rotateSelectedItems(
+                                            _normalizedAngleDelta(
+                                              current - previous,
+                                            ),
+                                            pivot: bounds.center,
+                                          );
+                                          _itemLastRotationAngle = current;
+                                        }
+                                        return;
+                                      }
 
                                       if (_isTransforming) {
                                         setState(
@@ -960,6 +1365,43 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                     },
                                     onPanEnd: (details) {
                                       _isPanning = false;
+
+                                      if (state.activeTool ==
+                                          StudioTool.itemSelection) {
+                                        if (_isItemMarquee &&
+                                            _itemMarqueeStart != null &&
+                                            _itemMarqueeCurrent != null) {
+                                          final marquee = Rect.fromPoints(
+                                            _itemMarqueeStart!,
+                                            _itemMarqueeCurrent!,
+                                          );
+                                          if (marquee.width > 2 &&
+                                              marquee.height > 2) {
+                                            final references =
+                                                FocusStudioItemCatalog.editable(
+                                                      state.payload,
+                                                    )
+                                                    .where(
+                                                      (entry) =>
+                                                          FocusStudioItemGeometry.intersectsMarquee(
+                                                            entry.item,
+                                                            marquee,
+                                                          ),
+                                                    )
+                                                    .map(
+                                                      (entry) =>
+                                                          entry.reference,
+                                                    );
+                                            notifier.selectItems(
+                                              references,
+                                              additive: _itemGestureAdditive,
+                                            );
+                                          }
+                                        }
+                                        _finishItemGesture(notifier);
+                                        setState(() {});
+                                        return;
+                                      }
 
                                       if (_isTransforming) {
                                         final bounds = _transformBounds;
@@ -1323,6 +1765,16 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                                 state.activeTool ==
                                                 StudioTool.eraser,
                                             selection: state.selection,
+                                            selectedItems:
+                                                notifier.selectedItemEntries,
+                                            itemMarquee:
+                                                _itemMarqueeStart != null &&
+                                                    _itemMarqueeCurrent != null
+                                                ? Rect.fromPoints(
+                                                    _itemMarqueeStart!,
+                                                    _itemMarqueeCurrent!,
+                                                  )
+                                                : null,
                                             rulers: state.rulers,
                                             zoom: state.viewZoom,
                                             rotation: state.viewRotation,

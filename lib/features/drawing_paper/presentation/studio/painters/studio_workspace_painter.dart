@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 
 import 'studio_canvas_painter.dart';
 
@@ -30,6 +31,8 @@ class StudioWorkspacePainter extends CustomPainter {
   final double activeOpacity;
   final bool isEraser;
   final SelectionMask? selection;
+  final List<FocusStudioItemEntry> selectedItems;
+  final Rect? itemMarquee;
   final List<RulerGuide> rulers;
   final double zoom;
   final double rotation;
@@ -47,6 +50,8 @@ class StudioWorkspacePainter extends CustomPainter {
     this.activeOpacity = 1.0,
     this.isEraser = false,
     this.selection,
+    this.selectedItems = const [],
+    this.itemMarquee,
     this.rulers = const [],
     this.zoom = 1.0,
     this.rotation = 0.0,
@@ -78,6 +83,8 @@ class StudioWorkspacePainter extends CustomPainter {
         activeOpacity: activeOpacity,
         isEraser: isActive && isEraser,
         selection: isActive ? selection : null,
+        selectedItems: isActive ? selectedItems : const [],
+        itemMarquee: isActive ? itemMarquee : null,
         rulers: isActive ? rulers : const [],
         mangaStructure: page.payload.mangaStructure,
         zoom: zoom,

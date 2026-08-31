@@ -165,6 +165,20 @@ class DrawingStrokePoint {
         tilt: (json['t'] as num?)?.toDouble() ?? 0.0,
         timestamp: (json['ts'] as num?)?.toInt() ?? 0,
       );
+
+  DrawingStrokePoint copyWith({
+    double? x,
+    double? y,
+    double? pressure,
+    double? tilt,
+    int? timestamp,
+  }) => DrawingStrokePoint(
+    x: x ?? this.x,
+    y: y ?? this.y,
+    pressure: pressure ?? this.pressure,
+    tilt: tilt ?? this.tilt,
+    timestamp: timestamp ?? this.timestamp,
+  );
 }
 
 enum StudioBrushCategory {
@@ -410,6 +424,7 @@ class TextObjectData {
   final double outlineWidth;
   final bool hasDecoration;
   final Color decorationColor;
+  final double rotation;
 
   const TextObjectData({
     required this.id,
@@ -427,6 +442,7 @@ class TextObjectData {
     this.outlineWidth = 0.0,
     this.hasDecoration = false,
     this.decorationColor = Colors.black,
+    this.rotation = 0.0,
   });
 
   Rect get bounds => Rect.fromLTWH(
@@ -452,6 +468,7 @@ class TextObjectData {
     'outlineWidth': outlineWidth,
     'hasDecoration': hasDecoration,
     'decorationColor': decorationColor.toARGB32(),
+    'rotation': rotation,
   };
 
   factory TextObjectData.fromJson(Map<String, dynamic> json) => TextObjectData(
@@ -482,6 +499,7 @@ class TextObjectData {
     decorationColor: Color(
       (json['decorationColor'] as num?)?.toInt() ?? 0xFF000000,
     ),
+    rotation: (json['rotation'] as num?)?.toDouble() ?? 0.0,
   );
 
   TextObjectData copyWith({
@@ -500,6 +518,7 @@ class TextObjectData {
     double? outlineWidth,
     bool? hasDecoration,
     Color? decorationColor,
+    double? rotation,
   }) => TextObjectData(
     id: id ?? this.id,
     text: text ?? this.text,
@@ -516,6 +535,7 @@ class TextObjectData {
     outlineWidth: outlineWidth ?? this.outlineWidth,
     hasDecoration: hasDecoration ?? this.hasDecoration,
     decorationColor: decorationColor ?? this.decorationColor,
+    rotation: rotation ?? this.rotation,
   );
 }
 

@@ -6,7 +6,9 @@ import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/domain/models/studio_item_selection.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/timelapse_recorder.dart';
 
@@ -18,6 +20,7 @@ enum StudioTool {
   smudge,
   blur,
   selection,
+  itemSelection,
   transform,
   shapes,
   mangaPanel,
@@ -38,37 +41,8 @@ enum StudioTransformMode {
   meshWarp,
 }
 
-bool _isLayerVisible(DrawingPaperPayload payload, DrawingLayer layer) {
-  if (!layer.visible) return false;
-  final visited = <String>{};
-  var parentId = layer.parentFolderId;
-  while (parentId != null && visited.add(parentId)) {
-    final parent = payload.layers.firstWhere(
-      (candidate) => candidate.id == parentId,
-      orElse: () => const DrawingLayer(id: '', name: '', visible: false),
-    );
-    if (!parent.visible) return false;
-    parentId = parent.parentFolderId;
-  }
-  return true;
-}
-
-bool _isLayerEditable(DrawingPaperPayload payload, DrawingLayer layer) {
-  if (layer.locked || !_isLayerVisible(payload, layer)) return false;
-  final visited = <String>{};
-  var parentId = layer.parentFolderId;
-  while (parentId != null && visited.add(parentId)) {
-    final parent = payload.layers.firstWhere(
-      (candidate) => candidate.id == parentId,
-      orElse: () => const DrawingLayer(id: '', name: '', locked: true),
-    );
-    if (parent.locked || parent.type == LayerType.folder && !parent.visible) {
-      return false;
-    }
-    parentId = parent.parentFolderId;
-  }
-  return true;
-}
+bool _isLayerEditable(DrawingPaperPayload payload, DrawingLayer layer) =>
+    FocusStudioItemCatalog.isLayerEditable(payload, layer);
 
 ({RasterSurface surface, double scale}) _buildPreviewRaster(
   DrawingPaperPayload payload,
@@ -93,6 +67,8 @@ class DrawingStudioState {
   final Offset viewPan;
   final int activeLayerIndex;
   final SelectionMask? selection;
+  final List<FocusStudioItemReference> selectedItems;
+  final List<FocusStudioClipboardItem> itemClipboard;
   final List<RulerGuide> rulers;
   final bool isRecordingTimelapse;
   final int undoCount;
@@ -137,6 +113,8 @@ class DrawingStudioState {
     this.viewPan = Offset.zero,
     this.activeLayerIndex = 0,
     this.selection,
+    this.selectedItems = const [],
+    this.itemClipboard = const [],
     this.rulers = const [],
     this.isRecordingTimelapse = true,
     this.undoCount = 0,
@@ -188,6 +166,8 @@ class DrawingStudioState {
     Offset? viewPan,
     int? activeLayerIndex,
     Object? selection = _unset,
+    List<FocusStudioItemReference>? selectedItems,
+    List<FocusStudioClipboardItem>? itemClipboard,
     List<RulerGuide>? rulers,
     bool? isRecordingTimelapse,
     int? undoCount,
@@ -234,6 +214,8 @@ class DrawingStudioState {
       selection: selection == _unset
           ? this.selection
           : selection as SelectionMask?,
+      selectedItems: selectedItems ?? this.selectedItems,
+      itemClipboard: itemClipboard ?? this.itemClipboard,
       rulers: rulers ?? this.rulers,
       isRecordingTimelapse: isRecordingTimelapse ?? this.isRecordingTimelapse,
       undoCount: undoCount ?? this.undoCount,
@@ -274,6 +256,11 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   final List<RasterSurface?> _undoRasterStack = [];
   final List<RasterSurface?> _redoRasterStack = [];
   final TimelapseRecorder timelapseRecorder = TimelapseRecorder();
+  DrawingPaperPayload? _itemGestureInitialPayload;
+  RasterSurface? _itemGestureInitialRaster;
+  bool _itemGestureChanged = false;
+  bool _itemGestureAffectsRaster = false;
+  int _itemIdSeed = 0;
 
   DrawingStudioNotifier(DrawingPaperPayload initialPayload)
     : super(
@@ -287,6 +274,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
             activeLayerIndex: pagePayload.activeLayerIndex,
             rulers: pagePayload.rulers,
             selection: pagePayload.activeSelection,
+            selectedItems: const [],
             stabilizer: pagePayload.stabilizerStrength,
             enableTaper: pagePayload.enableTaper,
           );
@@ -315,6 +303,8 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
         pagePayload.activeLayerIndex,
       ),
       selection: pagePayload.activeSelection,
+      selectedItems: const [],
+      itemClipboard: const [],
       rulers: pagePayload.rulers,
       stabilizer: pagePayload.stabilizerStrength,
       enableTaper: pagePayload.enableTaper,
@@ -357,6 +347,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       payload: prev,
       rasterSurface: prevRaster,
       activeLayerIndex: _normalizeLayerIndex(prev, prev.activeLayerIndex),
+      selectedItems: _validItemSelection(prev, state.selectedItems),
       undoCount: _undoStack.length,
       redoCount: _redoStack.length,
     );
@@ -374,6 +365,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       payload: next,
       rasterSurface: nextRaster,
       activeLayerIndex: _normalizeLayerIndex(next, next.activeLayerIndex),
+      selectedItems: _validItemSelection(next, state.selectedItems),
       undoCount: _undoStack.length,
       redoCount: _redoStack.length,
     );
@@ -384,8 +376,25 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     return index.clamp(0, payload.layers.length - 1).toInt();
   }
 
+  List<FocusStudioItemReference> _validItemSelection(
+    DrawingPaperPayload payload,
+    Iterable<FocusStudioItemReference> references,
+  ) {
+    final allowed = FocusStudioItemCatalog.editable(
+      payload,
+    ).map((entry) => entry.reference).toSet();
+    return references.where(allowed.contains).toList();
+  }
+
   // --- Tools & Colors ---
-  void setTool(StudioTool tool) => state = state.copyWith(activeTool: tool);
+  void setTool(StudioTool tool) {
+    state = state.copyWith(
+      activeTool: tool,
+      selectedItems: tool == StudioTool.itemSelection
+          ? state.selectedItems
+          : const [],
+    );
+  }
 
   void setPrimaryColor(Color color) {
     final hex =
@@ -416,7 +425,11 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       StudioBrushCategory.eraserVector => StudioTool.eraser,
       _ => StudioTool.brush,
     };
-    state = state.copyWith(activeBrush: brush, activeTool: tool);
+    state = state.copyWith(
+      activeBrush: brush,
+      activeTool: tool,
+      selectedItems: const [],
+    );
   }
 
   void swapColors() => state = state.copyWith(
@@ -461,6 +474,10 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   }
 
   void copySelection() {
+    if (state.activeTool == StudioTool.itemSelection) {
+      copySelectedItems();
+      return;
+    }
     final layer = state.activeLayer;
     if (layer == null) return;
     state = state.copyWith(
@@ -471,11 +488,19 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   }
 
   void cutSelection() {
+    if (state.activeTool == StudioTool.itemSelection) {
+      cutSelectedItems();
+      return;
+    }
     copySelection();
     clearActiveLayer();
   }
 
   void pasteClipboard() {
+    if (state.activeTool == StudioTool.itemSelection) {
+      pasteSelectedItems();
+      return;
+    }
     if (state.strokeClipboard.isEmpty &&
         state.shapeClipboard.isEmpty &&
         state.textClipboard.isEmpty) {
@@ -1137,6 +1162,383 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
         mangaStructure: structure.copyWith(balloons: balloons),
       ),
     );
+  }
+
+  // --- Item selection ---
+  List<FocusStudioItemEntry> get selectedItemEntries {
+    final selected = state.selectedItems.toSet();
+    return FocusStudioItemCatalog.editable(
+      state.payload,
+    ).where((entry) => selected.contains(entry.reference)).toList();
+  }
+
+  Rect? get selectedItemsBounds {
+    Rect? bounds;
+    for (final entry in selectedItemEntries) {
+      final itemBounds = FocusStudioItemGeometry.boundsOf(entry.item);
+      if (itemBounds == null) continue;
+      bounds = bounds == null ? itemBounds : bounds.expandToInclude(itemBounds);
+    }
+    return bounds;
+  }
+
+  void selectItems(
+    Iterable<FocusStudioItemReference> references, {
+    bool additive = false,
+  }) {
+    final allowed = FocusStudioItemCatalog.editable(
+      state.payload,
+    ).map((entry) => entry.reference).toSet();
+    final next = additive
+        ? <FocusStudioItemReference>{...state.selectedItems}
+        : <FocusStudioItemReference>{};
+    for (final reference in references) {
+      if (allowed.contains(reference)) next.add(reference);
+    }
+    state = state.copyWith(selectedItems: next.toList());
+  }
+
+  void toggleItemSelection(FocusStudioItemReference reference) {
+    final selected = <FocusStudioItemReference>{...state.selectedItems};
+    if (selected.contains(reference)) {
+      selected.remove(reference);
+    } else {
+      final allowed = FocusStudioItemCatalog.editable(
+        state.payload,
+      ).any((entry) => entry.reference == reference);
+      if (!allowed) return;
+      selected.add(reference);
+    }
+    state = state.copyWith(selectedItems: selected.toList());
+  }
+
+  void clearItemSelection() => state = state.copyWith(selectedItems: const []);
+
+  void selectAllItems() {
+    state = state.copyWith(
+      activeTool: StudioTool.itemSelection,
+      selectedItems: FocusStudioItemCatalog.editable(
+        state.payload,
+      ).map((entry) => entry.reference).toList(),
+    );
+  }
+
+  void moveSelectedItems(Offset delta) {
+    if (delta == Offset.zero) return;
+    final updates = <FocusStudioItemReference, Object>{};
+    for (final entry in selectedItemEntries) {
+      updates[entry.reference] = FocusStudioItemCatalog.translate(
+        entry.item,
+        delta,
+      );
+    }
+    _applyItemUpdates(updates, action: 'Move Items');
+  }
+
+  void resizeSelectedItems(Rect targetBounds) {
+    final sourceBounds = selectedItemsBounds;
+    if (sourceBounds == null || sourceBounds == targetBounds) return;
+    _resizeItemsFrom(
+      sourceBounds: sourceBounds,
+      targetBounds: targetBounds,
+      entries: selectedItemEntries,
+    );
+  }
+
+  void resizeSelectedItemsFromGesture(Rect targetBounds) {
+    final initialPayload = _itemGestureInitialPayload;
+    if (initialPayload == null) {
+      resizeSelectedItems(targetBounds);
+      return;
+    }
+    final selected = state.selectedItems.toSet();
+    final entries = FocusStudioItemCatalog.editable(
+      initialPayload,
+    ).where((entry) => selected.contains(entry.reference)).toList();
+    Rect? sourceBounds;
+    for (final entry in entries) {
+      final itemBounds = FocusStudioItemGeometry.boundsOf(entry.item);
+      if (itemBounds == null) continue;
+      sourceBounds = sourceBounds == null
+          ? itemBounds
+          : sourceBounds.expandToInclude(itemBounds);
+    }
+    if (sourceBounds == null || sourceBounds == targetBounds) return;
+    _resizeItemsFrom(
+      sourceBounds: sourceBounds,
+      targetBounds: targetBounds,
+      entries: entries,
+    );
+  }
+
+  void _resizeItemsFrom({
+    required Rect sourceBounds,
+    required Rect targetBounds,
+    required List<FocusStudioItemEntry> entries,
+  }) {
+    final updates = <FocusStudioItemReference, Object>{};
+    for (final entry in entries) {
+      updates[entry.reference] = FocusStudioItemCatalog.scale(
+        entry.item,
+        sourceBounds,
+        targetBounds,
+      );
+    }
+    _applyItemUpdates(updates, action: 'Resize Items');
+  }
+
+  void rotateSelectedItems(double angle, {Offset? pivot}) {
+    if (angle == 0.0) return;
+    final actualPivot = pivot ?? selectedItemsBounds?.center;
+    if (actualPivot == null) return;
+    final updates = <FocusStudioItemReference, Object>{};
+    for (final entry in selectedItemEntries) {
+      updates[entry.reference] = FocusStudioItemCatalog.rotate(
+        entry.item,
+        angle,
+        actualPivot,
+      );
+    }
+    _applyItemUpdates(updates, action: 'Rotate Items');
+  }
+
+  void deleteSelectedItems() {
+    final entries = selectedItemEntries;
+    final references = entries.map((entry) => entry.reference).toSet();
+    if (references.isEmpty) return;
+    final affectsRaster = _containsRasterItems(
+      entries.map((entry) => entry.item),
+    );
+    final rebuildRaster = affectsRaster;
+    _recordHistory('Delete Items');
+    final nextPayload = FocusStudioItemCatalog.remove(state.payload, references)
+        .copyWith(
+          rasterRevision: rebuildRaster
+              ? state.payload.rasterRevision + 1
+              : state.payload.rasterRevision,
+        );
+    state = state.copyWith(payload: nextPayload, selectedItems: const []);
+    if (rebuildRaster) _rebuildRasterPreview();
+  }
+
+  void copySelectedItems() {
+    final clipboard = selectedItemEntries
+        .map(
+          (entry) => FocusStudioClipboardItem(
+            reference: entry.reference,
+            item: FocusStudioItemCatalog.clone(entry.item),
+          ),
+        )
+        .toList();
+    if (clipboard.isEmpty) return;
+    state = state.copyWith(itemClipboard: clipboard);
+  }
+
+  void cutSelectedItems() {
+    copySelectedItems();
+    deleteSelectedItems();
+  }
+
+  void duplicateSelectedItems() {
+    final entries = selectedItemEntries;
+    if (entries.isEmpty) return;
+    const offset = Offset(24, 24);
+    final duplicated = <FocusStudioClipboardItem>[];
+    final newReferences = <FocusStudioItemReference>[];
+    for (final entry in entries) {
+      final id = _nextItemId(entry.reference.kind);
+      final item = FocusStudioItemCatalog.translate(
+        FocusStudioItemCatalog.withId(
+          FocusStudioItemCatalog.clone(entry.item),
+          id,
+        ),
+        offset,
+      );
+      final reference = _referenceFor(
+        entry.reference.kind,
+        id,
+        entry.reference.layerId,
+      );
+      duplicated.add(
+        FocusStudioClipboardItem(reference: reference, item: item),
+      );
+      newReferences.add(reference);
+    }
+    final affectsRaster = _containsRasterItems(
+      duplicated.map((entry) => entry.item),
+    );
+    final rebuildRaster = affectsRaster;
+    _recordHistory('Duplicate Items');
+    final nextPayload =
+        FocusStudioItemCatalog.addClipboardItems(
+          state.payload,
+          duplicated,
+        ).copyWith(
+          rasterRevision: rebuildRaster
+              ? state.payload.rasterRevision + 1
+              : state.payload.rasterRevision,
+        );
+    state = state.copyWith(payload: nextPayload, selectedItems: newReferences);
+    if (rebuildRaster) _rebuildRasterPreview();
+  }
+
+  void pasteSelectedItems() {
+    if (state.itemClipboard.isEmpty) return;
+    final activeLayer = state.activeLayer;
+    final activeLayerId =
+        activeLayer != null && _isLayerEditable(state.payload, activeLayer)
+        ? activeLayer.id
+        : null;
+    const offset = Offset(24, 24);
+    final pasted = <FocusStudioClipboardItem>[];
+    final references = <FocusStudioItemReference>[];
+    for (final entry in state.itemClipboard) {
+      final sourceLayerId = entry.reference.layerId;
+      final layerId = sourceLayerId == null ? null : activeLayerId;
+      if (sourceLayerId != null && layerId == null) continue;
+      final id = _nextItemId(entry.reference.kind);
+      final item = FocusStudioItemCatalog.translate(
+        FocusStudioItemCatalog.withId(
+          FocusStudioItemCatalog.clone(entry.item),
+          id,
+        ),
+        offset,
+      );
+      final reference = _referenceFor(entry.reference.kind, id, layerId);
+      pasted.add(FocusStudioClipboardItem(reference: reference, item: item));
+      references.add(reference);
+    }
+    if (pasted.isEmpty) return;
+    final affectsRaster = _containsRasterItems(
+      pasted.map((entry) => entry.item),
+    );
+    final rebuildRaster = affectsRaster;
+    _recordHistory('Paste Items');
+    final nextPayload =
+        FocusStudioItemCatalog.addClipboardItems(
+          state.payload,
+          pasted,
+        ).copyWith(
+          rasterRevision: rebuildRaster
+              ? state.payload.rasterRevision + 1
+              : state.payload.rasterRevision,
+        );
+    state = state.copyWith(payload: nextPayload, selectedItems: references);
+    if (rebuildRaster) _rebuildRasterPreview();
+  }
+
+  void beginItemTransform() {
+    if (_itemGestureInitialPayload != null || state.selectedItems.isEmpty) {
+      return;
+    }
+    _itemGestureInitialPayload = state.payload.clone();
+    _itemGestureInitialRaster = state.rasterSurface?.clone();
+    _itemGestureChanged = false;
+  }
+
+  void endItemTransform() {
+    if (_itemGestureChanged &&
+        _itemGestureAffectsRaster &&
+        state.payload.rasterOperations.isEmpty) {
+      state = state.copyWith(
+        payload: state.payload.copyWith(
+          rasterRevision: state.payload.rasterRevision + 1,
+        ),
+      );
+      _rebuildRasterPreview();
+    }
+    _itemGestureInitialPayload = null;
+    _itemGestureInitialRaster = null;
+    _itemGestureChanged = false;
+    _itemGestureAffectsRaster = false;
+  }
+
+  void _applyItemUpdates(
+    Map<FocusStudioItemReference, Object> updates, {
+    required String action,
+  }) {
+    if (updates.isEmpty) return;
+    final affectsRaster = _containsRasterItems(updates.values);
+    final rebuildRaster =
+        affectsRaster &&
+        (state.payload.rasterOperations.isNotEmpty ||
+            _itemGestureInitialPayload == null);
+    _recordItemHistory(action);
+    final nextPayload =
+        FocusStudioItemCatalog.applyUpdates(state.payload, updates).copyWith(
+          rasterRevision: rebuildRaster
+              ? state.payload.rasterRevision + 1
+              : state.payload.rasterRevision,
+        );
+    state = state.copyWith(payload: nextPayload);
+    if (rebuildRaster) _rebuildRasterPreview();
+    _itemGestureAffectsRaster =
+        _itemGestureAffectsRaster ||
+        (affectsRaster && _itemGestureInitialPayload != null);
+  }
+
+  bool _containsRasterItems(Iterable<Object> items) =>
+      items.any((item) => item is DrawingStroke);
+
+  void _recordItemHistory(String action) {
+    final initialPayload = _itemGestureInitialPayload;
+    if (initialPayload == null) {
+      _recordHistory(action);
+      return;
+    }
+    if (_itemGestureChanged) return;
+    _undoStack.add(initialPayload);
+    _undoRasterStack.add(_itemGestureInitialRaster?.clone());
+    if (_undoStack.length > 50) {
+      _undoStack.removeAt(0);
+      _undoRasterStack.removeAt(0);
+    }
+    _redoStack.clear();
+    _redoRasterStack.clear();
+    timelapseRecorder.captureStep(action: action, layers: state.payload.layers);
+    _itemGestureChanged = true;
+    state = state.copyWith(
+      undoCount: _undoStack.length,
+      redoCount: _redoStack.length,
+    );
+  }
+
+  FocusStudioItemReference _referenceFor(
+    FocusStudioItemKind kind,
+    String objectId,
+    String? layerId,
+  ) {
+    return switch (kind) {
+      FocusStudioItemKind.drawingStroke =>
+        FocusStudioItemReference.drawingStroke(
+          layerId: layerId!,
+          objectId: objectId,
+        ),
+      FocusStudioItemKind.vectorShapeObject =>
+        FocusStudioItemReference.vectorShapeObject(
+          layerId: layerId!,
+          objectId: objectId,
+        ),
+      FocusStudioItemKind.textObject => FocusStudioItemReference.textObject(
+        layerId: layerId!,
+        objectId: objectId,
+      ),
+      FocusStudioItemKind.mangaPanelCut =>
+        FocusStudioItemReference.mangaPanelCut(objectId: objectId),
+      FocusStudioItemKind.speechBalloon =>
+        FocusStudioItemReference.speechBalloon(objectId: objectId),
+    };
+  }
+
+  String _nextItemId(FocusStudioItemKind kind) {
+    final prefix = switch (kind) {
+      FocusStudioItemKind.drawingStroke => 'stroke',
+      FocusStudioItemKind.vectorShapeObject => 'shape',
+      FocusStudioItemKind.textObject => 'text',
+      FocusStudioItemKind.mangaPanelCut => 'panel',
+      FocusStudioItemKind.speechBalloon => 'balloon',
+    };
+    return '${prefix}_${DateTime.now().microsecondsSinceEpoch}_${_itemIdSeed++}';
   }
 
   // --- Rulers & Guides ---

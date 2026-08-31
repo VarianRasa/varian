@@ -6,7 +6,10 @@ import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+
+import 'studio_item_selection_painter.dart';
 
 class StudioCanvasPainter extends CustomPainter {
   final DrawingPaperPayload payload;
@@ -19,6 +22,8 @@ class StudioCanvasPainter extends CustomPainter {
   final double activeOpacity;
   final bool isEraser;
   final SelectionMask? selection;
+  final List<FocusStudioItemEntry> selectedItems;
+  final Rect? itemMarquee;
   final List<RulerGuide> rulers;
   final MangaStructure? mangaStructure;
   final double zoom;
@@ -39,6 +44,8 @@ class StudioCanvasPainter extends CustomPainter {
     this.activeOpacity = 1.0,
     this.isEraser = false,
     this.selection,
+    this.selectedItems = const [],
+    this.itemMarquee,
     this.rulers = const [],
     this.mangaStructure,
     this.zoom = 1.0,
@@ -107,7 +114,10 @@ class StudioCanvasPainter extends CustomPainter {
       // with this path as a temporary fallback while it is being decoded.
       for (int i = payload.layers.length - 1; i >= 0; i--) {
         final layer = payload.layers[i];
-        if (!layer.visible || layer.type == LayerType.folder) continue;
+        if (!FocusStudioItemCatalog.isLayerVisible(payload, layer) ||
+            layer.type == LayerType.folder) {
+          continue;
+        }
         _paintLegacyStrokes(canvas, layer);
       }
     }
@@ -140,8 +150,9 @@ class StudioCanvasPainter extends CustomPainter {
       _paintPixelGridOverlay(canvas, paperRect);
     }
 
-    // 7. Manga Panel Cuts & Speech Balloons
-    if (mangaStructure != null) {
+    // Manga structures are rendered by DrawingPaperRenderer above. Keep the
+    // legacy fallback for callers that provide a structure outside payload.
+    if (mangaStructure != null && payload.mangaStructure == null) {
       _paintMangaPanelsAndBalloons(canvas, mangaStructure!);
     }
 
@@ -153,6 +164,10 @@ class StudioCanvasPainter extends CustomPainter {
     // 8. Selection Mask / Marching Ants
     if (selection != null && selection!.isNotEmpty) {
       _paintSelectionOverlay(canvas, selection!, paperRect);
+    }
+    StudioItemSelectionPainter.paint(canvas, items: selectedItems, zoom: zoom);
+    if (itemMarquee != null) {
+      StudioItemSelectionPainter.paintMarquee(canvas, itemMarquee!, zoom);
     }
 
     // 9. Paper Outer Border

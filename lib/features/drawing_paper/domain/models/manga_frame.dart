@@ -6,6 +6,7 @@ class MangaPanelCut {
   final double borderWidth;
   final Color borderColor;
   final Color backgroundColor;
+  final double rotation;
 
   const MangaPanelCut({
     required this.id,
@@ -13,6 +14,7 @@ class MangaPanelCut {
     this.borderWidth = 2.5,
     this.borderColor = Colors.black,
     this.backgroundColor = Colors.transparent,
+    this.rotation = 0.0,
   });
 
   Map<String, dynamic> toJson() => {
@@ -24,6 +26,7 @@ class MangaPanelCut {
     'bw': borderWidth,
     'bc': borderColor.toARGB32(),
     'bg': backgroundColor.toARGB32(),
+    'r': rotation,
   };
 
   factory MangaPanelCut.fromJson(Map<String, dynamic> json) => MangaPanelCut(
@@ -39,6 +42,7 @@ class MangaPanelCut {
     borderWidth: (json['bw'] as num?)?.toDouble() ?? 2.5,
     borderColor: Color((json['bc'] as num?)?.toInt() ?? 0xFF000000),
     backgroundColor: Color((json['bg'] as num?)?.toInt() ?? 0x00000000),
+    rotation: (json['r'] as num?)?.toDouble() ?? 0.0,
   );
 
   MangaPanelCut copyWith({
@@ -47,12 +51,14 @@ class MangaPanelCut {
     double? borderWidth,
     Color? borderColor,
     Color? backgroundColor,
+    double? rotation,
   }) => MangaPanelCut(
     id: id ?? this.id,
     rect: rect ?? this.rect,
     borderWidth: borderWidth ?? this.borderWidth,
     borderColor: borderColor ?? this.borderColor,
     backgroundColor: backgroundColor ?? this.backgroundColor,
+    rotation: rotation ?? this.rotation,
   );
 }
 
@@ -76,6 +82,7 @@ class SpeechBalloon {
   final Color balloonColor;
   final Color borderColor;
   final double borderWidth;
+  final double rotation;
 
   const SpeechBalloon({
     required this.id,
@@ -90,6 +97,7 @@ class SpeechBalloon {
     this.balloonColor = Colors.white,
     this.borderColor = Colors.black,
     this.borderWidth = 2.0,
+    this.rotation = 0.0,
   });
 
   Map<String, dynamic> toJson() => {
@@ -108,6 +116,7 @@ class SpeechBalloon {
     'bc': balloonColor.toARGB32(),
     'borderC': borderColor.toARGB32(),
     'bw': borderWidth,
+    'r': rotation,
   };
 
   factory SpeechBalloon.fromJson(Map<String, dynamic> json) => SpeechBalloon(
@@ -134,6 +143,7 @@ class SpeechBalloon {
     balloonColor: Color((json['bc'] as num?)?.toInt() ?? 0xFFFFFFFF),
     borderColor: Color((json['borderC'] as num?)?.toInt() ?? 0xFF000000),
     borderWidth: (json['bw'] as num?)?.toDouble() ?? 2.0,
+    rotation: (json['r'] as num?)?.toDouble() ?? 0.0,
   );
 
   SpeechBalloon copyWith({
@@ -149,6 +159,7 @@ class SpeechBalloon {
     Color? balloonColor,
     Color? borderColor,
     double? borderWidth,
+    double? rotation,
   }) => SpeechBalloon(
     id: id ?? this.id,
     text: text ?? this.text,
@@ -162,6 +173,7 @@ class SpeechBalloon {
     balloonColor: balloonColor ?? this.balloonColor,
     borderColor: borderColor ?? this.borderColor,
     borderWidth: borderWidth ?? this.borderWidth,
+    rotation: rotation ?? this.rotation,
   );
 }
 
