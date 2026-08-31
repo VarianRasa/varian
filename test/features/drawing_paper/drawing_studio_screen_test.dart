@@ -1,9 +1,11 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/drawing_studio_screen.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/painters/studio_brush_cursor_painter.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
 import '../../test_app.dart';
@@ -54,6 +56,48 @@ Offset _paperToScreen(
 }
 
 void main() {
+  testWidgets('uses a custom cursor for Focus Studio drawing tools', (
+    tester,
+  ) async {
+    final payload = _payload();
+    await _pumpStudio(tester, payload);
+
+    final pointerSurface = tester.widget<MouseRegion>(
+      find.byKey(const ValueKey('drawing-studio-pointer-surface')),
+    );
+    expect(pointerSurface.cursor, SystemMouseCursors.none);
+
+    final cursorFinder = find.byWidgetPredicate(
+      (widget) =>
+          widget is CustomPaint && widget.painter is StudioBrushCursorPainter,
+    );
+    expect(cursorFinder, findsOneWidget);
+    expect(
+      (tester.widget<CustomPaint>(cursorFinder).painter
+              as StudioBrushCursorPainter)
+          .position,
+      isNull,
+    );
+
+    final canvasRect = tester.getRect(
+      find.byKey(const ValueKey('drawing-studio-canvas')),
+    );
+    final mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      buttons: 0,
+    );
+    await mouse.addPointer(location: canvasRect.center);
+    await mouse.moveTo(canvasRect.center + const Offset(1, 1));
+    await tester.pump();
+    expect(
+      (tester.widget<CustomPaint>(cursorFinder).painter
+              as StudioBrushCursorPainter)
+          .position,
+      isNotNull,
+    );
+    await mouse.removePointer();
+  });
+
   testWidgets('creates and commits inline text objects', (tester) async {
     final payload = _payload();
     final container = await _pumpStudio(tester, payload);

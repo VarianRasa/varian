@@ -16,6 +16,7 @@ import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart'
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import '../../domain/services/stroke_stabilizer.dart';
 import '../../state/drawing_paper_provider.dart';
+import 'painters/studio_brush_cursor_painter.dart';
 import 'painters/studio_workspace_painter.dart';
 import 'widgets/reference_window.dart';
 import 'widgets/studio_brush_settings_bar.dart';
@@ -65,6 +66,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   bool _editingNewText = false;
   double _pointerPressure = 1.0;
   double _pointerTilt = 0.0;
+  Offset? _lastPointerPosition;
+  Offset? _brushCursorPosition;
 
   bool _initializedFit = false;
 
@@ -144,6 +147,34 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
         ? pressure.clamp(0.0, 1.0).toDouble()
         : 1.0;
     _pointerTilt = event.tilt.isFinite ? event.tilt : 0.0;
+  }
+
+  bool _usesCustomBrushCursor(StudioTool tool) => switch (tool) {
+    StudioTool.brush ||
+    StudioTool.eraser ||
+    StudioTool.bucketFill ||
+    StudioTool.lassoFill ||
+    StudioTool.smudge ||
+    StudioTool.blur => true,
+    _ => false,
+  };
+
+  void _updateBrushCursor(Offset position, DrawingStudioState state) {
+    _lastPointerPosition = position;
+    if (!_usesCustomBrushCursor(state.activeTool)) {
+      if (_brushCursorPosition != null) {
+        setState(() => _brushCursorPosition = null);
+      }
+      return;
+    }
+    if (_brushCursorPosition == position) return;
+    setState(() => _brushCursorPosition = position);
+  }
+
+  void _clearBrushCursor() {
+    _lastPointerPosition = null;
+    if (_brushCursorPosition == null) return;
+    setState(() => _brushCursorPosition = null);
   }
 
   bool _handleKeyEvent(KeyEvent event) {
@@ -757,8 +788,20 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                               fit: StackFit.expand,
                               children: [
                                 Listener(
-                                  onPointerDown: _capturePointer,
-                                  onPointerMove: _capturePointer,
+                                  onPointerDown: (event) {
+                                    _capturePointer(event);
+                                    _updateBrushCursor(
+                                      event.localPosition,
+                                      state,
+                                    );
+                                  },
+                                  onPointerMove: (event) {
+                                    _capturePointer(event);
+                                    _updateBrushCursor(
+                                      event.localPosition,
+                                      state,
+                                    );
+                                  },
                                   onPointerSignal: (pointerSignal) {
                                     if (pointerSignal is PointerScrollEvent) {
                                       final zoomDelta =
@@ -1228,48 +1271,86 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       state,
                                       notifier,
                                     ),
-                                    child: ClipRect(
-                                      child: CustomPaint(
-                                        size: Size.infinite,
-                                        painter: StudioWorkspacePainter(
-                                          pages: _pages
-                                              .map(
-                                                (page) => StudioPageRenderData(
-                                                  page: page.id == _activePageId
-                                                      ? page.copyWith(
-                                                          payload:
-                                                              state.payload,
-                                                        )
-                                                      : page,
-                                                  rasterImage:
-                                                      _rasterImages[page.id],
-                                                  rasterImageScale:
-                                                      _rasterImageScales[page
-                                                          .id] ??
-                                                      1.0,
-                                                ),
-                                              )
-                                              .toList(),
-                                          activePageId: _activePageId,
-                                          workspaceCenter:
-                                              _workspaceBounds().center,
-                                          activePoints: _activePoints,
-                                          activeBrush: state.activeBrush,
-                                          activeColor: state.primaryColor,
-                                          activeSize: state.brushSize,
-                                          activeOpacity: state.brushOpacity,
-                                          isEraser:
-                                              state.activeTool ==
-                                              StudioTool.eraser,
-                                          selection: state.selection,
-                                          rulers: state.rulers,
-                                          zoom: state.viewZoom,
-                                          rotation: state.viewRotation,
-                                          pan: state.viewPan,
-                                          activeLayerIndex:
-                                              state.activeLayerIndex,
+                                    child: MouseRegion(
+                                      key: const ValueKey(
+                                        'drawing-studio-pointer-surface',
+                                      ),
+                                      cursor:
+                                          _usesCustomBrushCursor(
+                                            state.activeTool,
+                                          )
+                                          ? SystemMouseCursors.none
+                                          : MouseCursor.defer,
+                                      onHover: (event) => _updateBrushCursor(
+                                        event.localPosition,
+                                        state,
+                                      ),
+                                      onExit: (_) => _clearBrushCursor(),
+                                      child: ClipRect(
+                                        child: CustomPaint(
+                                          size: Size.infinite,
+                                          painter: StudioWorkspacePainter(
+                                            pages: _pages
+                                                .map(
+                                                  (
+                                                    page,
+                                                  ) => StudioPageRenderData(
+                                                    page:
+                                                        page.id == _activePageId
+                                                        ? page.copyWith(
+                                                            payload:
+                                                                state.payload,
+                                                          )
+                                                        : page,
+                                                    rasterImage:
+                                                        _rasterImages[page.id],
+                                                    rasterImageScale:
+                                                        _rasterImageScales[page
+                                                            .id] ??
+                                                        1.0,
+                                                  ),
+                                                )
+                                                .toList(),
+                                            activePageId: _activePageId,
+                                            workspaceCenter:
+                                                _workspaceBounds().center,
+                                            activePoints: _activePoints,
+                                            activeBrush: state.activeBrush,
+                                            activeColor: state.primaryColor,
+                                            activeSize: state.brushSize,
+                                            activeOpacity: state.brushOpacity,
+                                            isEraser:
+                                                state.activeTool ==
+                                                StudioTool.eraser,
+                                            selection: state.selection,
+                                            rulers: state.rulers,
+                                            zoom: state.viewZoom,
+                                            rotation: state.viewRotation,
+                                            pan: state.viewPan,
+                                            activeLayerIndex:
+                                                state.activeLayerIndex,
+                                          ),
                                         ),
                                       ),
+                                    ),
+                                  ),
+                                ),
+                                IgnorePointer(
+                                  child: CustomPaint(
+                                    size: Size.infinite,
+                                    painter: StudioBrushCursorPainter(
+                                      position:
+                                          _usesCustomBrushCursor(
+                                            state.activeTool,
+                                          )
+                                          ? (_brushCursorPosition ??
+                                                _lastPointerPosition)
+                                          : null,
+                                      brush: state.activeBrush,
+                                      tool: state.activeTool,
+                                      color: state.primaryColor,
+                                      brushSize: state.brushSize,
+                                      zoom: state.viewZoom,
                                     ),
                                   ),
                                 ),
