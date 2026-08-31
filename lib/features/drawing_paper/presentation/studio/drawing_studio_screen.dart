@@ -6,14 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
+import 'package:uuid/uuid.dart';
+import 'package:varian/app/widgets/forui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import '../../domain/services/stroke_stabilizer.dart';
 import '../../state/drawing_paper_provider.dart';
-import 'painters/studio_canvas_painter.dart';
+import 'painters/studio_workspace_painter.dart';
 import 'widgets/reference_window.dart';
 import 'widgets/studio_brush_settings_bar.dart';
 import 'widgets/studio_color_panel.dart';
@@ -44,9 +47,12 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   bool _isSelecting = false;
   bool _spacePressed = false;
   List<Offset> _selectionPoints = [];
-  ui.Image? _rasterImage;
-  int _decodedRasterRevision = -1;
-  bool _rasterDecodePending = false;
+  late final List<DrawingPaperPage> _pages;
+  late String _activePageId;
+  final Map<String, ui.Image> _rasterImages = {};
+  final Map<String, double> _rasterImageScales = {};
+  final Map<String, int> _decodedRasterRevisions = {};
+  final Set<String> _rasterDecodePending = {};
   Offset? _shapeStartPos;
   bool _isTransforming = false;
   Offset? _transformStartPos;
@@ -65,47 +71,71 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   @override
   void initState() {
     super.initState();
+    _pages = [
+      DrawingPaperPage(
+        id: 'root-page',
+        position: Offset.zero,
+        payload: widget.initialPayload.copyWith(studioPages: const []),
+      ),
+      ...widget.initialPayload.studioPages.map(
+        (page) => page.copyWith(
+          payload: page.payload.copyWith(studioPages: const []),
+        ),
+      ),
+    ];
+    _activePageId = _pages.first.id;
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
-    _rasterImage?.dispose();
+    for (final image in _rasterImages.values) {
+      image.dispose();
+    }
     _textController.dispose();
     _textFocusNode.dispose();
     super.dispose();
   }
 
-  void _syncRasterImage(DrawingStudioState state) {
-    final surface = state.rasterSurface;
-    final revision = state.payload.rasterRevision;
-    if (surface == null ||
-        _rasterDecodePending ||
-        _decodedRasterRevision == revision) {
-      return;
-    }
+  void _syncRasterImages(DrawingStudioState state) {
+    for (final page in _pages) {
+      final revision = page.id == _activePageId
+          ? state.payload.rasterRevision
+          : page.payload.rasterRevision;
+      if (_rasterDecodePending.contains(page.id) ||
+          _decodedRasterRevisions[page.id] == revision) {
+        continue;
+      }
 
-    _rasterDecodePending = true;
-    final pixels = Uint8List.fromList(surface.pixels);
-    ui.decodeImageFromPixels(
-      pixels,
-      surface.width,
-      surface.height,
-      ui.PixelFormat.rgba8888,
-      (image) {
-        _rasterDecodePending = false;
-        if (!mounted) {
-          image.dispose();
-          return;
-        }
-        final oldImage = _rasterImage;
-        _rasterImage = image;
-        _decodedRasterRevision = revision;
-        oldImage?.dispose();
-        setState(() {});
-      },
-    );
+      final preview = page.id == _activePageId
+          ? (surface: state.rasterSurface, scale: state.rasterPreviewScale)
+          : DrawingPaperRenderer.buildRasterPreview(page.payload);
+      final surface = preview.surface;
+      if (surface == null) continue;
+
+      _rasterImageScales[page.id] = preview.scale;
+      _rasterDecodePending.add(page.id);
+      final pixels = Uint8List.fromList(surface.pixels);
+      ui.decodeImageFromPixels(
+        pixels,
+        surface.width,
+        surface.height,
+        ui.PixelFormat.rgba8888,
+        (image) {
+          _rasterDecodePending.remove(page.id);
+          if (!mounted) {
+            image.dispose();
+            return;
+          }
+          final oldImage = _rasterImages[page.id];
+          _rasterImages[page.id] = image;
+          _decodedRasterRevisions[page.id] = revision;
+          oldImage?.dispose();
+          setState(() {});
+        },
+      );
+    }
   }
 
   void _capturePointer(PointerEvent event) {
@@ -153,46 +183,219 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     return false;
   }
 
-  Offset _screenToPaperCoord(
-    Offset screenPos,
-    Size viewportSize,
-    double zoom,
-    double rotation,
-    Offset pan,
-    Size paperPixelSize,
-  ) {
-    // Inverse matrix of center transform:
-    // Screen = center + pan + (Paper - paperPixelSize/2) * zoom
-    // -> Paper = (Screen - center - pan) / zoom + paperPixelSize/2
-    final center = Offset(viewportSize.width / 2, viewportSize.height / 2);
-    final relative = screenPos - center - pan;
-    final unrotated = Offset(
-      relative.dx * cos(rotation) + relative.dy * sin(rotation),
-      -relative.dx * sin(rotation) + relative.dy * cos(rotation),
+  Rect _workspaceBounds() {
+    var bounds = Rect.fromLTWH(
+      _pages.first.position.dx,
+      _pages.first.position.dy,
+      _pages.first.payload.pixelWidth,
+      _pages.first.payload.pixelHeight,
     );
-    final unzoomed = unrotated / zoom;
-    return unzoomed +
-        Offset(paperPixelSize.width / 2, paperPixelSize.height / 2);
+    for (final page in _pages.skip(1)) {
+      bounds = bounds.expandToInclude(
+        Rect.fromLTWH(
+          page.position.dx,
+          page.position.dy,
+          page.payload.pixelWidth,
+          page.payload.pixelHeight,
+        ),
+      );
+    }
+    return bounds;
   }
 
-  Offset _paperToScreenCoord(
-    Offset paperPos,
+  Offset _screenToWorkspaceCoord(
+    Offset screenPos,
     Size viewportSize,
-    double zoom,
-    double rotation,
-    Offset pan,
-    Size paperPixelSize,
+    DrawingStudioState state,
   ) {
     final center = Offset(viewportSize.width / 2, viewportSize.height / 2);
-    final local =
-        (paperPos -
-            Offset(paperPixelSize.width / 2, paperPixelSize.height / 2)) *
-        zoom;
-    final rotated = Offset(
-      local.dx * cos(rotation) - local.dy * sin(rotation),
-      local.dx * sin(rotation) + local.dy * cos(rotation),
+    final relative = screenPos - center - state.viewPan;
+    final unrotated = Offset(
+      relative.dx * cos(state.viewRotation) +
+          relative.dy * sin(state.viewRotation),
+      -relative.dx * sin(state.viewRotation) +
+          relative.dy * cos(state.viewRotation),
     );
-    return center + pan + rotated;
+    return unrotated / state.viewZoom + _workspaceBounds().center;
+  }
+
+  Offset _workspaceToScreenCoord(
+    Offset workspacePos,
+    Size viewportSize,
+    DrawingStudioState state,
+  ) {
+    final center = Offset(viewportSize.width / 2, viewportSize.height / 2);
+    final local = (workspacePos - _workspaceBounds().center) * state.viewZoom;
+    final rotated = Offset(
+      local.dx * cos(state.viewRotation) - local.dy * sin(state.viewRotation),
+      local.dx * sin(state.viewRotation) + local.dy * cos(state.viewRotation),
+    );
+    return center + state.viewPan + rotated;
+  }
+
+  DrawingPaperPage? _pageAt(Offset workspacePos) {
+    for (final page in _pages.reversed) {
+      final rect = Rect.fromLTWH(
+        page.position.dx,
+        page.position.dy,
+        page.payload.pixelWidth,
+        page.payload.pixelHeight,
+      );
+      if (rect.contains(workspacePos)) return page;
+    }
+    return null;
+  }
+
+  DrawingPaperPage get _activePage =>
+      _pages.firstWhere((page) => page.id == _activePageId);
+
+  void _commitActivePage(DrawingStudioState state) {
+    final index = _pages.indexWhere((page) => page.id == _activePageId);
+    if (index == -1) return;
+    _pages[index] = _pages[index].copyWith(
+      payload: state.payload.copyWith(studioPages: const []),
+    );
+  }
+
+  void _selectPage(
+    DrawingPaperPage page,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    if (page.id == _activePageId) return;
+    if (_editingTextObject != null) {
+      _finishInlineTextEdit(notifier, cancel: true);
+    }
+    if (_editingBalloon != null) {
+      _finishInlineBalloonEdit(notifier, cancel: true);
+    }
+    _commitActivePage(state);
+    setState(() {
+      _activePageId = page.id;
+      _activePoints.clear();
+      _selectionPoints.clear();
+      _shapeStartPos = null;
+      _isDrawing = false;
+      _isSelecting = false;
+      _isTransforming = false;
+    });
+    notifier.replacePayload(page.payload);
+  }
+
+  DrawingPaperPayload _newStudioPagePayload(DrawingPaperPayload source) {
+    return source.copyWith(
+      rasterDocumentId: const Uuid().v4(),
+      rasterRevision: 0,
+      compositePreviewRef: null,
+      rasterOperations: const [],
+      layers: const [DrawingLayer(id: 'layer_1', name: 'Background Layer')],
+      activeLayerIndex: 0,
+      activeSelection: null,
+      rulers: const [],
+      mangaStructure: null,
+      studioPages: const [],
+    );
+  }
+
+  void _addAdjacentPage(
+    Offset direction,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    _commitActivePage(state);
+    final source = _activePage;
+    const gap = 32.0;
+    final size = source.payload.pixelSize;
+    final position = Offset(
+      source.position.dx +
+          (direction.dx > 0
+              ? size.width + gap
+              : direction.dx < 0
+              ? -size.width - gap
+              : 0),
+      source.position.dy +
+          (direction.dy > 0
+              ? size.height + gap
+              : direction.dy < 0
+              ? -size.height - gap
+              : 0),
+    );
+    final page = DrawingPaperPage(
+      id: const Uuid().v4(),
+      position: position,
+      payload: _newStudioPagePayload(source.payload),
+    );
+    setState(() {
+      _pages.add(page);
+      _activePageId = page.id;
+      _activePoints.clear();
+    });
+    notifier.replacePayload(page.payload);
+  }
+
+  void _saveWorkspace(DrawingStudioState state) {
+    _commitActivePage(state);
+    final pages = _pages
+        .skip(1)
+        .map(
+          (page) => page.copyWith(
+            payload: page.payload.copyWith(studioPages: const []),
+          ),
+        )
+        .toList();
+    final rootPayload = _pages.first.payload.copyWith(studioPages: pages);
+    widget.onSaveAndExit(rootPayload);
+  }
+
+  List<Widget> _buildPageControls(
+    Size viewportSize,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    const directions = <Offset>[
+      Offset(1, 0),
+      Offset(-1, 0),
+      Offset(0, -1),
+      Offset(0, 1),
+    ];
+    return [
+      for (final page in _pages)
+        for (final direction in directions)
+          _buildPageControl(page, direction, viewportSize, state, notifier),
+    ];
+  }
+
+  Widget _buildPageControl(
+    DrawingPaperPage page,
+    Offset direction,
+    Size viewportSize,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    final size = page.payload.pixelSize;
+    final anchor = Offset(
+      direction.dx > 0
+          ? page.position.dx + size.width + 16
+          : direction.dx < 0
+          ? page.position.dx - 16
+          : page.position.dx + size.width / 2,
+      direction.dy > 0
+          ? page.position.dy + size.height + 16
+          : direction.dy < 0
+          ? page.position.dy - 16
+          : page.position.dy + size.height / 2,
+    );
+    final screenAnchor = _workspaceToScreenCoord(anchor, viewportSize, state);
+    return Positioned(
+      left: screenAnchor.dx - 16,
+      top: screenAnchor.dy - 16,
+      child: UiIconButton(
+        icon: Icons.add,
+        tooltip: 'Add same-size paper',
+        size: FButtonSizeVariant.sm,
+        onPressed: () => _addAdjacentPage(direction, state, notifier),
+      ),
+    );
   }
 
   TextObjectData? _textAt(DrawingStudioState state, Offset paperPos) {
@@ -305,13 +508,10 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     DrawingStudioState state,
     DrawingStudioNotifier notifier,
   ) {
-    final position = _paperToScreenCoord(
-      Offset(object.x, object.y),
+    final position = _workspaceToScreenCoord(
+      _activePage.position + Offset(object.x, object.y),
       viewportSize,
-      state.viewZoom,
-      state.viewRotation,
-      state.viewPan,
-      state.payload.pixelSize,
+      state,
     );
     final width = max(120.0, object.width * state.viewZoom);
     final height = max(48.0, object.bounds.height * state.viewZoom + 16.0);
@@ -366,13 +566,10 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     DrawingStudioState state,
     DrawingStudioNotifier notifier,
   ) {
-    final position = _paperToScreenCoord(
-      balloon.position,
+    final position = _workspaceToScreenCoord(
+      _activePage.position + balloon.position,
       viewportSize,
-      state.viewZoom,
-      state.viewRotation,
-      state.viewPan,
-      state.payload.pixelSize,
+      state,
     );
     return Positioned(
       left: position.dx,
@@ -424,29 +621,19 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     DrawingStudioState state,
     DrawingStudioNotifier notifier,
   ) {
-    final paperPos = _screenToPaperCoord(
+    final workspacePos = _screenToWorkspaceCoord(
       details.localPosition,
       viewportSize,
-      state.viewZoom,
-      state.viewRotation,
-      state.viewPan,
-      Size(
-        state.payload.pixelWidth.toDouble(),
-        state.payload.pixelHeight.toDouble(),
-      ),
+      state,
     );
-    final paperSize = Size(
-      state.payload.pixelWidth.toDouble(),
-      state.payload.pixelHeight.toDouble(),
-    );
-    if (!Rect.fromLTWH(
-      0,
-      0,
-      paperSize.width,
-      paperSize.height,
-    ).contains(paperPos)) {
+    final page = _pageAt(workspacePos);
+    if (page == null) return;
+    if (page.id != _activePageId) {
+      _selectPage(page, state, notifier);
       return;
     }
+
+    final paperPos = workspacePos - page.position;
 
     switch (state.activeTool) {
       case StudioTool.text:
@@ -487,7 +674,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     final notifier = ref.read(
       drawingStudioProviderFamily(widget.initialPayload).notifier,
     );
-    _syncRasterImage(state);
+    _syncRasterImages(state);
 
     return FScaffold(
       childPad: false,
@@ -500,7 +687,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                 StudioTopBar(
                   initialPayload: widget.initialPayload,
                   onExit: () {
-                    widget.onSaveAndExit(state.payload);
+                    _saveWorkspace(state);
                     Navigator.of(context).pop();
                   },
                 ),
@@ -531,7 +718,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                               WidgetsBinding.instance.addPostFrameCallback((_) {
                                 notifier.resetView(
                                   viewportSize: viewportSize,
-                                  paperSize: state.payload.pixelSize,
+                                  workspaceSize: _workspaceBounds().size,
                                 );
                               });
                             }
@@ -552,7 +739,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                         zoomDelta,
                                         pointerSignal.localPosition,
                                         viewportSize,
-                                        state.payload.pixelSize,
+                                        _workspaceBounds().size,
                                       );
                                     }
                                   },
@@ -568,14 +755,20 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                         return;
                                       }
 
-                                      final paperPos = _screenToPaperCoord(
-                                        details.localPosition,
-                                        viewportSize,
-                                        state.viewZoom,
-                                        state.viewRotation,
-                                        state.viewPan,
-                                        state.payload.pixelSize,
-                                      );
+                                      final workspacePos =
+                                          _screenToWorkspaceCoord(
+                                            details.localPosition,
+                                            viewportSize,
+                                            state,
+                                          );
+                                      final page = _pageAt(workspacePos);
+                                      if (page == null) return;
+                                      if (page.id != _activePageId) {
+                                        _selectPage(page, state, notifier);
+                                        return;
+                                      }
+                                      final paperPos =
+                                          workspacePos - page.position;
 
                                       if (state.activeTool ==
                                           StudioTool.selection) {
@@ -646,19 +839,20 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                           details.delta.dx,
                                           details.delta.dy,
                                           viewportSize: viewportSize,
-                                          paperSize: state.payload.pixelSize,
+                                          workspaceSize:
+                                              _workspaceBounds().size,
                                         );
                                         return;
                                       }
 
-                                      final paperPos = _screenToPaperCoord(
-                                        details.localPosition,
-                                        viewportSize,
-                                        state.viewZoom,
-                                        state.viewRotation,
-                                        state.viewPan,
-                                        state.payload.pixelSize,
-                                      );
+                                      final workspacePos =
+                                          _screenToWorkspaceCoord(
+                                            details.localPosition,
+                                            viewportSize,
+                                            state,
+                                          );
+                                      final paperPos =
+                                          workspacePos - _activePage.position;
 
                                       if (_isTransforming) {
                                         setState(
@@ -770,14 +964,15 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       }
 
                                       if (_shapeStartPos != null) {
-                                        final rawPaperPos = _screenToPaperCoord(
-                                          details.localPosition,
-                                          viewportSize,
-                                          state.viewZoom,
-                                          state.viewRotation,
-                                          state.viewPan,
-                                          state.payload.pixelSize,
-                                        );
+                                        final rawWorkspacePos =
+                                            _screenToWorkspaceCoord(
+                                              details.localPosition,
+                                              viewportSize,
+                                              state,
+                                            );
+                                        final rawPaperPos =
+                                            rawWorkspacePos -
+                                            _activePage.position;
                                         final paperPos = Offset(
                                           rawPaperPos.dx
                                               .clamp(
@@ -1006,11 +1201,28 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                     child: ClipRect(
                                       child: CustomPaint(
                                         size: Size.infinite,
-                                        painter: StudioCanvasPainter(
-                                          payload: state.payload,
-                                          rasterImage: _rasterImage,
-                                          rasterImageScale:
-                                              state.rasterPreviewScale,
+                                        painter: StudioWorkspacePainter(
+                                          pages: _pages
+                                              .map(
+                                                (page) => StudioPageRenderData(
+                                                  page: page.id == _activePageId
+                                                      ? page.copyWith(
+                                                          payload:
+                                                              state.payload,
+                                                        )
+                                                      : page,
+                                                  rasterImage:
+                                                      _rasterImages[page.id],
+                                                  rasterImageScale:
+                                                      _rasterImageScales[page
+                                                          .id] ??
+                                                      1.0,
+                                                ),
+                                              )
+                                              .toList(),
+                                          activePageId: _activePageId,
+                                          workspaceCenter:
+                                              _workspaceBounds().center,
                                           activePoints: _activePoints,
                                           activeBrush: state.activeBrush,
                                           activeColor: state.primaryColor,
@@ -1021,19 +1233,20 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                               StudioTool.eraser,
                                           selection: state.selection,
                                           rulers: state.rulers,
-                                          mangaStructure:
-                                              state.payload.mangaStructure,
                                           zoom: state.viewZoom,
                                           rotation: state.viewRotation,
                                           pan: state.viewPan,
-                                          canvasPixelSize:
-                                              state.payload.pixelSize,
                                           activeLayerIndex:
                                               state.activeLayerIndex,
                                         ),
                                       ),
                                     ),
                                   ),
+                                ),
+                                ..._buildPageControls(
+                                  viewportSize,
+                                  state,
+                                  notifier,
                                 ),
                                 if (_editingTextObject != null)
                                   _buildInlineTextEditor(

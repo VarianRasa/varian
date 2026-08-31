@@ -278,23 +278,52 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   DrawingStudioNotifier(DrawingPaperPayload initialPayload)
     : super(
         (() {
-          final preview = _buildPreviewRaster(initialPayload);
+          final pagePayload = initialPayload.copyWith(studioPages: const []);
+          final preview = _buildPreviewRaster(pagePayload);
           return DrawingStudioState(
-            payload: initialPayload,
+            payload: pagePayload,
             rasterSurface: preview.surface,
             rasterPreviewScale: preview.scale,
-            activeLayerIndex: initialPayload.activeLayerIndex,
-            rulers: initialPayload.rulers,
-            selection: initialPayload.activeSelection,
-            stabilizer: initialPayload.stabilizerStrength,
-            enableTaper: initialPayload.enableTaper,
+            activeLayerIndex: pagePayload.activeLayerIndex,
+            rulers: pagePayload.rulers,
+            selection: pagePayload.activeSelection,
+            stabilizer: pagePayload.stabilizerStrength,
+            enableTaper: pagePayload.enableTaper,
           );
         })(),
       ) {
     timelapseRecorder.start();
     timelapseRecorder.captureStep(
       action: 'Initial Open',
-      layers: initialPayload.layers,
+      layers: state.payload.layers,
+    );
+  }
+
+  void replacePayload(DrawingPaperPayload nextPayload) {
+    final pagePayload = nextPayload.copyWith(studioPages: const []);
+    final preview = _buildPreviewRaster(pagePayload);
+    _undoStack.clear();
+    _redoStack.clear();
+    _undoRasterStack.clear();
+    _redoRasterStack.clear();
+    state = state.copyWith(
+      payload: pagePayload,
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
+      activeLayerIndex: _normalizeLayerIndex(
+        pagePayload,
+        pagePayload.activeLayerIndex,
+      ),
+      selection: pagePayload.activeSelection,
+      rulers: pagePayload.rulers,
+      stabilizer: pagePayload.stabilizerStrength,
+      enableTaper: pagePayload.enableTaper,
+      undoCount: 0,
+      redoCount: 0,
+    );
+    timelapseRecorder.captureStep(
+      action: 'Switch Focus Studio Page',
+      layers: state.payload.layers,
     );
   }
 
@@ -573,14 +602,13 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   void setEnableTaper(bool val) => state = state.copyWith(enableTaper: val);
 
   // --- View Manipulation ---
-  void panBy(double dx, double dy, {Size? viewportSize, Size? paperSize}) {
+  void panBy(double dx, double dy, {Size? viewportSize, Size? workspaceSize}) {
     double newPanX = state.viewPan.dx + dx;
     double newPanY = state.viewPan.dy + dy;
 
-    if (viewportSize != null && paperSize != null) {
-      // Hitung batas maksimum geser agar kertas tidak hilang dari layar
-      final scaledW = paperSize.width * state.viewZoom;
-      final scaledH = paperSize.height * state.viewZoom;
+    if (viewportSize != null && workspaceSize != null) {
+      final scaledW = workspaceSize.width * state.viewZoom;
+      final scaledH = workspaceSize.height * state.viewZoom;
       final maxPanX = (viewportSize.width / 2) + (scaledW / 2) - 60;
       final maxPanY = (viewportSize.height / 2) + (scaledH / 2) - 60;
 
@@ -595,21 +623,20 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     double delta,
     Offset focalPoint,
     Size viewportSize,
-    Size paperSize,
+    Size workspaceSize,
   ) {
     final oldZoom = state.viewZoom;
     final newZoom = (oldZoom * delta).clamp(0.15, 10.0);
     if (oldZoom == newZoom) return;
 
-    // Zoom terhadap focalPoint mouse cursor
     final center = Offset(viewportSize.width / 2, viewportSize.height / 2);
     final focusFromCenter = focalPoint - center;
     final newPan =
         focusFromCenter -
         (focusFromCenter - state.viewPan) * (newZoom / oldZoom);
 
-    final scaledW = paperSize.width * newZoom;
-    final scaledH = paperSize.height * newZoom;
+    final scaledW = workspaceSize.width * newZoom;
+    final scaledH = workspaceSize.height * newZoom;
     final maxPanX = (viewportSize.width / 2) + (scaledW / 2) - 60;
     final maxPanY = (viewportSize.height / 2) + (scaledH / 2) - 60;
 
@@ -626,13 +653,14 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       state = state.copyWith(viewZoom: zoom.clamp(0.15, 10.0));
   void setViewRotation(double rot) => state = state.copyWith(viewRotation: rot);
   void setViewPan(Offset pan) => state = state.copyWith(viewPan: pan);
-  void resetView({Size? viewportSize, Size? paperSize}) {
+  void resetView({Size? viewportSize, Size? workspaceSize, Size? paperSize}) {
+    final fitSize = workspaceSize ?? paperSize;
     double initialZoom = 1.0;
-    if (viewportSize != null && paperSize != null) {
+    if (viewportSize != null && fitSize != null) {
       final padW = viewportSize.width - 80;
       final padH = viewportSize.height - 80;
-      final scaleX = padW / paperSize.width;
-      final scaleY = padH / paperSize.height;
+      final scaleX = padW / fitSize.width;
+      final scaleY = padH / fitSize.height;
       initialZoom = (scaleX < scaleY ? scaleX : scaleY).clamp(0.15, 2.0);
     }
     state = state.copyWith(

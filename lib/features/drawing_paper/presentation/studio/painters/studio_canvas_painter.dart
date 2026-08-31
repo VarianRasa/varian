@@ -26,6 +26,7 @@ class StudioCanvasPainter extends CustomPainter {
   final Offset pan;
   final Size canvasPixelSize;
   final int activeLayerIndex;
+  final bool applyTransform;
 
   const StudioCanvasPainter({
     required this.payload,
@@ -45,16 +46,19 @@ class StudioCanvasPainter extends CustomPainter {
     this.pan = Offset.zero,
     required this.canvasPixelSize,
     this.activeLayerIndex = 0,
+    this.applyTransform = true,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     // 1. Center transform
     canvas.save();
-    canvas.translate(size.width / 2 + pan.dx, size.height / 2 + pan.dy);
-    if (rotation != 0) canvas.rotate(rotation);
-    canvas.scale(zoom, zoom);
-    canvas.translate(-canvasPixelSize.width / 2, -canvasPixelSize.height / 2);
+    if (applyTransform) {
+      canvas.translate(size.width / 2 + pan.dx, size.height / 2 + pan.dy);
+      if (rotation != 0) canvas.rotate(rotation);
+      canvas.scale(zoom, zoom);
+      canvas.translate(-canvasPixelSize.width / 2, -canvasPixelSize.height / 2);
+    }
 
     final paperRect = Rect.fromLTWH(
       0,

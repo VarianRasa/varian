@@ -850,6 +850,51 @@ class ReferenceImageConfig {
   );
 }
 
+class DrawingPaperPage {
+  final String id;
+  final Offset position;
+  final DrawingPaperPayload payload;
+
+  const DrawingPaperPage({
+    required this.id,
+    required this.position,
+    required this.payload,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'x': position.dx,
+    'y': position.dy,
+    'payload': payload.toJson(),
+  };
+
+  factory DrawingPaperPage.fromJson(Map<String, dynamic> json) =>
+      DrawingPaperPage(
+        id:
+            json['id'] as String? ??
+            'page_${DateTime.now().microsecondsSinceEpoch}',
+        position: Offset(
+          (json['x'] as num?)?.toDouble() ?? 0.0,
+          (json['y'] as num?)?.toDouble() ?? 0.0,
+        ),
+        payload: DrawingPaperPayload.fromJson(
+          json['payload'] as Map<String, dynamic>? ?? const {},
+        ),
+      );
+
+  DrawingPaperPage copyWith({
+    String? id,
+    Offset? position,
+    DrawingPaperPayload? payload,
+  }) => DrawingPaperPage(
+    id: id ?? this.id,
+    position: position ?? this.position,
+    payload: payload ?? this.payload,
+  );
+
+  DrawingPaperPage clone() => copyWith(payload: payload.clone());
+}
+
 class DrawingPaperPayload extends NodePayload {
   static const Object _unset = Object();
 
@@ -876,6 +921,7 @@ class DrawingPaperPayload extends NodePayload {
   final double stabilizerStrength; // 0.0 to 1.0
   final bool enableTaper;
   final List<String> colorHistory; // Hex strings or RGBA
+  final List<DrawingPaperPage> studioPages;
 
   DrawingPaperPayload({
     this.presetName = 'A4 Portrait',
@@ -910,6 +956,7 @@ class DrawingPaperPayload extends NodePayload {
       '#8B5CF6',
       '#EAB308',
     ],
+    this.studioPages = const [],
   }) : layers =
            layers ??
            [
@@ -933,6 +980,14 @@ class DrawingPaperPayload extends NodePayload {
       rasterDocumentId: json['rasterDocumentId'] as String? ?? '',
       rasterRevision: (json['rasterRevision'] as num?)?.toInt() ?? 0,
       compositePreviewRef: json['compositePreviewRef'] as String?,
+      studioPages:
+          (json['studioPages'] as List<dynamic>?)
+              ?.map(
+                (page) =>
+                    DrawingPaperPage.fromJson(page as Map<String, dynamic>),
+              )
+              .toList() ??
+          const [],
       rasterOperations:
           (json['rasterOperations'] as List<dynamic>?)
               ?.map(
@@ -1004,7 +1059,10 @@ class DrawingPaperPayload extends NodePayload {
     'rasterDocumentId': rasterDocumentId,
     'rasterRevision': rasterRevision,
     'compositePreviewRef': compositePreviewRef,
-    'rasterOperations': rasterOperations.map((operation) => operation.toJson()).toList(),
+    'studioPages': studioPages.map((page) => page.toJson()).toList(),
+    'rasterOperations': rasterOperations
+        .map((operation) => operation.toJson())
+        .toList(),
     'paperTexture': paperTexture.name,
     'layers': layers.map((l) => l.toJson()).toList(),
     'activeLayerIndex': activeLayerIndex,
@@ -1031,6 +1089,7 @@ class DrawingPaperPayload extends NodePayload {
     rasterDocumentId: rasterDocumentId,
     rasterRevision: rasterRevision,
     compositePreviewRef: compositePreviewRef,
+    studioPages: studioPages.map((page) => page.clone()).toList(),
     rasterOperations: List.of(rasterOperations),
     paperTexture: paperTexture,
     layers: layers.map((l) => l.clone()).toList(),
@@ -1071,6 +1130,7 @@ class DrawingPaperPayload extends NodePayload {
     double? stabilizerStrength,
     bool? enableTaper,
     List<String>? colorHistory,
+    List<DrawingPaperPage>? studioPages,
   }) {
     return DrawingPaperPayload(
       presetName: presetName ?? this.presetName,
@@ -1084,6 +1144,7 @@ class DrawingPaperPayload extends NodePayload {
       compositePreviewRef: compositePreviewRef == _unset
           ? this.compositePreviewRef
           : compositePreviewRef as String?,
+      studioPages: studioPages ?? this.studioPages,
       rasterOperations: rasterOperations ?? this.rasterOperations,
       paperTexture: paperTexture ?? this.paperTexture,
       layers: layers ?? this.layers,

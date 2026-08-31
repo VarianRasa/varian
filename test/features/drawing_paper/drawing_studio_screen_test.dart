@@ -18,8 +18,9 @@ DrawingPaperPayload _payload({List<DrawingLayer>? layers}) =>
 
 Future<ProviderContainer> _pumpStudio(
   WidgetTester tester,
-  DrawingPaperPayload payload,
-) async {
+  DrawingPaperPayload payload, {
+  ValueChanged<DrawingPaperPayload>? onSave,
+}) async {
   tester.view.physicalSize = const Size(1200, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -27,7 +28,10 @@ Future<ProviderContainer> _pumpStudio(
   await tester.pumpWidget(
     ProviderScope(
       child: testForuiApp(
-        DrawingStudioScreen(initialPayload: payload, onSaveAndExit: (_) {}),
+        DrawingStudioScreen(
+          initialPayload: payload,
+          onSaveAndExit: onSave ?? (_) {},
+        ),
       ),
     ),
   );
@@ -193,6 +197,81 @@ void main() {
     state = container.read(drawingStudioProviderFamily(payload));
     expect(state.primaryColor.toARGB32(), Colors.red.toARGB32());
     expect(state.activeTool, StudioTool.brush);
+  });
+
+  testWidgets('adds and saves embedded adjacent Focus Studio pages', (
+    tester,
+  ) async {
+    final payload = _payload();
+    DrawingPaperPayload? saved;
+    final container = await _pumpStudio(
+      tester,
+      payload,
+      onSave: (updated) => saved = updated,
+    );
+
+    final addButtons = find.byTooltip('Add same-size paper');
+    expect(addButtons, findsNWidgets(4));
+    await tester.tap(addButtons.first);
+    await tester.pump();
+
+    expect(find.byTooltip('Add same-size paper'), findsNWidgets(8));
+    final state = container.read(drawingStudioProviderFamily(payload));
+    expect(state.payload.presetName, payload.presetName);
+    expect(state.payload.pixelSize, payload.pixelSize);
+    expect(state.payload.rasterDocumentId, isNot(payload.rasterDocumentId));
+
+    container
+        .read(drawingStudioProviderFamily(payload).notifier)
+        .addStrokeToActiveLayer(
+          const DrawingStroke(
+            id: 'embedded-stroke',
+            brush: StudioBrushCategory.gPen,
+            color: Colors.red,
+            size: 8,
+            opacity: 1,
+            points: [
+              DrawingStrokePoint(x: 10, y: 10),
+              DrawingStrokePoint(x: 20, y: 10),
+            ],
+          ),
+        );
+    await tester.pump();
+
+    await tester.tap(find.text('Back to Infinite Canvas'));
+    await tester.pumpAndSettle();
+
+    expect(saved, isNotNull);
+    expect(saved!.studioPages, hasLength(1));
+    final embedded = saved!.studioPages.single;
+    expect(embedded.position, const Offset(272, 0));
+    expect(embedded.payload.pixelSize, payload.pixelSize);
+    expect(embedded.payload.layers.single.strokes, hasLength(1));
+    expect(embedded.payload.layers.single.strokes.single.id, 'embedded-stroke');
+  });
+
+  testWidgets('switches between embedded Focus Studio pages', (tester) async {
+    final payload = _payload();
+    final container = await _pumpStudio(tester, payload);
+    final canvasRect = tester.getRect(
+      find.byKey(const ValueKey('drawing-studio-canvas')),
+    );
+
+    await tester.tap(find.byTooltip('Add same-size paper').first);
+    await tester.pump();
+    var state = container.read(drawingStudioProviderFamily(payload));
+    expect(state.payload.rasterDocumentId, isNot(payload.rasterDocumentId));
+
+    const workspaceCenter = Offset(256, 90);
+    final rootCenter =
+        canvasRect.center +
+        (const Offset(120, 90) - workspaceCenter) * state.viewZoom +
+        state.viewPan;
+    await tester.tapAt(rootCenter);
+    await tester.pump(const Duration(milliseconds: 200));
+
+    state = container.read(drawingStudioProviderFamily(payload));
+    expect(state.payload.rasterDocumentId, payload.rasterDocumentId);
   });
 
   testWidgets('layer visibility action mutates its own row', (tester) async {
