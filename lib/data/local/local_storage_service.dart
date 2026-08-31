@@ -8,6 +8,7 @@ import '../../domain/models/document.dart';
 import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
 import '../../features/ai/data/video_artifact_store.dart';
+import '../../features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import '../../features/history/snapshot_manager.dart';
 
 const _documentSizeLimit = 4 * 1024 * 1024;
@@ -107,7 +108,12 @@ class LocalStorageService {
   static const String _docPrefix = 'ccs_doc_';
   static const String _versionsPrefix = 'ccs_versions_';
   static const int maxVersions = 20;
+  final DrawingPaperPersistence _drawingPaperPersistence;
   Future<void> _writeQueue = Future<void>.value();
+
+  LocalStorageService({DrawingPaperPersistence? drawingPaperPersistence})
+    : _drawingPaperPersistence =
+          drawingPaperPersistence ?? DrawingPaperPersistence();
 
   Future<void> _enqueue(Future<void> Function() operation) async {
     final previous = _writeQueue;
@@ -235,7 +241,14 @@ class LocalStorageService {
     Object? failure;
     await _enqueue(() async {
       final prefs = await SharedPreferences.getInstance();
-      final encoded = jsonEncode(doc.toJson());
+      CanvasDocument prepared = doc;
+      try {
+        prepared = await _drawingPaperPersistence.prepareDocument(doc);
+      } catch (_) {
+        // The editable document remains usable when a derived preview cannot
+        // be written. It will be retried by the next save.
+      }
+      final encoded = jsonEncode(prepared.toJson());
       try {
         await _setString(
           prefs,
@@ -249,7 +262,7 @@ class LocalStorageService {
       } catch (error) {
         failure = error;
         if (!kIsWeb) rethrow;
-        final degraded = _degradedDocument(doc);
+        final degraded = _degradedDocument(prepared);
         try {
           await _setString(
             prefs,
@@ -262,7 +275,7 @@ class LocalStorageService {
           rethrow;
         }
       }
-      await _touchProjectMetadata(prefs, doc);
+      await _touchProjectMetadata(prefs, prepared);
     });
     if (result != null) return result!;
     throw LocalStorageException(
@@ -293,6 +306,9 @@ class LocalStorageService {
   }
 
   static int get documentSizeLimit => _documentSizeLimit;
+
+  Future<CanvasDocument> prepareDocument(CanvasDocument document) =>
+      _drawingPaperPersistence.prepareDocument(document);
 
   Future<CanvasDocument?> loadDocument(String projectId) async {
     await _writeQueue;

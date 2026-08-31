@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/export/export_service.dart';
 
 void main() {
   test(
@@ -81,6 +82,35 @@ void main() {
       codec.dispose();
     },
   );
+
+  test(
+    'Drawing Paper export supports bounded previews and full resolution',
+    () async {
+      final payload = DrawingPaperPayload(pixelWidth: 1200, pixelHeight: 600);
+
+      final preview = await ExportService.exportDrawingPaperPng(
+        payload,
+        fullResolution: false,
+      );
+      final full = await ExportService.exportDrawingPaperPng(
+        payload,
+        fullResolution: true,
+      );
+
+      expect(await _dimensions(preview!), (1024, 512));
+      expect(await _dimensions(full!), (1200, 600));
+    },
+  );
+}
+
+Future<(int, int)> _dimensions(Uint8List bytes) async {
+  final codec = await ui.instantiateImageCodec(bytes);
+  final frame = await codec.getNextFrame();
+  final image = frame.image;
+  final dimensions = (image.width, image.height);
+  image.dispose();
+  codec.dispose();
+  return dimensions;
 }
 
 Color _pixel(ByteData data, int width, int x, int y) {

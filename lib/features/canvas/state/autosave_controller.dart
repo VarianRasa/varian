@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/document.dart';
+import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/canvas/state/document_edges_provider.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/history/history_provider.dart';
@@ -131,9 +133,15 @@ class AutosaveController {
     _debounceTimer?.cancel();
     if (_disposed || _activeProjectId == null) return;
 
-    final doc = currentDocument();
+    var doc = currentDocument();
 
     final localStorage = _ref.read(localStorageServiceProvider);
+    try {
+      doc = await localStorage.prepareDocument(doc);
+    } catch (_) {
+      // Local JSON and replayable edits remain the fallback when preview
+      // generation is unavailable on the current platform.
+    }
     final LocalSaveResult localResult;
     try {
       localResult = await localStorage.saveDocument(doc);
@@ -168,6 +176,45 @@ class AutosaveController {
     await _syncCloud(doc);
   }
 
+  Future<CanvasDocument> _prepareCloudDocument(
+    CanvasDocument document,
+    SupabaseSyncService sync,
+  ) async {
+    final nodes = List.of(document.nodes);
+    for (var index = 0; index < nodes.length; index++) {
+      final node = nodes[index];
+      final payload = node.payload;
+      if (payload is! DrawingPaperPayload) continue;
+      Uint8List? bytes;
+      try {
+        bytes = await DrawingPaperRenderer.renderPng(payload);
+      } catch (_) {
+        bytes = null;
+      }
+      if (bytes == null) {
+        nodes[index] = node.copyWith(
+          payload: payload.copyWith(compositePreviewRef: null),
+        );
+        continue;
+      }
+      final documentId = payload.rasterDocumentId.isEmpty
+          ? node.id
+          : payload.rasterDocumentId;
+      final path =
+          'drawing-paper/${document.projectId}/$documentId/${payload.rasterRevision}.png';
+      final remoteReference = await sync.uploadAsset(
+        bucket: 'assets',
+        path: path,
+        bytes: bytes,
+        contentType: 'image/png',
+      );
+      nodes[index] = node.copyWith(
+        payload: payload.copyWith(compositePreviewRef: remoteReference),
+      );
+    }
+    return document.copyWith(nodes: nodes);
+  }
+
   Future<void> _syncCloud(CanvasDocument doc) async {
     if (_disposed) return;
     final supabaseSync = _ref.read(supabaseSyncServiceProvider);
@@ -178,7 +225,8 @@ class AutosaveController {
 
     _setStatus(SyncStatus.syncing);
     try {
-      await supabaseSync.syncDocumentSnapshot(doc);
+      final cloudDocument = await _prepareCloudDocument(doc, supabaseSync);
+      await supabaseSync.syncDocumentSnapshot(cloudDocument);
       _pendingCloudDocument = null;
       _cloudRetryTimer?.cancel();
       _cloudRetryCount = 0;
