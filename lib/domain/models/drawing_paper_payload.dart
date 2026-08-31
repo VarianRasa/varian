@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'node_payload.dart';
 import '../../features/drawing_paper/domain/models/manga_frame.dart';
+import '../../features/drawing_paper/domain/models/raster_edit_operation.dart';
 import '../../features/drawing_paper/domain/models/ruler_guide.dart';
 import '../../features/drawing_paper/domain/models/selection_mask.dart';
 
@@ -264,16 +267,54 @@ class VectorShapeObject {
       case ShapeKind.polygon:
       case ShapeKind.star:
         if (points.length >= 2) {
-          path.moveTo(points.first.dx, points.first.dy);
-          for (int i = 1; i < points.length; i++) {
-            path.lineTo(points[i].dx, points[i].dy);
+          final rect = boundsOf(points);
+          final center = rect.center;
+          final radius = math.min(rect.width, rect.height) / 2;
+          final vertexCount = kind == ShapeKind.star ? 10 : 6;
+          for (int i = 0; i < vertexCount; i++) {
+            final angle = -math.pi / 2 + i * 2 * math.pi / vertexCount;
+            final vertexRadius = kind == ShapeKind.star && i.isOdd
+                ? radius * 0.45
+                : radius;
+            final vertex = Offset(
+              center.dx + math.cos(angle) * vertexRadius,
+              center.dy + math.sin(angle) * vertexRadius,
+            );
+            if (i == 0) {
+              path.moveTo(vertex.dx, vertex.dy);
+            } else {
+              path.lineTo(vertex.dx, vertex.dy);
+            }
           }
           path.close();
         }
         break;
       case ShapeKind.arrow:
-        path.moveTo(points.first.dx, points.first.dy);
-        path.lineTo(points.last.dx, points.last.dy);
+        if (points.length >= 2) {
+          final start = points.first;
+          final end = points.last;
+          final delta = end - start;
+          final distance = delta.distance;
+          if (distance > 0) {
+            final unit = delta / distance;
+            final normal = Offset(-unit.dy, unit.dx);
+            final headLength = math.min(28.0, distance * 0.35);
+            final headWidth = headLength * 0.55;
+            final base = end - unit * headLength;
+            path
+              ..moveTo(start.dx, start.dy)
+              ..lineTo(end.dx, end.dy)
+              ..moveTo(
+                (base + normal * headWidth).dx,
+                (base + normal * headWidth).dy,
+              )
+              ..lineTo(end.dx, end.dy)
+              ..lineTo(
+                (base - normal * headWidth).dx,
+                (base - normal * headWidth).dy,
+              );
+          }
+        }
         break;
     }
     return path;
@@ -388,7 +429,12 @@ class TextObjectData {
     this.decorationColor = Colors.black,
   });
 
-  Rect get bounds => Rect.fromLTWH(x, y, width, 0);
+  Rect get bounds => Rect.fromLTWH(
+    x,
+    y,
+    width,
+    math.max(fontSize * 1.2, fontSize * text.split('\n').length * 1.2),
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -682,6 +728,28 @@ class DrawingLayer {
         const {},
   );
 
+  DrawingLayer clone() => DrawingLayer(
+    id: id,
+    name: name,
+    type: type,
+    visible: visible,
+    locked: locked,
+    alphaLocked: alphaLocked,
+    clipToBelow: clipToBelow,
+    opacity: opacity,
+    blendMode: blendMode,
+    parentFolderId: parentFolderId,
+    strokes: strokes
+        .map((stroke) => stroke.copyWith(points: List.of(stroke.points)))
+        .toList(),
+    shapes: shapes
+        .map((shape) => shape.copyWith(points: List.of(shape.points)))
+        .toList(),
+    texts: texts.toList(),
+    adjustmentFilter: adjustmentFilter,
+    adjustmentParams: Map.of(adjustmentParams),
+  );
+
   DrawingLayer copyWith({
     String? id,
     String? name,
@@ -783,11 +851,18 @@ class ReferenceImageConfig {
 }
 
 class DrawingPaperPayload extends NodePayload {
+  static const Object _unset = Object();
+
   final String presetName;
   final double dpi;
   final double pixelWidth;
   final double pixelHeight;
   final Color paperColor;
+  final int rasterSchemaVersion;
+  final String rasterDocumentId;
+  final int rasterRevision;
+  final String? compositePreviewRef;
+  final List<RasterEditOperation> rasterOperations;
   final PaperTextureType paperTexture;
   final List<DrawingLayer> layers;
   final int activeLayerIndex;
@@ -808,6 +883,11 @@ class DrawingPaperPayload extends NodePayload {
     this.pixelWidth = 2480.0,
     this.pixelHeight = 3508.0,
     this.paperColor = Colors.white,
+    this.rasterSchemaVersion = 1,
+    this.rasterDocumentId = '',
+    this.rasterRevision = 0,
+    this.compositePreviewRef,
+    this.rasterOperations = const [],
     this.paperTexture = PaperTextureType.none,
     List<DrawingLayer>? layers,
     this.activeLayerIndex = 0,
@@ -849,6 +929,19 @@ class DrawingPaperPayload extends NodePayload {
       pixelWidth: (json['pixelWidth'] as num?)?.toDouble() ?? 2480.0,
       pixelHeight: (json['pixelHeight'] as num?)?.toDouble() ?? 3508.0,
       paperColor: Color((json['paperColor'] as num?)?.toInt() ?? 0xFFFFFFFF),
+      rasterSchemaVersion: (json['rasterSchemaVersion'] as num?)?.toInt() ?? 1,
+      rasterDocumentId: json['rasterDocumentId'] as String? ?? '',
+      rasterRevision: (json['rasterRevision'] as num?)?.toInt() ?? 0,
+      compositePreviewRef: json['compositePreviewRef'] as String?,
+      rasterOperations:
+          (json['rasterOperations'] as List<dynamic>?)
+              ?.map(
+                (operation) => RasterEditOperation.fromJson(
+                  operation as Map<String, dynamic>,
+                ),
+              )
+              .toList() ??
+          const [],
       paperTexture: PaperTextureType.values.firstWhere(
         (t) => t.name == json['paperTexture'],
         orElse: () => PaperTextureType.none,
@@ -907,6 +1000,11 @@ class DrawingPaperPayload extends NodePayload {
     'pixelWidth': pixelWidth,
     'pixelHeight': pixelHeight,
     'paperColor': paperColor.toARGB32(),
+    'rasterSchemaVersion': rasterSchemaVersion,
+    'rasterDocumentId': rasterDocumentId,
+    'rasterRevision': rasterRevision,
+    'compositePreviewRef': compositePreviewRef,
+    'rasterOperations': rasterOperations.map((operation) => operation.toJson()).toList(),
     'paperTexture': paperTexture.name,
     'layers': layers.map((l) => l.toJson()).toList(),
     'activeLayerIndex': activeLayerIndex,
@@ -929,8 +1027,13 @@ class DrawingPaperPayload extends NodePayload {
     pixelWidth: pixelWidth,
     pixelHeight: pixelHeight,
     paperColor: paperColor,
+    rasterSchemaVersion: rasterSchemaVersion,
+    rasterDocumentId: rasterDocumentId,
+    rasterRevision: rasterRevision,
+    compositePreviewRef: compositePreviewRef,
+    rasterOperations: List.of(rasterOperations),
     paperTexture: paperTexture,
-    layers: layers.map((l) => l.copyWith()).toList(),
+    layers: layers.map((l) => l.clone()).toList(),
     activeLayerIndex: activeLayerIndex,
     activeSelection: activeSelection?.clone(),
     rulers: List.of(rulers),
@@ -950,12 +1053,17 @@ class DrawingPaperPayload extends NodePayload {
     double? pixelWidth,
     double? pixelHeight,
     Color? paperColor,
+    int? rasterSchemaVersion,
+    String? rasterDocumentId,
+    int? rasterRevision,
+    Object? compositePreviewRef = _unset,
+    List<RasterEditOperation>? rasterOperations,
     PaperTextureType? paperTexture,
     List<DrawingLayer>? layers,
     int? activeLayerIndex,
-    SelectionMask? activeSelection,
+    Object? activeSelection = _unset,
     List<RulerGuide>? rulers,
-    MangaStructure? mangaStructure,
+    Object? mangaStructure = _unset,
     ReferenceImageConfig? referenceConfig,
     bool? showPixelGrid,
     bool? showGrid,
@@ -970,12 +1078,23 @@ class DrawingPaperPayload extends NodePayload {
       pixelWidth: pixelWidth ?? this.pixelWidth,
       pixelHeight: pixelHeight ?? this.pixelHeight,
       paperColor: paperColor ?? this.paperColor,
+      rasterSchemaVersion: rasterSchemaVersion ?? this.rasterSchemaVersion,
+      rasterDocumentId: rasterDocumentId ?? this.rasterDocumentId,
+      rasterRevision: rasterRevision ?? this.rasterRevision,
+      compositePreviewRef: compositePreviewRef == _unset
+          ? this.compositePreviewRef
+          : compositePreviewRef as String?,
+      rasterOperations: rasterOperations ?? this.rasterOperations,
       paperTexture: paperTexture ?? this.paperTexture,
       layers: layers ?? this.layers,
       activeLayerIndex: activeLayerIndex ?? this.activeLayerIndex,
-      activeSelection: activeSelection ?? this.activeSelection,
+      activeSelection: activeSelection == _unset
+          ? this.activeSelection
+          : activeSelection as SelectionMask?,
       rulers: rulers ?? this.rulers,
-      mangaStructure: mangaStructure ?? this.mangaStructure,
+      mangaStructure: mangaStructure == _unset
+          ? this.mangaStructure
+          : mangaStructure as MangaStructure?,
       referenceConfig: referenceConfig ?? this.referenceConfig,
       showPixelGrid: showPixelGrid ?? this.showPixelGrid,
       showGrid: showGrid ?? this.showGrid,

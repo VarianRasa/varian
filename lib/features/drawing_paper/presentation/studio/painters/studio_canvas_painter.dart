@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
@@ -7,6 +9,8 @@ import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart'
 
 class StudioCanvasPainter extends CustomPainter {
   final DrawingPaperPayload payload;
+  final ui.Image? rasterImage;
+  final double rasterImageScale;
   final List<DrawingStrokePoint> activePoints;
   final StudioBrushCategory activeBrush;
   final Color activeColor;
@@ -24,6 +28,8 @@ class StudioCanvasPainter extends CustomPainter {
 
   const StudioCanvasPainter({
     required this.payload,
+    this.rasterImage,
+    this.rasterImageScale = 1.0,
     this.activePoints = const [],
     this.activeBrush = StudioBrushCategory.gPen,
     this.activeColor = Colors.black,
@@ -74,14 +80,26 @@ class StudioCanvasPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(paperRect);
 
+    if (rasterImage != null) {
+      final sourceRect = Rect.fromLTWH(
+        0,
+        0,
+        canvasPixelSize.width * rasterImageScale,
+        canvasPixelSize.height * rasterImageScale,
+      );
+      canvas.drawImageRect(rasterImage!, sourceRect, paperRect, Paint());
+    }
+
     for (int i = payload.layers.length - 1; i >= 0; i--) {
       final layer = payload.layers[i];
       if (!layer.visible) continue;
       final layerOpacity = layer.opacity.clamp(0.0, 1.0);
       if (layerOpacity <= 0.0) continue;
 
-      for (final stroke in layer.strokes) {
-        _paintStroke(canvas, stroke, layerOpacity);
+      if (rasterImage == null) {
+        for (final stroke in layer.strokes) {
+          _paintStroke(canvas, stroke, layerOpacity);
+        }
       }
 
       for (final shape in layer.shapes) {

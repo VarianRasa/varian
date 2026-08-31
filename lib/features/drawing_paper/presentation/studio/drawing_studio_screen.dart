@@ -1,13 +1,14 @@
+import 'dart:math';
+import 'dart:ui' as ui;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
-import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
-import '../../domain/services/flood_fill_service.dart';
 import '../../domain/services/stroke_stabilizer.dart';
 import '../../state/drawing_paper_provider.dart';
 import 'painters/studio_canvas_painter.dart';
@@ -41,7 +42,14 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   bool _isSelecting = false;
   bool _spacePressed = false;
   List<Offset> _selectionPoints = [];
+  ui.Image? _rasterImage;
+  int _decodedRasterRevision = -1;
+  bool _rasterDecodePending = false;
   Offset? _shapeStartPos;
+  final TextEditingController _textController = TextEditingController();
+  final FocusNode _textFocusNode = FocusNode();
+  TextObjectData? _editingTextObject;
+  bool _editingNewText = false;
 
   bool _initializedFit = false;
 
@@ -54,7 +62,41 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    _rasterImage?.dispose();
+    _textController.dispose();
+    _textFocusNode.dispose();
     super.dispose();
+  }
+
+  void _syncRasterImage(DrawingStudioState state) {
+    final surface = state.rasterSurface;
+    final revision = state.payload.rasterRevision;
+    if (surface == null ||
+        _rasterDecodePending ||
+        _decodedRasterRevision == revision) {
+      return;
+    }
+
+    _rasterDecodePending = true;
+    final pixels = Uint8List.fromList(surface.pixels);
+    ui.decodeImageFromPixels(
+      pixels,
+      surface.width,
+      surface.height,
+      ui.PixelFormat.rgba8888,
+      (image) {
+        _rasterDecodePending = false;
+        if (!mounted) {
+          image.dispose();
+          return;
+        }
+        final oldImage = _rasterImage;
+        _rasterImage = image;
+        _decodedRasterRevision = revision;
+        oldImage?.dispose();
+        setState(() {});
+      },
+    );
   }
 
   bool _handleKeyEvent(KeyEvent event) {
@@ -97,77 +139,212 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     // -> Paper = (Screen - center - pan) / zoom + paperPixelSize/2
     final center = Offset(viewportSize.width / 2, viewportSize.height / 2);
     final relative = screenPos - center - pan;
-    final unzoomed = relative / zoom;
+    final unrotated = Offset(
+      relative.dx * cos(rotation) + relative.dy * sin(rotation),
+      -relative.dx * sin(rotation) + relative.dy * cos(rotation),
+    );
+    final unzoomed = unrotated / zoom;
     return unzoomed +
         Offset(paperPixelSize.width / 2, paperPixelSize.height / 2);
   }
 
-  void _showAddTextDialog(
-    BuildContext context,
-    DrawingStudioNotifier notifier,
-    Offset pos,
-    DrawingStudioState state,
+  Offset _paperToScreenCoord(
+    Offset paperPos,
+    Size viewportSize,
+    double zoom,
+    double rotation,
+    Offset pan,
+    Size paperPixelSize,
   ) {
-    final controller = TextEditingController(text: 'Text');
-    showUiDialog(
-      context: context,
-      builder: (dialogContext) {
-        final tokens = dialogContext.theme.appTokens;
-        return FDialog(
-          semanticsLabel: 'Add text object',
-          builder: (context, style) => Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Add Text Object', style: style.titleTextStyle),
-                const SizedBox(height: 16),
-                UiTextField(
-                  controller: controller,
-                  hint: 'Enter text...',
-                  autofocus: true,
+    final center = Offset(viewportSize.width / 2, viewportSize.height / 2);
+    final local =
+        (paperPos -
+            Offset(paperPixelSize.width / 2, paperPixelSize.height / 2)) *
+        zoom;
+    final rotated = Offset(
+      local.dx * cos(rotation) - local.dy * sin(rotation),
+      local.dx * sin(rotation) + local.dy * cos(rotation),
+    );
+    return center + pan + rotated;
+  }
+
+  TextObjectData? _textAt(DrawingStudioState state, Offset paperPos) {
+    for (final layer in state.payload.layers) {
+      if (!layer.visible || layer.type == LayerType.folder) continue;
+      for (final text in layer.texts.reversed) {
+        if (text.bounds.contains(paperPos)) return text;
+      }
+    }
+    return null;
+  }
+
+  void _beginInlineTextEdit(Offset paperPos, DrawingStudioState state) {
+    final existing = _textAt(state, paperPos);
+    final object =
+        existing ??
+        TextObjectData(
+          id: 'text_${DateTime.now().microsecondsSinceEpoch}',
+          x: paperPos.dx,
+          y: paperPos.dy,
+          color: state.primaryColor,
+          fontFamily: state.activeFontFamily,
+          fontSize: state.activeFontSize,
+          isVertical: state.activeTextVertical,
+          outlineColor: state.activeTextOutlineColor,
+          outlineWidth: state.activeTextOutlineWidth,
+        );
+    _textController.value = TextEditingValue(
+      text: object.text,
+      selection: TextSelection.collapsed(offset: object.text.length),
+    );
+    setState(() {
+      _editingTextObject = object;
+      _editingNewText = existing == null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _editingTextObject?.id == object.id) {
+        _textFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _finishInlineTextEdit(
+    DrawingStudioNotifier notifier, {
+    bool cancel = false,
+  }) {
+    final object = _editingTextObject;
+    if (object == null) return;
+    final text = _textController.text;
+    if (!cancel && text.trim().isNotEmpty) {
+      final updated = object.copyWith(text: text);
+      if (_editingNewText) {
+        notifier.addTextToActiveLayer(updated);
+      } else {
+        notifier.updateTextObject(updated);
+      }
+    }
+    setState(() {
+      _editingTextObject = null;
+      _editingNewText = false;
+    });
+    _textFocusNode.unfocus();
+  }
+
+  Widget _buildInlineTextEditor(
+    TextObjectData object,
+    Size viewportSize,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    final position = _paperToScreenCoord(
+      Offset(object.x, object.y),
+      viewportSize,
+      state.viewZoom,
+      state.viewRotation,
+      state.viewPan,
+      state.payload.pixelSize,
+    );
+    final width = max(120.0, object.width * state.viewZoom);
+    final height = max(48.0, object.bounds.height * state.viewZoom + 16.0);
+
+    return Positioned(
+      left: position.dx,
+      top: position.dy,
+      width: width,
+      height: height,
+      child: Transform.rotate(
+        angle: state.viewRotation,
+        alignment: Alignment.topLeft,
+        child: TapRegion(
+          onTapOutside: (_) => _finishInlineTextEdit(notifier),
+          child: Material(
+            color: Colors.transparent,
+            child: TextField(
+              controller: _textController,
+              focusNode: _textFocusNode,
+              autofocus: true,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              maxLines: null,
+              expands: true,
+              style: TextStyle(
+                color: object.color,
+                fontFamily: object.fontFamily,
+                fontSize: object.fontSize * state.viewZoom,
+                fontWeight: object.fontWeight,
+              ),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: Colors.white.withValues(alpha: 0.92),
+                hintText: 'Type text',
+                contentPadding: const EdgeInsets.all(8),
+                border: OutlineInputBorder(
+                  borderSide: BorderSide(color: object.color),
                 ),
-                const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    UiButton(
-                      onPressed: () => Navigator.pop(dialogContext),
-                      variant: FButtonVariant.ghost,
-                      child: const Text('Cancel'),
-                    ),
-                    const SizedBox(width: 8),
-                    UiButton(
-                      onPressed: () {
-                        if (controller.text.trim().isNotEmpty) {
-                          final txtObj = TextObjectData(
-                            id: 'text_${DateTime.now().microsecondsSinceEpoch}',
-                            text: controller.text,
-                            x: pos.dx,
-                            y: pos.dy,
-                            color: state.primaryColor,
-                            fontFamily: state.activeFontFamily,
-                            fontSize: state.activeFontSize,
-                            isVertical: state.activeTextVertical,
-                            outlineColor: state.activeTextOutlineColor,
-                            outlineWidth: state.activeTextOutlineWidth,
-                          );
-                          notifier.addTextToActiveLayer(txtObj);
-                        }
-                        Navigator.pop(dialogContext);
-                      },
-                      prefix: Icon(Icons.add, color: tokens.handle),
-                      child: const Text('Add'),
-                    ),
-                  ],
-                ),
-              ],
+              ),
+              onSubmitted: (_) => _finishInlineTextEdit(notifier),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  void _handleTapUp(
+    TapUpDetails details,
+    Size viewportSize,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    final paperPos = _screenToPaperCoord(
+      details.localPosition,
+      viewportSize,
+      state.viewZoom,
+      state.viewRotation,
+      state.viewPan,
+      Size(
+        state.payload.pixelWidth.toDouble(),
+        state.payload.pixelHeight.toDouble(),
+      ),
+    );
+    final paperSize = Size(
+      state.payload.pixelWidth.toDouble(),
+      state.payload.pixelHeight.toDouble(),
+    );
+    if (!Rect.fromLTWH(
+      0,
+      0,
+      paperSize.width,
+      paperSize.height,
+    ).contains(paperPos)) {
+      return;
+    }
+
+    switch (state.activeTool) {
+      case StudioTool.text:
+        _beginInlineTextEdit(paperPos, state);
+        break;
+      case StudioTool.bucketFill:
+        notifier.applyRasterOperation(
+          RasterEditOperation.bucketFill(
+            seedPoint: paperPos,
+            color: state.primaryColor,
+            selection: state.selection,
+          ),
         );
-      },
-    ).whenComplete(controller.dispose);
+        break;
+      case StudioTool.eyedropper:
+        final surface = state.rasterSurface;
+        if (surface != null) {
+          notifier.setPrimaryColor(
+            surface.sample(paperPos * state.rasterPreviewScale),
+          );
+          notifier.setTool(StudioTool.brush);
+        }
+        break;
+      default:
+        break;
+    }
   }
 
   @override
@@ -176,6 +353,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     final notifier = ref.read(
       drawingStudioProviderFamily(widget.initialPayload).notifier,
     );
+    _syncRasterImage(state);
 
     return FScaffold(
       childPad: false,
@@ -224,238 +402,289 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                               });
                             }
 
-                            return Listener(
-                              onPointerSignal: (pointerSignal) {
-                                if (pointerSignal is PointerScrollEvent) {
-                                  final zoomDelta =
-                                      pointerSignal.scrollDelta.dy < 0
-                                      ? 1.1
-                                      : 0.9;
-                                  notifier.zoomBy(
-                                    zoomDelta,
-                                    pointerSignal.localPosition,
-                                    viewportSize,
-                                    state.payload.pixelSize,
-                                  );
-                                }
-                              },
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onPanStart: (details) {
-                                  if (_spacePressed ||
-                                      state.activeTool == StudioTool.hand) {
-                                    _isPanning = true;
-                                    return;
-                                  }
+                            return Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Listener(
+                                  onPointerSignal: (pointerSignal) {
+                                    if (pointerSignal is PointerScrollEvent) {
+                                      final zoomDelta =
+                                          pointerSignal.scrollDelta.dy < 0
+                                          ? 1.1
+                                          : 0.9;
+                                      notifier.zoomBy(
+                                        zoomDelta,
+                                        pointerSignal.localPosition,
+                                        viewportSize,
+                                        state.payload.pixelSize,
+                                      );
+                                    }
+                                  },
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onPanStart: (details) {
+                                      if (_spacePressed ||
+                                          state.activeTool == StudioTool.hand) {
+                                        _isPanning = true;
+                                        return;
+                                      }
 
-                                  final paperPos = _screenToPaperCoord(
-                                    details.localPosition,
-                                    viewportSize,
-                                    state.viewZoom,
-                                    state.viewRotation,
-                                    state.viewPan,
-                                    state.payload.pixelSize,
-                                  );
+                                      final paperPos = _screenToPaperCoord(
+                                        details.localPosition,
+                                        viewportSize,
+                                        state.viewZoom,
+                                        state.viewRotation,
+                                        state.viewPan,
+                                        state.payload.pixelSize,
+                                      );
 
-                                  if (state.activeTool ==
-                                      StudioTool.selection) {
-                                    _isSelecting = true;
-                                    _selectionPoints = [paperPos];
-                                    return;
-                                  }
+                                      if (state.activeTool ==
+                                          StudioTool.selection) {
+                                        _isSelecting = true;
+                                        _selectionPoints = [paperPos];
+                                        return;
+                                      }
 
-                                  if (state.activeTool == StudioTool.shapes) {
-                                    _shapeStartPos = paperPos;
-                                    return;
-                                  }
+                                      if (state.activeTool ==
+                                          StudioTool.shapes) {
+                                        _shapeStartPos = paperPos;
+                                        return;
+                                      }
 
-                                  if (state.activeTool == StudioTool.text) {
-                                    _showAddTextDialog(
-                                      context,
-                                      notifier,
-                                      paperPos,
-                                      state,
-                                    );
-                                    return;
-                                  }
+                                      if (state.activeTool == StudioTool.text ||
+                                          state.activeTool ==
+                                              StudioTool.bucketFill ||
+                                          state.activeTool ==
+                                              StudioTool.eyedropper) {
+                                        return;
+                                      }
 
-                                  if (state.activeTool ==
-                                      StudioTool.bucketFill) {
-                                    final fillStroke =
-                                        FloodFillService.createFilledAreaStroke(
-                                          seedPoint: paperPos,
-                                          fillColor: state.primaryColor,
-                                          canvasSize: state.payload.pixelSize,
-                                          existingStrokes:
-                                              state.activeLayer?.strokes ?? [],
+                                      _isDrawing = true;
+                                      _stabilizer.reset();
+                                      _activePoints.clear();
+
+                                      final rawPt = DrawingStrokePoint(
+                                        x: paperPos.dx,
+                                        y: paperPos.dy,
+                                        pressure: 1.0,
+                                        timestamp: DateTime.now()
+                                            .millisecondsSinceEpoch,
+                                      );
+                                      final stabilized = _stabilizer.addPoint(
+                                        rawPt,
+                                      );
+                                      setState(
+                                        () => _activePoints.add(stabilized),
+                                      );
+                                    },
+                                    onPanUpdate: (details) {
+                                      if (_spacePressed ||
+                                          state.activeTool == StudioTool.hand ||
+                                          _isPanning) {
+                                        notifier.panBy(
+                                          details.delta.dx,
+                                          details.delta.dy,
+                                          viewportSize: viewportSize,
+                                          paperSize: state.payload.pixelSize,
                                         );
-                                    notifier.addStrokeToActiveLayer(fillStroke);
-                                    return;
-                                  }
+                                        return;
+                                      }
 
-                                  _isDrawing = true;
-                                  _stabilizer.reset();
-                                  _activePoints.clear();
+                                      final paperPos = _screenToPaperCoord(
+                                        details.localPosition,
+                                        viewportSize,
+                                        state.viewZoom,
+                                        state.viewRotation,
+                                        state.viewPan,
+                                        state.payload.pixelSize,
+                                      );
 
-                                  final rawPt = DrawingStrokePoint(
-                                    x: paperPos.dx,
-                                    y: paperPos.dy,
-                                    pressure: 1.0,
-                                    timestamp:
-                                        DateTime.now().millisecondsSinceEpoch,
-                                  );
-                                  final stabilized = _stabilizer.addPoint(
-                                    rawPt,
-                                  );
-                                  setState(() => _activePoints.add(stabilized));
-                                },
-                                onPanUpdate: (details) {
-                                  if (_spacePressed ||
-                                      state.activeTool == StudioTool.hand ||
-                                      _isPanning) {
-                                    notifier.panBy(
-                                      details.delta.dx,
-                                      details.delta.dy,
-                                      viewportSize: viewportSize,
-                                      paperSize: state.payload.pixelSize,
-                                    );
-                                    return;
-                                  }
+                                      if (_isSelecting) {
+                                        setState(() {
+                                          _selectionPoints.add(paperPos);
+                                        });
+                                        return;
+                                      }
 
-                                  final paperPos = _screenToPaperCoord(
-                                    details.localPosition,
-                                    viewportSize,
-                                    state.viewZoom,
-                                    state.viewRotation,
-                                    state.viewPan,
-                                    state.payload.pixelSize,
-                                  );
+                                      if (!_isDrawing) return;
 
-                                  if (_isSelecting) {
-                                    setState(() {
-                                      _selectionPoints.add(paperPos);
-                                    });
-                                    return;
-                                  }
+                                      final rawPt = DrawingStrokePoint(
+                                        x: paperPos.dx,
+                                        y: paperPos.dy,
+                                        pressure: 1.0,
+                                        timestamp: DateTime.now()
+                                            .millisecondsSinceEpoch,
+                                      );
+                                      final stabilized = _stabilizer.addPoint(
+                                        rawPt,
+                                      );
+                                      setState(
+                                        () => _activePoints.add(stabilized),
+                                      );
+                                    },
+                                    onPanEnd: (details) {
+                                      _isPanning = false;
 
-                                  if (!_isDrawing) return;
+                                      if (_isSelecting &&
+                                          _selectionPoints.length >= 2) {
+                                        _isSelecting = false;
+                                        notifier.setSelection(
+                                          SelectionMask(
+                                            toolType: state.activeSelectionTool,
+                                            outlinePoints: List.of(
+                                              _selectionPoints,
+                                            ),
+                                            boundingBox: SelectionMask.boundsOf(
+                                              _selectionPoints,
+                                            ),
+                                          ),
+                                        );
+                                        setState(
+                                          () => _selectionPoints.clear(),
+                                        );
+                                        return;
+                                      }
 
-                                  final rawPt = DrawingStrokePoint(
-                                    x: paperPos.dx,
-                                    y: paperPos.dy,
-                                    pressure: 1.0,
-                                    timestamp:
-                                        DateTime.now().millisecondsSinceEpoch,
-                                  );
-                                  final stabilized = _stabilizer.addPoint(
-                                    rawPt,
-                                  );
-                                  setState(() => _activePoints.add(stabilized));
-                                },
-                                onPanEnd: (details) {
-                                  _isPanning = false;
+                                      if (_shapeStartPos != null) {
+                                        final paperPos = _screenToPaperCoord(
+                                          details.localPosition,
+                                          viewportSize,
+                                          state.viewZoom,
+                                          state.viewRotation,
+                                          state.viewPan,
+                                          state.payload.pixelSize,
+                                        );
+                                        final shapeObj = VectorShapeObject(
+                                          id: 'shape_${DateTime.now().microsecondsSinceEpoch}',
+                                          kind: state.activeShapeKind,
+                                          points: [_shapeStartPos!, paperPos],
+                                          fill: state.shapeFillColor,
+                                          stroke: state.shapeStrokeColor,
+                                          strokeWidth: state.shapeStrokeWidth,
+                                          toneType: state.activeScreenTone,
+                                          toneFrequency:
+                                              state.screenToneFrequency,
+                                          toneAngle: state.screenToneAngle,
+                                        );
+                                        notifier.addShapeToActiveLayer(
+                                          shapeObj,
+                                        );
+                                        _shapeStartPos = null;
+                                        return;
+                                      }
 
-                                  if (_isSelecting &&
-                                      _selectionPoints.length >= 2) {
-                                    _isSelecting = false;
-                                    notifier.setSelection(
-                                      SelectionMask(
-                                        toolType: state.activeSelectionTool,
-                                        outlinePoints: List.of(
-                                          _selectionPoints,
-                                        ),
-                                        boundingBox: SelectionMask.boundsOf(
-                                          _selectionPoints,
+                                      if (!_isDrawing) return;
+                                      _isDrawing = false;
+
+                                      if (state.activeTool ==
+                                              StudioTool.smudge ||
+                                          state.activeTool == StudioTool.blur) {
+                                        if (_activePoints.isNotEmpty) {
+                                          final effectPoints = _activePoints
+                                              .map((point) => point.offset)
+                                              .toList();
+                                          final operation =
+                                              state.activeTool ==
+                                                  StudioTool.smudge
+                                              ? RasterEditOperation.smudge(
+                                                  points: effectPoints,
+                                                  radius: state.brushSize,
+                                                  strength: state.brushOpacity,
+                                                  selection: state.selection,
+                                                )
+                                              : RasterEditOperation.blur(
+                                                  points: effectPoints,
+                                                  radius: state.brushSize,
+                                                  strength: state.brushOpacity,
+                                                  selection: state.selection,
+                                                );
+                                          notifier.applyRasterOperation(
+                                            operation,
+                                          );
+                                        }
+                                        setState(() => _activePoints.clear());
+                                        return;
+                                      }
+
+                                      if (_activePoints.length >= 2) {
+                                        final finalPoints = state.enableTaper
+                                            ? StrokeStabilizer.applyTaper(
+                                                _activePoints,
+                                              )
+                                            : List<DrawingStrokePoint>.from(
+                                                _activePoints,
+                                              );
+
+                                        final newStroke = DrawingStroke(
+                                          id: 'stroke_${DateTime.now().microsecondsSinceEpoch}',
+                                          brush: state.activeBrush,
+                                          color: state.primaryColor,
+                                          size: state.brushSize,
+                                          opacity: state.brushOpacity,
+                                          points: finalPoints,
+                                          isEraser:
+                                              state.activeTool ==
+                                                  StudioTool.eraser ||
+                                              state.activeBrush.name.contains(
+                                                'eraser',
+                                              ),
+                                          toneType: state.activeScreenTone,
+                                          toneFrequency:
+                                              state.screenToneFrequency,
+                                          toneAngle: state.screenToneAngle,
+                                        );
+                                        notifier.addStrokeToActiveLayer(
+                                          newStroke,
+                                        );
+                                      }
+                                      setState(() => _activePoints.clear());
+                                    },
+                                    onTapUp: (details) => _handleTapUp(
+                                      details,
+                                      viewportSize,
+                                      state,
+                                      notifier,
+                                    ),
+                                    child: ClipRect(
+                                      child: CustomPaint(
+                                        size: Size.infinite,
+                                        painter: StudioCanvasPainter(
+                                          payload: state.payload,
+                                          rasterImage: _rasterImage,
+                                          rasterImageScale:
+                                              state.rasterPreviewScale,
+                                          activePoints: _activePoints,
+                                          activeBrush: state.activeBrush,
+                                          activeColor: state.primaryColor,
+                                          activeSize: state.brushSize,
+                                          activeOpacity: state.brushOpacity,
+                                          isEraser:
+                                              state.activeTool ==
+                                              StudioTool.eraser,
+                                          selection: state.selection,
+                                          rulers: state.rulers,
+                                          mangaStructure:
+                                              state.payload.mangaStructure,
+                                          zoom: state.viewZoom,
+                                          rotation: state.viewRotation,
+                                          pan: state.viewPan,
+                                          canvasPixelSize:
+                                              state.payload.pixelSize,
+                                          activeLayerIndex:
+                                              state.activeLayerIndex,
                                         ),
                                       ),
-                                    );
-                                    setState(() => _selectionPoints.clear());
-                                    return;
-                                  }
-
-                                  if (_shapeStartPos != null) {
-                                    final paperPos = _screenToPaperCoord(
-                                      details.localPosition,
-                                      viewportSize,
-                                      state.viewZoom,
-                                      state.viewRotation,
-                                      state.viewPan,
-                                      state.payload.pixelSize,
-                                    );
-                                    final shapeObj = VectorShapeObject(
-                                      id: 'shape_${DateTime.now().microsecondsSinceEpoch}',
-                                      kind: state.activeShapeKind,
-                                      points: [_shapeStartPos!, paperPos],
-                                      fill: state.shapeFillColor,
-                                      stroke: state.shapeStrokeColor,
-                                      strokeWidth: state.shapeStrokeWidth,
-                                      toneType: state.activeScreenTone,
-                                      toneFrequency: state.screenToneFrequency,
-                                      toneAngle: state.screenToneAngle,
-                                    );
-                                    notifier.addShapeToActiveLayer(shapeObj);
-                                    _shapeStartPos = null;
-                                    return;
-                                  }
-
-                                  if (!_isDrawing) return;
-                                  _isDrawing = false;
-
-                                  if (_activePoints.length >= 2) {
-                                    final finalPoints = state.enableTaper
-                                        ? StrokeStabilizer.applyTaper(
-                                            _activePoints,
-                                          )
-                                        : List<DrawingStrokePoint>.from(
-                                            _activePoints,
-                                          );
-
-                                    final newStroke = DrawingStroke(
-                                      id: 'stroke_${DateTime.now().microsecondsSinceEpoch}',
-                                      brush: state.activeBrush,
-                                      color: state.primaryColor,
-                                      size: state.brushSize,
-                                      opacity: state.brushOpacity,
-                                      points: finalPoints,
-                                      isEraser:
-                                          state.activeTool ==
-                                              StudioTool.eraser ||
-                                          state.activeBrush.name.contains(
-                                            'eraser',
-                                          ),
-                                      toneType: state.activeScreenTone,
-                                      toneFrequency: state.screenToneFrequency,
-                                      toneAngle: state.screenToneAngle,
-                                    );
-                                    notifier.addStrokeToActiveLayer(newStroke);
-                                  }
-                                  setState(() => _activePoints.clear());
-                                },
-                                child: ClipRect(
-                                  child: CustomPaint(
-                                    size: Size.infinite,
-                                    painter: StudioCanvasPainter(
-                                      payload: state.payload,
-                                      activePoints: _activePoints,
-                                      activeBrush: state.activeBrush,
-                                      activeColor: state.primaryColor,
-                                      activeSize: state.brushSize,
-                                      activeOpacity: state.brushOpacity,
-                                      isEraser:
-                                          state.activeTool == StudioTool.eraser,
-                                      selection: state.selection,
-                                      rulers: state.rulers,
-                                      mangaStructure:
-                                          state.payload.mangaStructure,
-                                      zoom: state.viewZoom,
-                                      rotation: state.viewRotation,
-                                      pan: state.viewPan,
-                                      canvasPixelSize: state.payload.pixelSize,
-                                      activeLayerIndex: state.activeLayerIndex,
                                     ),
                                   ),
                                 ),
-                              ),
+                                if (_editingTextObject != null)
+                                  _buildInlineTextEditor(
+                                    _editingTextObject!,
+                                    viewportSize,
+                                    state,
+                                    notifier,
+                                  ),
+                              ],
                             );
                           },
                         ),

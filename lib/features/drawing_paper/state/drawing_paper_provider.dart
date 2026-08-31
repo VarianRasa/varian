@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
+import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/timelapse_recorder.dart';
 
 enum StudioTool {
@@ -35,8 +37,109 @@ enum StudioTransformMode {
   meshWarp,
 }
 
+({RasterSurface surface, double scale}) _buildPreviewRaster(
+  DrawingPaperPayload payload,
+) {
+  const maxDimension = 1024.0;
+  final largestDimension = max(payload.pixelWidth, payload.pixelHeight);
+  final scale = largestDimension > maxDimension
+      ? maxDimension / largestDimension
+      : 1.0;
+  final surface = RasterSurface.solid(
+    max(1, (payload.pixelWidth * scale).round()),
+    max(1, (payload.pixelHeight * scale).round()),
+    payload.paperColor,
+  );
+  final engine = RasterCanvasEngine(surface);
+
+  for (int i = payload.layers.length - 1; i >= 0; i--) {
+    final layer = payload.layers[i];
+    if (!layer.visible || layer.type == LayerType.folder) continue;
+    for (final stroke in layer.strokes) {
+      engine.drawStroke(
+        points: stroke.points.map((point) => point.offset * scale).toList(),
+        color: stroke.color,
+        size: stroke.size * scale,
+        opacity: stroke.opacity * layer.opacity,
+        eraser: stroke.isEraser,
+        soft:
+            stroke.brush == StudioBrushCategory.airbrush ||
+            stroke.brush == StudioBrushCategory.watercolor ||
+            stroke.brush == StudioBrushCategory.eraserSoft,
+      );
+    }
+  }
+
+  SelectionMask? scaleSelection(SelectionMask? selection) {
+    if (selection == null) return null;
+    return selection.copyWith(
+      outlinePoints: selection.outlinePoints
+          .map((point) => point * scale)
+          .toList(),
+      boundingBox: selection.boundingBox == null
+          ? null
+          : Rect.fromLTWH(
+              selection.boundingBox!.left * scale,
+              selection.boundingBox!.top * scale,
+              selection.boundingBox!.width * scale,
+              selection.boundingBox!.height * scale,
+            ),
+    );
+  }
+
+  for (final operation in payload.rasterOperations) {
+    final selection = scaleSelection(operation.selection);
+    switch (operation.kind) {
+      case RasterEditKind.bucketFill:
+        engine.bucketFill(
+          seedPoint: operation.seedPoint * scale,
+          color: operation.color,
+          tolerance: operation.tolerance,
+          selection: selection,
+        );
+      case RasterEditKind.smudge:
+        engine.smudge(
+          points: operation.points.map((point) => point * scale).toList(),
+          radius: operation.radius * scale,
+          strength: operation.strength,
+          selection: selection,
+        );
+      case RasterEditKind.blur:
+        engine.blur(
+          points: operation.points.map((point) => point * scale).toList(),
+          radius: operation.radius * scale,
+          strength: operation.strength,
+          selection: selection,
+        );
+      case RasterEditKind.transform:
+        final bounds = operation.bounds;
+        if (bounds != null) {
+          engine.transform(
+            bounds: Rect.fromLTWH(
+              bounds.left * scale,
+              bounds.top * scale,
+              bounds.width * scale,
+              bounds.height * scale,
+            ),
+            translation: operation.translation * scale,
+            scale: operation.scale,
+            rotation: operation.rotation,
+            flipH: operation.flipH,
+            flipV: operation.flipV,
+            selection: selection,
+          );
+        }
+    }
+  }
+  return (surface: surface, scale: scale);
+}
+
 class DrawingStudioState {
+  static const Object _unset = Object();
+
   final DrawingPaperPayload payload;
+  final RasterSurface? rasterSurface;
+  final double rasterPreviewScale;
   final StudioTool activeTool;
   final StudioBrushCategory activeBrush;
   final Color primaryColor;
@@ -77,6 +180,8 @@ class DrawingStudioState {
 
   const DrawingStudioState({
     required this.payload,
+    this.rasterSurface,
+    this.rasterPreviewScale = 1.0,
     this.activeTool = StudioTool.brush,
     this.activeBrush = StudioBrushCategory.gPen,
     this.primaryColor = const Color(0xFF000000),
@@ -124,6 +229,8 @@ class DrawingStudioState {
 
   DrawingStudioState copyWith({
     DrawingPaperPayload? payload,
+    RasterSurface? rasterSurface,
+    double? rasterPreviewScale,
     StudioTool? activeTool,
     StudioBrushCategory? activeBrush,
     Color? primaryColor,
@@ -136,7 +243,7 @@ class DrawingStudioState {
     double? viewRotation,
     Offset? viewPan,
     int? activeLayerIndex,
-    SelectionMask? selection,
+    Object? selection = _unset,
     List<RulerGuide>? rulers,
     bool? isRecordingTimelapse,
     int? undoCount,
@@ -151,7 +258,7 @@ class DrawingStudioState {
     double? screenToneFrequency,
     double? screenToneAngle,
     StudioTransformMode? transformMode,
-    Rect? transformBounds,
+    Object? transformBounds = _unset,
     double? transformRotation,
     Color? shapeFillColor,
     Color? shapeStrokeColor,
@@ -164,6 +271,8 @@ class DrawingStudioState {
   }) {
     return DrawingStudioState(
       payload: payload ?? this.payload,
+      rasterSurface: rasterSurface ?? this.rasterSurface,
+      rasterPreviewScale: rasterPreviewScale ?? this.rasterPreviewScale,
       activeTool: activeTool ?? this.activeTool,
       activeBrush: activeBrush ?? this.activeBrush,
       primaryColor: primaryColor ?? this.primaryColor,
@@ -176,7 +285,9 @@ class DrawingStudioState {
       viewRotation: viewRotation ?? this.viewRotation,
       viewPan: viewPan ?? this.viewPan,
       activeLayerIndex: activeLayerIndex ?? this.activeLayerIndex,
-      selection: selection ?? this.selection,
+      selection: selection == _unset
+          ? this.selection
+          : selection as SelectionMask?,
       rulers: rulers ?? this.rulers,
       isRecordingTimelapse: isRecordingTimelapse ?? this.isRecordingTimelapse,
       undoCount: undoCount ?? this.undoCount,
@@ -191,7 +302,9 @@ class DrawingStudioState {
       screenToneFrequency: screenToneFrequency ?? this.screenToneFrequency,
       screenToneAngle: screenToneAngle ?? this.screenToneAngle,
       transformMode: transformMode ?? this.transformMode,
-      transformBounds: transformBounds ?? this.transformBounds,
+      transformBounds: transformBounds == _unset
+          ? this.transformBounds
+          : transformBounds as Rect?,
       transformRotation: transformRotation ?? this.transformRotation,
       shapeFillColor: shapeFillColor ?? this.shapeFillColor,
       shapeStrokeColor: shapeStrokeColor ?? this.shapeStrokeColor,
@@ -210,18 +323,25 @@ class DrawingStudioState {
 class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   final List<DrawingPaperPayload> _undoStack = [];
   final List<DrawingPaperPayload> _redoStack = [];
+  final List<RasterSurface?> _undoRasterStack = [];
+  final List<RasterSurface?> _redoRasterStack = [];
   final TimelapseRecorder timelapseRecorder = TimelapseRecorder();
 
   DrawingStudioNotifier(DrawingPaperPayload initialPayload)
     : super(
-        DrawingStudioState(
-          payload: initialPayload,
-          activeLayerIndex: initialPayload.activeLayerIndex,
-          rulers: initialPayload.rulers,
-          selection: initialPayload.activeSelection,
-          stabilizer: initialPayload.stabilizerStrength,
-          enableTaper: initialPayload.enableTaper,
-        ),
+        (() {
+          final preview = _buildPreviewRaster(initialPayload);
+          return DrawingStudioState(
+            payload: initialPayload,
+            rasterSurface: preview.surface,
+            rasterPreviewScale: preview.scale,
+            activeLayerIndex: initialPayload.activeLayerIndex,
+            rulers: initialPayload.rulers,
+            selection: initialPayload.activeSelection,
+            stabilizer: initialPayload.stabilizerStrength,
+            enableTaper: initialPayload.enableTaper,
+          );
+        })(),
       ) {
     timelapseRecorder.start();
     timelapseRecorder.captureStep(
@@ -232,10 +352,13 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   void _recordHistory(String action) {
     _undoStack.add(state.payload.clone());
+    _undoRasterStack.add(state.rasterSurface?.clone());
     if (_undoStack.length > 50) {
       _undoStack.removeAt(0);
+      _undoRasterStack.removeAt(0);
     }
     _redoStack.clear();
+    _redoRasterStack.clear();
 
     timelapseRecorder.captureStep(action: action, layers: state.payload.layers);
 
@@ -248,10 +371,15 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   void undo() {
     if (_undoStack.isEmpty) return;
     final prev = _undoStack.removeLast();
+    final prevRaster = _undoRasterStack.isNotEmpty
+        ? _undoRasterStack.removeLast()
+        : null;
     _redoStack.add(state.payload.clone());
+    _redoRasterStack.add(state.rasterSurface?.clone());
     state = state.copyWith(
       payload: prev,
-      activeLayerIndex: prev.activeLayerIndex.clamp(0, prev.layers.length - 1),
+      rasterSurface: prevRaster,
+      activeLayerIndex: _normalizeLayerIndex(prev, prev.activeLayerIndex),
       undoCount: _undoStack.length,
       redoCount: _redoStack.length,
     );
@@ -260,13 +388,23 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   void redo() {
     if (_redoStack.isEmpty) return;
     final next = _redoStack.removeLast();
+    final nextRaster = _redoRasterStack.isNotEmpty
+        ? _redoRasterStack.removeLast()
+        : null;
     _undoStack.add(state.payload.clone());
+    _undoRasterStack.add(state.rasterSurface?.clone());
     state = state.copyWith(
       payload: next,
-      activeLayerIndex: next.activeLayerIndex.clamp(0, next.layers.length - 1),
+      rasterSurface: nextRaster,
+      activeLayerIndex: _normalizeLayerIndex(next, next.activeLayerIndex),
       undoCount: _undoStack.length,
       redoCount: _redoStack.length,
     );
+  }
+
+  int _normalizeLayerIndex(DrawingPaperPayload payload, int index) {
+    if (payload.layers.isEmpty) return 0;
+    return index.clamp(0, payload.layers.length - 1).toInt();
   }
 
   // --- Tools & Colors ---
@@ -291,16 +429,17 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   }
 
   void setBrush(StudioBrushCategory brush) {
-    state = state.copyWith(
-      activeBrush: brush,
-      activeTool: brush.name.contains('eraser')
-          ? StudioTool.eraser
-          : (brush == StudioBrushCategory.smudge
-                ? StudioTool.smudge
-                : (brush == StudioBrushCategory.blurTool
-                      ? StudioTool.blur
-                      : StudioTool.brush)),
-    );
+    final tool = switch (brush) {
+      StudioBrushCategory.bucketFill => StudioTool.bucketFill,
+      StudioBrushCategory.lassoFill => StudioTool.lassoFill,
+      StudioBrushCategory.smudge => StudioTool.smudge,
+      StudioBrushCategory.blurTool => StudioTool.blur,
+      StudioBrushCategory.eraserHard ||
+      StudioBrushCategory.eraserSoft ||
+      StudioBrushCategory.eraserVector => StudioTool.eraser,
+      _ => StudioTool.brush,
+    };
+    state = state.copyWith(activeBrush: brush, activeTool: tool);
   }
 
   void swapColors() => state = state.copyWith(
@@ -376,34 +515,54 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   void addShapeToActiveLayer(VectorShapeObject shape) {
     if (state.payload.layers.isEmpty) return;
+    final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
+    final target = state.payload.layers[idx];
+    if (target.locked || !target.visible || target.type == LayerType.folder) {
+      return;
+    }
     _recordHistory('Add Vector Shape');
 
     final layers = List<DrawingLayer>.from(state.payload.layers);
-    final idx = state.activeLayerIndex.clamp(0, layers.length - 1);
-    final target = layers[idx];
-
-    if (target.locked || !target.visible) return;
-
-    final newShapes = List<VectorShapeObject>.from(target.shapes)..add(shape);
-    layers[idx] = target.copyWith(shapes: newShapes);
-
+    layers[idx] = target.copyWith(
+      shapes: List<VectorShapeObject>.from(target.shapes)..add(shape),
+    );
     state = state.copyWith(payload: state.payload.copyWith(layers: layers));
   }
 
   void addTextToActiveLayer(TextObjectData textObj) {
     if (state.payload.layers.isEmpty) return;
+    final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
+    final target = state.payload.layers[idx];
+    if (target.locked || !target.visible || target.type == LayerType.folder) {
+      return;
+    }
     _recordHistory('Add Text');
 
     final layers = List<DrawingLayer>.from(state.payload.layers);
-    final idx = state.activeLayerIndex.clamp(0, layers.length - 1);
-    final target = layers[idx];
-
-    if (target.locked || !target.visible) return;
-
-    final newTexts = List<TextObjectData>.from(target.texts)..add(textObj);
-    layers[idx] = target.copyWith(texts: newTexts);
-
+    layers[idx] = target.copyWith(
+      texts: List<TextObjectData>.from(target.texts)..add(textObj),
+    );
     state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+  }
+
+  void updateTextObject(TextObjectData updated) {
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    for (var layerIndex = 0; layerIndex < layers.length; layerIndex++) {
+      final layer = layers[layerIndex];
+      final textIndex = layer.texts.indexWhere((text) => text.id == updated.id);
+      if (textIndex == -1 ||
+          layer.locked ||
+          !layer.visible ||
+          layer.type == LayerType.folder) {
+        continue;
+      }
+      _recordHistory('Edit Text');
+      final texts = List<TextObjectData>.from(layer.texts);
+      texts[textIndex] = updated;
+      layers[layerIndex] = layer.copyWith(texts: texts);
+      state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+      return;
+    }
   }
 
   void duplicateActiveLayer() {
@@ -638,19 +797,125 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   // --- Stroke & Layer Editing ---
   void addStrokeToActiveLayer(DrawingStroke stroke) {
     if (state.payload.layers.isEmpty) return;
+    final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
+    final target = state.payload.layers[idx];
+    if (target.locked || !target.visible || target.type == LayerType.folder) {
+      return;
+    }
+
+    final raster = state.rasterSurface?.clone();
+    if (raster != null) {
+      RasterCanvasEngine(raster).drawStroke(
+        points: stroke.points
+            .map((point) => point.offset * state.rasterPreviewScale)
+            .toList(),
+        color: stroke.color,
+        size: stroke.size * state.rasterPreviewScale,
+        opacity: stroke.opacity * target.opacity,
+        eraser: stroke.isEraser,
+        soft:
+            stroke.brush == StudioBrushCategory.airbrush ||
+            stroke.brush == StudioBrushCategory.watercolor ||
+            stroke.brush == StudioBrushCategory.eraserSoft,
+        selection: state.selection,
+      );
+    }
     _recordHistory('Draw Stroke');
 
     final layers = List<DrawingLayer>.from(state.payload.layers);
-    final idx = state.activeLayerIndex.clamp(0, layers.length - 1);
-    final target = layers[idx];
-
-    if (target.locked || !target.visible) return;
-
-    final newStrokes = List<DrawingStroke>.from(target.strokes)..add(stroke);
-    layers[idx] = target.copyWith(strokes: newStrokes);
-
-    state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+    layers[idx] = target.copyWith(
+      strokes: List<DrawingStroke>.from(target.strokes)..add(stroke),
+    );
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        layers: layers,
+        rasterRevision: state.payload.rasterRevision + 1,
+      ),
+      rasterSurface: raster,
+    );
   }
+
+  int applyRasterOperation(RasterEditOperation operation) {
+    if (state.payload.layers.isEmpty) return 0;
+    final layer = state.activeLayer;
+    if (layer == null ||
+        layer.locked ||
+        !layer.visible ||
+        layer.type == LayerType.folder) {
+      return 0;
+    }
+    final raster = state.rasterSurface?.clone();
+    if (raster == null) return 0;
+
+    final engine = RasterCanvasEngine(raster);
+    final scaledSelection = _scaleSelection(
+      operation.selection,
+      state.rasterPreviewScale,
+    );
+    final changed = switch (operation.kind) {
+      RasterEditKind.bucketFill => engine.bucketFill(
+        seedPoint: operation.seedPoint * state.rasterPreviewScale,
+        color: operation.color,
+        tolerance: operation.tolerance,
+        selection: scaledSelection,
+      ),
+      RasterEditKind.smudge => engine.smudge(
+        points: operation.points
+            .map((point) => point * state.rasterPreviewScale)
+            .toList(),
+        radius: operation.radius * state.rasterPreviewScale,
+        strength: operation.strength,
+        selection: scaledSelection,
+      ),
+      RasterEditKind.blur => engine.blur(
+        points: operation.points
+            .map((point) => point * state.rasterPreviewScale)
+            .toList(),
+        radius: operation.radius * state.rasterPreviewScale,
+        strength: operation.strength,
+        selection: scaledSelection,
+      ),
+      RasterEditKind.transform => engine.transform(
+        bounds: _scaleRect(operation.bounds!, state.rasterPreviewScale),
+        translation: operation.translation * state.rasterPreviewScale,
+        scale: operation.scale,
+        rotation: operation.rotation,
+        flipH: operation.flipH,
+        flipV: operation.flipV,
+        selection: scaledSelection,
+      ),
+    };
+    if (changed == 0) return 0;
+
+    _recordHistory('Raster ${operation.kind.name}');
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        rasterRevision: state.payload.rasterRevision + 1,
+        rasterOperations: [...state.payload.rasterOperations, operation],
+      ),
+      rasterSurface: raster,
+    );
+    return changed;
+  }
+
+  SelectionMask? _scaleSelection(SelectionMask? selection, double scale) {
+    if (selection == null) return null;
+    return selection.copyWith(
+      outlinePoints: selection.outlinePoints
+          .map((point) => point * scale)
+          .toList(),
+      boundingBox: selection.boundingBox == null
+          ? null
+          : _scaleRect(selection.boundingBox!, scale),
+    );
+  }
+
+  Rect _scaleRect(Rect rect, double scale) => Rect.fromLTWH(
+    rect.left * scale,
+    rect.top * scale,
+    rect.width * scale,
+    rect.height * scale,
+  );
 
   void addLayer({String? name, LayerType type = LayerType.raster}) {
     _recordHistory('Add Layer');
