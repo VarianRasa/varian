@@ -37,13 +37,22 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                   items: const {
                     'G-Pen (Manga)': StudioBrushCategory.gPen,
                     'Maru-Pen (Fine Line)': StudioBrushCategory.maruPen,
-                    'Studio Ink Pen': StudioBrushCategory.inkPen,
+                    'Ink Pen': StudioBrushCategory.inkPen,
+                    'Fude Brush': StudioBrushCategory.fudeBrush,
+                    'Marker': StudioBrushCategory.marker,
                     'Soft Airbrush': StudioBrushCategory.airbrush,
                     'Rough Pencil': StudioBrushCategory.pencilRough,
+                    'Oil Pastel': StudioBrushCategory.oilPastel,
                     'Watercolor Wash': StudioBrushCategory.watercolor,
+                    'Screen Tone': StudioBrushCategory.screentoneBrush,
+                    'Special Pen': StudioBrushCategory.specialPen,
                     'Hard Eraser': StudioBrushCategory.eraserHard,
                     'Soft Eraser': StudioBrushCategory.eraserSoft,
+                    'Vector Eraser': StudioBrushCategory.eraserVector,
                     'Smudge Tool': StudioBrushCategory.smudge,
+                    'Blur Tool': StudioBrushCategory.blurTool,
+                    'Bucket Fill': StudioBrushCategory.bucketFill,
+                    'Lasso Fill': StudioBrushCategory.lassoFill,
                   },
                   value: state.activeBrush,
                   onChanged: (brush) {
@@ -52,6 +61,28 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                 ),
               ),
               _StudioDivider(color: tokens.panelBorder),
+              if (state.activeTool == StudioTool.shapes) ...[
+                SizedBox(
+                  width: 150,
+                  child: UiSelect<ShapeKind>(
+                    items: const {
+                      'Line': ShapeKind.line,
+                      'Rectangle': ShapeKind.rectangle,
+                      'Rounded Rectangle': ShapeKind.roundedRectangle,
+                      'Ellipse': ShapeKind.ellipse,
+                      'Polygon': ShapeKind.polygon,
+                      'Star': ShapeKind.star,
+                      'Arrow': ShapeKind.arrow,
+                    },
+                    value: state.activeShapeKind,
+                    label: 'SHAPE',
+                    onChanged: (kind) {
+                      if (kind != null) notifier.setShapeKind(kind);
+                    },
+                  ),
+                ),
+                _StudioDivider(color: tokens.panelBorder),
+              ],
               _StudioSlider(
                 label: 'Size',
                 valueLabel: '${state.brushSize.toInt()}px',

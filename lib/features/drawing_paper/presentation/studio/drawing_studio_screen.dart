@@ -54,6 +54,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   final FocusNode _textFocusNode = FocusNode();
   TextObjectData? _editingTextObject;
   bool _editingNewText = false;
+  double _pointerPressure = 1.0;
+  double _pointerTilt = 0.0;
 
   bool _initializedFit = false;
 
@@ -101,6 +103,14 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
         setState(() {});
       },
     );
+  }
+
+  void _capturePointer(PointerEvent event) {
+    final pressure = event.pressure;
+    _pointerPressure = pressure.isFinite && pressure > 0
+        ? pressure.clamp(0.0, 1.0).toDouble()
+        : 1.0;
+    _pointerTilt = event.tilt.isFinite ? event.tilt : 0.0;
   }
 
   bool _handleKeyEvent(KeyEvent event) {
@@ -410,6 +420,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                               fit: StackFit.expand,
                               children: [
                                 Listener(
+                                  onPointerDown: _capturePointer,
+                                  onPointerMove: _capturePointer,
                                   onPointerSignal: (pointerSignal) {
                                     if (pointerSignal is PointerScrollEvent) {
                                       final zoomDelta =
@@ -485,7 +497,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       final rawPt = DrawingStrokePoint(
                                         x: paperPos.dx,
                                         y: paperPos.dy,
-                                        pressure: 1.0,
+                                        pressure: _pointerPressure,
+                                        tilt: _pointerTilt,
                                         timestamp: DateTime.now()
                                             .millisecondsSinceEpoch,
                                       );
@@ -537,7 +550,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       final rawPt = DrawingStrokePoint(
                                         x: paperPos.dx,
                                         y: paperPos.dy,
-                                        pressure: 1.0,
+                                        pressure: _pointerPressure,
+                                        tilt: _pointerTilt,
                                         timestamp: DateTime.now()
                                             .millisecondsSinceEpoch,
                                       );

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:varian/domain/models/drawing_paper_payload.dart';
 
 import '../models/selection_mask.dart';
 
@@ -193,10 +194,37 @@ class RasterCanvasEngine {
     double opacity = 1.0,
     bool eraser = false,
     bool soft = false,
+    StudioBrushCategory? brush,
+    List<double>? pressures,
     SelectionMask? selection,
   }) {
     if (points.isEmpty || size <= 0) return 0;
-    final radius = size / 2;
+    final selectedBrush = brush ?? StudioBrushCategory.gPen;
+    final radiusScale = switch (selectedBrush) {
+      StudioBrushCategory.maruPen => 0.65,
+      StudioBrushCategory.fudeBrush => 1.45,
+      StudioBrushCategory.marker => 1.2,
+      StudioBrushCategory.airbrush => 1.9,
+      StudioBrushCategory.pencilRough => 0.82,
+      StudioBrushCategory.oilPastel => 1.25,
+      StudioBrushCategory.watercolor => 1.8,
+      StudioBrushCategory.eraserSoft => 1.35,
+      _ => 1.0,
+    };
+    final opacityScale = switch (selectedBrush) {
+      StudioBrushCategory.marker => 0.82,
+      StudioBrushCategory.oilPastel => 0.72,
+      StudioBrushCategory.watercolor => 0.28,
+      StudioBrushCategory.pencilRough => 0.78,
+      StudioBrushCategory.screentoneBrush => 0.85,
+      _ => 1.0,
+    };
+    final baseRadius = size * radiusScale / 2;
+    final useSoftFalloff =
+        soft ||
+        selectedBrush == StudioBrushCategory.airbrush ||
+        selectedBrush == StudioBrushCategory.watercolor ||
+        selectedBrush == StudioBrushCategory.eraserSoft;
     var changed = 0;
     for (int i = 0; i < points.length; i++) {
       final start = i == 0 ? points[i] : points[i - 1];
@@ -204,8 +232,13 @@ class RasterCanvasEngine {
       final distance = (end - start).distance;
       final steps = math.max(
         1,
-        (distance / math.max(1.0, radius * 0.5)).ceil(),
+        (distance / math.max(1.0, baseRadius * 0.5)).ceil(),
       );
+      final pressure = pressures != null && i < pressures.length
+          ? pressures[i].clamp(0.0, 1.0).toDouble()
+          : 1.0;
+      final pressureScale = 0.45 + pressure * 0.55;
+      final radius = baseRadius * pressureScale;
       for (int step = 0; step <= steps; step++) {
         final t = step / steps;
         final center = Offset(
@@ -216,20 +249,28 @@ class RasterCanvasEngine {
         for (int y = bounds.top.floor(); y <= bounds.bottom.ceil(); y++) {
           for (int x = bounds.left.floor(); x <= bounds.right.ceil(); x++) {
             if (!_allows(x, y, selection)) continue;
+            if (selectedBrush == StudioBrushCategory.screentoneBrush &&
+                (x + y + step) % 4 != 0) {
+              continue;
+            }
+            if (selectedBrush == StudioBrushCategory.pencilRough &&
+                (x * 31 + y * 17 + step * 13) % 11 < 2) {
+              continue;
+            }
             final point = Offset(x + 0.5, y + 0.5);
             final distanceFromCenter = (point - center).distance;
             if (distanceFromCenter > radius) continue;
             if (eraser) {
               surface.setColor(x, y, Colors.transparent);
             } else {
-              final falloff = soft
+              final falloff = useSoftFalloff
                   ? (1 - distanceFromCenter / math.max(1.0, radius))
                   : 1.0;
               surface.blendColor(
                 x,
                 y,
                 color,
-                opacity: opacity.clamp(0.0, 1.0) * falloff,
+                opacity: opacity.clamp(0.0, 1.0) * opacityScale * falloff,
               );
             }
             changed++;

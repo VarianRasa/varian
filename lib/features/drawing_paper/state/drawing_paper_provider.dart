@@ -58,6 +58,7 @@ enum StudioTransformMode {
     for (final stroke in layer.strokes) {
       engine.drawStroke(
         points: stroke.points.map((point) => point.offset * scale).toList(),
+        pressures: stroke.points.map((point) => point.pressure).toList(),
         color: stroke.color,
         size: stroke.size * scale,
         opacity: stroke.opacity * layer.opacity,
@@ -66,6 +67,7 @@ enum StudioTransformMode {
             stroke.brush == StudioBrushCategory.airbrush ||
             stroke.brush == StudioBrushCategory.watercolor ||
             stroke.brush == StudioBrushCategory.eraserSoft,
+        brush: stroke.brush,
       );
     }
   }
@@ -447,6 +449,20 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     secondaryColor: state.primaryColor,
   );
 
+  void setShapeKind(ShapeKind kind) => state = state.copyWith(
+    activeShapeKind: kind,
+    activeTool: StudioTool.shapes,
+  );
+
+  void setShapeFillColor(Color color) =>
+      state = state.copyWith(shapeFillColor: color);
+
+  void setShapeStrokeColor(Color color) =>
+      state = state.copyWith(shapeStrokeColor: color);
+
+  void setShapeStrokeWidth(double width) =>
+      state = state.copyWith(shapeStrokeWidth: width.clamp(0.0, 80.0));
+
   void setSelectionTool(SelectionToolType tool) =>
       state = state.copyWith(activeSelectionTool: tool);
   void setSelectionOperation(SelectionOperation op) =>
@@ -814,6 +830,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
         points: stroke.points
             .map((point) => point.offset * state.rasterPreviewScale)
             .toList(),
+        pressures: stroke.points.map((point) => point.pressure).toList(),
         color: stroke.color,
         size: stroke.size * state.rasterPreviewScale,
         opacity: stroke.opacity * target.opacity,

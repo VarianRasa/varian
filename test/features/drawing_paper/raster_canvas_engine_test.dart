@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
@@ -55,6 +56,29 @@ void main() {
     expect(changed, greaterThan(0));
     expect(surface.colorAt(1, 1), const Color(0x00000000));
     expect(surface.colorAt(4, 1), const Color(0xFF000000));
+  });
+
+  test('brush profiles change edge softness', () {
+    final hard = RasterSurface.solid(9, 9, const Color(0x00000000));
+    final soft = RasterSurface.solid(9, 9, const Color(0x00000000));
+
+    RasterCanvasEngine(hard).drawStroke(
+      points: const [Offset(4, 4)],
+      color: const Color(0xFF000000),
+      size: 6,
+      brush: StudioBrushCategory.gPen,
+    );
+    RasterCanvasEngine(soft).drawStroke(
+      points: const [Offset(4, 4)],
+      color: const Color(0xFF000000),
+      size: 6,
+      brush: StudioBrushCategory.airbrush,
+    );
+
+    final hardEdgeAlpha = (hard.colorAt(4, 1).toARGB32() >> 24) & 0xff;
+    final softEdgeAlpha = (soft.colorAt(4, 1).toARGB32() >> 24) & 0xff;
+    expect(hardEdgeAlpha, 255);
+    expect(softEdgeAlpha, lessThan(hardEdgeAlpha));
   });
 
   test('raster edit operation round-trips through JSON', () {

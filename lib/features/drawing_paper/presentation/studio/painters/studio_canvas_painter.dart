@@ -197,29 +197,59 @@ class StudioCanvasPainter extends CustomPainter {
     }
     path.lineTo(stroke.points.last.x, stroke.points.last.y);
 
+    final widthScale = switch (stroke.brush) {
+      StudioBrushCategory.maruPen => 0.65,
+      StudioBrushCategory.fudeBrush => 1.35,
+      StudioBrushCategory.marker => 1.2,
+      StudioBrushCategory.pencilRough => 0.85,
+      StudioBrushCategory.oilPastel => 1.25,
+      StudioBrushCategory.watercolor => 1.6,
+      _ => 1.0,
+    };
+    final opacityScale = switch (stroke.brush) {
+      StudioBrushCategory.marker => 0.82,
+      StudioBrushCategory.pencilRough => 0.78,
+      StudioBrushCategory.oilPastel => 0.72,
+      StudioBrushCategory.watercolor => 0.28,
+      _ => 1.0,
+    };
+    final brushColor = effectiveColor.withValues(
+      alpha: effectiveColor.a * opacityScale,
+    );
     final paint = Paint()
-      ..color = effectiveColor
-      ..strokeWidth = max(1.0, stroke.size)
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
+      ..color = brushColor
+      ..strokeWidth = max(1.0, stroke.size * widthScale)
+      ..strokeCap = stroke.brush == StudioBrushCategory.marker
+          ? StrokeCap.square
+          : StrokeCap.round
+      ..strokeJoin = stroke.brush == StudioBrushCategory.marker
+          ? StrokeJoin.bevel
+          : StrokeJoin.round
       ..style = PaintingStyle.stroke
       ..blendMode = stroke.blendMode;
 
     if (stroke.brush == StudioBrushCategory.airbrush ||
+        stroke.brush == StudioBrushCategory.watercolor ||
         stroke.brush == StudioBrushCategory.blurTool) {
       paint.maskFilter = MaskFilter.blur(BlurStyle.normal, stroke.size * 0.4);
-    } else if (stroke.brush == StudioBrushCategory.smudge) {
+    } else if (stroke.brush == StudioBrushCategory.smudge ||
+        stroke.brush == StudioBrushCategory.oilPastel) {
       paint.maskFilter = MaskFilter.blur(BlurStyle.solid, stroke.size * 0.2);
     }
 
-    if (stroke.toneType != ScreenToneType.none) {
+    final toneType =
+        stroke.toneType == ScreenToneType.none &&
+            stroke.brush == StudioBrushCategory.screentoneBrush
+        ? ScreenToneType.dot
+        : stroke.toneType;
+    if (toneType != ScreenToneType.none) {
       _paintScreenToneArea(
         canvas,
         path,
-        stroke.toneType,
+        toneType,
         stroke.toneFrequency,
         stroke.toneAngle,
-        effectiveColor,
+        brushColor,
       );
     } else {
       canvas.drawPath(path, paint);
