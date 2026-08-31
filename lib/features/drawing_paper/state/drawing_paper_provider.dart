@@ -635,23 +635,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     }
   }
 
-  void duplicateActiveLayer() {
-    final layer = state.activeLayer;
-    if (layer == null) return;
-    _recordHistory('Duplicate Layer');
-
-    final layers = List<DrawingLayer>.from(state.payload.layers);
-    final dup = layer.copyWith(
-      id: 'layer_${DateTime.now().microsecondsSinceEpoch}',
-      name: '${layer.name} Copy',
-      strokes: List.of(layer.strokes),
-      shapes: List.of(layer.shapes),
-      texts: List.of(layer.texts),
-    );
-
-    layers.insert(state.activeLayerIndex, dup);
-    state = state.copyWith(payload: state.payload.copyWith(layers: layers));
-  }
+  void duplicateActiveLayer() => duplicateLayer(state.activeLayerIndex);
 
   void addFolderLayer({String? name}) {
     addLayer(name: name ?? 'Folder Group', type: LayerType.folder);
@@ -1104,13 +1088,48 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     );
   }
 
-  void updateActiveLayer(DrawingLayer Function(DrawingLayer) updater) {
-    if (state.payload.layers.isEmpty) return;
+  void updateLayerAt(int index, DrawingLayer Function(DrawingLayer) updater) {
+    if (index < 0 || index >= state.payload.layers.length) return;
     _recordHistory('Update Layer');
     final layers = List<DrawingLayer>.from(state.payload.layers);
-    final idx = state.activeLayerIndex.clamp(0, layers.length - 1);
-    layers[idx] = updater(layers[idx]);
+    layers[index] = updater(layers[index]);
     state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+    _rebuildRasterPreview();
+  }
+
+  void updateActiveLayer(DrawingLayer Function(DrawingLayer) updater) {
+    updateLayerAt(state.activeLayerIndex, updater);
+  }
+
+  void duplicateLayer(int index) {
+    if (index < 0 || index >= state.payload.layers.length) return;
+    _recordHistory('Duplicate Layer');
+    final source = state.payload.layers[index].clone();
+    final duplicate = source.copyWith(
+      id: 'layer_${DateTime.now().microsecondsSinceEpoch}',
+      name: '${source.name} Copy',
+    );
+    final layers = List<DrawingLayer>.from(state.payload.layers)
+      ..insert(index, duplicate);
+    state = state.copyWith(
+      payload: state.payload.copyWith(layers: layers),
+      activeLayerIndex: index,
+    );
+    _rebuildRasterPreview();
+  }
+
+  void clearLayerAt(int index) {
+    if (index < 0 || index >= state.payload.layers.length) return;
+    _recordHistory('Clear Layer');
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[index] = layers[index].copyWith(strokes: [], shapes: [], texts: []);
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        layers: layers,
+        rasterRevision: state.payload.rasterRevision + 1,
+        rasterOperations: const [],
+      ),
+    );
     _rebuildRasterPreview();
   }
 
@@ -1141,21 +1160,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     _rebuildRasterPreview();
   }
 
-  void clearActiveLayer() {
-    if (state.payload.layers.isEmpty) return;
-    _recordHistory('Clear Layer');
-    final layers = List<DrawingLayer>.from(state.payload.layers);
-    final idx = state.activeLayerIndex.clamp(0, layers.length - 1);
-    layers[idx] = layers[idx].copyWith(strokes: [], shapes: [], texts: []);
-    state = state.copyWith(
-      payload: state.payload.copyWith(
-        layers: layers,
-        rasterRevision: state.payload.rasterRevision + 1,
-        rasterOperations: const [],
-      ),
-    );
-    _rebuildRasterPreview();
-  }
+  void clearActiveLayer() => clearLayerAt(state.activeLayerIndex);
 
   // --- Manga & Comic Panels ---
   void setMangaStructure(MangaStructure structure) {
@@ -1182,6 +1187,23 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     );
     state = state.copyWith(
       payload: state.payload.copyWith(mangaStructure: updated),
+    );
+  }
+
+  void updateSpeechBalloon(SpeechBalloon updatedBalloon) {
+    final structure = state.payload.mangaStructure;
+    if (structure == null) return;
+    final index = structure.balloons.indexWhere(
+      (balloon) => balloon.id == updatedBalloon.id,
+    );
+    if (index == -1) return;
+    _recordHistory('Edit Speech Balloon');
+    final balloons = List<SpeechBalloon>.from(structure.balloons);
+    balloons[index] = updatedBalloon;
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        mangaStructure: structure.copyWith(balloons: balloons),
+      ),
     );
   }
 

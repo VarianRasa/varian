@@ -55,6 +55,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   final TextEditingController _textController = TextEditingController();
   final FocusNode _textFocusNode = FocusNode();
   TextObjectData? _editingTextObject;
+  SpeechBalloon? _editingBalloon;
   bool _editingNewText = false;
   double _pointerPressure = 1.0;
   double _pointerTilt = 0.0;
@@ -128,6 +129,16 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
       drawingStudioProviderFamily(widget.initialPayload).notifier,
     );
 
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      final wasEditing = _editingTextObject != null || _editingBalloon != null;
+      if (_editingTextObject != null) {
+        _finishInlineTextEdit(notifier, cancel: true);
+      } else if (_editingBalloon != null) {
+        _finishInlineBalloonEdit(notifier, cancel: true);
+      }
+      return wasEditing;
+    }
+
     if (event.logicalKey == LogicalKeyboardKey.keyH) {
       notifier.setTool(StudioTool.hand);
       return true;
@@ -192,6 +203,48 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
       }
     }
     return null;
+  }
+
+  SpeechBalloon? _balloonAt(DrawingStudioState state, Offset paperPos) {
+    final balloons = state.payload.mangaStructure?.balloons ?? const [];
+    for (final balloon in balloons.reversed) {
+      final rect = Rect.fromLTWH(
+        balloon.position.dx,
+        balloon.position.dy,
+        balloon.size.width,
+        balloon.size.height,
+      );
+      if (rect.contains(paperPos)) return balloon;
+    }
+    return null;
+  }
+
+  void _beginInlineBalloonEdit(SpeechBalloon balloon) {
+    _textController.value = TextEditingValue(
+      text: balloon.text,
+      selection: TextSelection.collapsed(offset: balloon.text.length),
+    );
+    setState(() => _editingBalloon = balloon);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _editingBalloon?.id == balloon.id) {
+        _textFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _finishInlineBalloonEdit(
+    DrawingStudioNotifier notifier, {
+    bool cancel = false,
+  }) {
+    final balloon = _editingBalloon;
+    if (balloon == null) return;
+    if (!cancel && _textController.text.trim().isNotEmpty) {
+      notifier.updateSpeechBalloon(
+        balloon.copyWith(text: _textController.text),
+      );
+    }
+    setState(() => _editingBalloon = null);
+    _textFocusNode.unfocus();
   }
 
   void _beginInlineTextEdit(Offset paperPos, DrawingStudioState state) {
@@ -276,6 +329,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
           child: Material(
             color: Colors.transparent,
             child: TextField(
+              key: const ValueKey('drawing-studio-inline-text-editor'),
               controller: _textController,
               focusNode: _textFocusNode,
               autofocus: true,
@@ -299,6 +353,64 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                 ),
               ),
               onSubmitted: (_) => _finishInlineTextEdit(notifier),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInlineBalloonEditor(
+    SpeechBalloon balloon,
+    Size viewportSize,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    final position = _paperToScreenCoord(
+      balloon.position,
+      viewportSize,
+      state.viewZoom,
+      state.viewRotation,
+      state.viewPan,
+      state.payload.pixelSize,
+    );
+    return Positioned(
+      left: position.dx,
+      top: position.dy,
+      width: max(64.0, balloon.size.width * state.viewZoom),
+      height: max(48.0, balloon.size.height * state.viewZoom),
+      child: Transform.rotate(
+        angle: state.viewRotation,
+        alignment: Alignment.topLeft,
+        child: TapRegion(
+          onTapOutside: (_) => _finishInlineBalloonEdit(notifier),
+          child: Material(
+            color: Colors.transparent,
+            child: TextField(
+              key: const ValueKey('drawing-studio-inline-balloon-editor'),
+              controller: _textController,
+              focusNode: _textFocusNode,
+              autofocus: true,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              maxLines: null,
+              expands: true,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: balloon.textColor,
+                fontSize: balloon.fontSize * state.viewZoom,
+                fontWeight: FontWeight.bold,
+              ),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: balloon.balloonColor.withValues(alpha: 0.94),
+                hintText: 'Balloon text',
+                contentPadding: const EdgeInsets.all(8),
+                border: OutlineInputBorder(
+                  borderSide: BorderSide(color: balloon.borderColor),
+                ),
+              ),
+              onSubmitted: (_) => _finishInlineBalloonEdit(notifier),
             ),
           ),
         ),
@@ -348,6 +460,12 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
             selection: state.selection,
           ),
         );
+        break;
+      case StudioTool.speechBalloon:
+        final balloon = _balloonAt(state, paperPos);
+        if (balloon != null) {
+          _beginInlineBalloonEdit(balloon);
+        }
         break;
       case StudioTool.eyedropper:
         final surface = state.rasterSurface;
@@ -439,6 +557,9 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                     }
                                   },
                                   child: GestureDetector(
+                                    key: const ValueKey(
+                                      'drawing-studio-canvas',
+                                    ),
                                     behavior: HitTestBehavior.opaque,
                                     onPanStart: (details) {
                                       if (_spacePressed ||
@@ -917,6 +1038,13 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                 if (_editingTextObject != null)
                                   _buildInlineTextEditor(
                                     _editingTextObject!,
+                                    viewportSize,
+                                    state,
+                                    notifier,
+                                  ),
+                                if (_editingBalloon != null)
+                                  _buildInlineBalloonEditor(
+                                    _editingBalloon!,
                                     viewportSize,
                                     state,
                                     notifier,

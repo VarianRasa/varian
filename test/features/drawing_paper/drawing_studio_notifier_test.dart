@@ -92,6 +92,27 @@ void main() {
     expect(notifier.state.payload.mangaStructure, isNull);
   });
 
+  test('speech balloon text can be edited without replacing the object', () {
+    final notifier = DrawingStudioNotifier(
+      DrawingPaperPayload(pixelWidth: 64, pixelHeight: 64),
+    );
+    const balloon = SpeechBalloon(
+      id: 'balloon_1',
+      position: Offset(8, 8),
+      size: Size(32, 20),
+      tailTarget: Offset(16, 40),
+    );
+
+    notifier.addSpeechBalloon(balloon);
+    notifier.updateSpeechBalloon(balloon.copyWith(text: 'Hello'));
+
+    expect(
+      notifier.state.payload.mangaStructure!.balloons.single.text,
+      'Hello',
+    );
+    expect(notifier.state.undoCount, 2);
+  });
+
   test('active straight ruler snaps committed stroke points', () {
     final notifier = DrawingStudioNotifier(
       DrawingPaperPayload(pixelWidth: 64, pixelHeight: 64),
@@ -213,5 +234,24 @@ void main() {
       notifier.state.rasterSurface!.sample(const Offset(8, 8)).toARGB32(),
       Colors.white.toARGB32(),
     );
+  });
+
+  test('layer row mutations target the requested layer index', () {
+    final notifier = DrawingStudioNotifier(
+      DrawingPaperPayload(
+        pixelWidth: 32,
+        pixelHeight: 32,
+        layers: const [
+          DrawingLayer(id: 'top', name: 'Top'),
+          DrawingLayer(id: 'bottom', name: 'Bottom'),
+        ],
+      ),
+    );
+
+    notifier.updateLayerAt(1, (layer) => layer.copyWith(visible: false));
+
+    expect(notifier.state.payload.layers[0].visible, isTrue);
+    expect(notifier.state.payload.layers[1].visible, isFalse);
+    expect(notifier.state.activeLayerIndex, 0);
   });
 }

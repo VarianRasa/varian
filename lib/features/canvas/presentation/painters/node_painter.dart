@@ -6,6 +6,7 @@ import 'grid_painter.dart';
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/domain/models/rich_text.dart';
 import 'package:varian/domain/models/table_formula.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
@@ -5175,6 +5176,163 @@ class NodePainter {
     urlPainter.paint(canvas, Offset(12, node.height - 34));
   }
 
+  static bool _drawingLayerVisible(
+    DrawingPaperPayload payload,
+    DrawingLayer layer,
+  ) {
+    if (!layer.visible) return false;
+    final visited = <String>{};
+    var parentId = layer.parentFolderId;
+    while (parentId != null && visited.add(parentId)) {
+      final parent = payload.layers.firstWhere(
+        (candidate) => candidate.id == parentId,
+        orElse: () => const DrawingLayer(id: '', name: '', visible: false),
+      );
+      if (!parent.visible) return false;
+      parentId = parent.parentFolderId;
+    }
+    return true;
+  }
+
+  static void _paintDrawingPaperOverlays(
+    Canvas canvas,
+    DrawingPaperPayload payload,
+  ) {
+    for (final layer in payload.layers.reversed) {
+      if (!_drawingLayerVisible(payload, layer) ||
+          layer.type == LayerType.folder) {
+        continue;
+      }
+      final layerOpacity = layer.opacity.clamp(0.0, 1.0);
+      for (final shape in layer.shapes) {
+        final path = shape.toPath();
+        if (shape.fill.a > 0) {
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = shape.fill.withValues(
+                alpha: shape.fill.a * layerOpacity,
+              )
+              ..style = PaintingStyle.fill,
+          );
+        }
+        if (shape.stroke.a > 0 && shape.strokeWidth > 0) {
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = shape.stroke.withValues(
+                alpha: shape.stroke.a * layerOpacity,
+              )
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = shape.strokeWidth,
+          );
+        }
+      }
+      for (final text in layer.texts) {
+        final style = TextStyle(
+          color: text.color.withValues(alpha: text.color.a * layerOpacity),
+          fontFamily: text.fontFamily,
+          fontSize: text.fontSize,
+          fontWeight: text.fontWeight,
+        );
+        if (text.outlineWidth > 0 && text.outlineColor.a > 0) {
+          final outlinePainter = TextPainter(
+            text: TextSpan(
+              text: text.text,
+              style: style.copyWith(
+                foreground: Paint()
+                  ..color = text.outlineColor.withValues(
+                    alpha: text.outlineColor.a * layerOpacity,
+                  )
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = text.outlineWidth,
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+            textAlign: text.textAlign,
+          )..layout(maxWidth: text.width);
+          outlinePainter.paint(canvas, Offset(text.x, text.y));
+        }
+        final textPainter = TextPainter(
+          text: TextSpan(text: text.text, style: style),
+          textDirection: TextDirection.ltr,
+          textAlign: text.textAlign,
+        )..layout(maxWidth: text.width);
+        textPainter.paint(canvas, Offset(text.x, text.y));
+      }
+    }
+
+    final structure = payload.mangaStructure;
+    if (structure == null) return;
+    for (final panel in structure.panels) {
+      if (panel.backgroundColor.a > 0) {
+        canvas.drawRect(panel.rect, Paint()..color = panel.backgroundColor);
+      }
+      canvas.drawRect(
+        panel.rect,
+        Paint()
+          ..color = panel.borderColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = panel.borderWidth,
+      );
+    }
+    for (final balloon in structure.balloons) {
+      final rect = Rect.fromLTWH(
+        balloon.position.dx,
+        balloon.position.dy,
+        balloon.size.width,
+        balloon.size.height,
+      );
+      final radius = balloon.type == SpeechBalloonType.squareWhisper
+          ? 4.0
+          : balloon.size.shortestSide * 0.28;
+      final balloonPaint = Paint()..color = balloon.balloonColor;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(radius)),
+        balloonPaint,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(radius)),
+        Paint()
+          ..color = balloon.borderColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = balloon.borderWidth,
+      );
+      final tail = Path()
+        ..moveTo(rect.center.dx - 8, rect.bottom - 2)
+        ..lineTo(balloon.tailTarget.dx, balloon.tailTarget.dy)
+        ..lineTo(rect.center.dx + 8, rect.bottom - 2)
+        ..close();
+      canvas.drawPath(tail, Paint()..color = balloon.balloonColor);
+      canvas.drawPath(
+        tail,
+        Paint()
+          ..color = balloon.borderColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = balloon.borderWidth,
+      );
+      final textPainter = TextPainter(
+        text: TextSpan(
+          text: balloon.text,
+          style: TextStyle(
+            color: balloon.textColor,
+            fontSize: balloon.fontSize,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.center,
+      )..layout(maxWidth: max(1.0, rect.width - 16));
+      textPainter.paint(
+        canvas,
+        Offset(
+          rect.center.dx - textPainter.width / 2,
+          rect.center.dy - textPainter.height / 2,
+        ),
+      );
+    }
+  }
+
   static void _paintDrawingPaper(Canvas canvas, CanvasNode node) {
     final payload = node.payload as DrawingPaperPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
@@ -5223,7 +5381,7 @@ class NodePainter {
     canvas.scale(scaleX, scaleY);
 
     for (final layer in payload.layers) {
-      if (!layer.visible) continue;
+      if (!_drawingLayerVisible(payload, layer)) continue;
       final layerOpacity = layer.opacity.clamp(0.0, 1.0);
       if (layerOpacity <= 0.0) continue;
 
@@ -5264,6 +5422,7 @@ class NodePainter {
         }
       }
     }
+    _paintDrawingPaperOverlays(canvas, payload);
     canvas.restore();
 
     // 6. Header Tag Preset Kertas di atas sudut kiri

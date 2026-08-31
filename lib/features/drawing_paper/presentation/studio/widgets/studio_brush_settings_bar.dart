@@ -28,7 +28,7 @@ class StudioBrushSettingsBar extends ConsumerWidget {
         border: Border(bottom: BorderSide(color: tokens.panelBorder)),
       ),
       child: SizedBox(
-        height: 40,
+        height: 60,
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: 12),

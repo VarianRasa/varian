@@ -143,8 +143,10 @@ class StudioLayerPanel extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.center,
                     children: [
                       _MiniToggle(
                         label: 'α-Lock',
@@ -210,7 +212,8 @@ class StudioLayerPanel extends ConsumerWidget {
                           tooltip: layer.visible ? 'Hide layer' : 'Show layer',
                           size: FButtonSizeVariant.sm,
                           onPressed: () {
-                            notifier.updateActiveLayer(
+                            notifier.updateLayerAt(
+                              index,
                               (l) => l.copyWith(visible: !l.visible),
                             );
                           },
@@ -270,13 +273,13 @@ class StudioLayerPanel extends ConsumerWidget {
                           ],
                           onSelected: (val) {
                             if (val == 'duplicate') {
-                              notifier.duplicateActiveLayer();
+                              notifier.duplicateLayer(index);
                             }
                             if (val == 'merge') {
                               notifier.mergeLayerDown(index);
                             }
                             if (val == 'clear') {
-                              notifier.clearActiveLayer();
+                              notifier.clearLayerAt(index);
                             }
                             if (val == 'delete') {
                               notifier.removeLayer(index);
