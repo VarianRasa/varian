@@ -72,7 +72,7 @@ bool _isLayerEditable(DrawingPaperPayload payload, DrawingLayer layer) {
 
 ({RasterSurface surface, double scale}) _buildPreviewRaster(
   DrawingPaperPayload payload,
-) => DrawingPaperRenderer.buildRasterPreview(payload);
+) => DrawingPaperRenderer.buildRasterPreview(payload, maxDimension: null);
 
 class DrawingStudioState {
   static const Object _unset = Object();

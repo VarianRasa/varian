@@ -46,6 +46,20 @@ void main() {
     },
   );
 
+  test('keeps the full document raster resolution for Focus Studio', () {
+    final notifier = DrawingStudioNotifier(
+      DrawingPaperPayload(
+        pixelWidth: 1200,
+        pixelHeight: 600,
+        paperColor: Colors.white,
+      ),
+    );
+
+    expect(notifier.state.rasterPreviewScale, 1.0);
+    expect(notifier.state.rasterSurface!.width, 1200);
+    expect(notifier.state.rasterSurface!.height, 600);
+  });
+
   test('editing a text object updates the existing layer object', () {
     const text = TextObjectData(id: 'text_1', text: 'Before');
     final notifier = DrawingStudioNotifier(

@@ -92,7 +92,12 @@ class StudioCanvasPainter extends CustomPainter {
         canvasPixelSize.width * rasterImageScale,
         canvasPixelSize.height * rasterImageScale,
       );
-      canvas.drawImageRect(rasterImage!, sourceRect, paperRect, Paint());
+      canvas.drawImageRect(
+        rasterImage!,
+        sourceRect,
+        paperRect,
+        Paint()..filterQuality = FilterQuality.high,
+      );
     }
 
     if (rasterImage == null) {
