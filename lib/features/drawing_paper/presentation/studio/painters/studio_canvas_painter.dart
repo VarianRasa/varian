@@ -85,7 +85,8 @@ class StudioCanvasPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(paperRect);
 
-    if (rasterImage != null) {
+    final canRenderStrokesAsVector = payload.rasterOperations.isEmpty;
+    if (rasterImage != null && !canRenderStrokesAsVector) {
       final sourceRect = Rect.fromLTWH(
         0,
         0,
@@ -100,9 +101,10 @@ class StudioCanvasPainter extends CustomPainter {
       );
     }
 
-    if (rasterImage == null) {
-      // The preview surface already contains strokes and raster operations.
-      // Keep legacy strokes visible while an image is being decoded.
+    if (canRenderStrokesAsVector || rasterImage == null) {
+      // Regular strokes stay as paths so thin pen lines are not limited by a
+      // downsampled bitmap. Raster operations still use the decoded surface,
+      // with this path as a temporary fallback while it is being decoded.
       for (int i = payload.layers.length - 1; i >= 0; i--) {
         final layer = payload.layers[i];
         if (!layer.visible || layer.type == LayerType.folder) continue;
