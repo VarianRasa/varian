@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -85,6 +87,34 @@ void main() {
       OpenDocumentTab(projectId: 'one', name: 'Renamed document'),
       OpenDocumentTab(projectId: 'two', name: 'Second document'),
     ]);
+  });
+
+  test('does not restore tabs for trashed projects', () async {
+    final storage = LocalStorageService();
+    final now = DateTime.now();
+    await storage.saveProjectMetadata(
+      LocalProjectMetadata(
+        id: 'trashed',
+        name: 'Deleted document',
+        createdAt: now,
+        updatedAt: now,
+        status: ProjectStatus.trashed,
+      ),
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'ccs_open_document_tabs',
+      jsonEncode([
+        {'projectId': 'trashed', 'name': 'Deleted document'},
+      ]),
+    );
+
+    final tabs = OpenDocumentTabsNotifier(storage);
+    addTearDown(tabs.dispose);
+    await tabs.ready;
+
+    expect(tabs.state, isEmpty);
+    expect(jsonDecode(prefs.getString('ccs_open_document_tabs')!), isEmpty);
   });
 
   test('closes a tab and restores the remaining tabs', () async {

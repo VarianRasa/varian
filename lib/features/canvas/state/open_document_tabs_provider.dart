@@ -43,7 +43,8 @@ class OpenDocumentTabsNotifier extends StateNotifier<List<OpenDocumentTab>> {
       final prefs = await SharedPreferences.getInstance();
       final projects = await _storage.getProjects();
       final namesById = {
-        for (final project in projects) project.id: project.name,
+        for (final project in projects)
+          if (project.status != ProjectStatus.trashed) project.id: project.name,
       };
       final raw = prefs.getString(_storageKey);
       if (raw == null || raw.isEmpty) return;
@@ -70,7 +71,10 @@ class OpenDocumentTabsNotifier extends StateNotifier<List<OpenDocumentTab>> {
                 : 'Untitled Project');
         restored.add(OpenDocumentTab(projectId: projectId, name: name));
       }
-      if (mounted) state = restored;
+      if (mounted) {
+        state = restored;
+        if (restored.length != decoded.length) await _persist();
+      }
     } catch (error) {
       debugPrint('[OpenDocumentTabs] Could not load tabs: $error');
     }

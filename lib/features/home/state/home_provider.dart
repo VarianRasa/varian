@@ -2,12 +2,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../../../data/local/local_storage_service.dart';
 import '../../canvas/state/autosave_controller.dart';
+import '../../canvas/state/open_document_tabs_provider.dart';
 
 final homeProjectsProvider =
     StateNotifierProvider<
       HomeProjectsNotifier,
       AsyncValue<List<LocalProjectMetadata>>
-    >((ref) => HomeProjectsNotifier(ref.read(localStorageServiceProvider)));
+    >(
+      (ref) => HomeProjectsNotifier(
+        ref.read(localStorageServiceProvider),
+        ref.read(openDocumentTabsProvider.notifier),
+      ),
+    );
 
 final homeProjectStatusProvider = StateProvider<ProjectStatus>(
   (ref) => ProjectStatus.active,
@@ -16,8 +22,9 @@ final homeProjectStatusProvider = StateProvider<ProjectStatus>(
 class HomeProjectsNotifier
     extends StateNotifier<AsyncValue<List<LocalProjectMetadata>>> {
   final LocalStorageService _storageService;
+  final OpenDocumentTabsNotifier _openDocumentTabs;
 
-  HomeProjectsNotifier(this._storageService)
+  HomeProjectsNotifier(this._storageService, this._openDocumentTabs)
     : super(const AsyncValue.loading()) {
     loadProjects();
   }
@@ -49,6 +56,7 @@ class HomeProjectsNotifier
 
   Future<void> deleteProject(String id) async {
     await _storageService.deleteProject(id);
+    await _openDocumentTabs.close(id);
     await loadProjects();
   }
 
@@ -70,6 +78,7 @@ class HomeProjectsNotifier
 
   Future<void> purgeProject(String id) async {
     await _storageService.purgeProject(id);
+    await _openDocumentTabs.close(id);
     await loadProjects();
   }
 

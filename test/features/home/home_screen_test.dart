@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/home/presentation/home_screen.dart';
 import '../../test_app.dart';
 
@@ -94,6 +96,55 @@ void main() {
       (await LocalStorageService().getProjects()).single.status,
       ProjectStatus.trashed,
     );
+  });
+
+  testWidgets('closes the open tab after moving a document to trash', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      final deleted = project('delete-me', 'Delete me');
+      SharedPreferences.setMockInitialValues({
+        'ccs_local_projects_list': jsonEncode([deleted.toJson()]),
+      });
+      final storage = LocalStorageService();
+      final tabs = OpenDocumentTabsNotifier(storage);
+      await tabs.open(projectId: deleted.id, name: deleted.name);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [openDocumentTabsProvider.overrideWith((ref) => tabs)],
+          child: testForuiApp(const HomeScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('document-tab-delete-me')),
+        findsOneWidget,
+      );
+      final actions = find.bySemanticsLabel('Project actions');
+      await tester.ensureVisible(actions);
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('MOVE TO TRASH'));
+      await tester.pumpAndSettle();
+
+      expect(tabs.state, isEmpty);
+      expect(
+        find.byKey(const ValueKey('document-tab-delete-me')),
+        findsNothing,
+      );
+      expect(
+        (await storage.getProjects()).single.status,
+        ProjectStatus.trashed,
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('requires confirmation before permanent deletion', (
