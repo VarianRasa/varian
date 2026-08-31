@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/platform/desktop_window_manager.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/desktop_window_resize_area.dart';
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 
@@ -41,10 +42,6 @@ class DesktopWindowTitleBar extends ConsumerStatefulWidget {
 
 class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
   bool _maximized = false;
-  int _dragSession = 0;
-  Offset _pendingDragDelta = Offset.zero;
-  Offset? _dragWindowPosition;
-  bool _dragUpdateScheduled = false;
 
   bool get _isWindows =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
@@ -92,6 +89,8 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
           await desktopWindowManager.toggleMaximize();
         case 'close':
           await desktopWindowManager.close();
+        case 'startDragging':
+          await desktopWindowManager.startDragging();
       }
     } on MissingPluginException {
       // Widget tests and older runners do not expose the native plugin.
@@ -100,47 +99,7 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
     }
   }
 
-  void _beginDragging(DragStartDetails _) {
-    _dragSession++;
-    _pendingDragDelta = Offset.zero;
-    _dragWindowPosition = null;
-  }
-
-  void _updateDragging(DragUpdateDetails details) {
-    _pendingDragDelta += details.delta;
-    if (_dragUpdateScheduled) return;
-
-    _dragUpdateScheduled = true;
-    unawaited(_flushDragUpdate(_dragSession));
-  }
-
-  Future<void> _flushDragUpdate(int session) async {
-    try {
-      final delta = _pendingDragDelta;
-      _pendingDragDelta = Offset.zero;
-      if (delta == Offset.zero) return;
-
-      final windowPosition =
-          _dragWindowPosition ?? await desktopWindowManager.getPosition();
-      if (!mounted || session != _dragSession) return;
-
-      final nextPosition = windowPosition + delta;
-      _dragWindowPosition = nextPosition;
-      await desktopWindowManager.setPosition(nextPosition);
-    } on MissingPluginException {
-      // Widget tests and older runners do not expose the native plugin.
-    } on PlatformException {
-      // Keep the editor usable if the native plugin cannot move the window.
-    } finally {
-      _dragUpdateScheduled = false;
-      if (mounted &&
-          session == _dragSession &&
-          _pendingDragDelta != Offset.zero) {
-        _dragUpdateScheduled = true;
-        unawaited(_flushDragUpdate(session));
-      }
-    }
-  }
+  void _startDragging() => unawaited(_invokeWindowMethod('startDragging'));
 
   void _toggleMaximize() => unawaited(_invokeWindowMethod('toggleMaximize'));
 
@@ -162,11 +121,15 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
       );
     }
 
-    return Column(
-      children: [
-        _buildWindowsTitleBar(context),
-        Expanded(child: widget.child),
-      ],
+    return DesktopWindowResizeArea(
+      key: const ValueKey('desktop-window-resize-area'),
+      enabled: !_maximized,
+      child: Column(
+        children: [
+          _buildWindowsTitleBar(context),
+          Expanded(child: widget.child),
+        ],
+      ),
     );
   }
 
@@ -243,8 +206,7 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
         key: key,
         behavior: HitTestBehavior.opaque,
         onDoubleTap: _toggleMaximize,
-        onPanStart: _beginDragging,
-        onPanUpdate: _updateDragging,
+        onPanStart: (_) => _startDragging(),
         child: child,
       );
 

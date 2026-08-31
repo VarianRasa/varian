@@ -134,10 +134,10 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
-  // Keep the system menu and window controls while letting Flutter render the
-  // fixed-size title bar inside the client area.
+  // Keep the system menu, window controls, and native sizing frame while
+  // letting Flutter render the title bar inside the client area.
   constexpr DWORD kWindowStyle = WS_OVERLAPPED | WS_SYSMENU | WS_MINIMIZEBOX |
-                                 WS_MAXIMIZEBOX;
+                                 WS_MAXIMIZEBOX | WS_THICKFRAME;
   HWND window = CreateWindow(
       window_class, title.c_str(), kWindowStyle,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
@@ -189,8 +189,8 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
 
     case WM_NCHITTEST:
-      // A restored window is intentionally fixed-size. Keep every point in the
-      // client area so no edge or corner can start a resize.
+      // Keep Flutter's client area interactive. Resize edge hit-testing is
+      // provided by the Flutter overlay, which starts the native resize loop.
       return HTCLIENT;
 
     case WM_DESTROY:

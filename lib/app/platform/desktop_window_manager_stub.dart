@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 typedef WindowStateListener = void Function(bool maximized);
 
 class DesktopWindowManager {
@@ -13,9 +11,7 @@ class DesktopWindowManager {
 
   Future<void> close() async {}
 
-  Future<Offset> getPosition() async => Offset.zero;
-
-  Future<void> setPosition(Offset position) async {}
+  Future<void> startDragging() async {}
 
   void addListener(WindowStateListener listener) {}
 

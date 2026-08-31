@@ -101,45 +101,50 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
           ],
           SizedBox(width: compact ? 8 : 12),
         ],
-        Expanded(
-          child: SingleChildScrollView(
+        Flexible(
+          fit: FlexFit.loose,
+          child: ListView(
             scrollDirection: Axis.horizontal,
+            shrinkWrap: true,
             padding: EdgeInsets.only(top: titleBarStyle ? 2 : 5),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var index = 0; index < tabs.length; index++)
-                  _DocumentTab(
-                    key: ValueKey(
-                      'document-tab-shell-${tabs[index].projectId}',
-                    ),
-                    tab: tabs[index],
-                    active: tabs[index].projectId == activeProjectId,
-                    titleBarStyle: titleBarStyle,
-                    onPressed:
-                        tabs[index].projectId == activeProjectId ||
-                            onSelectDocument == null
-                        ? null
-                        : () => unawaited(
-                            onSelectDocument!(context, tabs[index]),
-                          ),
-                    onClosePressed: onCloseDocument == null
-                        ? null
-                        : () => unawaited(
-                            onCloseDocument!(
-                              context,
-                              tabs[index],
-                              tabs.length <= 1
-                                  ? null
-                                  : index > 0
-                                  ? tabs[index - 1]
-                                  : tabs[index + 1],
-                              tabs[index].projectId == activeProjectId,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var index = 0; index < tabs.length; index++)
+                    _DocumentTab(
+                      key: ValueKey(
+                        'document-tab-shell-${tabs[index].projectId}',
+                      ),
+                      tab: tabs[index],
+                      active: tabs[index].projectId == activeProjectId,
+                      titleBarStyle: titleBarStyle,
+                      onPressed:
+                          tabs[index].projectId == activeProjectId ||
+                              onSelectDocument == null
+                          ? null
+                          : () => unawaited(
+                              onSelectDocument!(context, tabs[index]),
                             ),
-                          ),
-                  ),
-              ],
-            ),
+                      onClosePressed: onCloseDocument == null
+                          ? null
+                          : () => unawaited(
+                              onCloseDocument!(
+                                context,
+                                tabs[index],
+                                tabs.length <= 1
+                                    ? null
+                                    : index > 0
+                                    ? tabs[index - 1]
+                                    : tabs[index + 1],
+                                tabs[index].projectId == activeProjectId,
+                              ),
+                            ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
         if (onCreateProject != null || !titleBarStyle) ...[

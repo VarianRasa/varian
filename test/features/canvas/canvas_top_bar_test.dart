@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -238,6 +239,10 @@ void main() {
       expect(find.text('varian'), findsOneWidget);
       expect(find.text('DOCUMENTS'), findsNothing);
       expect(
+        find.byKey(const ValueKey('desktop-window-resize-area')),
+        findsOneWidget,
+      );
+      expect(
         find.byKey(const ValueKey('desktop-window-brand-drag-area')),
         findsOneWidget,
       );
@@ -260,6 +265,146 @@ void main() {
       await tester.tap(find.byTooltip('Minimize window'));
       await tester.pump();
     } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('keeps the create button immediately after the last tab', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      final storage = LocalStorageService();
+      final now = DateTime.now();
+      await storage.saveProjectMetadata(
+        LocalProjectMetadata(
+          id: 'tab-order-doc',
+          name: 'Tab order document',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final tabs = OpenDocumentTabsNotifier(storage);
+      await tabs.open(projectId: 'tab-order-doc', name: 'Tab order document');
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [openDocumentTabsProvider.overrideWith((ref) => tabs)],
+          child: testForuiApp(
+            DesktopWindowTitleBar(
+              activeProjectId: 'tab-order-doc',
+              onCreateProject: (_) async {},
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final tabRect = tester.getRect(
+        find.byKey(const ValueKey('document-tab-tab-order-doc')),
+      );
+      final createRect = tester.getRect(find.byTooltip('Create new project'));
+      final titleBarRect = tester.getRect(
+        find.byKey(const ValueKey('desktop-window-title-bar')),
+      );
+
+      expect(createRect.left, greaterThanOrEqualTo(tabRect.right));
+      expect(createRect.center.dx, lessThan(titleBarRect.center.dx));
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('uses native dragging only from non-interactive title areas', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    final calls = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('window_manager');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'isMaximized' || call.method == 'isFullScreen') {
+        return false;
+      }
+      return null;
+    });
+
+    try {
+      var selected = false;
+      var created = false;
+      final storage = LocalStorageService();
+      final now = DateTime.now();
+      for (final id in ['drag-tab-one', 'drag-tab-two']) {
+        await storage.saveProjectMetadata(
+          LocalProjectMetadata(
+            id: id,
+            name: 'Document $id',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+      final tabs = OpenDocumentTabsNotifier(storage);
+      await tabs.open(projectId: 'drag-tab-one', name: 'Document one');
+      await tabs.open(projectId: 'drag-tab-two', name: 'Document two');
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [openDocumentTabsProvider.overrideWith((ref) => tabs)],
+          child: testForuiApp(
+            DesktopWindowTitleBar(
+              activeProjectId: 'drag-tab-two',
+              onCreateProject: (_) async => created = true,
+              onSelectDocument: (_, _) async => selected = true,
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> dragFrom(Key key) async {
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.byKey(key)),
+        );
+        await gesture.moveBy(const Offset(24, 12));
+        await tester.pump();
+        await gesture.up();
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      await dragFrom(const ValueKey('desktop-window-brand-drag-area'));
+      await dragFrom(const ValueKey('desktop-window-empty-drag-area'));
+      expect(calls.where((method) => method == 'startDragging'), hasLength(2));
+
+      final tabRect = tester.getRect(
+        find.byKey(const ValueKey('document-tab-drag-tab-one')),
+      );
+      final brandRect = tester.getRect(
+        find.byKey(const ValueKey('desktop-window-brand-drag-area')),
+      );
+      final visibleTabLeft = tabRect.left < brandRect.right
+          ? brandRect.right
+          : tabRect.left;
+      expect(visibleTabLeft, lessThan(tabRect.right));
+      await tester.tapAt(
+        Offset((visibleTabLeft + tabRect.right) / 2, tabRect.center.dy),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(
+        tester.getCenter(find.byKey(const ValueKey('create-project-tab'))),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(selected, isTrue);
+      expect(created, isTrue);
+      expect(calls.where((method) => method == 'startDragging'), hasLength(2));
+    } finally {
+      messenger.setMockMethodCallHandler(channel, null);
       await tester.pumpWidget(const SizedBox.shrink());
       debugDefaultTargetPlatformOverride = null;
     }
