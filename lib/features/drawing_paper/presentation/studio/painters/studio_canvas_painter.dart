@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 
 class StudioCanvasPainter extends CustomPainter {
@@ -90,39 +91,33 @@ class StudioCanvasPainter extends CustomPainter {
       canvas.drawImageRect(rasterImage!, sourceRect, paperRect, Paint());
     }
 
-    for (int i = payload.layers.length - 1; i >= 0; i--) {
-      final layer = payload.layers[i];
-      if (!layer.visible) continue;
-      final layerOpacity = layer.opacity.clamp(0.0, 1.0);
-      if (layerOpacity <= 0.0) continue;
-
-      if (rasterImage == null) {
-        for (final stroke in layer.strokes) {
-          _paintStroke(canvas, stroke, layerOpacity);
-        }
+    if (rasterImage == null) {
+      // The preview surface already contains strokes and raster operations.
+      // Keep legacy strokes visible while an image is being decoded.
+      for (int i = payload.layers.length - 1; i >= 0; i--) {
+        final layer = payload.layers[i];
+        if (!layer.visible || layer.type == LayerType.folder) continue;
+        _paintLegacyStrokes(canvas, layer);
       }
+    }
+    DrawingPaperRenderer.paintOverlays(canvas, payload);
 
-      for (final shape in layer.shapes) {
-        _paintVectorShape(canvas, shape, layerOpacity);
-      }
-
-      for (final text in layer.texts) {
-        _paintTextObject(canvas, text, layerOpacity);
-      }
-
-      // Render active live stroke on top of the active layer
-      if (i == activeLayerIndex && activePoints.length >= 2) {
-        final liveStroke = DrawingStroke(
-          id: 'live_stroke',
-          brush: activeBrush,
-          color: activeColor,
-          size: activeSize,
-          opacity: activeOpacity,
-          points: activePoints,
-          isEraser: isEraser,
-        );
-        _paintStroke(canvas, liveStroke, layerOpacity);
-      }
+    final activeLayer = payload.layers.isEmpty
+        ? null
+        : payload.layers[activeLayerIndex.clamp(0, payload.layers.length - 1)];
+    if (activeLayer != null &&
+        activeLayer.visible &&
+        activePoints.length >= 2) {
+      final liveStroke = DrawingStroke(
+        id: 'live_stroke',
+        brush: activeBrush,
+        color: activeColor,
+        size: activeSize,
+        opacity: activeOpacity,
+        points: activePoints,
+        isEraser: isEraser,
+      );
+      _paintStroke(canvas, liveStroke, activeLayer.opacity);
     }
 
     // 6. Grid & Pixel Grid Overlays
@@ -159,6 +154,12 @@ class StudioCanvasPainter extends CustomPainter {
     );
 
     canvas.restore();
+  }
+
+  void _paintLegacyStrokes(Canvas canvas, DrawingLayer layer) {
+    for (final stroke in layer.strokes) {
+      _paintStroke(canvas, stroke, layer.opacity.clamp(0.0, 1.0).toDouble());
+    }
   }
 
   void _paintStroke(Canvas canvas, DrawingStroke stroke, double layerOpacity) {
@@ -254,92 +255,6 @@ class StudioCanvasPainter extends CustomPainter {
     } else {
       canvas.drawPath(path, paint);
     }
-  }
-
-  void _paintVectorShape(
-    Canvas canvas,
-    VectorShapeObject shape,
-    double layerOpacity,
-  ) {
-    final path = shape.toPath();
-    final fillPaint = Paint()
-      ..color = shape.fill.withValues(alpha: shape.fill.a * layerOpacity)
-      ..style = PaintingStyle.fill;
-    final strokePaint = Paint()
-      ..color = shape.stroke.withValues(alpha: shape.stroke.a * layerOpacity)
-      ..strokeWidth = shape.strokeWidth
-      ..style = PaintingStyle.stroke;
-
-    if (shape.toneType != ScreenToneType.none) {
-      _paintScreenToneArea(
-        canvas,
-        path,
-        shape.toneType,
-        shape.toneFrequency,
-        shape.toneAngle,
-        shape.stroke,
-      );
-    } else if (shape.fill.a > 0) {
-      canvas.drawPath(path, fillPaint);
-    }
-
-    if (shape.strokeWidth > 0 && shape.stroke.a > 0) {
-      canvas.drawPath(path, strokePaint);
-    }
-  }
-
-  void _paintTextObject(
-    Canvas canvas,
-    TextObjectData textObj,
-    double layerOpacity,
-  ) {
-    canvas.save();
-    canvas.translate(textObj.x, textObj.y);
-
-    final style = TextStyle(
-      color: textObj.color.withValues(alpha: textObj.color.a * layerOpacity),
-      fontSize: textObj.fontSize,
-      fontWeight: textObj.fontWeight,
-      fontFamily: textObj.fontFamily,
-    );
-
-    if (textObj.isVertical) {
-      final chars = textObj.text.split('');
-      double curY = 0;
-      for (final ch in chars) {
-        final tp = TextPainter(
-          text: TextSpan(text: ch, style: style),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        tp.paint(canvas, Offset(0, curY));
-        curY += tp.height * 0.9;
-      }
-    } else {
-      if (textObj.outlineWidth > 0 && textObj.outlineColor.a > 0) {
-        final outlineStyle = style.copyWith(
-          foreground: Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = textObj.outlineWidth
-            ..color = textObj.outlineColor.withValues(
-              alpha: textObj.outlineColor.a * layerOpacity,
-            ),
-        );
-        final tpOut = TextPainter(
-          text: TextSpan(text: textObj.text, style: outlineStyle),
-          textDirection: TextDirection.ltr,
-          textAlign: textObj.textAlign,
-        )..layout(maxWidth: textObj.width);
-        tpOut.paint(canvas, Offset.zero);
-      }
-
-      final tp = TextPainter(
-        text: TextSpan(text: textObj.text, style: style),
-        textDirection: TextDirection.ltr,
-        textAlign: textObj.textAlign,
-      )..layout(maxWidth: textObj.width);
-      tp.paint(canvas, Offset.zero);
-    }
-    canvas.restore();
   }
 
   void _paintScreenToneArea(

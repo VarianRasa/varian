@@ -6,6 +6,7 @@ import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/timelapse_recorder.dart';
 
@@ -71,104 +72,7 @@ bool _isLayerEditable(DrawingPaperPayload payload, DrawingLayer layer) {
 
 ({RasterSurface surface, double scale}) _buildPreviewRaster(
   DrawingPaperPayload payload,
-) {
-  const maxDimension = 1024.0;
-  final largestDimension = max(payload.pixelWidth, payload.pixelHeight);
-  final scale = largestDimension > maxDimension
-      ? maxDimension / largestDimension
-      : 1.0;
-  final surface = RasterSurface.solid(
-    max(1, (payload.pixelWidth * scale).round()),
-    max(1, (payload.pixelHeight * scale).round()),
-    payload.paperColor,
-  );
-  final engine = RasterCanvasEngine(surface);
-
-  for (int i = payload.layers.length - 1; i >= 0; i--) {
-    final layer = payload.layers[i];
-    if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
-      continue;
-    }
-    for (final stroke in layer.strokes) {
-      engine.drawStroke(
-        points: stroke.points.map((point) => point.offset * scale).toList(),
-        pressures: stroke.points.map((point) => point.pressure).toList(),
-        color: stroke.color,
-        size: stroke.size * scale,
-        opacity: stroke.opacity * layer.opacity,
-        eraser: stroke.isEraser,
-        soft:
-            stroke.brush == StudioBrushCategory.airbrush ||
-            stroke.brush == StudioBrushCategory.watercolor ||
-            stroke.brush == StudioBrushCategory.eraserSoft,
-        brush: stroke.brush,
-      );
-    }
-  }
-
-  SelectionMask? scaleSelection(SelectionMask? selection) {
-    if (selection == null) return null;
-    return selection.copyWith(
-      outlinePoints: selection.outlinePoints
-          .map((point) => point * scale)
-          .toList(),
-      boundingBox: selection.boundingBox == null
-          ? null
-          : Rect.fromLTWH(
-              selection.boundingBox!.left * scale,
-              selection.boundingBox!.top * scale,
-              selection.boundingBox!.width * scale,
-              selection.boundingBox!.height * scale,
-            ),
-    );
-  }
-
-  for (final operation in payload.rasterOperations) {
-    final selection = scaleSelection(operation.selection);
-    switch (operation.kind) {
-      case RasterEditKind.bucketFill:
-        engine.bucketFill(
-          seedPoint: operation.seedPoint * scale,
-          color: operation.color,
-          tolerance: operation.tolerance,
-          selection: selection,
-        );
-      case RasterEditKind.smudge:
-        engine.smudge(
-          points: operation.points.map((point) => point * scale).toList(),
-          radius: operation.radius * scale,
-          strength: operation.strength,
-          selection: selection,
-        );
-      case RasterEditKind.blur:
-        engine.blur(
-          points: operation.points.map((point) => point * scale).toList(),
-          radius: operation.radius * scale,
-          strength: operation.strength,
-          selection: selection,
-        );
-      case RasterEditKind.transform:
-        final bounds = operation.bounds;
-        if (bounds != null) {
-          engine.transform(
-            bounds: Rect.fromLTWH(
-              bounds.left * scale,
-              bounds.top * scale,
-              bounds.width * scale,
-              bounds.height * scale,
-            ),
-            translation: operation.translation * scale,
-            scale: operation.scale,
-            rotation: operation.rotation,
-            flipH: operation.flipH,
-            flipV: operation.flipV,
-            selection: selection,
-          );
-        }
-    }
-  }
-  return (surface: surface, scale: scale);
-}
+) => DrawingPaperRenderer.buildRasterPreview(payload);
 
 class DrawingStudioState {
   static const Object _unset = Object();

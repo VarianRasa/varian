@@ -6,7 +6,9 @@ import 'package:flutter/rendering.dart';
 import '../../domain/models/component_payload.dart';
 import '../../domain/models/connector_edge.dart';
 import '../../domain/models/document.dart';
+import '../../domain/models/drawing_paper_payload.dart';
 import '../../domain/models/drawing_payload.dart';
+import '../drawing_paper/domain/services/drawing_paper_renderer.dart';
 import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
 import '../../domain/models/rich_text.dart';
@@ -266,6 +268,16 @@ class ExportService {
       return null;
     }
   }
+
+  static Future<Uint8List?> exportDrawingPaperPng(
+    DrawingPaperPayload payload, {
+    bool fullResolution = true,
+  }) => DrawingPaperRenderer.renderPng(
+    payload,
+    maxDimension: fullResolution
+        ? null
+        : DrawingPaperRenderer.defaultPreviewMaxDimension,
+  );
 
   static String exportVectorSvg(CanvasDocument document) {
     final nodes = document.nodes.where((n) => n.visible).toList();
