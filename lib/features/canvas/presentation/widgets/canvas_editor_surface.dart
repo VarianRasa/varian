@@ -222,6 +222,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       (_, next) => _closeDisabledPanels(next),
       fireImmediately: true,
     );
+    ref.listenManual<List<CanvasNode>>(
+      documentNodesProvider,
+      (_, next) => _syncDrawingPaperPreviews(next),
+      fireImmediately: true,
+    );
     _documentTitle = widget.projectName.trim().isEmpty
         ? 'Untitled Project'
         : widget.projectName.trim();
@@ -816,31 +821,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     for (final node in nodes) {
       final payload = node.payload;
       if (payload is! DrawingPaperPayload) continue;
-      final reference = payload.compositePreviewRef;
-      if (reference == null || reference.isEmpty) continue;
-      if (CanvasImageCache.instance.getImage(reference) != null ||
-          !_drawingPaperPreviewLoads.add(reference)) {
-        continue;
-      }
-
-      unawaited(() async {
-        try {
-          final expected = DrawingPaperPersistence.previewReferenceForPayload(
-            payload,
-            nodeId: node.id,
-          );
-          if (reference != expected) return;
-          final bytes = await _drawingPaperPersistence.readPreview(payload);
-          if (bytes != null && bytes.isNotEmpty) {
-            await CanvasImageCache.instance.decodeAndCacheBytes(
-              reference,
-              bytes,
-            );
-          }
-        } finally {
-          _drawingPaperPreviewLoads.remove(reference);
-        }
-      }());
+      _prepareDrawingPaperPreview(node, payload);
     }
   }
 
@@ -1310,7 +1291,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
     final viewport = ref.watch(viewportProvider);
     final nodes = ref.watch(documentNodesProvider);
-    _syncDrawingPaperPreviews(nodes);
     if (widget.services.trackVideoObjectUrls) _trackVideoObjectUrls(nodes);
     final edges = ref.watch(documentEdgesProvider);
     final cursors = ref.watch(remoteCursorsProvider);
