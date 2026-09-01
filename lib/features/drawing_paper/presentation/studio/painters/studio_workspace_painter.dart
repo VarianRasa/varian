@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 
 import 'studio_canvas_painter.dart';
@@ -67,6 +68,22 @@ class StudioWorkspacePainter extends CustomPainter {
     canvas.scale(zoom, zoom);
     canvas.translate(-workspaceCenter.dx, -workspaceCenter.dy);
 
+    final workspaceRect = DrawingPaperRenderer.workspaceBoundsForPages(
+      pages.map((pageData) => pageData.page),
+    );
+    if (!workspaceRect.isEmpty) {
+      canvas.drawShadow(
+        Path()..addRect(workspaceRect),
+        Colors.black,
+        16.0,
+        true,
+      );
+      canvas.drawRect(
+        workspaceRect,
+        Paint()..color = pages.first.page.payload.paperColor,
+      );
+    }
+
     for (final pageData in pages) {
       final page = pageData.page;
       final isActive = page.id == activePageId;
@@ -91,24 +108,19 @@ class StudioWorkspacePainter extends CustomPainter {
         canvasPixelSize: page.payload.pixelSize,
         activeLayerIndex: isActive ? activeLayerIndex : 0,
         applyTransform: false,
+        paintPaperChrome: false,
       ).paint(canvas, page.payload.pixelSize);
       canvas.restore();
+    }
 
-      if (isActive) {
-        final rect = Rect.fromLTWH(
-          page.position.dx,
-          page.position.dy,
-          page.payload.pixelWidth,
-          page.payload.pixelHeight,
-        );
-        canvas.drawRect(
-          rect,
-          Paint()
-            ..color = const Color(0xFF2563EB)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 3.0 / zoom,
-        );
-      }
+    if (!workspaceRect.isEmpty) {
+      canvas.drawRect(
+        workspaceRect,
+        Paint()
+          ..color = const Color(0xFF64748B)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0 / zoom,
+      );
     }
 
     canvas.restore();

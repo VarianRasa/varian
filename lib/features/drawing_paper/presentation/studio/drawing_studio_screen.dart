@@ -68,6 +68,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   final Map<String, double> _rasterImageScales = {};
   final Map<String, int> _decodedRasterRevisions = {};
   final Set<String> _rasterDecodePending = {};
+  String? _gesturePageId;
   Offset? _shapeStartPos;
   bool _isTransforming = false;
   Offset? _transformStartPos;
@@ -102,18 +103,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   @override
   void initState() {
     super.initState();
-    _pages = [
-      DrawingPaperPage(
-        id: 'root-page',
-        position: Offset.zero,
-        payload: widget.initialPayload.copyWith(studioPages: const []),
-      ),
-      ...widget.initialPayload.studioPages.map(
-        (page) => page.copyWith(
-          payload: page.payload.copyWith(studioPages: const []),
-        ),
-      ),
-    ];
+    _pages = DrawingPaperRenderer.workspacePages(widget.initialPayload);
     _activePageId = _pages.first.id;
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
   }
@@ -336,25 +326,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     return false;
   }
 
-  Rect _workspaceBounds() {
-    var bounds = Rect.fromLTWH(
-      _pages.first.position.dx,
-      _pages.first.position.dy,
-      _pages.first.payload.pixelWidth,
-      _pages.first.payload.pixelHeight,
-    );
-    for (final page in _pages.skip(1)) {
-      bounds = bounds.expandToInclude(
-        Rect.fromLTWH(
-          page.position.dx,
-          page.position.dy,
-          page.payload.pixelWidth,
-          page.payload.pixelHeight,
-        ),
-      );
-    }
-    return bounds;
-  }
+  Rect _workspaceBounds() =>
+      DrawingPaperRenderer.workspaceBoundsForPages(_pages);
 
   Offset _screenToWorkspaceCoord(
     Offset screenPos,
@@ -415,6 +388,14 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   DrawingPaperPage get _activePage =>
       _pages.firstWhere((page) => page.id == _activePageId);
 
+  DrawingPaperPage? _pageById(String? pageId) {
+    if (pageId == null) return null;
+    for (final page in _pages) {
+      if (page.id == pageId) return page;
+    }
+    return null;
+  }
+
   void _commitActivePage(DrawingStudioState state) {
     final index = _pages.indexWhere((page) => page.id == _activePageId);
     if (index == -1) return;
@@ -423,7 +404,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     );
   }
 
-  void _selectPage(
+  void _focusPage(
     DrawingPaperPage page,
     DrawingStudioState state,
     DrawingStudioNotifier notifier,
@@ -444,6 +425,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
       _isDrawing = false;
       _isSelecting = false;
       _isTransforming = false;
+      _gesturePageId = page.id;
     });
     notifier.replacePayload(page.payload);
   }
@@ -494,21 +476,23 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   }
 
   void _addAdjacentPage(
+    DrawingPaperPage source,
     Offset direction,
     DrawingStudioState state,
     DrawingStudioNotifier notifier,
   ) {
     _commitActivePage(state);
-    final source = _activePage;
-    final size = source.payload.pixelSize;
+    final oldWorkspaceBounds = _workspaceBounds();
+    final sourcePage = _pageById(source.id) ?? source;
+    final size = sourcePage.payload.pixelSize;
     final position = Offset(
-      source.position.dx +
+      sourcePage.position.dx +
           (direction.dx > 0
               ? size.width
               : direction.dx < 0
               ? -size.width
               : 0),
-      source.position.dy +
+      sourcePage.position.dy +
           (direction.dy > 0
               ? size.height
               : direction.dy < 0
@@ -518,14 +502,20 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     final page = DrawingPaperPage(
       id: const Uuid().v4(),
       position: position,
-      payload: _newStudioPagePayload(source.payload),
+      payload: _newStudioPagePayload(sourcePage.payload),
     );
+    _pages.add(page);
+    final newWorkspaceBounds = _workspaceBounds();
+    final panAdjustment =
+        (newWorkspaceBounds.center - oldWorkspaceBounds.center) *
+        state.viewZoom;
     setState(() {
-      _pages.add(page);
       _activePageId = page.id;
       _activePoints.clear();
+      _gesturePageId = page.id;
     });
     notifier.replacePayload(page.payload);
+    notifier.setViewPan(state.viewPan + panAdjustment);
   }
 
   void _saveWorkspace(DrawingStudioState state) {
@@ -589,7 +579,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
         icon: Icons.add,
         tooltip: 'Add same-size paper',
         size: FButtonSizeVariant.sm,
-        onPressed: () => _addAdjacentPage(direction, state, notifier),
+        onPressed: () => _addAdjacentPage(page, direction, state, notifier),
       ),
     );
   }
@@ -1020,46 +1010,48 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     final page = _pageAt(workspacePos);
     if (page == null) return;
     if (page.id != _activePageId) {
-      _selectPage(page, state, notifier);
-      return;
+      _focusPage(page, state, notifier);
     }
+    final effectiveState = ref.read(
+      drawingStudioProviderFamily(widget.initialPayload),
+    );
 
     final paperPos = workspacePos - page.position;
 
-    switch (state.activeTool) {
+    switch (effectiveState.activeTool) {
       case StudioTool.itemSelection:
-        final reference = _itemAt(state, paperPos);
+        final reference = _itemAt(effectiveState, paperPos);
         if (reference == null) {
           if (!_shiftPressed) notifier.clearItemSelection();
         } else if (_shiftPressed) {
           notifier.toggleItemSelection(reference);
-        } else if (!state.selectedItems.contains(reference)) {
+        } else if (!effectiveState.selectedItems.contains(reference)) {
           notifier.selectItems([reference]);
         }
         break;
       case StudioTool.text:
-        _beginInlineTextEdit(paperPos, state);
+        _beginInlineTextEdit(paperPos, effectiveState);
         break;
       case StudioTool.bucketFill:
         notifier.applyRasterOperation(
           RasterEditOperation.bucketFill(
             seedPoint: paperPos,
-            color: state.primaryColor,
-            selection: state.selection,
+            color: effectiveState.primaryColor,
+            selection: effectiveState.selection,
           ),
         );
         break;
       case StudioTool.speechBalloon:
-        final balloon = _balloonAt(state, paperPos);
+        final balloon = _balloonAt(effectiveState, paperPos);
         if (balloon != null) {
           _beginInlineBalloonEdit(balloon);
         }
         break;
       case StudioTool.eyedropper:
-        final surface = state.rasterSurface;
+        final surface = effectiveState.rasterSurface;
         if (surface != null) {
           notifier.setPrimaryColor(
-            surface.sample(paperPos * state.rasterPreviewScale),
+            surface.sample(paperPos * effectiveState.rasterPreviewScale),
           );
           notifier.setTool(StudioTool.brush);
         }
@@ -1071,10 +1063,9 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(drawingStudioProviderFamily(widget.initialPayload));
-    final notifier = ref.read(
-      drawingStudioProviderFamily(widget.initialPayload).notifier,
-    );
+    final provider = drawingStudioProviderFamily(widget.initialPayload);
+    final state = ref.watch(provider);
+    final notifier = ref.read(provider.notifier);
     _syncRasterImages(state);
 
     return FScaffold(
@@ -1179,34 +1170,38 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                           );
                                       final page = _pageAt(workspacePos);
                                       if (page == null) return;
+                                      var gestureState = ref.read(provider);
                                       if (page.id != _activePageId) {
-                                        _selectPage(page, state, notifier);
-                                        return;
+                                        _focusPage(page, state, notifier);
+                                        gestureState = ref.read(provider);
                                       }
+                                      _gesturePageId = page.id;
                                       final paperPos =
                                           workspacePos - page.position;
 
-                                      if (state.activeTool ==
+                                      if (gestureState.activeTool ==
                                           StudioTool.itemSelection) {
                                         _beginItemGesture(
                                           paperPos,
-                                          state,
+                                          gestureState,
                                           notifier,
                                         );
                                         return;
                                       }
 
-                                      if (state.activeTool ==
+                                      if (gestureState.activeTool ==
                                           StudioTool.selection) {
                                         _isSelecting = true;
                                         _selectionPoints = [paperPos];
                                         return;
                                       }
 
-                                      if (state.activeTool ==
+                                      if (gestureState.activeTool ==
                                           StudioTool.transform) {
                                         final bounds =
-                                            state.selection?.boundingBox ??
+                                            gestureState
+                                                .selection
+                                                ?.boundingBox ??
                                             notifier.activeLayerBounds;
                                         if (bounds != null &&
                                             bounds.contains(paperPos)) {
@@ -1218,22 +1213,23 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                         return;
                                       }
 
-                                      if (state.activeTool ==
+                                      if (gestureState.activeTool ==
                                               StudioTool.ruler ||
-                                          state.activeTool ==
+                                          gestureState.activeTool ==
                                               StudioTool.mangaPanel ||
-                                          state.activeTool ==
+                                          gestureState.activeTool ==
                                               StudioTool.speechBalloon ||
-                                          state.activeTool ==
+                                          gestureState.activeTool ==
                                               StudioTool.shapes) {
                                         _shapeStartPos = paperPos;
                                         return;
                                       }
 
-                                      if (state.activeTool == StudioTool.text ||
-                                          state.activeTool ==
+                                      if (gestureState.activeTool ==
+                                              StudioTool.text ||
+                                          gestureState.activeTool ==
                                               StudioTool.bucketFill ||
-                                          state.activeTool ==
+                                          gestureState.activeTool ==
                                               StudioTool.eyedropper) {
                                         return;
                                       }
@@ -1277,8 +1273,11 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                             viewportSize,
                                             state,
                                           );
+                                      final gesturePage =
+                                          _pageById(_gesturePageId) ??
+                                          _activePage;
                                       final paperPos =
-                                          workspacePos - _activePage.position;
+                                          workspacePos - gesturePage.position;
                                       final paperDelta =
                                           _screenDeltaToPaperDelta(
                                             details.delta,
@@ -1365,8 +1364,9 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                     },
                                     onPanEnd: (details) {
                                       _isPanning = false;
+                                      final currentState = ref.read(provider);
 
-                                      if (state.activeTool ==
+                                      if (currentState.activeTool ==
                                           StudioTool.itemSelection) {
                                         if (_isItemMarquee &&
                                             _itemMarqueeStart != null &&
@@ -1379,7 +1379,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                               marquee.height > 2) {
                                             final references =
                                                 FocusStudioItemCatalog.editable(
-                                                      state.payload,
+                                                      currentState.payload,
                                                     )
                                                     .where(
                                                       (entry) =>
@@ -1412,7 +1412,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                             end != null) {
                                           final translation = end - start;
                                           final current =
-                                              state.selection ??
+                                              currentState.selection ??
                                               SelectionMask(
                                                 toolType:
                                                     SelectionToolType.rectangle,
@@ -1454,7 +1454,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                           _selectionPoints.length >= 2) {
                                         _isSelecting = false;
                                         final selectionTool =
-                                            state.activeSelectionTool;
+                                            currentState.activeSelectionTool;
                                         final selectionPoints =
                                             selectionTool ==
                                                     SelectionToolType
@@ -1483,22 +1483,27 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                             _screenToWorkspaceCoord(
                                               details.localPosition,
                                               viewportSize,
-                                              state,
+                                              currentState,
                                             );
+                                        final gesturePage =
+                                            _pageById(_gesturePageId) ??
+                                            _activePage;
                                         final rawPaperPos =
                                             rawWorkspacePos -
-                                            _activePage.position;
+                                            gesturePage.position;
                                         final paperPos = Offset(
                                           rawPaperPos.dx
                                               .clamp(
                                                 0.0,
-                                                state.payload.pixelWidth,
+                                                currentState.payload.pixelWidth,
                                               )
                                               .toDouble(),
                                           rawPaperPos.dy
                                               .clamp(
                                                 0.0,
-                                                state.payload.pixelHeight,
+                                                currentState
+                                                    .payload
+                                                    .pixelHeight,
                                               )
                                               .toDouble(),
                                         );
@@ -1507,28 +1512,31 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                           start,
                                           paperPos,
                                         );
-                                        switch (state.activeTool) {
+                                        switch (currentState.activeTool) {
                                           case StudioTool.shapes:
                                             notifier.addShapeToActiveLayer(
                                               VectorShapeObject(
                                                 id: 'shape_${DateTime.now().microsecondsSinceEpoch}',
-                                                kind: state.activeShapeKind,
+                                                kind: currentState
+                                                    .activeShapeKind,
                                                 points: [start, paperPos],
-                                                fill: state.shapeFillColor,
-                                                stroke: state.shapeStrokeColor,
-                                                strokeWidth:
-                                                    state.shapeStrokeWidth,
-                                                toneType:
-                                                    state.activeScreenTone,
-                                                toneFrequency:
-                                                    state.screenToneFrequency,
-                                                toneAngle:
-                                                    state.screenToneAngle,
+                                                fill:
+                                                    currentState.shapeFillColor,
+                                                stroke: currentState
+                                                    .shapeStrokeColor,
+                                                strokeWidth: currentState
+                                                    .shapeStrokeWidth,
+                                                toneType: currentState
+                                                    .activeScreenTone,
+                                                toneFrequency: currentState
+                                                    .screenToneFrequency,
+                                                toneAngle: currentState
+                                                    .screenToneAngle,
                                               ),
                                             );
                                             break;
                                           case StudioTool.ruler:
-                                            final ruler = switch (state
+                                            final ruler = switch (currentState
                                                 .activeRulerType) {
                                               RulerType.straight => RulerGuide(
                                                 id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
@@ -1601,10 +1609,10 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                                 MangaPanelCut(
                                                   id: 'panel_${DateTime.now().microsecondsSinceEpoch}',
                                                   rect: bounds,
-                                                  borderWidth:
-                                                      state.shapeStrokeWidth,
-                                                  borderColor:
-                                                      state.shapeStrokeColor,
+                                                  borderWidth: currentState
+                                                      .shapeStrokeWidth,
+                                                  borderColor: currentState
+                                                      .shapeStrokeColor,
                                                 ),
                                               );
                                             }
@@ -1620,16 +1628,20 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                                   tailTarget: Offset(
                                                     bounds.center.dx,
                                                     min(
-                                                      state.payload.pixelHeight,
+                                                      currentState
+                                                          .payload
+                                                          .pixelHeight,
                                                       bounds.bottom + 32,
                                                     ),
                                                   ),
-                                                  type: state.activeBalloonType,
-                                                  fontSize:
-                                                      state.activeFontSize,
-                                                  textColor: state.primaryColor,
-                                                  borderColor:
-                                                      state.shapeStrokeColor,
+                                                  type: currentState
+                                                      .activeBalloonType,
+                                                  fontSize: currentState
+                                                      .activeFontSize,
+                                                  textColor:
+                                                      currentState.primaryColor,
+                                                  borderColor: currentState
+                                                      .shapeStrokeColor,
                                                 ),
                                               );
                                             }
@@ -1644,27 +1656,34 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       if (!_isDrawing) return;
                                       _isDrawing = false;
 
-                                      if (state.activeTool ==
+                                      if (currentState.activeTool ==
                                               StudioTool.smudge ||
-                                          state.activeTool == StudioTool.blur) {
+                                          currentState.activeTool ==
+                                              StudioTool.blur) {
                                         if (_activePoints.isNotEmpty) {
                                           final effectPoints = _activePoints
                                               .map((point) => point.offset)
                                               .toList();
                                           final operation =
-                                              state.activeTool ==
+                                              currentState.activeTool ==
                                                   StudioTool.smudge
                                               ? RasterEditOperation.smudge(
                                                   points: effectPoints,
-                                                  radius: state.brushSize,
-                                                  strength: state.brushOpacity,
-                                                  selection: state.selection,
+                                                  radius:
+                                                      currentState.brushSize,
+                                                  strength:
+                                                      currentState.brushOpacity,
+                                                  selection:
+                                                      currentState.selection,
                                                 )
                                               : RasterEditOperation.blur(
                                                   points: effectPoints,
-                                                  radius: state.brushSize,
-                                                  strength: state.brushOpacity,
-                                                  selection: state.selection,
+                                                  radius:
+                                                      currentState.brushSize,
+                                                  strength:
+                                                      currentState.brushOpacity,
+                                                  selection:
+                                                      currentState.selection,
                                                 );
                                           notifier.applyRasterOperation(
                                             operation,
@@ -1675,7 +1694,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       }
 
                                       if (_activePoints.length >= 2) {
-                                        final finalPoints = state.enableTaper
+                                        final finalPoints =
+                                            currentState.enableTaper
                                             ? StrokeStabilizer.applyTaper(
                                                 _activePoints,
                                               )
@@ -1685,21 +1705,22 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
                                         final newStroke = DrawingStroke(
                                           id: 'stroke_${DateTime.now().microsecondsSinceEpoch}',
-                                          brush: state.activeBrush,
-                                          color: state.primaryColor,
-                                          size: state.brushSize,
-                                          opacity: state.brushOpacity,
+                                          brush: currentState.activeBrush,
+                                          color: currentState.primaryColor,
+                                          size: currentState.brushSize,
+                                          opacity: currentState.brushOpacity,
                                           points: finalPoints,
                                           isEraser:
-                                              state.activeTool ==
+                                              currentState.activeTool ==
                                                   StudioTool.eraser ||
-                                              state.activeBrush.name.contains(
-                                                'eraser',
-                                              ),
-                                          toneType: state.activeScreenTone,
+                                              currentState.activeBrush.name
+                                                  .contains('eraser'),
+                                          toneType:
+                                              currentState.activeScreenTone,
                                           toneFrequency:
-                                              state.screenToneFrequency,
-                                          toneAngle: state.screenToneAngle,
+                                              currentState.screenToneFrequency,
+                                          toneAngle:
+                                              currentState.screenToneAngle,
                                         );
                                         notifier.addStrokeToActiveLayer(
                                           newStroke,

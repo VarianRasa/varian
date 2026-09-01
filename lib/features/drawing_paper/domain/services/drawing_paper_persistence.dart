@@ -36,14 +36,7 @@ class DrawingPaperPersistence {
     final documentId = payload.rasterDocumentId.isEmpty
         ? nodeId
         : payload.rasterDocumentId;
-    final fingerprint = _fingerprint(
-      payload.copyWith(rasterDocumentId: documentId, compositePreviewRef: null),
-    );
-    final reference = previewReference(
-      documentId,
-      payload.rasterRevision,
-      fingerprint,
-    );
+    final reference = previewReferenceForPayload(payload, nodeId: nodeId);
     try {
       if (payload.compositePreviewRef == reference &&
           await assetStore.contains(reference)) {
@@ -82,12 +75,25 @@ class DrawingPaperPersistence {
     }
   }
 
-  String _fingerprint(DrawingPaperPayload payload) => sha256
+  static String previewReferenceForPayload(
+    DrawingPaperPayload payload, {
+    required String nodeId,
+  }) {
+    final documentId = payload.rasterDocumentId.isEmpty
+        ? nodeId
+        : payload.rasterDocumentId;
+    final fingerprint = _fingerprint(
+      payload.copyWith(rasterDocumentId: documentId, compositePreviewRef: null),
+    );
+    return previewReference(documentId, payload.rasterRevision, fingerprint);
+  }
+
+  static String _fingerprint(DrawingPaperPayload payload) => sha256
       .convert(utf8.encode(jsonEncode(payload.toJson())))
       .toString()
       .substring(0, 16);
 
-  String previewReference(
+  static String previewReference(
     String documentId,
     int revision,
     String fingerprint,

@@ -294,28 +294,59 @@ void main() {
     expect(embedded.payload.layers.single.strokes.single.id, 'embedded-stroke');
   });
 
-  testWidgets('switches between embedded Focus Studio pages', (tester) async {
-    final payload = _payload();
+  testWidgets('focuses an embedded page and applies the first gesture', (
+    tester,
+  ) async {
+    final rootPayload = _payload().copyWith(rasterDocumentId: 'root-page');
+    final childPayload = _payload().copyWith(rasterDocumentId: 'child-page');
+    final payload = rootPayload.copyWith(
+      studioPages: [
+        DrawingPaperPage(
+          id: 'child-page',
+          position: const Offset(240, 0),
+          payload: childPayload,
+        ),
+      ],
+    );
     final container = await _pumpStudio(tester, payload);
     final canvasRect = tester.getRect(
       find.byKey(const ValueKey('drawing-studio-canvas')),
     );
+    final state = container.read(drawingStudioProviderFamily(payload));
+
+    const workspaceCenter = Offset(240, 90);
+    final childPoint =
+        canvasRect.center +
+        ((const Offset(240, 0) + const Offset(120, 90)) - workspaceCenter) *
+            state.viewZoom +
+        state.viewPan;
+    await tester.dragFrom(childPoint, const Offset(80, 0));
+    await tester.pump();
+
+    final childState = container.read(drawingStudioProviderFamily(payload));
+    expect(childState.payload.rasterDocumentId, 'child-page');
+    expect(childState.payload.layers.single.strokes, hasLength(1));
+  });
+
+  testWidgets('adds from an inactive page using that page as the source', (
+    tester,
+  ) async {
+    final payload = _payload();
+    DrawingPaperPayload? saved;
+    await _pumpStudio(tester, payload, onSave: (updated) => saved = updated);
 
     await tester.tap(find.byTooltip('Add same-size paper').first);
     await tester.pump();
-    var state = container.read(drawingStudioProviderFamily(payload));
-    expect(state.payload.rasterDocumentId, isNot(payload.rasterDocumentId));
+    final controls = find.byTooltip('Add same-size paper');
+    await tester.tap(controls.at(0));
+    await tester.pump();
 
-    const workspaceCenter = Offset(256, 90);
-    final rootCenter =
-        canvasRect.center +
-        (const Offset(120, 90) - workspaceCenter) * state.viewZoom +
-        state.viewPan;
-    await tester.tapAt(rootCenter);
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('Back to Infinite Canvas'));
+    await tester.pumpAndSettle();
 
-    state = container.read(drawingStudioProviderFamily(payload));
-    expect(state.payload.rasterDocumentId, payload.rasterDocumentId);
+    expect(saved, isNotNull);
+    expect(saved!.studioPages, hasLength(2));
+    expect(saved!.studioPages.last.position, const Offset(-240, 0));
   });
 
   testWidgets('layer visibility action mutates its own row', (tester) async {

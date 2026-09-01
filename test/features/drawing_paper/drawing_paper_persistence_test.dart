@@ -70,6 +70,30 @@ void main() {
             ],
           ),
         ],
+        studioPages: [
+          DrawingPaperPage(
+            id: 'child-page',
+            position: const Offset(32, 0),
+            payload: DrawingPaperPayload(
+              pixelWidth: 32,
+              pixelHeight: 24,
+              layers: const [
+                DrawingLayer(
+                  id: 'child-ink',
+                  name: 'Child ink',
+                  shapes: [
+                    VectorShapeObject(
+                      id: 'child-shape',
+                      kind: ShapeKind.rectangle,
+                      points: [Offset(4, 4), Offset(16, 16)],
+                      fill: Colors.blue,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       );
       final document = CanvasDocument(
         projectId: 'persistence-test',
@@ -95,6 +119,11 @@ void main() {
       final reference = loadedPayload.compositePreviewRef!;
       expect(reference, startsWith('raster://paper_node/0/'));
       expect(assets.assets, contains(reference));
+      expect(loadedPayload.studioPages, hasLength(1));
+      expect(
+        loadedPayload.studioPages.single.payload.layers.single.shapes.single.id,
+        'child-shape',
+      );
     },
   );
 
@@ -126,6 +155,55 @@ void main() {
       expect(assets.writes, 3);
     },
   );
+
+  test('invalidates the preview reference when a child page changes', () async {
+    final assets = _MemoryRasterAssetStore();
+    final persistence = DrawingPaperPersistence(assetStore: assets);
+    final payload = DrawingPaperPayload(
+      pixelWidth: 20,
+      pixelHeight: 20,
+      layers: const [DrawingLayer(id: 'root', name: 'Root')],
+      studioPages: [
+        DrawingPaperPage(
+          id: 'child',
+          position: const Offset(20, 0),
+          payload: DrawingPaperPayload(
+            pixelWidth: 20,
+            pixelHeight: 20,
+            layers: const [DrawingLayer(id: 'child-layer', name: 'Child')],
+          ),
+        ),
+      ],
+    );
+
+    final first = await persistence.preparePayload(payload, nodeId: 'paper');
+    final changed = first.copyWith(
+      studioPages: [
+        first.studioPages.single.copyWith(
+          payload: first.studioPages.single.payload.copyWith(
+            layers: const [
+              DrawingLayer(
+                id: 'child-layer',
+                name: 'Child',
+                shapes: [
+                  VectorShapeObject(
+                    id: 'child-shape',
+                    kind: ShapeKind.rectangle,
+                    points: [Offset(2, 2), Offset(18, 18)],
+                    fill: Colors.blue,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    final second = await persistence.preparePayload(changed, nodeId: 'paper');
+
+    expect(second.compositePreviewRef, isNot(first.compositePreviewRef));
+    expect(assets.writes, 2);
+  });
 
   test('keeps editable content when preview storage fails', () async {
     final assets = _MemoryRasterAssetStore()..failWrites = true;

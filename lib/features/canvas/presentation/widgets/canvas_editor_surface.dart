@@ -55,6 +55,8 @@ import 'package:varian/features/canvas/utils/brush_eraser_engine.dart';
 import 'package:varian/features/canvas/utils/hit_tester.dart';
 import 'package:varian/features/canvas/utils/snap_engine.dart';
 import 'package:varian/features/collaboration/state/collaboration_provider.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/presentation/dialogs/paper_template_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/drawing_studio_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/sketch_card_editor_dialog.dart';
@@ -187,6 +189,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   final TextEditingController _feedbackController = TextEditingController();
   AutosaveController? _autosaveController;
   final Set<String> _ownedVideoObjectUrls = {};
+  final DrawingPaperPersistence _drawingPaperPersistence =
+      DrawingPaperPersistence();
+  final Set<String> _drawingPaperPreviewLoads = {};
 
   bool get _showLayers => _panelController.showLayers;
   bool get _showInspector => _panelController.showInspector;
@@ -807,6 +812,68 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
   }
 
+  void _syncDrawingPaperPreviews(List<CanvasNode> nodes) {
+    for (final node in nodes) {
+      final payload = node.payload;
+      if (payload is! DrawingPaperPayload) continue;
+      final reference = payload.compositePreviewRef;
+      if (reference == null || reference.isEmpty) continue;
+      if (CanvasImageCache.instance.getImage(reference) != null ||
+          !_drawingPaperPreviewLoads.add(reference)) {
+        continue;
+      }
+
+      unawaited(() async {
+        try {
+          final expected = DrawingPaperPersistence.previewReferenceForPayload(
+            payload,
+            nodeId: node.id,
+          );
+          if (reference != expected) return;
+          final bytes = await _drawingPaperPersistence.readPreview(payload);
+          if (bytes != null && bytes.isNotEmpty) {
+            await CanvasImageCache.instance.decodeAndCacheBytes(
+              reference,
+              bytes,
+            );
+          }
+        } finally {
+          _drawingPaperPreviewLoads.remove(reference);
+        }
+      }());
+    }
+  }
+
+  void _prepareDrawingPaperPreview(
+    CanvasNode node,
+    DrawingPaperPayload payload,
+  ) {
+    final reference = DrawingPaperPersistence.previewReferenceForPayload(
+      payload,
+      nodeId: node.id,
+    );
+    if (CanvasImageCache.instance.getImage(reference) != null ||
+        !_drawingPaperPreviewLoads.add(reference)) {
+      return;
+    }
+
+    unawaited(() async {
+      try {
+        final prepared = await _drawingPaperPersistence.preparePayload(
+          payload,
+          nodeId: node.id,
+        );
+        if (prepared.compositePreviewRef != reference) return;
+        final bytes = await _drawingPaperPersistence.readPreview(prepared);
+        if (bytes != null && bytes.isNotEmpty) {
+          await CanvasImageCache.instance.decodeAndCacheBytes(reference, bytes);
+        }
+      } finally {
+        _drawingPaperPreviewLoads.remove(reference);
+      }
+    }());
+  }
+
   void _onImageCacheUpdate() {
     if (mounted) {
       setState(() {});
@@ -1243,6 +1310,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
     final viewport = ref.watch(viewportProvider);
     final nodes = ref.watch(documentNodesProvider);
+    _syncDrawingPaperPreviews(nodes);
     if (widget.services.trackVideoObjectUrls) _trackVideoObjectUrls(nodes);
     final edges = ref.watch(documentEdgesProvider);
     final cursors = ref.watch(remoteCursorsProvider);
@@ -1698,7 +1766,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                             key: const ValueKey(
                                               'canvas-render-stack',
                                             ),
-                                            clipBehavior: Clip.none,
+                                            clipBehavior: Clip.hardEdge,
                                             children: [
                                               CustomPaint(
                                                 painter: GridPainter(
@@ -2045,23 +2113,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                               Navigator.push(
                                                 context,
                                                 MaterialPageRoute(
-                                                  builder: (ctx) => DrawingStudioScreen(
-                                                    initialPayload: payload,
-                                                    onSaveAndExit: (updated) {
-                                                      ref
-                                                          .read(
-                                                            documentNodesProvider
-                                                                .notifier,
-                                                          )
-                                                          .updateNode(
-                                                            paperNode.copyWith(
-                                                              payload:
-                                                                  updated
-                                                                      as NodePayload,
-                                                            ),
+                                                  builder: (ctx) =>
+                                                      DrawingStudioScreen(
+                                                        initialPayload: payload,
+                                                        onSaveAndExit: (updated) {
+                                                          _saveDrawingStudioWorkspace(
+                                                            paperNode,
+                                                            payload,
+                                                            updated,
                                                           );
-                                                    },
-                                                  ),
+                                                        },
+                                                      ),
                                                 ),
                                               );
                                             },
@@ -2071,6 +2133,58 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                             child: const Text('Focus Studio'),
                                           ),
                                         );
+                                      }),
+                                  ...nodes
+                                      .where(
+                                        (node) =>
+                                            node.type ==
+                                                NodeType.drawingPaper &&
+                                            selectedIds.contains(node.id),
+                                      )
+                                      .expand((paperNode) {
+                                        const directions = <Offset>[
+                                          Offset(1, 0),
+                                          Offset(-1, 0),
+                                          Offset(0, -1),
+                                          Offset(0, 1),
+                                        ];
+                                        return directions.map((direction) {
+                                          final anchor = Offset(
+                                            direction.dx > 0
+                                                ? paperNode.x +
+                                                      paperNode.width +
+                                                      16
+                                                : direction.dx < 0
+                                                ? paperNode.x - 16
+                                                : paperNode.x +
+                                                      paperNode.width / 2,
+                                            direction.dy > 0
+                                                ? paperNode.y +
+                                                      paperNode.height +
+                                                      16
+                                                : direction.dy < 0
+                                                ? paperNode.y - 16
+                                                : paperNode.y +
+                                                      paperNode.height / 2,
+                                          );
+                                          final screenAnchor = ref
+                                              .read(viewportProvider.notifier)
+                                              .toScreen(anchor);
+                                          return Positioned(
+                                            left: screenAnchor.dx - 16,
+                                            top: screenAnchor.dy - 16,
+                                            child: UiIconButton(
+                                              icon: Icons.add,
+                                              tooltip: 'Add same-size paper',
+                                              size: FButtonSizeVariant.sm,
+                                              onPressed: () =>
+                                                  _addAdjacentDrawingPaper(
+                                                    paperNode,
+                                                    direction,
+                                                  ),
+                                            ),
+                                          );
+                                        });
                                       }),
                                   if (!widget.readOnly)
                                     Positioned(
@@ -3026,6 +3140,74 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     );
   }
 
+  void _saveDrawingStudioWorkspace(
+    CanvasNode node,
+    DrawingPaperPayload originalPayload,
+    DrawingPaperPayload updatedPayload,
+  ) {
+    final originalBounds = DrawingPaperRenderer.workspaceBounds(
+      originalPayload,
+    );
+    final updatedBounds = DrawingPaperRenderer.workspaceBounds(updatedPayload);
+    final mappedBounds = DrawingPaperRenderer.mapWorkspaceBoundsToCanvas(
+      originalWorkspaceBounds: originalBounds,
+      updatedWorkspaceBounds: updatedBounds,
+      canvasBounds: Rect.fromLTWH(node.x, node.y, node.width, node.height),
+    );
+    final workspacePayload = updatedPayload.copyWith(compositePreviewRef: null);
+    final updatedNode = node.copyWith(
+      x: mappedBounds.left,
+      y: mappedBounds.top,
+      width: mappedBounds.width,
+      height: mappedBounds.height,
+      payload: workspacePayload,
+    );
+    ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
+    _prepareDrawingPaperPreview(updatedNode, workspacePayload);
+  }
+
+  void _addAdjacentDrawingPaper(CanvasNode source, Offset direction) {
+    if (widget.readOnly) return;
+    final payload = source.payload;
+    if (payload is! DrawingPaperPayload) return;
+
+    const gap = 32.0;
+    final width = source.width;
+    final height = source.height;
+    final x = direction.dx > 0
+        ? source.x + source.width + gap
+        : direction.dx < 0
+        ? source.x - width - gap
+        : source.x + (source.width - width) / 2;
+    final y = direction.dy > 0
+        ? source.y + source.height + gap
+        : direction.dy < 0
+        ? source.y - height - gap
+        : source.y + (source.height - height) / 2;
+    final freshPayload = payload.copyWith(
+      rasterDocumentId: const Uuid().v4(),
+      rasterRevision: 0,
+      compositePreviewRef: null,
+      rasterOperations: const [],
+      layers: const [DrawingLayer(id: 'layer_1', name: 'Background Layer')],
+      activeLayerIndex: 0,
+      activeSelection: null,
+      rulers: const [],
+      mangaStructure: null,
+    );
+    final node = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.drawingPaper,
+      x: x,
+      y: y,
+      width: width,
+      height: height,
+      payload: freshPayload,
+    );
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+  }
+
   void _showEmptyCanvasContextMenu(Offset screenPos, Offset worldPos) {
     showUiContextMenu<String>(
       context: context,
@@ -3469,9 +3651,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           builder: (ctx) => DrawingStudioScreen(
             initialPayload: payload,
             onSaveAndExit: (updated) {
-              ref
-                  .read(documentNodesProvider.notifier)
-                  .updateNode(hit.copyWith(payload: updated as NodePayload));
+              _saveDrawingStudioWorkspace(hit, payload, updated);
             },
           ),
         ),

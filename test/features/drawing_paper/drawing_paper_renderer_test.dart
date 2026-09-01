@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
+import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/export/export_service.dart';
 
@@ -82,6 +83,122 @@ void main() {
       codec.dispose();
     },
   );
+
+  test('workspace preview composes adjacent paper tiles', () {
+    final payload = DrawingPaperPayload(
+      pixelWidth: 4,
+      pixelHeight: 4,
+      paperColor: Colors.white,
+      layers: const [
+        DrawingLayer(
+          id: 'root-layer',
+          name: 'Root',
+          strokes: [
+            DrawingStroke(
+              id: 'root-stroke',
+              brush: StudioBrushCategory.gPen,
+              color: Colors.red,
+              size: 2,
+              opacity: 1,
+              points: [
+                DrawingStrokePoint(x: 0, y: 1),
+                DrawingStrokePoint(x: 3, y: 1),
+              ],
+            ),
+          ],
+        ),
+      ],
+      studioPages: [
+        DrawingPaperPage(
+          id: 'right-page',
+          position: const Offset(4, 0),
+          payload: DrawingPaperPayload(
+            pixelWidth: 4,
+            pixelHeight: 4,
+            paperColor: Colors.white,
+            layers: const [
+              DrawingLayer(
+                id: 'child-layer',
+                name: 'Child',
+                strokes: [
+                  DrawingStroke(
+                    id: 'child-stroke',
+                    brush: StudioBrushCategory.gPen,
+                    color: Colors.blue,
+                    size: 2,
+                    opacity: 1,
+                    points: [
+                      DrawingStrokePoint(x: 0, y: 1),
+                      DrawingStrokePoint(x: 3, y: 1),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    final preview = DrawingPaperRenderer.buildWorkspacePreview(
+      payload,
+      maxDimension: null,
+    );
+
+    expect(preview.surface.width, 8);
+    expect(preview.surface.height, 4);
+    expect(
+      preview.surface.sample(const Offset(1, 1)).toARGB32(),
+      Colors.red.toARGB32(),
+    );
+    expect(
+      preview.surface.sample(const Offset(5, 1)).toARGB32(),
+      Colors.blue.toARGB32(),
+    );
+  });
+
+  test('workspace preview keeps child raster edits inside child tile', () {
+    final payload = DrawingPaperPayload(
+      pixelWidth: 4,
+      pixelHeight: 4,
+      paperColor: Colors.white,
+      layers: const [DrawingLayer(id: 'root-layer', name: 'Root')],
+      studioPages: [
+        DrawingPaperPage(
+          id: 'child-page',
+          position: const Offset(4, 0),
+          payload: DrawingPaperPayload(
+            pixelWidth: 4,
+            pixelHeight: 4,
+            paperColor: Colors.white,
+            layers: const [DrawingLayer(id: 'child-layer', name: 'Child')],
+            rasterOperations: const [
+              RasterEditOperation(
+                id: 'child-fill',
+                kind: RasterEditKind.bucketFill,
+                seedPoint: Offset(2, 2),
+                color: Colors.blue,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    final preview = DrawingPaperRenderer.buildWorkspacePreview(
+      payload,
+      maxDimension: null,
+    );
+
+    expect(
+      preview.surface.sample(const Offset(1, 1)).toARGB32(),
+      Colors.white.toARGB32(),
+    );
+    expect(
+      preview.surface.sample(const Offset(5, 1)).toARGB32(),
+      Colors.blue.toARGB32(),
+    );
+  });
 
   test(
     'Drawing Paper export supports bounded previews and full resolution',

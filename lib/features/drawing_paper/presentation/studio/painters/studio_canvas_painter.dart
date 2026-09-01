@@ -32,6 +32,7 @@ class StudioCanvasPainter extends CustomPainter {
   final Size canvasPixelSize;
   final int activeLayerIndex;
   final bool applyTransform;
+  final bool paintPaperChrome;
 
   const StudioCanvasPainter({
     required this.payload,
@@ -54,6 +55,7 @@ class StudioCanvasPainter extends CustomPainter {
     required this.canvasPixelSize,
     this.activeLayerIndex = 0,
     this.applyTransform = true,
+    this.paintPaperChrome = true,
   });
 
   @override
@@ -74,9 +76,12 @@ class StudioCanvasPainter extends CustomPainter {
       canvasPixelSize.height,
     );
 
-    // 2. Paper Drop Shadow & Background
-    final shadowPath = Path()..addRect(paperRect);
-    canvas.drawShadow(shadowPath, Colors.black, 16.0, true);
+    // 2. Paper background. Workspace mode draws one shared chrome around all
+    // tiles, while each tile still paints its own background color.
+    if (paintPaperChrome) {
+      final shadowPath = Path()..addRect(paperRect);
+      canvas.drawShadow(shadowPath, Colors.black, 16.0, true);
+    }
     canvas.drawRect(paperRect, Paint()..color = payload.paperColor);
 
     // 3. Paper Texture Simulation
@@ -171,13 +176,15 @@ class StudioCanvasPainter extends CustomPainter {
     }
 
     // 9. Paper Outer Border
-    canvas.drawRect(
-      paperRect,
-      Paint()
-        ..color = const Color(0xFF64748B)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0 / zoom,
-    );
+    if (paintPaperChrome) {
+      canvas.drawRect(
+        paperRect,
+        Paint()
+          ..color = const Color(0xFF64748B)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0 / zoom,
+      );
+    }
 
     canvas.restore();
   }

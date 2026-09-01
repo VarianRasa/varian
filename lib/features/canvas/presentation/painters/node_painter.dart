@@ -6,6 +6,7 @@ import 'grid_painter.dart';
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/domain/models/rich_text.dart';
 import 'package:varian/domain/models/table_formula.dart';
@@ -16,6 +17,22 @@ import '../../utils/brush_path_smoother.dart';
 import '../../utils/canvas_image_cache.dart';
 
 class NodePainter {
+  static final Expando<Map<String, String>> _workspacePreviewReferences =
+      Expando<Map<String, String>>();
+
+  static String _workspacePreviewReference(
+    DrawingPaperPayload payload,
+    String nodeId,
+  ) {
+    final references = _workspacePreviewReferences[payload] ??=
+        <String, String>{};
+    return references[nodeId] ??=
+        DrawingPaperPersistence.previewReferenceForPayload(
+          payload,
+          nodeId: nodeId,
+        );
+  }
+
   static void paint(
     Canvas canvas,
     CanvasNode node, {
@@ -5199,8 +5216,104 @@ class NodePainter {
     DrawingPaperPayload payload,
   ) => DrawingPaperRenderer.paintOverlays(canvas, payload);
 
+  static void _paintDrawingPaperWorkspace(
+    Canvas canvas,
+    CanvasNode node,
+    DrawingPaperPayload payload,
+  ) {
+    final workspaceBounds = DrawingPaperRenderer.workspaceBounds(payload);
+    if (workspaceBounds.isEmpty) return;
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+
+    final shadowPath = Path()..addRect(rect);
+    canvas.drawShadow(shadowPath, Colors.black, 8.0, true);
+    canvas.drawRect(rect, Paint()..color = payload.paperColor);
+
+    if (payload.showMangaBleed ||
+        payload.presetName.toLowerCase().contains('manga')) {
+      final bleedMargin = node.width * 0.05;
+      final safeRect = Rect.fromLTWH(
+        bleedMargin,
+        bleedMargin,
+        node.width - bleedMargin * 2,
+        node.height - bleedMargin * 2,
+      );
+      canvas.drawRect(
+        safeRect,
+        Paint()
+          ..color = const Color(0xFF38BDF8).withValues(alpha: 0.4)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0,
+      );
+    }
+
+    final scaleX = node.width / max(1.0, workspaceBounds.width);
+    final scaleY = node.height / max(1.0, workspaceBounds.height);
+    final previewReference = _workspacePreviewReference(payload, node.id);
+    final cachedPreview = CanvasImageCache.instance.getImage(previewReference);
+    canvas.save();
+    canvas.clipRect(rect);
+    if (cachedPreview != null) {
+      canvas.drawImageRect(
+        cachedPreview,
+        Rect.fromLTWH(
+          0,
+          0,
+          cachedPreview.width.toDouble(),
+          cachedPreview.height.toDouble(),
+        ),
+        rect,
+        Paint()..filterQuality = FilterQuality.high,
+      );
+    } else {
+      DrawingPaperRenderer.paintWorkspaceVectorContent(
+        canvas,
+        payload,
+        bounds: workspaceBounds,
+        scaleX: scaleX,
+        scaleY: scaleY,
+      );
+    }
+    canvas.restore();
+
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = const Color(0xFF94A3B8).withValues(alpha: 0.8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
+
+    final tagRect = Rect.fromLTWH(0, -22, min(node.width, 180.0), 20);
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        tagRect,
+        topLeft: const Radius.circular(4),
+        topRight: const Radius.circular(4),
+      ),
+      Paint()..color = const Color(0xFF1E293B),
+    );
+    final infoSpan = TextSpan(
+      text: '📄 ${payload.presetName} (${payload.dpi.toInt()} DPI)',
+      style: const TextStyle(
+        color: Color(0xFFF97316),
+        fontSize: 10,
+        fontWeight: FontWeight.bold,
+      ),
+    );
+    final textPainter = TextPainter(
+      text: infoSpan,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 170);
+    textPainter.paint(canvas, const Offset(6, -18));
+  }
+
   static void _paintDrawingPaper(Canvas canvas, CanvasNode node) {
     final payload = node.payload as DrawingPaperPayload;
+    if (payload.studioPages.isNotEmpty) {
+      _paintDrawingPaperWorkspace(canvas, node, payload);
+      return;
+    }
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
 
     // 1. Drop shadow fisik kertas

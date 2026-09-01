@@ -17,18 +17,253 @@ import 'raster_canvas_engine.dart';
 /// here are derived output and may be rebuilt when a cache is unavailable.
 class DrawingPaperRenderer {
   static const double defaultPreviewMaxDimension = 1024.0;
+  static const double _legacyPageGap = 32.0;
+
+  /// Returns the root paper and all embedded papers in one workspace space.
+  ///
+  /// Embedded payloads remain page-local so raster operations do not cross a
+  /// tile boundary. Legacy pages created with the old 32px gap are normalized
+  /// only when their coordinates exactly match that old lattice.
+  static List<DrawingPaperPage> workspacePages(DrawingPaperPayload payload) {
+    final pages = <DrawingPaperPage>[
+      DrawingPaperPage(
+        id: 'root-page',
+        position: Offset.zero,
+        payload: payload.copyWith(studioPages: const []),
+      ),
+      ...payload.studioPages.map(
+        (page) => page.copyWith(
+          payload: page.payload.copyWith(studioPages: const []),
+        ),
+      ),
+    ];
+
+    return pages
+        .map(
+          (page) => page.copyWith(
+            position: page.id == 'root-page'
+                ? Offset.zero
+                : _normalizeLegacyPagePosition(page),
+          ),
+        )
+        .toList();
+  }
+
+  static Rect workspaceBounds(DrawingPaperPayload payload) =>
+      workspaceBoundsForPages(workspacePages(payload));
+
+  static Rect workspaceBoundsForPages(Iterable<DrawingPaperPage> pages) {
+    Rect? bounds;
+    for (final page in pages) {
+      final pageBounds = Rect.fromLTWH(
+        page.position.dx,
+        page.position.dy,
+        page.payload.pixelWidth,
+        page.payload.pixelHeight,
+      );
+      bounds = bounds == null ? pageBounds : bounds.expandToInclude(pageBounds);
+    }
+    return bounds ?? Rect.zero;
+  }
+
+  /// Maps updated workspace bounds into the canvas-node space used by the
+  /// original workspace bounds and node rectangle.
+  static Rect mapWorkspaceBoundsToCanvas({
+    required Rect originalWorkspaceBounds,
+    required Rect updatedWorkspaceBounds,
+    required Rect canvasBounds,
+  }) {
+    final scaleX =
+        canvasBounds.width / math.max(1.0, originalWorkspaceBounds.width);
+    final scaleY =
+        canvasBounds.height / math.max(1.0, originalWorkspaceBounds.height);
+    return Rect.fromLTWH(
+      canvasBounds.left +
+          (updatedWorkspaceBounds.left - originalWorkspaceBounds.left) * scaleX,
+      canvasBounds.top +
+          (updatedWorkspaceBounds.top - originalWorkspaceBounds.top) * scaleY,
+      updatedWorkspaceBounds.width * scaleX,
+      updatedWorkspaceBounds.height * scaleY,
+    );
+  }
+
+  static Offset _normalizeLegacyPagePosition(DrawingPaperPage page) {
+    double normalize(double value, double size) {
+      if (size <= 0 || value.abs() < 0.5) return value;
+      final legacyStep = size + _legacyPageGap;
+      final index = (value / legacyStep).round();
+      if (index == 0) return value;
+      final expected = index * legacyStep;
+      return (value - expected).abs() <= 0.5 ? index * size : value;
+    }
+
+    return Offset(
+      normalize(page.position.dx, page.payload.pixelWidth),
+      normalize(page.position.dy, page.payload.pixelHeight),
+    );
+  }
+
+  static ({RasterSurface surface, double scale}) buildWorkspacePreview(
+    DrawingPaperPayload payload, {
+    double? maxDimension = defaultPreviewMaxDimension,
+  }) {
+    final bounds = workspaceBounds(payload);
+    final largestDimension = math.max(bounds.width, bounds.height);
+    final resolvedScale =
+        maxDimension != null && largestDimension > maxDimension
+        ? maxDimension / largestDimension
+        : 1.0;
+    final scale = resolvedScale.isFinite && resolvedScale > 0
+        ? resolvedScale
+        : 1.0;
+    final surface = RasterSurface.solid(
+      math.max(1, (bounds.width * scale).round()),
+      math.max(1, (bounds.height * scale).round()),
+      payload.paperColor,
+    );
+
+    for (final page in workspacePages(payload)) {
+      final pagePreview = buildRasterPreview(
+        page.payload,
+        maxDimension: null,
+        scale: scale,
+      );
+      final offsetX = ((page.position.dx - bounds.left) * scale).round();
+      final offsetY = ((page.position.dy - bounds.top) * scale).round();
+      for (int y = 0; y < pagePreview.surface.height; y++) {
+        for (int x = 0; x < pagePreview.surface.width; x++) {
+          surface.setColor(
+            offsetX + x,
+            offsetY + y,
+            pagePreview.surface.colorAt(x, y),
+          );
+        }
+      }
+    }
+
+    return (surface: surface, scale: scale);
+  }
+
+  static void paintWorkspaceOverlays(
+    Canvas canvas,
+    DrawingPaperPayload payload, {
+    Rect? bounds,
+    double scale = 1.0,
+  }) {
+    final workspace = bounds ?? workspaceBounds(payload);
+    for (final page in workspacePages(payload)) {
+      canvas.save();
+      canvas.translate(
+        (page.position.dx - workspace.left) * scale,
+        (page.position.dy - workspace.top) * scale,
+      );
+      canvas.clipRect(
+        Rect.fromLTWH(
+          0,
+          0,
+          page.payload.pixelWidth * scale,
+          page.payload.pixelHeight * scale,
+        ),
+      );
+      paintOverlays(canvas, page.payload, scaleX: scale, scaleY: scale);
+      canvas.restore();
+    }
+  }
+
+  /// Paints the vector portion of a complete workspace into the caller's
+  /// node-sized canvas. Raster operations stay in the page preview path.
+  static void paintWorkspaceVectorContent(
+    Canvas canvas,
+    DrawingPaperPayload payload, {
+    required Rect bounds,
+    required double scaleX,
+    required double scaleY,
+  }) {
+    canvas.save();
+    canvas.translate(-bounds.left * scaleX, -bounds.top * scaleY);
+    canvas.scale(scaleX, scaleY);
+    for (final page in workspacePages(payload)) {
+      canvas.save();
+      canvas.translate(page.position.dx, page.position.dy);
+      final pageRect = Rect.fromLTWH(
+        0,
+        0,
+        page.payload.pixelWidth,
+        page.payload.pixelHeight,
+      );
+      canvas.drawRect(pageRect, Paint()..color = page.payload.paperColor);
+      canvas.clipRect(pageRect);
+      for (int i = page.payload.layers.length - 1; i >= 0; i--) {
+        final layer = page.payload.layers[i];
+        if (!_isLayerVisible(page.payload, layer) ||
+            layer.type == LayerType.folder) {
+          continue;
+        }
+        for (final stroke in layer.strokes) {
+          _paintVectorStroke(canvas, stroke, layer.opacity, page.payload);
+        }
+      }
+      paintOverlays(canvas, page.payload);
+      canvas.restore();
+    }
+    canvas.restore();
+  }
+
+  static void _paintVectorStroke(
+    Canvas canvas,
+    DrawingStroke stroke,
+    double layerOpacity,
+    DrawingPaperPayload payload,
+  ) {
+    if (stroke.points.length < 2) return;
+    final paint = Paint()
+      ..color = stroke.isEraser
+          ? payload.paperColor
+          : stroke.color.withValues(
+              alpha: stroke.opacity * layerOpacity.clamp(0.0, 1.0),
+            )
+      ..strokeWidth = math.max(1.0, stroke.size)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke
+      ..blendMode = stroke.blendMode;
+    final path = Path()..moveTo(stroke.points.first.x, stroke.points.first.y);
+    for (int i = 1; i < stroke.points.length; i++) {
+      path.lineTo(stroke.points[i].x, stroke.points[i].y);
+    }
+    if (stroke.brush == StudioBrushCategory.bucketFill ||
+        stroke.brush == StudioBrushCategory.lassoFill) {
+      final fill = Path.from(path)..close();
+      canvas.drawPath(
+        fill,
+        Paint()
+          ..color = stroke.color.withValues(
+            alpha: stroke.opacity * layerOpacity.clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.fill,
+      );
+    } else {
+      canvas.drawPath(path, paint);
+    }
+  }
 
   static ({RasterSurface surface, double scale}) buildRasterPreview(
     DrawingPaperPayload payload, {
     double? maxDimension = defaultPreviewMaxDimension,
+    double? scale,
   }) {
     final largestDimension = math.max(payload.pixelWidth, payload.pixelHeight);
-    final scale = maxDimension != null && largestDimension > maxDimension
-        ? maxDimension / largestDimension
+    final resolvedScale =
+        scale ??
+        (maxDimension != null && largestDimension > maxDimension
+            ? maxDimension / largestDimension
+            : 1.0);
+    final previewScale = resolvedScale.isFinite && resolvedScale > 0
+        ? resolvedScale
         : 1.0;
     final surface = RasterSurface.solid(
-      math.max(1, (payload.pixelWidth * scale).round()),
-      math.max(1, (payload.pixelHeight * scale).round()),
+      math.max(1, (payload.pixelWidth * previewScale).round()),
+      math.max(1, (payload.pixelHeight * previewScale).round()),
       payload.paperColor,
     );
     final engine = RasterCanvasEngine(surface);
@@ -40,10 +275,12 @@ class DrawingPaperRenderer {
       }
       for (final stroke in layer.strokes) {
         engine.drawStroke(
-          points: stroke.points.map((point) => point.offset * scale).toList(),
+          points: stroke.points
+              .map((point) => point.offset * previewScale)
+              .toList(),
           pressures: stroke.points.map((point) => point.pressure).toList(),
           color: stroke.color,
-          size: stroke.size * scale,
+          size: stroke.size * previewScale,
           opacity: stroke.opacity * layer.opacity,
           eraser: stroke.isEraser,
           soft:
@@ -59,15 +296,15 @@ class DrawingPaperRenderer {
       if (selection == null) return null;
       return selection.copyWith(
         outlinePoints: selection.outlinePoints
-            .map((point) => point * scale)
+            .map((point) => point * previewScale)
             .toList(),
         boundingBox: selection.boundingBox == null
             ? null
             : Rect.fromLTWH(
-                selection.boundingBox!.left * scale,
-                selection.boundingBox!.top * scale,
-                selection.boundingBox!.width * scale,
-                selection.boundingBox!.height * scale,
+                selection.boundingBox!.left * previewScale,
+                selection.boundingBox!.top * previewScale,
+                selection.boundingBox!.width * previewScale,
+                selection.boundingBox!.height * previewScale,
               ),
       );
     }
@@ -77,22 +314,26 @@ class DrawingPaperRenderer {
       switch (operation.kind) {
         case RasterEditKind.bucketFill:
           engine.bucketFill(
-            seedPoint: operation.seedPoint * scale,
+            seedPoint: operation.seedPoint * previewScale,
             color: operation.color,
             tolerance: operation.tolerance,
             selection: selection,
           );
         case RasterEditKind.smudge:
           engine.smudge(
-            points: operation.points.map((point) => point * scale).toList(),
-            radius: operation.radius * scale,
+            points: operation.points
+                .map((point) => point * previewScale)
+                .toList(),
+            radius: operation.radius * previewScale,
             strength: operation.strength,
             selection: selection,
           );
         case RasterEditKind.blur:
           engine.blur(
-            points: operation.points.map((point) => point * scale).toList(),
-            radius: operation.radius * scale,
+            points: operation.points
+                .map((point) => point * previewScale)
+                .toList(),
+            radius: operation.radius * previewScale,
             strength: operation.strength,
             selection: selection,
           );
@@ -101,12 +342,12 @@ class DrawingPaperRenderer {
           if (bounds != null) {
             engine.transform(
               bounds: Rect.fromLTWH(
-                bounds.left * scale,
-                bounds.top * scale,
-                bounds.width * scale,
-                bounds.height * scale,
+                bounds.left * previewScale,
+                bounds.top * previewScale,
+                bounds.width * previewScale,
+                bounds.height * previewScale,
               ),
-              translation: operation.translation * scale,
+              translation: operation.translation * previewScale,
               scale: operation.scale,
               rotation: operation.rotation,
               flipH: operation.flipH,
@@ -117,7 +358,7 @@ class DrawingPaperRenderer {
       }
     }
 
-    return (surface: surface, scale: scale);
+    return (surface: surface, scale: previewScale);
   }
 
   /// Paints all persisted non-raster objects in payload coordinates.
@@ -161,7 +402,10 @@ class DrawingPaperRenderer {
     DrawingPaperPayload payload, {
     double? maxDimension = defaultPreviewMaxDimension,
   }) async {
-    final preview = buildRasterPreview(payload, maxDimension: maxDimension);
+    final hasEmbeddedPages = payload.studioPages.isNotEmpty;
+    final preview = hasEmbeddedPages
+        ? buildWorkspacePreview(payload, maxDimension: maxDimension)
+        : buildRasterPreview(payload, maxDimension: maxDimension);
     final rasterImage = await _decodeSurface(preview.surface);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -182,12 +426,16 @@ class DrawingPaperRenderer {
       outputRect,
       Paint(),
     );
-    paintOverlays(
-      canvas,
-      payload,
-      scaleX: preview.scale,
-      scaleY: preview.scale,
-    );
+    if (hasEmbeddedPages) {
+      paintWorkspaceOverlays(canvas, payload, scale: preview.scale);
+    } else {
+      paintOverlays(
+        canvas,
+        payload,
+        scaleX: preview.scale,
+        scaleY: preview.scale,
+      );
+    }
     final picture = recorder.endRecording();
     final image = await picture.toImage(
       preview.surface.width,
