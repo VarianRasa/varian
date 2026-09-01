@@ -58,6 +58,58 @@ void main() {
     picture.dispose();
   });
 
+  test('drawing paper node preview uses persisted raster content', () async {
+    final payload = DrawingPaperPayload(
+      pixelWidth: 10,
+      pixelHeight: 10,
+      paperColor: Colors.white,
+      layers: const [DrawingLayer(id: 'root', name: 'Root')],
+      rasterOperations: const [
+        RasterEditOperation(
+          id: 'root-fill',
+          kind: RasterEditKind.bucketFill,
+          seedPoint: Offset(2, 2),
+          color: Colors.blue,
+        ),
+      ],
+    );
+    final reference = DrawingPaperPersistence.previewReferenceForPayload(
+      payload,
+      nodeId: 'paper',
+    );
+    final bytes = await DrawingPaperRenderer.renderPng(
+      payload,
+      maxDimension: null,
+    );
+    expect(bytes, isNotNull);
+
+    CanvasImageCache.instance.clear();
+    addTearDown(CanvasImageCache.instance.clear);
+    await CanvasImageCache.instance.decodeAndCacheBytes(reference, bytes!);
+
+    final node = CanvasNode(
+      id: 'paper',
+      type: NodeType.drawingPaper,
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      payload: payload.copyWith(compositePreviewRef: reference),
+    );
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    NodePainter.paint(canvas, node);
+
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(10, 10);
+    final raw = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+
+    expect(_pixel(raw!, image.width, 2, 2).toARGB32(), Colors.blue.toARGB32());
+
+    image.dispose();
+    picture.dispose();
+  });
+
   test('drawing paper node preview paints embedded workspace pages', () async {
     final payload = DrawingPaperPayload(
       pixelWidth: 10,

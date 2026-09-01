@@ -5354,54 +5354,70 @@ class NodePainter {
     // 5. Render Layers preview (strokes scaling)
     final scaleX = node.width / max(1.0, payload.pixelWidth);
     final scaleY = node.height / max(1.0, payload.pixelHeight);
+    final previewReference = _workspacePreviewReference(payload, node.id);
+    final cachedPreview = CanvasImageCache.instance.getImage(previewReference);
 
     canvas.save();
     canvas.clipRect(rect);
-    canvas.scale(scaleX, scaleY);
+    if (cachedPreview != null) {
+      canvas.drawImageRect(
+        cachedPreview,
+        Rect.fromLTWH(
+          0,
+          0,
+          cachedPreview.width.toDouble(),
+          cachedPreview.height.toDouble(),
+        ),
+        rect,
+        Paint()..filterQuality = FilterQuality.high,
+      );
+    } else {
+      canvas.scale(scaleX, scaleY);
 
-    for (final layer in payload.layers) {
-      if (!_drawingLayerVisible(payload, layer)) continue;
-      final layerOpacity = layer.opacity.clamp(0.0, 1.0);
-      if (layerOpacity <= 0.0) continue;
+      for (final layer in payload.layers) {
+        if (!_drawingLayerVisible(payload, layer)) continue;
+        final layerOpacity = layer.opacity.clamp(0.0, 1.0);
+        if (layerOpacity <= 0.0) continue;
 
-      for (final stroke in layer.strokes) {
-        if (stroke.points.length < 2) continue;
+        for (final stroke in layer.strokes) {
+          if (stroke.points.length < 2) continue;
 
-        final paint = Paint()
-          ..color = stroke.isEraser
-              ? payload.paperColor
-              : stroke.color.withValues(alpha: stroke.opacity * layerOpacity)
-          ..strokeWidth = max(1.0, stroke.size)
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..style = PaintingStyle.stroke
-          ..blendMode = stroke.blendMode;
+          final paint = Paint()
+            ..color = stroke.isEraser
+                ? payload.paperColor
+                : stroke.color.withValues(alpha: stroke.opacity * layerOpacity)
+            ..strokeWidth = max(1.0, stroke.size)
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..style = PaintingStyle.stroke
+            ..blendMode = stroke.blendMode;
 
-        if (stroke.brush == StudioBrushCategory.bucketFill ||
-            stroke.brush == StudioBrushCategory.lassoFill) {
-          final fillPath = Path();
-          fillPath.moveTo(stroke.points.first.x, stroke.points.first.y);
-          for (int i = 1; i < stroke.points.length; i++) {
-            fillPath.lineTo(stroke.points[i].x, stroke.points[i].y);
+          if (stroke.brush == StudioBrushCategory.bucketFill ||
+              stroke.brush == StudioBrushCategory.lassoFill) {
+            final fillPath = Path();
+            fillPath.moveTo(stroke.points.first.x, stroke.points.first.y);
+            for (int i = 1; i < stroke.points.length; i++) {
+              fillPath.lineTo(stroke.points[i].x, stroke.points[i].y);
+            }
+            fillPath.close();
+            final fPaint = Paint()
+              ..color = stroke.color.withValues(
+                alpha: stroke.opacity * layerOpacity,
+              )
+              ..style = PaintingStyle.fill;
+            canvas.drawPath(fillPath, fPaint);
+          } else {
+            final path = Path();
+            path.moveTo(stroke.points.first.x, stroke.points.first.y);
+            for (int i = 1; i < stroke.points.length; i++) {
+              path.lineTo(stroke.points[i].x, stroke.points[i].y);
+            }
+            canvas.drawPath(path, paint);
           }
-          fillPath.close();
-          final fPaint = Paint()
-            ..color = stroke.color.withValues(
-              alpha: stroke.opacity * layerOpacity,
-            )
-            ..style = PaintingStyle.fill;
-          canvas.drawPath(fillPath, fPaint);
-        } else {
-          final path = Path();
-          path.moveTo(stroke.points.first.x, stroke.points.first.y);
-          for (int i = 1; i < stroke.points.length; i++) {
-            path.lineTo(stroke.points[i].x, stroke.points[i].y);
-          }
-          canvas.drawPath(path, paint);
         }
       }
+      _paintDrawingPaperOverlays(canvas, payload);
     }
-    _paintDrawingPaperOverlays(canvas, payload);
     canvas.restore();
 
     // 6. Header Tag Preset Kertas di atas sudut kiri
