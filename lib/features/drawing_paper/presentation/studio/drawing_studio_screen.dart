@@ -437,28 +437,45 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     page.payload.pixelHeight,
   );
 
-  bool _hasAdjacentPage(DrawingPaperPage page, Offset direction) {
-    const edgeTolerance = 0.5;
-    final pageRect = _pageRect(page);
-    for (final other in _pages) {
-      if (other.id == page.id) continue;
-      final otherRect = _pageRect(other);
-      final touchesEdge = direction.dx > 0
-          ? (otherRect.left - pageRect.right).abs() <= edgeTolerance
+  DrawingPaperPage _pageForWorkspaceSide(Offset direction, Rect bounds) {
+    final edgePages = _pages.where((page) {
+      final rect = _pageRect(page);
+      return direction.dx > 0
+          ? (rect.right - bounds.right).abs() <= 0.5
           : direction.dx < 0
-          ? (otherRect.right - pageRect.left).abs() <= edgeTolerance
+          ? (rect.left - bounds.left).abs() <= 0.5
           : direction.dy > 0
-          ? (otherRect.top - pageRect.bottom).abs() <= edgeTolerance
-          : (otherRect.bottom - pageRect.top).abs() <= edgeTolerance;
-      final overlapsOnOtherAxis = direction.dx != 0
-          ? otherRect.bottom > pageRect.top + edgeTolerance &&
-                otherRect.top < pageRect.bottom - edgeTolerance
-          : otherRect.right > pageRect.left + edgeTolerance &&
-                otherRect.left < pageRect.right - edgeTolerance;
-      if (touchesEdge && overlapsOnOtherAxis) return true;
-    }
-    return false;
+          ? (rect.bottom - bounds.bottom).abs() <= 0.5
+          : (rect.top - bounds.top).abs() <= 0.5;
+    }).toList();
+    if (edgePages.isEmpty) return _pages.first;
+
+    edgePages.sort((a, b) {
+      final aCenter = _pageRect(a).center;
+      final bCenter = _pageRect(b).center;
+      final aDistance = direction.dx != 0
+          ? (aCenter.dy - bounds.center.dy).abs()
+          : (aCenter.dx - bounds.center.dx).abs();
+      final bDistance = direction.dx != 0
+          ? (bCenter.dy - bounds.center.dy).abs()
+          : (bCenter.dx - bounds.center.dx).abs();
+      return aDistance.compareTo(bDistance);
+    });
+    return edgePages.first;
   }
+
+  Offset _workspaceSideAnchor(Rect bounds, Offset direction) => Offset(
+    direction.dx > 0
+        ? bounds.right + 16
+        : direction.dx < 0
+        ? bounds.left - 16
+        : bounds.center.dx,
+    direction.dy > 0
+        ? bounds.bottom + 16
+        : direction.dy < 0
+        ? bounds.top - 16
+        : bounds.center.dy,
+  );
 
   DrawingPaperPayload _newStudioPagePayload(DrawingPaperPayload source) {
     return source.copyWith(
@@ -543,34 +560,28 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
       Offset(0, -1),
       Offset(0, 1),
     ];
+    final workspaceBounds = _workspaceBounds();
     return [
-      for (final page in _pages)
-        for (final direction in directions)
-          if (!_hasAdjacentPage(page, direction))
-            _buildPageControl(page, direction, viewportSize, state, notifier),
+      for (final direction in directions)
+        _buildPageControl(
+          _pageForWorkspaceSide(direction, workspaceBounds),
+          direction,
+          _workspaceSideAnchor(workspaceBounds, direction),
+          viewportSize,
+          state,
+          notifier,
+        ),
     ];
   }
 
   Widget _buildPageControl(
     DrawingPaperPage page,
     Offset direction,
+    Offset anchor,
     Size viewportSize,
     DrawingStudioState state,
     DrawingStudioNotifier notifier,
   ) {
-    final size = page.payload.pixelSize;
-    final anchor = Offset(
-      direction.dx > 0
-          ? page.position.dx + size.width + 16
-          : direction.dx < 0
-          ? page.position.dx - 16
-          : page.position.dx + size.width / 2,
-      direction.dy > 0
-          ? page.position.dy + size.height + 16
-          : direction.dy < 0
-          ? page.position.dy - 16
-          : page.position.dy + size.height / 2,
-    );
     final screenAnchor = _workspaceToScreenCoord(anchor, viewportSize, state);
     return Positioned(
       left: screenAnchor.dx - 16,

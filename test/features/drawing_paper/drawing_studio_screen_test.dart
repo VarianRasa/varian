@@ -253,14 +253,34 @@ void main() {
       payload,
       onSave: (updated) => saved = updated,
     );
+    final canvasRect = tester.getRect(
+      find.byKey(const ValueKey('drawing-studio-canvas')),
+    );
 
     final addButtons = find.byTooltip('Add same-size paper');
     expect(addButtons, findsNWidgets(4));
     await tester.tap(addButtons.first);
     await tester.pump();
 
-    expect(find.byTooltip('Add same-size paper'), findsNWidgets(6));
+    final updatedAddButtons = find.byTooltip('Add same-size paper');
+    expect(updatedAddButtons, findsNWidgets(4));
     final state = container.read(drawingStudioProviderFamily(payload));
+    const workspaceCenter = Offset(240, 90);
+    const workspaceAnchors = [
+      Offset(496, 90),
+      Offset(-16, 90),
+      Offset(240, -16),
+      Offset(240, 196),
+    ];
+    for (var i = 0; i < workspaceAnchors.length; i++) {
+      final expected =
+          canvasRect.center +
+          (workspaceAnchors[i] - workspaceCenter) * state.viewZoom +
+          state.viewPan;
+      final actual = tester.getCenter(updatedAddButtons.at(i));
+      expect(actual.dx, closeTo(expected.dx, 0.01));
+      expect(actual.dy, closeTo(expected.dy, 0.01));
+    }
     expect(state.payload.presetName, payload.presetName);
     expect(state.payload.pixelSize, payload.pixelSize);
     expect(state.payload.rasterDocumentId, isNot(payload.rasterDocumentId));
@@ -338,7 +358,7 @@ void main() {
     await tester.tap(find.byTooltip('Add same-size paper').first);
     await tester.pump();
     final controls = find.byTooltip('Add same-size paper');
-    await tester.tap(controls.at(0));
+    await tester.tap(controls.at(1));
     await tester.pump();
 
     await tester.tap(find.text('Back to Infinite Canvas'));
