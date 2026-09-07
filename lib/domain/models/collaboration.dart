@@ -141,6 +141,7 @@ class RemoteCursor {
   final double x;
   final double y;
   final String? selectedNodeId;
+  final Set<String> selectedNodeIds;
   final DateTime lastActive;
 
   const RemoteCursor({
@@ -150,6 +151,7 @@ class RemoteCursor {
     required this.x,
     required this.y,
     this.selectedNodeId,
+    this.selectedNodeIds = const {},
     required this.lastActive,
   });
 
@@ -160,6 +162,7 @@ class RemoteCursor {
     double? x,
     double? y,
     String? selectedNodeId,
+    Set<String>? selectedNodeIds,
     DateTime? lastActive,
   }) {
     return RemoteCursor(
@@ -169,6 +172,7 @@ class RemoteCursor {
       x: x ?? this.x,
       y: y ?? this.y,
       selectedNodeId: selectedNodeId ?? this.selectedNodeId,
+      selectedNodeIds: selectedNodeIds ?? this.selectedNodeIds,
       lastActive: lastActive ?? this.lastActive,
     );
   }

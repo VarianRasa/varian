@@ -99,6 +99,7 @@ class CollaborationSessionController
   final List<CrdtOperation> _pending = [];
   Timer? _presenceTimer;
   bool _started = false;
+  bool _disposed = false;
   bool _readOnly = false;
   bool _remoteApply = false;
   bool _flushing = false;
@@ -129,6 +130,7 @@ class CollaborationSessionController
     required String userId,
     required String userName,
     required Color userColor,
+    Iterable<CanvasComment> initialComments = const [],
     bool readOnly = false,
   }) async {
     if (_started) return _session?.document;
@@ -140,7 +142,7 @@ class CollaborationSessionController
     _session = CrdtDocumentSession.fromDocument(
       initialDocument,
       actorId: userId,
-    );
+    )..seedComments(initialComments);
     if (!_transport.isConfigured) {
       _setConnection(
         CollaborationConnectionState.disconnected,
@@ -174,7 +176,7 @@ class CollaborationSessionController
         _session!.seedComments(delta.comments);
       }
       for (final operation in delta.operations) {
-        _applyRemoteOperation(operation);
+        applyRemoteOperation(operation);
       }
       _setConnection(CollaborationConnectionState.live, clearError: true);
       return _session!.document;
@@ -417,6 +419,64 @@ class CollaborationSessionController
     _queueSessionOperations();
   }
 
+  void insertCommentReply({
+    required String commentId,
+    required CommentReply reply,
+  }) {
+    final session = _session;
+    if (!_started || _readOnly || session == null) return;
+    session.insertCommentReply(commentId: commentId, reply: reply);
+    _updateMaterializedComment(commentId);
+    _queueSessionOperations();
+  }
+
+  void setCommentReaction({
+    required String commentId,
+    required String userId,
+    required String emoji,
+    required bool active,
+  }) {
+    final session = _session;
+    if (!_started || _readOnly || session == null) return;
+    session.setCommentReaction(
+      commentId: commentId,
+      userId: userId,
+      emoji: emoji,
+      active: active,
+    );
+    _updateMaterializedComment(commentId);
+    _queueSessionOperations();
+  }
+
+  bool isCommentReactionActive({
+    required String commentId,
+    required String userId,
+    required String emoji,
+  }) =>
+      _session?.isCommentReactionActive(
+        commentId: commentId,
+        userId: userId,
+        emoji: emoji,
+      ) ??
+      false;
+
+  void setCommentResolved({required String commentId, required bool resolved}) {
+    final session = _session;
+    if (!_started || _readOnly || session == null) return;
+    session.setCommentResolved(commentId: commentId, resolved: resolved);
+    _updateMaterializedComment(commentId);
+    _queueSessionOperations();
+  }
+
+  void _updateMaterializedComment(String commentId) {
+    final comment = _session?.comments
+        .where((candidate) => candidate.id == commentId)
+        .firstOrNull;
+    if (comment != null) {
+      _ref.read(commentsProvider.notifier).upsertComment(comment);
+    }
+  }
+
   Future<void> _flushPending() async {
     if (_flushing || _pending.isEmpty || !_room.isConnected) return;
     _flushing = true;
@@ -435,10 +495,12 @@ class CollaborationSessionController
   }
 
   void _handleRemoteOperation(CrdtOperation operation) {
-    _applyRemoteOperation(operation);
+    applyRemoteOperation(operation);
   }
 
-  void _applyRemoteOperation(CrdtOperation operation) {
+  /// Applies a transport-delivered operation and reconciles all materialized
+  /// state, including comments removed by a remote tombstone.
+  void applyRemoteOperation(CrdtOperation operation) {
     final session = _session;
     if (session == null) return;
     final result = session.applyRemote(operation);
@@ -461,10 +523,7 @@ class CollaborationSessionController
       _ref
           .read(documentEdgesProvider.notifier)
           .setEdges(session.document.edges);
-      final comments = _ref.read(commentsProvider.notifier);
-      for (final comment in session.comments) {
-        comments.upsertComment(comment);
-      }
+      _ref.read(commentsProvider.notifier).reconcile(session.comments);
     } finally {
       _remoteApply = false;
     }
@@ -495,6 +554,7 @@ class CollaborationSessionController
   }
 
   void _handleRemotePresence(Map<String, dynamic> payload) {
+    if (_disposed) return;
     final userId = payload['userId']?.toString();
     if (userId == null || userId == _localUserId) return;
     final selected = payload['selectedNodeIds'];
@@ -528,6 +588,7 @@ class CollaborationSessionController
   }
 
   void _removePresence(String userId) {
+    if (_disposed) return;
     final collaborators = {...state.collaborators}..remove(userId);
     state = state.copyWith(collaborators: collaborators);
     _ref.read(remoteCursorsProvider.notifier).removeCursor(userId);
@@ -537,6 +598,7 @@ class CollaborationSessionController
     CollaborationConnectionState connection,
     Object? error,
   ) {
+    if (_disposed) return;
     _setConnection(connection, error: error);
     if (connection == CollaborationConnectionState.live) {
       unawaited(_flushPending());
@@ -548,6 +610,7 @@ class CollaborationSessionController
     Object? error,
     bool clearError = false,
   }) {
+    if (_disposed) return;
     state = state.copyWith(
       connection: connection,
       errorMessage: error?.toString(),
@@ -598,7 +661,7 @@ class CollaborationSessionController
       version: session.version,
     );
     for (final operation in delta.operations) {
-      _applyRemoteOperation(operation);
+      applyRemoteOperation(operation);
     }
     await _flushPending();
   }
@@ -606,6 +669,7 @@ class CollaborationSessionController
   Future<void> leave() async {
     _presenceTimer?.cancel();
     await _room.leave();
+    if (_disposed) return;
     _started = false;
     _session = null;
     _pending.clear();
@@ -621,8 +685,12 @@ class CollaborationSessionController
 
   @override
   void dispose() {
-    unawaited(_room.leave());
+    _disposed = true;
+    _started = false;
+    _session = null;
+    _pending.clear();
     _presenceTimer?.cancel();
+    unawaited(_room.leave());
     super.dispose();
   }
 }

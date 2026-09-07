@@ -11,6 +11,7 @@ import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
+import 'package:varian/features/collaboration/state/collaboration_session_provider.dart';
 import 'package:varian/features/history/history_provider.dart';
 
 enum SyncStatus {
@@ -78,6 +79,8 @@ class AutosaveController {
   bool _disposed = false;
 
   AutosaveController(this._ref);
+
+  bool get isInitialized => _activeProjectId != null;
 
   void init(String projectId) {
     _disposed = false;
@@ -225,8 +228,23 @@ class AutosaveController {
 
     _setStatus(SyncStatus.syncing);
     try {
-      final cloudDocument = await _prepareCloudDocument(doc, supabaseSync);
-      await supabaseSync.syncDocumentSnapshot(cloudDocument);
+      final collaboration = _ref.read(
+        collaborationSessionProvider(doc.projectId).notifier,
+      );
+      if (collaboration.isStarted) {
+        // Keep binary preview preparation on the existing asset path, but make
+        // the CRDT snapshot the only document write for collaborative rooms.
+        await _prepareCloudDocument(doc, supabaseSync);
+        final persisted = await collaboration.persistSnapshot();
+        if (!persisted) {
+          throw const SyncException(
+            'Collaboration room is offline; pending operations are queued.',
+          );
+        }
+      } else {
+        final cloudDocument = await _prepareCloudDocument(doc, supabaseSync);
+        await supabaseSync.syncDocumentSnapshot(cloudDocument);
+      }
       _pendingCloudDocument = null;
       _cloudRetryTimer?.cancel();
       _cloudRetryCount = 0;

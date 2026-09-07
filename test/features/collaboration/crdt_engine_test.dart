@@ -261,6 +261,109 @@ void main() {
       expect(first.comments.single.text, equals('from B'));
     });
 
+    test('converges concurrent comment replies and reactions', () {
+      final base = _comment('comment-1');
+      final first = CrdtDocumentSession.fromDocument(
+        _document(),
+        actorId: 'actor-a',
+      )..seedComments([base]);
+      final second = CrdtDocumentSession.fromDocument(
+        _document(),
+        actorId: 'actor-b',
+      )..seedComments([base]);
+
+      final replyA = first.insertCommentReply(
+        commentId: base.id,
+        reply: _reply('reply-a', 'A'),
+      );
+      final replyB = second.insertCommentReply(
+        commentId: base.id,
+        reply: _reply('reply-b', 'B'),
+      );
+      final reactionA = first.setCommentReaction(
+        commentId: base.id,
+        userId: 'actor-a',
+        emoji: '👍',
+        active: true,
+      );
+      final reactionB = second.setCommentReaction(
+        commentId: base.id,
+        userId: 'actor-b',
+        emoji: '❤️',
+        active: true,
+      );
+
+      for (final operation in [replyB, reactionB]) {
+        first.applyRemote(operation);
+      }
+      for (final operation in [replyA, reactionA]) {
+        second.applyRemote(operation);
+      }
+
+      expect(
+        first.comments.single.toJson(),
+        equals(second.comments.single.toJson()),
+      );
+      expect(
+        first.comments.single.replies.map((reply) => reply.id),
+        containsAll(<String>['reply-a', 'reply-b']),
+      );
+      expect(first.comments.single.reactions, equals({'👍': 1, '❤️': 1}));
+    });
+
+    test('resolves and deletes comments as independent operations', () {
+      final base = _comment('comment-1');
+      final source = CrdtDocumentSession.fromDocument(
+        _document(),
+        actorId: 'actor-a',
+      )..seedComments([base]);
+      final target = CrdtDocumentSession.fromDocument(
+        _document(),
+        actorId: 'actor-b',
+      )..seedComments([base]);
+
+      target.applyRemote(
+        source.setCommentResolved(commentId: base.id, resolved: true),
+      );
+      expect(target.comments.single.resolved, isTrue);
+
+      target.applyRemote(source.deleteComment(base.id));
+      expect(target.comments, isEmpty);
+    });
+
+    test('restores comment thread registers from a snapshot', () {
+      final source = CrdtDocumentSession.fromDocument(
+        _document(),
+        actorId: 'actor-a',
+      )..seedComments([_comment('comment-1')]);
+      source.insertCommentReply(
+        commentId: 'comment-1',
+        reply: _reply('reply-a', 'actor-a'),
+      );
+      source.setCommentReaction(
+        commentId: 'comment-1',
+        userId: 'actor-a',
+        emoji: '👍',
+        active: true,
+      );
+      source.setCommentResolved(commentId: 'comment-1', resolved: true);
+
+      final restored = CrdtDocumentSession.fromSnapshot(
+        document: source.document,
+        actorId: 'actor-b',
+        version: source.version,
+        state: source.snapshotState(),
+        comments: source.comments,
+      );
+
+      expect(
+        restored.comments.single.toJson(),
+        equals(source.comments.single.toJson()),
+      );
+      expect(restored.snapshotState()['commentReactionRegisters'], isNotEmpty);
+      expect(restored.snapshotState()['commentResolveRegisters'], isNotEmpty);
+    });
+
     test(
       'restores text atoms and field registers from a compacted snapshot',
       () {
@@ -330,6 +433,24 @@ CanvasDocument _drawingDocument({List<DrawingStroke> strokes = const []}) {
     ],
   );
 }
+
+CanvasComment _comment(String id) => CanvasComment(
+  id: id,
+  authorId: 'author-a',
+  authorName: 'Author A',
+  text: 'Comment',
+  x: 10,
+  y: 20,
+  createdAt: DateTime.utc(2026, 1, 1),
+);
+
+CommentReply _reply(String id, String authorId) => CommentReply(
+  id: id,
+  authorId: authorId,
+  authorName: authorId,
+  text: 'Reply',
+  createdAt: DateTime.utc(2026, 1, 2),
+);
 
 DrawingStroke _stroke(String id, double x) => DrawingStroke(
   id: id,

@@ -1,3 +1,4 @@
+// ignore: depend_on_referenced_packages
 import 'package:characters/characters.dart';
 
 import 'crdt_primitives.dart';

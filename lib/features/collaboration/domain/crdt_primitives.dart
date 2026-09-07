@@ -109,6 +109,7 @@ enum CrdtOperationKind {
   commentDelete,
   commentReplyInsert,
   commentReactionSet,
+  commentResolveSet,
 }
 
 enum CrdtApplyStatus { applied, duplicate, buffered, rejected }

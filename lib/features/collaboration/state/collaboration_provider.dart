@@ -15,8 +15,10 @@ class RemoteCursorsNotifier extends StateNotifier<List<RemoteCursor>> {
     String userName,
     Color userColor,
     double x,
-    double y,
-  ) {
+    double y, {
+    String? selectedNodeId,
+    Set<String> selectedNodeIds = const {},
+  }) {
     final existingIndex = state.indexWhere((c) => c.userId == userId);
     if (existingIndex >= 0) {
       final updated = [...state];
@@ -25,6 +27,8 @@ class RemoteCursorsNotifier extends StateNotifier<List<RemoteCursor>> {
         userColor: userColor,
         x: x,
         y: y,
+        selectedNodeId: selectedNodeId,
+        selectedNodeIds: selectedNodeIds,
         lastActive: DateTime.now(),
       );
       state = updated;
@@ -37,6 +41,8 @@ class RemoteCursorsNotifier extends StateNotifier<List<RemoteCursor>> {
           userColor: userColor,
           x: x,
           y: y,
+          selectedNodeId: selectedNodeId,
+          selectedNodeIds: selectedNodeIds,
           lastActive: DateTime.now(),
         ),
       ];
@@ -74,6 +80,10 @@ class CommentsNotifier extends StateNotifier<List<CanvasComment>> {
     state = updated;
   }
 
+  void reconcile(Iterable<CanvasComment> comments) {
+    state = List<CanvasComment>.unmodifiable(comments);
+  }
+
   void deleteForNodes(Iterable<String> nodeIds) {
     final ids = nodeIds.toSet();
     state = state
@@ -91,5 +101,9 @@ class CommentsNotifier extends StateNotifier<List<CanvasComment>> {
 
   void deleteComment(String id) {
     state = state.where((c) => c.id != id).toList();
+  }
+
+  void clear() {
+    state = [];
   }
 }

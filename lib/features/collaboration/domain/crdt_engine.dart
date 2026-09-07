@@ -34,6 +34,9 @@ class CrdtDocumentSession {
   final Map<String, CrdtDot> _edgeTombstones = {};
   final Map<String, CrdtDot> _commentDots = {};
   final Map<String, CrdtDot> _commentTombstones = {};
+  final Map<String, CrdtDot> _commentReplyDots = {};
+  final Map<String, CrdtRegisterValue> _commentReactionRegisters = {};
+  final Map<String, CrdtRegisterValue> _commentResolveRegisters = {};
   final Map<String, CrdtDot> _strokeDots = {};
   final Map<String, CrdtDot> _strokeTombstones = {};
   final Set<String> _seen = {};
@@ -241,6 +244,41 @@ class CrdtDocumentSession {
   CrdtOperation deleteComment(String commentId) =>
       _emit(kind: CrdtOperationKind.commentDelete, targetId: commentId);
 
+  CrdtOperation insertCommentReply({
+    required String commentId,
+    required CommentReply reply,
+  }) => _emit(
+    kind: CrdtOperationKind.commentReplyInsert,
+    targetId: commentId,
+    value: {'reply': reply.toJson()},
+  );
+
+  CrdtOperation setCommentReaction({
+    required String commentId,
+    required String userId,
+    required String emoji,
+    required bool active,
+  }) => _emit(
+    kind: CrdtOperationKind.commentReactionSet,
+    targetId: commentId,
+    value: {'userId': userId, 'emoji': emoji, 'active': active},
+  );
+
+  bool isCommentReactionActive({
+    required String commentId,
+    required String userId,
+    required String emoji,
+  }) => _commentReactionRegisters['$commentId|$userId|$emoji']?.value == true;
+
+  CrdtOperation setCommentResolved({
+    required String commentId,
+    required bool resolved,
+  }) => _emit(
+    kind: CrdtOperationKind.commentResolveSet,
+    targetId: commentId,
+    value: {'resolved': resolved},
+  );
+
   CrdtOperation addRasterOperation({
     required String nodeId,
     required Map<String, dynamic> operation,
@@ -339,10 +377,11 @@ class CrdtDocumentSession {
       case CrdtOperationKind.commentDelete:
         _applyCommentDelete(operation);
       case CrdtOperationKind.commentReplyInsert:
+        _applyCommentReplyInsert(operation);
       case CrdtOperationKind.commentReactionSet:
-        // Comment collection operations are added by the collaboration adapter
-        // after the base comment stream is wired.
-        break;
+        _applyCommentReactionSet(operation);
+      case CrdtOperationKind.commentResolveSet:
+        _applyCommentResolveSet(operation);
     }
 
     _seen.add(operation.opId);
@@ -689,8 +728,24 @@ class CrdtDocumentSession {
     if (previous != null && previous.compareTo(operation.dot) >= 0) return;
     _commentTombstones.remove(operation.targetId);
     _commentDots[operation.targetId] = operation.dot;
-    _comments[operation.targetId] = CanvasComment.fromJson(
-      Map<String, dynamic>.from(raw),
+    final incoming = CanvasComment.fromJson(Map<String, dynamic>.from(raw));
+    final existing = _comments[operation.targetId];
+    final hasReplyOperations = _commentReplyDots.keys.any(
+      (key) => key.startsWith('${operation.targetId}|'),
+    );
+    final hasReactionOperations = _commentReactionRegisters.keys.any(
+      (key) => key.startsWith('${operation.targetId}|'),
+    );
+    _comments[operation.targetId] = incoming.copyWith(
+      replies: hasReplyOperations
+          ? existing?.replies ?? incoming.replies
+          : null,
+      reactions: hasReactionOperations
+          ? existing?.reactions ?? incoming.reactions
+          : null,
+      resolved: _commentResolveRegisters[operation.targetId]?.value is bool
+          ? _commentResolveRegisters[operation.targetId]!.value as bool
+          : incoming.resolved,
     );
   }
 
@@ -701,6 +756,70 @@ class CrdtDocumentSession {
     if (commentDot != null && commentDot.compareTo(operation.dot) > 0) return;
     _commentTombstones[operation.targetId] = operation.dot;
     _comments.remove(operation.targetId);
+  }
+
+  void _applyCommentReplyInsert(CrdtOperation operation) {
+    final rawReply = operation.value['reply'];
+    final comment = _comments[operation.targetId];
+    if (rawReply is! Map || comment == null) return;
+    final reply = CommentReply.fromJson(Map<String, dynamic>.from(rawReply));
+    final key = '${operation.targetId}|${reply.id}';
+    final previous = _commentReplyDots[key];
+    if (previous != null && previous.compareTo(operation.dot) >= 0) return;
+    _commentReplyDots[key] = operation.dot;
+    final replies =
+        comment.replies.where((existing) => existing.id != reply.id).toList()
+          ..add(reply);
+    replies.sort((left, right) {
+      final leftDot = _commentReplyDots['${operation.targetId}|${left.id}'];
+      final rightDot = _commentReplyDots['${operation.targetId}|${right.id}'];
+      if (leftDot == null && rightDot == null) return 0;
+      if (leftDot == null) return -1;
+      if (rightDot == null) return 1;
+      return leftDot.compareTo(rightDot);
+    });
+    _comments[operation.targetId] = comment.copyWith(replies: replies);
+  }
+
+  void _applyCommentReactionSet(CrdtOperation operation) {
+    final comment = _comments[operation.targetId];
+    final userId = operation.value['userId'];
+    final emoji = operation.value['emoji'];
+    final active = operation.value['active'];
+    if (comment == null ||
+        userId is! String ||
+        emoji is! String ||
+        active is! bool) {
+      return;
+    }
+    final key = '${operation.targetId}|$userId|$emoji';
+    final previous = _commentReactionRegisters[key];
+    if (previous != null && previous.dot.compareTo(operation.dot) >= 0) return;
+    final reactions = Map<String, int>.from(comment.reactions);
+    final previousActive = previous?.value == true;
+    if (previousActive) {
+      reactions[emoji] = (reactions[emoji] ?? 1) - 1;
+      if (reactions[emoji]! <= 0) reactions.remove(emoji);
+    }
+    if (active) reactions[emoji] = (reactions[emoji] ?? 0) + 1;
+    _commentReactionRegisters[key] = CrdtRegisterValue(
+      dot: operation.dot,
+      value: active,
+    );
+    _comments[operation.targetId] = comment.copyWith(reactions: reactions);
+  }
+
+  void _applyCommentResolveSet(CrdtOperation operation) {
+    final comment = _comments[operation.targetId];
+    final resolved = operation.value['resolved'];
+    if (comment == null || resolved is! bool) return;
+    final previous = _commentResolveRegisters[operation.targetId];
+    if (previous != null && previous.dot.compareTo(operation.dot) >= 0) return;
+    _commentResolveRegisters[operation.targetId] = CrdtRegisterValue(
+      dot: operation.dot,
+      value: resolved,
+    );
+    _comments[operation.targetId] = comment.copyWith(resolved: resolved);
   }
 
   void _materializeText(String nodeId, String field, String value) {
@@ -753,6 +872,15 @@ class CrdtDocumentSession {
     'commentTombstones': _commentTombstones.map(
       (id, dot) => MapEntry(id, dot.toJson()),
     ),
+    'commentReplyDots': _commentReplyDots.map(
+      (id, dot) => MapEntry(id, dot.toJson()),
+    ),
+    'commentReactionRegisters': _commentReactionRegisters.map(
+      (id, register) => MapEntry(id, register.toJson()),
+    ),
+    'commentResolveRegisters': _commentResolveRegisters.map(
+      (id, register) => MapEntry(id, register.toJson()),
+    ),
     'strokeDots': _strokeDots.map((id, dot) => MapEntry(id, dot.toJson())),
     'strokeTombstones': _strokeTombstones.map(
       (id, dot) => MapEntry(id, dot.toJson()),
@@ -802,6 +930,17 @@ class CrdtDocumentSession {
       };
     }
 
+    Map<String, CrdtRegisterValue> readRegisters(Object? raw) {
+      if (raw is! Map) return {};
+      return {
+        for (final entry in raw.entries)
+          if (entry.key is String && entry.value is Map)
+            entry.key as String: CrdtRegisterValue.fromJson(
+              Map<String, dynamic>.from(entry.value as Map),
+            ),
+      };
+    }
+
     restoreNodes(state['nodes']);
     restoreEdges(state['edges']);
     _nodeDots
@@ -822,6 +961,15 @@ class CrdtDocumentSession {
     _commentTombstones
       ..clear()
       ..addAll(readDots(state['commentTombstones']));
+    _commentReplyDots
+      ..clear()
+      ..addAll(readDots(state['commentReplyDots']));
+    _commentReactionRegisters
+      ..clear()
+      ..addAll(readRegisters(state['commentReactionRegisters']));
+    _commentResolveRegisters
+      ..clear()
+      ..addAll(readRegisters(state['commentResolveRegisters']));
     _strokeDots
       ..clear()
       ..addAll(readDots(state['strokeDots']));
