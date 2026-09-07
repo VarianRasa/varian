@@ -1,0 +1,583 @@
+import 'dart:convert';
+
+import 'package:characters/characters.dart';
+import 'package:flutter/material.dart';
+
+import '../../../domain/models/collaboration.dart';
+import '../../../domain/models/connector_edge.dart';
+import '../../../domain/models/document.dart';
+import '../../../domain/models/node.dart';
+import '../../../domain/models/node_payload.dart';
+import 'crdt_primitives.dart';
+import 'crdt_text_sequence.dart';
+
+export 'crdt_primitives.dart';
+
+/// In-memory operation-based CRDT for one canvas document.
+///
+/// The engine owns merge semantics. Riverpod and Supabase adapters only move
+/// materialized documents and validated operations across the seam.
+class CrdtDocumentSession {
+  final String projectId;
+  final String actorId;
+  final Map<String, CanvasNode> _nodes;
+  final Map<String, CanvasEdge> _edges;
+  final Map<String, CanvasComment> _comments = {};
+  final Map<String, CrdtTextSequence> _text = {};
+  final Set<String> _seededText = {};
+  final Map<String, CrdtRegisterValue> _fieldRegisters = {};
+  final Map<String, CrdtDot> _nodeDots = {};
+  final Map<String, CrdtDot> _edgeDots = {};
+  final Map<String, CrdtDot> _nodeTombstones = {};
+  final Map<String, CrdtDot> _edgeTombstones = {};
+  final Set<String> _seen = {};
+  final List<CrdtOperation> _outbound = [];
+  final List<CrdtOperation> _causalBuffer = [];
+  final Map<String, List<Map<String, dynamic>>> _rasterOperations = {};
+
+  CrdtVersionVector _clock = CrdtVersionVector();
+  CanvasDocument _baseDocument;
+
+  CrdtDocumentSession._({
+    required CanvasDocument document,
+    required this.actorId,
+  }) : projectId = document.projectId,
+       _baseDocument = document,
+       _nodes = {for (final node in document.nodes) node.id: node},
+       _edges = {for (final edge in document.edges) edge.id: edge};
+
+  factory CrdtDocumentSession.fromDocument(
+    CanvasDocument document, {
+    required String actorId,
+  }) {
+    final session = CrdtDocumentSession._(document: document, actorId: actorId);
+    session._seedTextForDocument(document);
+    for (final comment in const <CanvasComment>[]) {
+      session._comments[comment.id] = comment;
+    }
+    return session;
+  }
+
+  CanvasDocument get document => _materializeDocument();
+
+  CrdtVersionVector get version => _clock;
+
+  int get pendingOperationCount => _outbound.length;
+
+  bool get hasCausalBuffer => _causalBuffer.isNotEmpty;
+
+  List<CrdtOperation> drainOutbound() {
+    final operations = List<CrdtOperation>.unmodifiable(_outbound);
+    _outbound.clear();
+    return operations;
+  }
+
+  CrdtOperation upsertNode(CanvasNode node) => _emit(
+    kind: CrdtOperationKind.nodeUpsert,
+    targetId: node.id,
+    value: {'node': node.toJson()},
+  );
+
+  CrdtOperation deleteNode(String nodeId) =>
+      _emit(kind: CrdtOperationKind.nodeDelete, targetId: nodeId);
+
+  CrdtOperation upsertEdge(CanvasEdge edge) => _emit(
+    kind: CrdtOperationKind.edgeUpsert,
+    targetId: edge.id,
+    value: {'edge': edge.toJson()},
+  );
+
+  CrdtOperation deleteEdge(String edgeId) =>
+      _emit(kind: CrdtOperationKind.edgeDelete, targetId: edgeId);
+
+  CrdtOperation setNodeField({
+    required String nodeId,
+    required String field,
+    required Object? value,
+  }) => _emit(
+    kind: CrdtOperationKind.nodeFieldSet,
+    targetId: nodeId,
+    field: field,
+    value: {'value': value},
+  );
+
+  /// Replaces a text value as a minimal sequence diff.
+  ///
+  /// Each inserted grapheme is an independent RGA atom. This is deliberately
+  /// less clever than a diff library, but handles typing, paste, and deletion
+  /// while keeping concurrent inserts mergeable and deterministic.
+  List<CrdtOperation> replaceText({
+    required String nodeId,
+    required String field,
+    required String value,
+  }) {
+    final sequence = _textSequenceFor(nodeId, field);
+    final current = sequence.visibleText;
+    final oldCharacters = current.characters.toList(growable: false);
+    final newCharacters = value.characters.toList(growable: false);
+
+    var prefix = 0;
+    while (prefix < oldCharacters.length &&
+        prefix < newCharacters.length &&
+        oldCharacters[prefix] == newCharacters[prefix]) {
+      prefix++;
+    }
+
+    var suffix = 0;
+    while (suffix < oldCharacters.length - prefix &&
+        suffix < newCharacters.length - prefix &&
+        oldCharacters[oldCharacters.length - suffix - 1] ==
+            newCharacters[newCharacters.length - suffix - 1]) {
+      suffix++;
+    }
+
+    final operations = <CrdtOperation>[];
+    final removed = sequence.atomsForRange(
+      prefix,
+      oldCharacters.length - suffix,
+    );
+    for (final atom in removed) {
+      operations.add(
+        _emit(
+          kind: CrdtOperationKind.textDelete,
+          targetId: nodeId,
+          field: field,
+          value: {'target': atom.id.toJson()},
+        ),
+      );
+    }
+
+    var after = sequence.visibleIdBefore(prefix);
+    final inserted = newCharacters.sublist(
+      prefix,
+      newCharacters.length - suffix,
+    );
+    for (final character in inserted) {
+      final operation = _emit(
+        kind: CrdtOperationKind.textInsert,
+        targetId: nodeId,
+        field: field,
+        value: {'after': after?.toJson(), 'text': character},
+      );
+      operations.add(operation);
+      after = operation.dot;
+    }
+    return operations;
+  }
+
+  CrdtOperation formatText({
+    required String nodeId,
+    required String field,
+    required int start,
+    required int end,
+    required String format,
+    required Object? value,
+  }) {
+    final sequence = _textSequenceFor(nodeId, field);
+    final atoms = sequence.atomsForRange(start, end);
+    return _emit(
+      kind: CrdtOperationKind.textFormat,
+      targetId: nodeId,
+      field: field,
+      value: {
+        'targets': atoms.map((atom) => atom.id.toJson()).toList(),
+        'format': format,
+        'value': value,
+      },
+    );
+  }
+
+  CrdtOperation upsertComment(CanvasComment comment) => _emit(
+    kind: CrdtOperationKind.commentUpsert,
+    targetId: comment.id,
+    value: {'comment': comment.toJson()},
+  );
+
+  CrdtOperation deleteComment(String commentId) =>
+      _emit(kind: CrdtOperationKind.commentDelete, targetId: commentId);
+
+  CrdtOperation addRasterOperation({
+    required String nodeId,
+    required Map<String, dynamic> operation,
+  }) => _emit(
+    kind: CrdtOperationKind.rasterOperation,
+    targetId: nodeId,
+    value: {'operation': operation},
+  );
+
+  CrdtApplyStatus applyRemote(CrdtOperation operation) {
+    if (operation.projectId != projectId) return CrdtApplyStatus.rejected;
+    if (_seen.contains(operation.opId) ||
+        _clock[operation.dot.actorId] >= operation.dot.counter) {
+      return CrdtApplyStatus.duplicate;
+    }
+    if (!_clock.satisfies(operation.dependencies)) {
+      if (!_causalBuffer.any((item) => item.opId == operation.opId)) {
+        _causalBuffer.add(operation);
+      }
+      return CrdtApplyStatus.buffered;
+    }
+
+    final status = _applyReady(operation);
+    if (status != CrdtApplyStatus.applied) return status;
+    _drainCausalBuffer();
+    return CrdtApplyStatus.applied;
+  }
+
+  void seedComments(Iterable<CanvasComment> comments) {
+    for (final comment in comments) {
+      _comments[comment.id] = comment;
+    }
+  }
+
+  List<Map<String, dynamic>> rasterOperationsFor(String nodeId) =>
+      List.unmodifiable(_rasterOperations[nodeId] ?? const []);
+
+  CrdtOperation _emit({
+    required CrdtOperationKind kind,
+    required String targetId,
+    String? field,
+    Map<String, dynamic> value = const {},
+  }) {
+    final dot = CrdtDot(actorId: actorId, counter: _clock[actorId] + 1);
+    final operation = CrdtOperation.create(
+      projectId: projectId,
+      dot: dot,
+      dependencies: _clock,
+      kind: kind,
+      targetId: targetId,
+      field: field,
+      value: value,
+    );
+    if (operation.encode().length > CrdtOperation.maxEncodedBytes) {
+      throw const FormatException('CRDT operation is too large');
+    }
+    final status = _applyReady(operation);
+    if (status != CrdtApplyStatus.applied) {
+      throw StateError('Local CRDT operation was not applied: $status');
+    }
+    _outbound.add(operation);
+    return operation;
+  }
+
+  CrdtApplyStatus _applyReady(CrdtOperation operation) {
+    if (_seen.contains(operation.opId)) return CrdtApplyStatus.duplicate;
+    if (!_clock.satisfies(operation.dependencies)) {
+      return CrdtApplyStatus.buffered;
+    }
+
+    switch (operation.kind) {
+      case CrdtOperationKind.nodeUpsert:
+        _applyNodeUpsert(operation);
+      case CrdtOperationKind.nodeDelete:
+        _applyNodeDelete(operation);
+      case CrdtOperationKind.edgeUpsert:
+        _applyEdgeUpsert(operation);
+      case CrdtOperationKind.edgeDelete:
+        _applyEdgeDelete(operation);
+      case CrdtOperationKind.nodeFieldSet:
+        _applyNodeField(operation);
+      case CrdtOperationKind.textInsert:
+        _applyTextInsert(operation);
+      case CrdtOperationKind.textDelete:
+        _applyTextDelete(operation);
+      case CrdtOperationKind.textFormat:
+        _applyTextFormat(operation);
+      case CrdtOperationKind.strokeUpsert:
+      case CrdtOperationKind.strokeDelete:
+        // Drawing Paper maps strokes to node payloads in the integration seam.
+        // Keeping the operation kind here lets the session accept the durable
+        // stream before the studio adapter is attached.
+        break;
+      case CrdtOperationKind.rasterOperation:
+        _applyRasterOperation(operation);
+      case CrdtOperationKind.commentUpsert:
+        _applyCommentUpsert(operation);
+      case CrdtOperationKind.commentDelete:
+        _comments.remove(operation.targetId);
+      case CrdtOperationKind.commentReplyInsert:
+      case CrdtOperationKind.commentReactionSet:
+        // Comment collection operations are added by the collaboration adapter
+        // after the base comment stream is wired.
+        break;
+    }
+
+    _seen.add(operation.opId);
+    _clock = _clock.advance(operation.dot);
+    return CrdtApplyStatus.applied;
+  }
+
+  void _drainCausalBuffer() {
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final operation in List<CrdtOperation>.from(_causalBuffer)) {
+        if (_clock.satisfies(operation.dependencies)) {
+          _causalBuffer.remove(operation);
+          _applyReady(operation);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  void _applyNodeUpsert(CrdtOperation operation) {
+    final rawNode = operation.value['node'];
+    if (rawNode is! Map) return;
+    final node = CanvasNode.fromJson(Map<String, dynamic>.from(rawNode));
+    final tombstone = _nodeTombstones[node.id];
+    if (tombstone != null && tombstone.compareTo(operation.dot) >= 0) return;
+    final previous = _nodeDots[node.id];
+    if (previous != null && previous.compareTo(operation.dot) >= 0) return;
+    _nodeTombstones.remove(node.id);
+    _nodeDots[node.id] = operation.dot;
+    _nodes[node.id] = node;
+    _seedTextForNode(node);
+    _reapplyNodeFields(node.id);
+  }
+
+  void _applyNodeDelete(CrdtOperation operation) {
+    final previous = _nodeTombstones[operation.targetId];
+    if (previous != null && previous.compareTo(operation.dot) >= 0) return;
+    final nodeDot = _nodeDots[operation.targetId];
+    if (nodeDot != null && nodeDot.compareTo(operation.dot) > 0) return;
+    _nodeTombstones[operation.targetId] = operation.dot;
+    _nodes.remove(operation.targetId);
+  }
+
+  void _applyEdgeUpsert(CrdtOperation operation) {
+    final rawEdge = operation.value['edge'];
+    if (rawEdge is! Map) return;
+    final edge = CanvasEdge.fromJson(Map<String, dynamic>.from(rawEdge));
+    final tombstone = _edgeTombstones[edge.id];
+    if (tombstone != null && tombstone.compareTo(operation.dot) >= 0) return;
+    final previous = _edgeDots[edge.id];
+    if (previous != null && previous.compareTo(operation.dot) >= 0) return;
+    _edgeTombstones.remove(edge.id);
+    _edgeDots[edge.id] = operation.dot;
+    _edges[edge.id] = edge;
+  }
+
+  void _applyEdgeDelete(CrdtOperation operation) {
+    final previous = _edgeTombstones[operation.targetId];
+    if (previous != null && previous.compareTo(operation.dot) >= 0) return;
+    final edgeDot = _edgeDots[operation.targetId];
+    if (edgeDot != null && edgeDot.compareTo(operation.dot) > 0) return;
+    _edgeTombstones[operation.targetId] = operation.dot;
+    _edges.remove(operation.targetId);
+  }
+
+  void _applyNodeField(CrdtOperation operation) {
+    final node = _nodes[operation.targetId];
+    if (node == null || operation.field == null) return;
+    final key = '${operation.targetId}|${operation.field}';
+    final previous = _fieldRegisters[key];
+    if (previous != null && previous.dot.compareTo(operation.dot) >= 0) return;
+    final value = operation.value['value'];
+    _fieldRegisters[key] = CrdtRegisterValue(dot: operation.dot, value: value);
+    _nodes[operation.targetId] = _setNodeField(node, operation.field!, value);
+  }
+
+  void _reapplyNodeFields(String nodeId) {
+    final storedNode = _nodes[nodeId];
+    if (storedNode == null) return;
+    var node = storedNode;
+    for (final entry in _fieldRegisters.entries) {
+      if (!entry.key.startsWith('$nodeId|')) continue;
+      final field = entry.key.substring(nodeId.length + 1);
+      node = _setNodeField(node, field, entry.value.value);
+    }
+    _nodes[nodeId] = node;
+  }
+
+  void _applyTextInsert(CrdtOperation operation) {
+    final field = operation.field;
+    if (field == null) return;
+    final sequence = _textSequenceFor(operation.targetId, field);
+    final rawAfter = operation.value['after'];
+    final after = rawAfter is Map
+        ? CrdtDot.fromJson(Map<String, dynamic>.from(rawAfter))
+        : null;
+    final value = operation.value['text'];
+    if (value is! String || value.isEmpty) return;
+    sequence.insert(id: operation.dot, after: after, value: value);
+    _materializeText(operation.targetId, field, sequence.visibleText);
+  }
+
+  void _applyTextDelete(CrdtOperation operation) {
+    final field = operation.field;
+    final rawTarget = operation.value['target'];
+    if (field == null || rawTarget is! Map) return;
+    final target = CrdtDot.fromJson(Map<String, dynamic>.from(rawTarget));
+    final sequence = _textSequenceFor(operation.targetId, field);
+    sequence.delete(target, operation.dot);
+    _materializeText(operation.targetId, field, sequence.visibleText);
+  }
+
+  void _applyTextFormat(CrdtOperation operation) {
+    final field = operation.field;
+    final rawTargets = operation.value['targets'];
+    final format = operation.value['format'];
+    if (field == null || rawTargets is! List || format is! String) return;
+    final sequence = _textSequenceFor(operation.targetId, field);
+    for (final rawTarget in rawTargets) {
+      if (rawTarget is Map) {
+        sequence.format(
+          target: CrdtDot.fromJson(Map<String, dynamic>.from(rawTarget)),
+          dot: operation.dot,
+          key: format,
+          value: operation.value['value'],
+        );
+      }
+    }
+  }
+
+  void _applyRasterOperation(CrdtOperation operation) {
+    final raw = operation.value['operation'];
+    if (raw is! Map) return;
+    final operations = _rasterOperations.putIfAbsent(
+      operation.targetId,
+      () => [],
+    );
+    if (operations.any((item) => item['id'] == raw['id'])) return;
+    operations.add(Map<String, dynamic>.from(raw));
+  }
+
+  void _applyCommentUpsert(CrdtOperation operation) {
+    final raw = operation.value['comment'];
+    if (raw is! Map) return;
+    _comments[operation.targetId] = CanvasComment.fromJson(
+      Map<String, dynamic>.from(raw),
+    );
+  }
+
+  void _materializeText(String nodeId, String field, String value) {
+    final node = _nodes[nodeId];
+    if (node == null) return;
+    _nodes[nodeId] = _setTextField(node, field, value);
+  }
+
+  CrdtTextSequence _textSequenceFor(String nodeId, String field) {
+    final key = '$nodeId|$field';
+    final existing = _text[key];
+    if (existing != null) return existing;
+    final node = _nodes[nodeId];
+    final initial = node == null ? '' : _readTextField(node, field) ?? '';
+    final sequence = CrdtTextSequence.seed(initial);
+    _text[key] = sequence;
+    _seededText.add(key);
+    return sequence;
+  }
+
+  void _seedTextForDocument(CanvasDocument document) {
+    for (final node in document.nodes) {
+      _seedTextForNode(node);
+    }
+  }
+
+  void _seedTextForNode(CanvasNode node) {
+    for (final field in const ['payload.text', 'payload.label', 'name']) {
+      final value = _readTextField(node, field);
+      if (value == null) continue;
+      final key = '${node.id}|$field';
+      if (_seededText.contains(key)) continue;
+      _text[key] = CrdtTextSequence.seed(value);
+      _seededText.add(key);
+    }
+  }
+
+  CanvasDocument _materializeDocument() {
+    return _baseDocument.copyWith(
+      nodes: List<CanvasNode>.unmodifiable(_nodes.values),
+      edges: List<CanvasEdge>.unmodifiable(_edges.values),
+      updatedAt: _baseDocument.updatedAt,
+    );
+  }
+
+  String? _readTextField(CanvasNode node, String field) {
+    if (field == 'name') return node.name;
+    if (field == 'payload.text') {
+      final payload = node.payload;
+      if (payload is TextPayload) return payload.text;
+      if (payload is StickyNotePayload) return payload.text;
+    }
+    if (field == 'payload.label' && node.payload is ShapePayload) {
+      return (node.payload as ShapePayload).label;
+    }
+    return null;
+  }
+
+  CanvasNode _setTextField(CanvasNode node, String field, String value) {
+    if (field == 'name') return node.copyWith(name: value);
+    if (field == 'payload.text') {
+      final payload = node.payload;
+      if (payload is TextPayload) {
+        return node.copyWith(payload: payload.copyWith(text: value));
+      }
+      if (payload is StickyNotePayload) {
+        return node.copyWith(payload: payload.copyWith(text: value));
+      }
+    }
+    if (field == 'payload.label' && node.payload is ShapePayload) {
+      return node.copyWith(
+        payload: (node.payload as ShapePayload).copyWith(label: value),
+      );
+    }
+    return node;
+  }
+
+  CanvasNode _setNodeField(CanvasNode node, String field, Object? value) {
+    switch (field) {
+      case 'x':
+        return node.copyWith(x: _doubleValue(value, node.x));
+      case 'y':
+        return node.copyWith(y: _doubleValue(value, node.y));
+      case 'width':
+        return node.copyWith(width: _doubleValue(value, node.width));
+      case 'height':
+        return node.copyWith(height: _doubleValue(value, node.height));
+      case 'rotation':
+        return node.copyWith(rotation: _doubleValue(value, node.rotation));
+      case 'opacity':
+        return node.copyWith(opacity: _doubleValue(value, node.opacity));
+      case 'zIndex':
+        return node.copyWith(zIndex: _intValue(value, node.zIndex));
+      case 'visible':
+        return node.copyWith(visible: value as bool? ?? node.visible);
+      case 'locked':
+        return node.copyWith(locked: value as bool? ?? node.locked);
+      case 'parentId':
+        return node.copyWith(parentId: value as String?);
+      case 'name':
+        return node.copyWith(name: value as String?);
+      case 'payload':
+        if (value is Map) {
+          return node.copyWith(
+            payload: NodePayload.fromJson(
+              node.type,
+              Map<String, dynamic>.from(value),
+            ),
+          );
+        }
+    }
+    return node;
+  }
+
+  double _doubleValue(Object? value, double fallback) =>
+      value is num && value.toDouble().isFinite ? value.toDouble() : fallback;
+
+  int _intValue(Object? value, int fallback) =>
+      value is num ? value.toInt() : fallback;
+}
+
+extension CrdtCanvasCommentSnapshot on CrdtDocumentSession {
+  List<CanvasComment> get comments => List.unmodifiable(_comments.values);
+
+  String encodeState() => jsonEncode({
+    'projectId': projectId,
+    'version': version.toJson(),
+    'document': document.toJson(),
+    'comments': comments.map((comment) => comment.toJson()).toList(),
+    'rasterOperations': _rasterOperations,
+  });
+}
