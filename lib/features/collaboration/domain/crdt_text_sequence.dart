@@ -31,6 +31,35 @@ class CrdtTextAtom {
     deleteDot: deleteDot ?? this.deleteDot,
     formats: formats ?? this.formats,
   );
+
+  Map<String, dynamic> toJson() => {
+    'id': id.toJson(),
+    'after': after?.toJson(),
+    'value': value,
+    'deleted': deleted,
+    'deleteDot': deleteDot?.toJson(),
+    'formats': formats.map((key, register) => MapEntry(key, register.toJson())),
+  };
+
+  factory CrdtTextAtom.fromJson(Map<String, dynamic> json) => CrdtTextAtom(
+    id: CrdtDot.fromJson(Map<String, dynamic>.from(json['id'] as Map)),
+    after: json['after'] is Map
+        ? CrdtDot.fromJson(Map<String, dynamic>.from(json['after'] as Map))
+        : null,
+    value: json['value'] as String,
+    deleted: json['deleted'] as bool? ?? false,
+    deleteDot: json['deleteDot'] is Map
+        ? CrdtDot.fromJson(Map<String, dynamic>.from(json['deleteDot'] as Map))
+        : null,
+    formats:
+        (json['formats'] as Map?)?.map(
+          (key, value) => MapEntry(
+            key as String,
+            CrdtRegisterValue.fromJson(Map<String, dynamic>.from(value as Map)),
+          ),
+        ) ??
+        const {},
+  );
 }
 
 class CrdtRegisterValue {
@@ -38,6 +67,14 @@ class CrdtRegisterValue {
   final Object? value;
 
   const CrdtRegisterValue({required this.dot, required this.value});
+
+  Map<String, dynamic> toJson() => {'dot': dot.toJson(), 'value': value};
+
+  factory CrdtRegisterValue.fromJson(Map<String, dynamic> json) =>
+      CrdtRegisterValue(
+        dot: CrdtDot.fromJson(Map<String, dynamic>.from(json['dot'] as Map)),
+        value: json['value'],
+      );
 }
 
 /// RGA-like sequence for text and other ordered atoms.
@@ -62,6 +99,26 @@ class CrdtTextSequence {
   }
 
   CrdtTextSequence.empty();
+
+  factory CrdtTextSequence.fromJson(Map<String, dynamic> json) {
+    final sequence = CrdtTextSequence.empty();
+    final rawAtoms = json['atoms'];
+    if (rawAtoms is List) {
+      for (final rawAtom in rawAtoms) {
+        if (rawAtom is Map) {
+          final atom = CrdtTextAtom.fromJson(
+            Map<String, dynamic>.from(rawAtom),
+          );
+          sequence._atoms[atom.id.key] = atom;
+        }
+      }
+    }
+    return sequence;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'atoms': _atoms.values.map((atom) => atom.toJson()).toList(),
+  };
 
   Iterable<CrdtTextAtom> get atoms => _orderedAtoms();
 

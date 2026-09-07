@@ -142,6 +142,33 @@ void main() {
       expect(session.applyRemote(operation), CrdtApplyStatus.duplicate);
       expect(session.document.toJson(), equals(before));
     });
+
+    test(
+      'restores text atoms and field registers from a compacted snapshot',
+      () {
+        final source = CrdtDocumentSession.fromDocument(
+          _document(),
+          actorId: 'actor-a',
+        );
+        source.setNodeField(nodeId: 'text-node', field: 'x', value: 44);
+        source.replaceText(
+          nodeId: 'text-node',
+          field: 'payload.text',
+          value: 'hello snapshot',
+        );
+
+        final restored = CrdtDocumentSession.fromSnapshot(
+          document: source.document,
+          actorId: 'actor-b',
+          version: source.version,
+          state: source.snapshotState(),
+        );
+
+        expect(restored.document.toJson(), equals(source.document.toJson()));
+        expect(restored.version, equals(source.version));
+        expect(restored.hasCausalBuffer, isFalse);
+      },
+    );
   });
 }
 

@@ -52,9 +52,21 @@ class CrdtDocumentSession {
   }) {
     final session = CrdtDocumentSession._(document: document, actorId: actorId);
     session._seedTextForDocument(document);
-    for (final comment in const <CanvasComment>[]) {
-      session._comments[comment.id] = comment;
-    }
+    return session;
+  }
+
+  factory CrdtDocumentSession.fromSnapshot({
+    required CanvasDocument document,
+    required String actorId,
+    required CrdtVersionVector version,
+    Map<String, dynamic> state = const {},
+    Iterable<CanvasComment> comments = const [],
+  }) {
+    final session = CrdtDocumentSession._(document: document, actorId: actorId);
+    session._clock = version;
+    session._restoreState(state);
+    session.seedComments(comments);
+    if (session._text.isEmpty) session._seedTextForDocument(document);
     return session;
   }
 
@@ -486,6 +498,122 @@ class CrdtDocumentSession {
     }
   }
 
+  Map<String, dynamic> snapshotState() => {
+    'nodes': _nodes.map((id, node) => MapEntry(id, node.toJson())),
+    'edges': _edges.map((id, edge) => MapEntry(id, edge.toJson())),
+    'nodeDots': _nodeDots.map((id, dot) => MapEntry(id, dot.toJson())),
+    'edgeDots': _edgeDots.map((id, dot) => MapEntry(id, dot.toJson())),
+    'nodeTombstones': _nodeTombstones.map(
+      (id, dot) => MapEntry(id, dot.toJson()),
+    ),
+    'edgeTombstones': _edgeTombstones.map(
+      (id, dot) => MapEntry(id, dot.toJson()),
+    ),
+    'fieldRegisters': _fieldRegisters.map(
+      (key, register) => MapEntry(key, register.toJson()),
+    ),
+    'text': _text.map((key, sequence) => MapEntry(key, sequence.toJson())),
+    'rasterOperations': _rasterOperations,
+  };
+
+  void _restoreState(Map<String, dynamic> state) {
+    void restoreNodes(Object? raw) {
+      if (raw is! Map) return;
+      _nodes.clear();
+      for (final entry in raw.entries) {
+        if (entry.value is Map) {
+          final node = CanvasNode.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+          _nodes[entry.key as String] = node;
+        }
+      }
+    }
+
+    void restoreEdges(Object? raw) {
+      if (raw is! Map) return;
+      _edges.clear();
+      for (final entry in raw.entries) {
+        if (entry.value is Map) {
+          final edge = CanvasEdge.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+          _edges[entry.key as String] = edge;
+        }
+      }
+    }
+
+    Map<String, CrdtDot> readDots(Object? raw) {
+      if (raw is! Map) return {};
+      return {
+        for (final entry in raw.entries)
+          if (entry.key is String && entry.value is Map)
+            entry.key as String: CrdtDot.fromJson(
+              Map<String, dynamic>.from(entry.value as Map),
+            ),
+      };
+    }
+
+    restoreNodes(state['nodes']);
+    restoreEdges(state['edges']);
+    _nodeDots
+      ..clear()
+      ..addAll(readDots(state['nodeDots']));
+    _edgeDots
+      ..clear()
+      ..addAll(readDots(state['edgeDots']));
+    _nodeTombstones
+      ..clear()
+      ..addAll(readDots(state['nodeTombstones']));
+    _edgeTombstones
+      ..clear()
+      ..addAll(readDots(state['edgeTombstones']));
+
+    final rawRegisters = state['fieldRegisters'];
+    if (rawRegisters is Map) {
+      _fieldRegisters
+        ..clear()
+        ..addAll({
+          for (final entry in rawRegisters.entries)
+            if (entry.key is String && entry.value is Map)
+              entry.key as String: CrdtRegisterValue.fromJson(
+                Map<String, dynamic>.from(entry.value as Map),
+              ),
+        });
+    }
+
+    final rawText = state['text'];
+    if (rawText is Map) {
+      _text
+        ..clear()
+        ..addAll({
+          for (final entry in rawText.entries)
+            if (entry.key is String && entry.value is Map)
+              entry.key as String: CrdtTextSequence.fromJson(
+                Map<String, dynamic>.from(entry.value as Map),
+              ),
+        });
+      _seededText.addAll(_text.keys);
+    }
+
+    final rawRaster = state['rasterOperations'];
+    if (rawRaster is Map) {
+      _rasterOperations
+        ..clear()
+        ..addAll({
+          for (final entry in rawRaster.entries)
+            if (entry.key is String && entry.value is List)
+              entry.key as String: [
+                for (final value in entry.value)
+                  if (value is Map) Map<String, dynamic>.from(value),
+              ],
+        });
+    }
+    for (final node in _nodes.values) {
+      _reapplyNodeFields(node.id);
+    }
+  }
+
   CanvasDocument _materializeDocument() {
     return _baseDocument.copyWith(
       nodes: List<CanvasNode>.unmodifiable(_nodes.values),
@@ -578,6 +706,6 @@ extension CrdtCanvasCommentSnapshot on CrdtDocumentSession {
     'version': version.toJson(),
     'document': document.toJson(),
     'comments': comments.map((comment) => comment.toJson()).toList(),
-    'rasterOperations': _rasterOperations,
+    'crdt': snapshotState(),
   });
 }
