@@ -30,6 +30,8 @@ class CrdtDocumentSession {
   final Map<String, CrdtDot> _edgeDots = {};
   final Map<String, CrdtDot> _nodeTombstones = {};
   final Map<String, CrdtDot> _edgeTombstones = {};
+  final Map<String, CrdtDot> _commentDots = {};
+  final Map<String, CrdtDot> _commentTombstones = {};
   final Set<String> _seen = {};
   final List<CrdtOperation> _outbound = [];
   final List<CrdtOperation> _causalBuffer = [];
@@ -306,7 +308,7 @@ class CrdtDocumentSession {
       case CrdtOperationKind.commentUpsert:
         _applyCommentUpsert(operation);
       case CrdtOperationKind.commentDelete:
-        _comments.remove(operation.targetId);
+        _applyCommentDelete(operation);
       case CrdtOperationKind.commentReplyInsert:
       case CrdtOperationKind.commentReactionSet:
         // Comment collection operations are added by the collaboration adapter
@@ -458,9 +460,24 @@ class CrdtDocumentSession {
   void _applyCommentUpsert(CrdtOperation operation) {
     final raw = operation.value['comment'];
     if (raw is! Map) return;
+    final tombstone = _commentTombstones[operation.targetId];
+    if (tombstone != null && tombstone.compareTo(operation.dot) >= 0) return;
+    final previous = _commentDots[operation.targetId];
+    if (previous != null && previous.compareTo(operation.dot) >= 0) return;
+    _commentTombstones.remove(operation.targetId);
+    _commentDots[operation.targetId] = operation.dot;
     _comments[operation.targetId] = CanvasComment.fromJson(
       Map<String, dynamic>.from(raw),
     );
+  }
+
+  void _applyCommentDelete(CrdtOperation operation) {
+    final previous = _commentTombstones[operation.targetId];
+    if (previous != null && previous.compareTo(operation.dot) >= 0) return;
+    final commentDot = _commentDots[operation.targetId];
+    if (commentDot != null && commentDot.compareTo(operation.dot) > 0) return;
+    _commentTombstones[operation.targetId] = operation.dot;
+    _comments.remove(operation.targetId);
   }
 
   void _materializeText(String nodeId, String field, String value) {
@@ -507,6 +524,10 @@ class CrdtDocumentSession {
       (id, dot) => MapEntry(id, dot.toJson()),
     ),
     'edgeTombstones': _edgeTombstones.map(
+      (id, dot) => MapEntry(id, dot.toJson()),
+    ),
+    'commentDots': _commentDots.map((id, dot) => MapEntry(id, dot.toJson())),
+    'commentTombstones': _commentTombstones.map(
       (id, dot) => MapEntry(id, dot.toJson()),
     ),
     'fieldRegisters': _fieldRegisters.map(
@@ -568,6 +589,12 @@ class CrdtDocumentSession {
     _edgeTombstones
       ..clear()
       ..addAll(readDots(state['edgeTombstones']));
+    _commentDots
+      ..clear()
+      ..addAll(readDots(state['commentDots']));
+    _commentTombstones
+      ..clear()
+      ..addAll(readDots(state['commentTombstones']));
 
     final rawRegisters = state['fieldRegisters'];
     if (rawRegisters is Map) {

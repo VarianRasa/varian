@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +15,8 @@ import '../../canvas/state/document_nodes_provider.dart';
 import '../data/supabase_collaboration_transport.dart';
 import '../domain/crdt_engine.dart';
 import 'collaboration_provider.dart';
+
+export '../data/supabase_collaboration_transport.dart';
 
 final collaborationSessionProvider = StateNotifierProvider.autoDispose
     .family<CollaborationSessionController, CollaborationSessionState, String>(
@@ -137,6 +140,13 @@ class CollaborationSessionController
       initialDocument,
       actorId: userId,
     );
+    if (!_transport.isConfigured) {
+      _setConnection(
+        CollaborationConnectionState.disconnected,
+        clearError: true,
+      );
+      return _session!.document;
+    }
 
     try {
       await _transport.join(
@@ -396,6 +406,7 @@ class CollaborationSessionController
           presence.x,
           presence.y,
           selectedNodeId: presence.activeNodeId,
+          selectedNodeIds: presence.selectedNodeIds,
         );
   }
 
@@ -425,6 +436,27 @@ class CollaborationSessionController
       errorMessage: error?.toString(),
       clearError: clearError,
     );
+  }
+
+  bool get isStarted => _started;
+
+  Future<bool> persistSnapshot() async {
+    final session = _session;
+    if (!_started || session == null || !_room.isConnected) return false;
+    await _flushPending();
+    if (_pending.isNotEmpty) return false;
+    final encoded = jsonDecode(session.encodeState());
+    if (encoded is! Map) return false;
+    await _room.saveSnapshot(
+      projectId: projectId,
+      state: Map<String, dynamic>.from(encoded),
+      version: session.version,
+    );
+    await _room.updateCheckpoint(
+      projectId: projectId,
+      version: session.version,
+    );
+    return true;
   }
 
   Future<void> reconnect() async {
