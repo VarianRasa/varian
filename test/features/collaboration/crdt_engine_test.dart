@@ -1,5 +1,8 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/domain/models/connector_edge.dart';
+import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -143,6 +146,121 @@ void main() {
       expect(session.document.toJson(), equals(before));
     });
 
+    test('converges concurrent drawing strokes on the same paper', () {
+      final first = CrdtDocumentSession.fromDocument(
+        _drawingDocument(),
+        actorId: 'actor-a',
+      );
+      final second = CrdtDocumentSession.fromDocument(
+        _drawingDocument(),
+        actorId: 'actor-b',
+      );
+      final strokeA = _stroke('stroke-a', 10);
+      final strokeB = _stroke('stroke-b', 40);
+      final operationA = first.upsertStroke(
+        nodeId: 'paper-node',
+        pageId: 'root-page',
+        layerId: 'layer-1',
+        stroke: strokeA,
+      );
+      final operationB = second.upsertStroke(
+        nodeId: 'paper-node',
+        pageId: 'root-page',
+        layerId: 'layer-1',
+        stroke: strokeB,
+      );
+
+      second.applyRemote(operationA);
+      first.applyRemote(operationB);
+
+      final firstPayload =
+          first.document.nodes.single.payload as DrawingPaperPayload;
+      final secondPayload =
+          second.document.nodes.single.payload as DrawingPaperPayload;
+      expect(firstPayload.toJson(), equals(secondPayload.toJson()));
+      expect(
+        firstPayload.layers.single.strokes.map((s) => s.id),
+        containsAll(<String>['stroke-a', 'stroke-b']),
+      );
+    });
+
+    test('deletes a drawing stroke without deleting its paper node', () {
+      final source = CrdtDocumentSession.fromDocument(
+        _drawingDocument(strokes: [_stroke('stroke-a', 10)]),
+        actorId: 'actor-a',
+      );
+      final target = CrdtDocumentSession.fromDocument(
+        _drawingDocument(strokes: [_stroke('stroke-a', 10)]),
+        actorId: 'actor-b',
+      );
+
+      final operation = source.deleteStroke(
+        nodeId: 'paper-node',
+        pageId: 'root-page',
+        layerId: 'layer-1',
+        strokeId: 'stroke-a',
+      );
+      target.applyRemote(operation);
+
+      final payload =
+          target.document.nodes.single.payload as DrawingPaperPayload;
+      expect(target.document.nodes.single.id, equals('paper-node'));
+      expect(payload.layers.single.strokes, isEmpty);
+    });
+
+    test('restores stroke dots and materialized strokes from a snapshot', () {
+      final source = CrdtDocumentSession.fromDocument(
+        _drawingDocument(),
+        actorId: 'actor-a',
+      );
+      source.upsertStroke(
+        nodeId: 'paper-node',
+        pageId: 'root-page',
+        layerId: 'layer-1',
+        stroke: _stroke('stroke-a', 10),
+      );
+
+      final restored = CrdtDocumentSession.fromSnapshot(
+        document: source.document,
+        actorId: 'actor-b',
+        version: source.version,
+        state: source.snapshotState(),
+      );
+
+      expect(restored.document.toJson(), equals(source.document.toJson()));
+      expect(restored.snapshotState()['strokeDots'], isNotEmpty);
+      expect(restored.hasCausalBuffer, isFalse);
+    });
+
+    test('converges concurrent comment updates deterministically', () {
+      final first = CrdtDocumentSession.fromDocument(
+        _document(),
+        actorId: 'actor-a',
+      );
+      final second = CrdtDocumentSession.fromDocument(
+        _document(),
+        actorId: 'actor-b',
+      );
+      final commentA = CanvasComment(
+        id: 'comment-1',
+        authorId: 'actor-a',
+        authorName: 'A',
+        text: 'from A',
+        x: 10,
+        y: 10,
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+      final commentB = commentA.copyWith(text: 'from B');
+      final operationA = first.upsertComment(commentA);
+      final operationB = second.upsertComment(commentB);
+
+      second.applyRemote(operationA);
+      first.applyRemote(operationB);
+
+      expect(first.comments.single.text, equals(second.comments.single.text));
+      expect(first.comments.single.text, equals('from B'));
+    });
+
     test(
       'restores text atoms and field registers from a compacted snapshot',
       () {
@@ -192,3 +310,35 @@ CanvasDocument _document({String text = 'hello'}) {
 
 CanvasEdge _edge(String id) =>
     CanvasEdge(id: id, sourceNodeId: 'text-node', targetNodeId: 'text-node');
+
+CanvasDocument _drawingDocument({List<DrawingStroke> strokes = const []}) {
+  return CanvasDocument(
+    projectId: 'project-1',
+    updatedAt: DateTime.utc(2026, 1, 1),
+    nodes: [
+      CanvasNode(
+        id: 'paper-node',
+        type: NodeType.drawingPaper,
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 400,
+        payload: DrawingPaperPayload(
+          layers: [DrawingLayer(id: 'layer-1', name: 'Ink', strokes: strokes)],
+        ),
+      ),
+    ],
+  );
+}
+
+DrawingStroke _stroke(String id, double x) => DrawingStroke(
+  id: id,
+  brush: StudioBrushCategory.gPen,
+  color: const Color(0xFF000000),
+  size: 4,
+  opacity: 1,
+  points: [
+    DrawingStrokePoint(x: x, y: 10),
+    DrawingStrokePoint(x: x + 20, y: 20),
+  ],
+);

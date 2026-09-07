@@ -8,6 +8,7 @@ import '../../../data/remote/supabase_service.dart';
 import '../../../domain/models/collaboration.dart';
 import '../../../domain/models/connector_edge.dart';
 import '../../../domain/models/document.dart';
+import '../../../domain/models/drawing_paper_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../canvas/state/document_edges_provider.dart';
@@ -205,12 +206,128 @@ class CollaborationSessionController
       if (oldNode.toJson().toString() == entry.value.toJson().toString()) {
         continue;
       }
+      if (_recordDrawingTransition(session, oldNode, entry.value)) {
+        continue;
+      }
       if (_recordTextTransition(session, oldNode, entry.value)) {
         continue;
       }
       session.upsertNode(entry.value);
     }
     _queueSessionOperations();
+  }
+
+  bool _recordDrawingTransition(
+    CrdtDocumentSession session,
+    CanvasNode before,
+    CanvasNode after,
+  ) {
+    final beforePayload = before.payload;
+    final afterPayload = after.payload;
+    if (beforePayload is! DrawingPaperPayload ||
+        afterPayload is! DrawingPaperPayload) {
+      return false;
+    }
+    if (_strokeFreePayload(beforePayload).toJson().toString() !=
+        _strokeFreePayload(afterPayload).toJson().toString()) {
+      return false;
+    }
+
+    final upserts = <({String pageId, String layerId, DrawingStroke stroke})>[];
+    final deletes = <({String pageId, String layerId, String strokeId})>[];
+
+    void collectPage(
+      String pageId,
+      DrawingPaperPayload oldPage,
+      DrawingPaperPayload newPage,
+    ) {
+      final oldLayerIds = oldPage.layers.map((layer) => layer.id).toList();
+      final newLayerIds = newPage.layers.map((layer) => layer.id).toList();
+      if (oldLayerIds.toString() != newLayerIds.toString()) return;
+      final oldLayers = {for (final layer in oldPage.layers) layer.id: layer};
+      final newLayers = {for (final layer in newPage.layers) layer.id: layer};
+      for (final layerId in oldLayerIds) {
+        final oldStrokes = {
+          for (final stroke in oldLayers[layerId]!.strokes) stroke.id: stroke,
+        };
+        final newStrokes = {
+          for (final stroke in newLayers[layerId]!.strokes) stroke.id: stroke,
+        };
+        for (final oldStroke in oldStrokes.entries) {
+          if (!newStrokes.containsKey(oldStroke.key)) {
+            deletes.add((
+              pageId: pageId,
+              layerId: layerId,
+              strokeId: oldStroke.key,
+            ));
+          }
+        }
+        for (final newStroke in newStrokes.entries) {
+          final oldStroke = oldStrokes[newStroke.key];
+          if (oldStroke == null ||
+              oldStroke.toJson().toString() !=
+                  newStroke.value.toJson().toString()) {
+            upserts.add((
+              pageId: pageId,
+              layerId: layerId,
+              stroke: newStroke.value,
+            ));
+          }
+        }
+      }
+    }
+
+    collectPage('root-page', beforePayload, afterPayload);
+    final oldPages = {
+      for (final page in beforePayload.studioPages) page.id: page,
+    };
+    final newPages = {
+      for (final page in afterPayload.studioPages) page.id: page,
+    };
+    final oldPageIds = beforePayload.studioPages
+        .map((page) => page.id)
+        .toList();
+    final newPageIds = afterPayload.studioPages.map((page) => page.id).toList();
+    if (oldPageIds.toString() != newPageIds.toString()) return false;
+    for (final pageId in oldPageIds) {
+      final oldPage = oldPages[pageId]!;
+      final newPage = newPages[pageId]!;
+      if (oldPage.position != newPage.position) return false;
+      collectPage(pageId, oldPage.payload, newPage.payload);
+    }
+
+    for (final delete in deletes) {
+      session.deleteStroke(
+        nodeId: after.id,
+        pageId: delete.pageId,
+        layerId: delete.layerId,
+        strokeId: delete.strokeId,
+      );
+    }
+    for (final upsert in upserts) {
+      session.upsertStroke(
+        nodeId: after.id,
+        pageId: upsert.pageId,
+        layerId: upsert.layerId,
+        stroke: upsert.stroke,
+      );
+    }
+    return true;
+  }
+
+  DrawingPaperPayload _strokeFreePayload(DrawingPaperPayload payload) {
+    return payload.copyWith(
+      rasterRevision: 0,
+      compositePreviewRef: null,
+      layers: payload.layers
+          .map((layer) => layer.copyWith(strokes: const []))
+          .toList(),
+      studioPages: payload.studioPages
+          .map(
+            (page) => page.copyWith(payload: _strokeFreePayload(page.payload)),
+          )
+          .toList(),
+    );
   }
 
   bool _recordTextTransition(

@@ -1,11 +1,13 @@
 import 'dart:convert';
 
+// ignore: depend_on_referenced_packages
 import 'package:characters/characters.dart';
 import 'package:flutter/material.dart';
 
 import '../../../domain/models/collaboration.dart';
 import '../../../domain/models/connector_edge.dart';
 import '../../../domain/models/document.dart';
+import '../../../domain/models/drawing_paper_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import 'crdt_primitives.dart';
@@ -32,6 +34,8 @@ class CrdtDocumentSession {
   final Map<String, CrdtDot> _edgeTombstones = {};
   final Map<String, CrdtDot> _commentDots = {};
   final Map<String, CrdtDot> _commentTombstones = {};
+  final Map<String, CrdtDot> _strokeDots = {};
+  final Map<String, CrdtDot> _strokeTombstones = {};
   final Set<String> _seen = {};
   final List<CrdtOperation> _outbound = [];
   final List<CrdtOperation> _causalBuffer = [];
@@ -103,6 +107,33 @@ class CrdtDocumentSession {
 
   CrdtOperation deleteEdge(String edgeId) =>
       _emit(kind: CrdtOperationKind.edgeDelete, targetId: edgeId);
+
+  CrdtOperation upsertStroke({
+    required String nodeId,
+    required String pageId,
+    required String layerId,
+    required DrawingStroke stroke,
+  }) => _emit(
+    kind: CrdtOperationKind.strokeUpsert,
+    targetId: nodeId,
+    value: {
+      'pageId': pageId,
+      'layerId': layerId,
+      'strokeId': stroke.id,
+      'stroke': stroke.toJson(),
+    },
+  );
+
+  CrdtOperation deleteStroke({
+    required String nodeId,
+    required String pageId,
+    required String layerId,
+    required String strokeId,
+  }) => _emit(
+    kind: CrdtOperationKind.strokeDelete,
+    targetId: nodeId,
+    value: {'pageId': pageId, 'layerId': layerId, 'strokeId': strokeId},
+  );
 
   CrdtOperation setNodeField({
     required String nodeId,
@@ -298,11 +329,9 @@ class CrdtDocumentSession {
       case CrdtOperationKind.textFormat:
         _applyTextFormat(operation);
       case CrdtOperationKind.strokeUpsert:
+        _applyStrokeUpsert(operation);
       case CrdtOperationKind.strokeDelete:
-        // Drawing Paper maps strokes to node payloads in the integration seam.
-        // Keeping the operation kind here lets the session accept the durable
-        // stream before the studio adapter is attached.
-        break;
+        _applyStrokeDelete(operation);
       case CrdtOperationKind.rasterOperation:
         _applyRasterOperation(operation);
       case CrdtOperationKind.commentUpsert:
@@ -457,6 +486,200 @@ class CrdtDocumentSession {
     operations.add(Map<String, dynamic>.from(raw));
   }
 
+  void _applyStrokeUpsert(CrdtOperation operation) {
+    final pageId = operation.value['pageId'];
+    final layerId = operation.value['layerId'];
+    final strokeId = operation.value['strokeId'];
+    final rawStroke = operation.value['stroke'];
+    if (pageId is! String ||
+        layerId is! String ||
+        strokeId is! String ||
+        rawStroke is! Map ||
+        !_hasDrawingLayer(
+          nodeId: operation.targetId,
+          pageId: pageId,
+          layerId: layerId,
+        )) {
+      return;
+    }
+    final key = _strokeKey(
+      nodeId: operation.targetId,
+      pageId: pageId,
+      layerId: layerId,
+      strokeId: strokeId,
+    );
+    final tombstone = _strokeTombstones[key];
+    if (tombstone != null && tombstone.compareTo(operation.dot) >= 0) return;
+    final previous = _strokeDots[key];
+    if (previous != null && previous.compareTo(operation.dot) >= 0) return;
+
+    final stroke = DrawingStroke.fromJson(Map<String, dynamic>.from(rawStroke));
+    if (stroke.id != strokeId) return;
+    _strokeTombstones.remove(key);
+    _strokeDots[key] = operation.dot;
+    final updated = _updateDrawingPayload(
+      nodeId: operation.targetId,
+      pageId: pageId,
+      update: (payload) => _updateLayerStrokes(
+        payload,
+        nodeId: operation.targetId,
+        pageId: pageId,
+        layerId: layerId,
+        replace: stroke,
+      ),
+    );
+    if (!updated) _strokeDots.remove(key);
+  }
+
+  void _applyStrokeDelete(CrdtOperation operation) {
+    final pageId = operation.value['pageId'];
+    final layerId = operation.value['layerId'];
+    final strokeId = operation.value['strokeId'];
+    if (pageId is! String ||
+        layerId is! String ||
+        strokeId is! String ||
+        !_hasDrawingLayer(
+          nodeId: operation.targetId,
+          pageId: pageId,
+          layerId: layerId,
+        )) {
+      return;
+    }
+    final key = _strokeKey(
+      nodeId: operation.targetId,
+      pageId: pageId,
+      layerId: layerId,
+      strokeId: strokeId,
+    );
+    final previous = _strokeTombstones[key];
+    if (previous != null && previous.compareTo(operation.dot) >= 0) return;
+    final strokeDot = _strokeDots[key];
+    if (strokeDot != null && strokeDot.compareTo(operation.dot) > 0) return;
+
+    _updateDrawingPayload(
+      nodeId: operation.targetId,
+      pageId: pageId,
+      update: (payload) => _updateLayerStrokes(
+        payload,
+        nodeId: operation.targetId,
+        pageId: pageId,
+        layerId: layerId,
+        deleteId: strokeId,
+      ),
+    );
+    _strokeTombstones[key] = operation.dot;
+  }
+
+  String _strokeKey({
+    required String nodeId,
+    required String pageId,
+    required String layerId,
+    required String strokeId,
+  }) => '$nodeId|$pageId|$layerId|$strokeId';
+
+  bool _hasDrawingLayer({
+    required String nodeId,
+    required String pageId,
+    required String layerId,
+  }) {
+    final node = _nodes[nodeId];
+    final payload = node?.payload;
+    if (payload is! DrawingPaperPayload) return false;
+    final pagePayload = pageId == 'root-page'
+        ? payload
+        : payload.studioPages
+              .where((page) => page.id == pageId)
+              .map((page) => page.payload)
+              .firstOrNull;
+    return pagePayload?.layers.any((layer) => layer.id == layerId) ?? false;
+  }
+
+  bool _updateDrawingPayload({
+    required String nodeId,
+    required String pageId,
+    required DrawingPaperPayload Function(DrawingPaperPayload payload) update,
+  }) {
+    final node = _nodes[nodeId];
+    final payload = node?.payload;
+    if (node == null || payload is! DrawingPaperPayload) return false;
+
+    DrawingPaperPayload nextPayload;
+    if (pageId == 'root-page') {
+      nextPayload = update(payload);
+    } else {
+      final pageIndex = payload.studioPages.indexWhere(
+        (page) => page.id == pageId,
+      );
+      if (pageIndex < 0) return false;
+      final pages = List<DrawingPaperPage>.from(payload.studioPages);
+      final page = pages[pageIndex];
+      pages[pageIndex] = page.copyWith(payload: update(page.payload));
+      nextPayload = payload.copyWith(studioPages: pages);
+    }
+    _nodes[nodeId] = node.copyWith(payload: nextPayload);
+    return true;
+  }
+
+  DrawingPaperPayload _updateLayerStrokes(
+    DrawingPaperPayload payload, {
+    required String nodeId,
+    required String pageId,
+    required String layerId,
+    DrawingStroke? replace,
+    String? deleteId,
+  }) {
+    final layerIndex = payload.layers.indexWhere(
+      (layer) => layer.id == layerId,
+    );
+    if (layerIndex < 0) return payload;
+    final layer = payload.layers[layerIndex];
+    final originalOrder = {
+      for (var index = 0; index < layer.strokes.length; index++)
+        layer.strokes[index].id: index,
+    };
+    final strokes = List<DrawingStroke>.from(layer.strokes);
+    if (deleteId != null) {
+      strokes.removeWhere((stroke) => stroke.id == deleteId);
+    } else if (replace != null) {
+      final index = strokes.indexWhere((stroke) => stroke.id == replace.id);
+      if (index < 0) {
+        strokes.add(replace);
+      } else {
+        strokes[index] = replace;
+      }
+    }
+    strokes.sort((left, right) {
+      final leftDot =
+          _strokeDots[_strokeKey(
+            nodeId: nodeId,
+            pageId: pageId,
+            layerId: layerId,
+            strokeId: left.id,
+          )];
+      final rightDot =
+          _strokeDots[_strokeKey(
+            nodeId: nodeId,
+            pageId: pageId,
+            layerId: layerId,
+            strokeId: right.id,
+          )];
+      if (leftDot == null && rightDot == null) {
+        return (originalOrder[left.id] ?? 1 << 30).compareTo(
+          originalOrder[right.id] ?? 1 << 30,
+        );
+      }
+      if (leftDot == null) return -1;
+      if (rightDot == null) return 1;
+      return leftDot.compareTo(rightDot);
+    });
+    final layers = List<DrawingLayer>.from(payload.layers);
+    layers[layerIndex] = layer.copyWith(strokes: strokes);
+    return payload.copyWith(
+      layers: layers,
+      rasterRevision: payload.rasterRevision + 1,
+    );
+  }
+
   void _applyCommentUpsert(CrdtOperation operation) {
     final raw = operation.value['comment'];
     if (raw is! Map) return;
@@ -530,6 +753,10 @@ class CrdtDocumentSession {
     'commentTombstones': _commentTombstones.map(
       (id, dot) => MapEntry(id, dot.toJson()),
     ),
+    'strokeDots': _strokeDots.map((id, dot) => MapEntry(id, dot.toJson())),
+    'strokeTombstones': _strokeTombstones.map(
+      (id, dot) => MapEntry(id, dot.toJson()),
+    ),
     'fieldRegisters': _fieldRegisters.map(
       (key, register) => MapEntry(key, register.toJson()),
     ),
@@ -595,6 +822,12 @@ class CrdtDocumentSession {
     _commentTombstones
       ..clear()
       ..addAll(readDots(state['commentTombstones']));
+    _strokeDots
+      ..clear()
+      ..addAll(readDots(state['strokeDots']));
+    _strokeTombstones
+      ..clear()
+      ..addAll(readDots(state['strokeTombstones']));
 
     final rawRegisters = state['fieldRegisters'];
     if (rawRegisters is Map) {
