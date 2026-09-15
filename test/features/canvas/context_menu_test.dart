@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/app/widgets/forui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
@@ -83,6 +84,64 @@ void main() {
         expect(container.read(documentNodesProvider).last.id, 'node_1');
       },
     );
+
+    testWidgets('keeps the context menu mounted while its popover hides', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        testForuiApp(const Scaffold(body: SizedBox.expand())),
+      );
+      await tester.pump();
+
+      final context = tester.element(find.byType(Scaffold));
+      final menuFuture = showUiContextMenu<String>(
+        context: context,
+        position: const Offset(40, 40),
+        semanticsLabel: 'Canvas context menu',
+        items: [
+          const UiMenuAction<String>(
+            value: 'duplicate',
+            label: 'Duplicate',
+            icon: Icons.copy,
+          ),
+        ],
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Duplicate'), findsOneWidget);
+      await tester.tap(find.text('Duplicate'));
+      await tester.pump();
+
+      expect(find.text('Duplicate'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('Duplicate'), findsNothing);
+      expect(await menuFuture, 'duplicate');
+
+      final dismissedMenuFuture = showUiContextMenu<String>(
+        context: context,
+        position: const Offset(40, 40),
+        semanticsLabel: 'Canvas context menu',
+        items: [
+          const UiMenuAction<String>(
+            value: 'duplicate',
+            label: 'Duplicate',
+            icon: Icons.copy,
+          ),
+        ],
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+
+      await tester.tapAt(const Offset(300, 300));
+      await tester.pump();
+      expect(find.text('Duplicate'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.text('Duplicate'), findsNothing);
+      expect(await dismissedMenuFuture, isNull);
+    });
 
     test('z-order actions use visual order when state list is unsorted', () {
       final container = ProviderContainer();

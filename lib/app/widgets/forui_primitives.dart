@@ -316,10 +316,14 @@ Future<T?> showUiContextMenu<T>({
 }) {
   final result = Completer<T?>();
   late final OverlayEntry entry;
+  var entryDisposed = false;
 
   void close([T? value]) {
     if (!result.isCompleted) result.complete(value);
+    if (entryDisposed) return;
+    entryDisposed = true;
     if (entry.mounted) entry.remove();
+    entry.dispose();
   }
 
   entry = OverlayEntry(
@@ -338,7 +342,7 @@ Future<T?> showUiContextMenu<T>({
   return result.future;
 }
 
-class _UiContextMenu<T> extends StatelessWidget {
+class _UiContextMenu<T> extends StatefulWidget {
   final String semanticsLabel;
   final List<UiMenuAction<T>> items;
   final ValueChanged<T> onSelected;
@@ -352,16 +356,70 @@ class _UiContextMenu<T> extends StatelessWidget {
   });
 
   @override
+  State<_UiContextMenu<T>> createState() => _UiContextMenuState<T>();
+}
+
+class _UiContextMenuState<T> extends State<_UiContextMenu<T>>
+    with SingleTickerProviderStateMixin {
+  late final FPopoverController _controller;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Do not show the portal while its OverlayEntry is still mounting. This
+    // avoids asking OverlayPortal to attach its deferred child across two
+    // render trees during the same mount pass.
+    _controller = FPopoverController(vsync: this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_closing) unawaited(_controller.show());
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _select(T value) {
+    if (_closing) return;
+    _closing = true;
+    unawaited(_hideThen(() => widget.onSelected(value)));
+  }
+
+  void _dismiss() {
+    if (_closing) return;
+    _closing = true;
+    // FPopover starts hiding before invoking onTapHide. Wait for the
+    // controller to finish so the root OverlayEntry is not removed while its
+    // OverlayPortal child is still attached.
+    unawaited(_waitForDismissal());
+  }
+
+  Future<void> _hideThen(VoidCallback callback) async {
+    await _controller.hide();
+    if (mounted) callback();
+  }
+
+  Future<void> _waitForDismissal() async {
+    while (mounted && _controller.status != AnimationStatus.dismissed) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (mounted) widget.onDismiss();
+  }
+
+  @override
   Widget build(BuildContext context) => FPopoverMenu(
-    control: const FPopoverControl.managed(initial: true),
+    control: FPopoverControl.managed(controller: _controller),
     menuAnchor: Alignment.topLeft,
     childAnchor: Alignment.topLeft,
-    semanticsLabel: semanticsLabel,
-    onTapHide: onDismiss,
-    menu: [
+    semanticsLabel: widget.semanticsLabel,
+    onTapHide: _dismiss,
+    menuBuilder: (_, __, ___) => [
       FItemGroupMixin.group(
         children: [
-          for (final item in items)
+          for (final item in widget.items)
             FItemMixin.item(
               title: Text(item.label),
               prefix: Icon(item.icon),
@@ -371,7 +429,7 @@ class _UiContextMenu<T> extends StatelessWidget {
               enabled: item.enabled,
               selected: item.selected,
               semanticsLabel: item.label,
-              onPress: item.enabled ? () => onSelected(item.value) : null,
+              onPress: item.enabled ? () => _select(item.value) : null,
             ),
         ],
       ),
