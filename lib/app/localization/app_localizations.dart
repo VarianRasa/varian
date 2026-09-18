@@ -102,6 +102,68 @@ class CreativeStudioLocalizations {
   String get authCallbackLocalSafe => isIndonesian
       ? 'Minta tautan baru untuk melanjutkan. Proyek lokal Anda aman.'
       : 'Request a new link to continue. Your local projects are safe.';
+  String get authIntroLabel =>
+      isIndonesian ? 'WORKSTATION KREATIF' : 'CREATIVE WORKSTATION';
+  String get authIntroHeadline =>
+      isIndonesian ? 'Ide Anda,\nterhubung.' : 'Your ideas,\nconnected.';
+  String get authIntroDescription => isIndonesian
+      ? 'Bangun sistem visual, bentuk cerita, dan berkolaborasi dari satu canvas yang fokus.'
+      : 'Build visual systems, shape the story, and collaborate from one focused canvas.';
+  String get authWorkspaceReady =>
+      isIndonesian ? 'WORKSPACE SIAP' : 'WORKSPACE READY';
+  String get authBackToCanvas =>
+      isIndonesian ? 'Kembali ke canvas' : 'Back to canvas';
+  String get authCardSignUpHint => isIndonesian
+      ? 'Buat satu akun untuk setiap canvas yang Anda buat.'
+      : 'Create one account for every canvas you make.';
+  String get authCardSignInHint => isIndonesian
+      ? 'Lanjutkan pekerjaan visual Anda.'
+      : 'Pick up where your visual work left off.';
+  String get authOrEmail => isIndonesian ? 'ATAU EMAIL' : 'OR EMAIL';
+  String get authEmail => isIndonesian ? 'Email' : 'Email';
+  String get authPassword => isIndonesian ? 'Kata sandi' : 'Password';
+  String get authEmailHint => 'you@example.com';
+  String get authPasswordMinimum =>
+      isIndonesian ? 'Minimal 8 karakter' : 'Minimum 8 characters';
+  String get authForgotPassword =>
+      isIndonesian ? 'Lupa kata sandi?' : 'Forgot password?';
+  String get authAlreadyAccount =>
+      isIndonesian ? 'Sudah punya akun?' : 'Already have an account?';
+  String get authNewToWorkspace => isIndonesian
+      ? 'Baru di Creative Workstation?'
+      : 'New to Creative Workstation?';
+  String get authBackToSignIn =>
+      isIndonesian ? 'Kembali ke masuk' : 'Back to sign in';
+  String get authJoinTitle =>
+      isIndonesian ? 'GABUNG ROOM KOLABORASI' : 'JOIN COLLAB ROOM';
+  String get authJoinWorkspace =>
+      isIndonesian ? 'Gabung workspace' : 'Join workspace';
+  String get authJoinDescription => isIndonesian
+      ? 'Masukkan Room ID dari host untuk masuk ke dokumen dan mengedit bersama secara realtime.'
+      : 'Enter the host Room ID to open and edit the document together in real time.';
+  String get authRoomId => 'Room ID';
+  String get authRoomHint =>
+      isIndonesian ? 'Contoh: 482917' : 'Example: 482917';
+  String get authDisplayName => isIndonesian
+      ? 'Nama yang terlihat oleh member'
+      : 'Name visible to members';
+  String get authDisplayNameHint =>
+      isIndonesian ? 'Amber Fox 42' : 'Amber Fox 42';
+  String get authDisplayNameDescription => isIndonesian
+      ? 'Nama otomatis dapat diubah sebelum masuk room.'
+      : 'You can change the generated name before joining.';
+  String get authLoginRequired => isIndonesian
+      ? 'Login diperlukan untuk masuk dan menyimpan perubahan room.'
+      : 'Sign in is required to join and save room changes.';
+  String get authLoginToJoin =>
+      isIndonesian ? 'MASUK UNTUK GABUNG' : 'SIGN IN TO JOIN';
+  String get authJoinRoom => isIndonesian ? 'GABUNG ROOM' : 'JOIN ROOM';
+  String get authInvalidRoom => isIndonesian
+      ? 'Masukkan Room ID yang terdiri dari 6 angka.'
+      : 'Enter a six-digit Room ID.';
+  String get authRoomUnavailable => isIndonesian
+      ? 'Room ID tidak valid atau room sudah ditutup.'
+      : 'The Room ID is invalid or the room is closed.';
   static CreativeStudioLocalizations of(BuildContext context) =>
       Localizations.of<CreativeStudioLocalizations>(
         context,

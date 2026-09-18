@@ -148,6 +148,17 @@ class AuthService {
     return 'Authentication failed. Check your details and try again.';
   }
 
+  static Duration? retryAfter(Object error) {
+    final message = error is AuthException ? error.message : error.toString();
+    final match = RegExp(
+      r'(?:after|in)\s+(\d+)\s*(?:seconds?|secs?)',
+      caseSensitive: false,
+    ).firstMatch(message);
+    final seconds = int.tryParse(match?.group(1) ?? '');
+    if (seconds == null || seconds <= 0) return null;
+    return Duration(seconds: seconds.clamp(30, 300).toInt());
+  }
+
   static String friendlyErrorFor(Object error, String languageCode) {
     final english = friendlyError(error);
     if (!languageCode.toLowerCase().startsWith('id')) return english;

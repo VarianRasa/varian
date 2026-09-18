@@ -78,6 +78,16 @@ void main() {
       expect(AuthCallbackParser.cleanedUri(uri).fragment, isEmpty);
     });
 
+    test('classifies malformed query encoding without throwing', () {
+      final uri = Uri.parse('http://localhost:3000/auth?code=%ZZ');
+
+      final callback = AuthCallbackParser.parse(uri);
+
+      expect(callback.kind, AuthCallbackKind.malformed);
+      expect(callback.hasCode, isFalse);
+      expect(AuthCallbackParser.cleanedUri(uri).query, isEmpty);
+    });
+
     test('rejects malformed UTF-8 query values for cleanup', () {
       final uri = Uri.parse(
         'http://localhost:3000/auth?code=%C3%28&type=recovery',

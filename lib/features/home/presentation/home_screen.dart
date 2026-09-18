@@ -519,9 +519,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final notifier = ref.read(homeProjectsProvider.notifier);
     await _runProjectAction(
       context,
-      permanent
-          ? () => notifier.purgeProjects(ids)
-          : () => notifier.moveProjectsToTrash(ids),
+      () async {
+        for (final id in ids) {
+          if (permanent) {
+            await notifier.purgeProject(id);
+          } else {
+            await notifier.deleteProject(id);
+          }
+        }
+      },
       successMessage: permanent
           ? '${projects.length} documents permanently deleted.'
           : '${projects.length} documents moved to Trash.',
@@ -824,9 +830,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _joinRoom(BuildContext context) async {
     final room = await context.push<CanvasRoom>('/join');
     if (!context.mounted || room == null) return;
-    await ref
-        .read(homeProjectsProvider.notifier)
-        .rememberCollaborationRoom(room);
+    final storage = ref.read(localStorageServiceProvider);
+    final projects = await storage.getProjects();
+    if (!projects.any((project) => project.id == room.projectId)) {
+      final now = DateTime.now();
+      await storage.saveProjectMetadata(
+        LocalProjectMetadata(
+          id: room.projectId,
+          name: room.projectName,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+    await ref.read(homeProjectsProvider.notifier).loadProjects();
     if (!context.mounted) return;
     await _openProject(
       context,
@@ -964,16 +981,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     CollaborationRole? collaborationRole,
   }) async {
     final storage = ref.read(localStorageServiceProvider);
-    final knownProjects =
-        ref.read(homeProjectsProvider).value ?? await storage.getProjects();
-    final knownProject = knownProjects
-        .where((project) => project.id == projectId)
-        .firstOrNull;
-    final effectiveRole =
-        collaborationRole ??
-        (knownProject?.collaborationRole == null
-            ? null
-            : CollaborationRole.fromWire(knownProject!.collaborationRole));
+    final effectiveRole = collaborationRole;
     final CanvasDocument? doc;
     try {
       doc = await storage.loadDocument(projectId);

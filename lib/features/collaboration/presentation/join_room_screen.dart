@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../app/localization/app_localizations.dart';
 import '../../../app/responsive.dart';
+import '../../../app/supabase_bootstrap.dart';
 import '../../../app/theme.dart';
 import '../../../app/widgets/forui_primitives.dart';
 import '../../../data/remote/backend_config.dart';
@@ -46,25 +48,39 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
   }
 
   Future<void> _joinRoom() async {
-    final client = ref.read(supabaseClientProvider);
-    final user = client?.auth.currentUser ?? client?.auth.currentSession?.user;
-    if (user == null) {
-      if (mounted) context.push('/auth');
-      return;
-    }
-
+    if (_joining) return;
     final roomCode = _roomCodeController.text.trim();
+    final copy = CreativeStudioLocalizations.of(context);
     if (!CanvasRoom.isValidRoomCode(roomCode)) {
-      showUiToast(
-        context,
-        'Masukkan Room ID yang terdiri dari 6 angka.',
-        variant: UiToastVariant.error,
-      );
+      showUiToast(context, copy.authInvalidRoom, variant: UiToastVariant.error);
       return;
     }
 
     setState(() => _joining = true);
     try {
+      var client = ref.read(supabaseClientProvider);
+      final bootstrapStatus = defaultSupabaseBootstrap.state.status;
+      if (client == null &&
+          (bootstrapStatus == SupabaseBootstrapStatus.deferred ||
+              bootstrapStatus == SupabaseBootstrapStatus.initializing)) {
+        await defaultSupabaseBootstrap.ensureReady(explicit: true);
+        if (!mounted) return;
+        client = ref.read(supabaseClientProvider);
+      }
+      final user =
+          client?.auth.currentUser ?? client?.auth.currentSession?.user;
+      if (user == null) {
+        if (mounted) {
+          context.go(
+            Uri(
+              path: '/auth',
+              queryParameters: const {'returnTo': '/join'},
+            ).toString(),
+          );
+        }
+        return;
+      }
+
       final displayName = CollaborationDisplayNameGenerator.validate(
         _displayNameController.text,
       );
@@ -77,14 +93,10 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
           .joinCollaborationRoom(roomCode: roomCode, displayName: displayName);
       if (!mounted) return;
       Navigator.of(context).pop(room);
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() => _joining = false);
-      final message = error is SyncException
-          ? error.message
-          : error is FormatException
-          ? error.message
-          : 'Room ID tidak valid atau room sudah ditutup.';
+      final message = copy.authRoomUnavailable;
       showUiToast(context, message, variant: UiToastVariant.error);
     }
   }
@@ -92,13 +104,14 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.theme.appTokens;
+    final copy = CreativeStudioLocalizations.of(context);
     final client = ref.read(supabaseClientProvider);
     final user = client?.auth.currentUser ?? client?.auth.currentSession?.user;
     return UiPageScaffold(
-      title: const Text('JOIN COLLAB ROOM'),
+      title: Text(copy.authJoinTitle),
       leading: UiIconButton(
         icon: Icons.arrow_back,
-        tooltip: 'Back',
+        tooltip: copy.close,
         onPressed: () => Navigator.of(context).maybePop(),
       ),
       child: SafeArea(
@@ -115,76 +128,77 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                  Icon(
-                    Icons.meeting_room_outlined,
-                    size: 48,
-                    color: tokens.accent,
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Join workspace',
-                    textAlign: TextAlign.center,
-                    style: context.theme.typography.display.sm.copyWith(
-                      color: tokens.text,
-                      fontWeight: FontWeight.w700,
+                    Icon(
+                      Icons.meeting_room_outlined,
+                      size: 48,
+                      color: tokens.accent,
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Masukkan Room ID dari host untuk masuk ke dokumen dan mengedit bersama secara realtime.',
-                    textAlign: TextAlign.center,
-                    style: context.theme.typography.body.sm.copyWith(
-                      color: tokens.textMuted,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  UiTextField(
-                    controller: _roomCodeController,
-                    label: 'Room ID',
-                    hint: 'Contoh: 482917',
-                    keyboardType: TextInputType.number,
-                    textInputAction: TextInputAction.done,
-                    inputFormatters: [
-                      FilteringTextInputFormatter.digitsOnly,
-                      LengthLimitingTextInputFormatter(6),
-                    ],
-                    textAlign: TextAlign.center,
-                    onSubmitted: (_) => _joinRoom(),
-                    enabled: !_joining,
-                  ),
-                  const SizedBox(height: 18),
-                  UiTextField(
-                    controller: _displayNameController,
-                    label: 'Nama yang terlihat oleh member',
-                    hint: 'Amber Fox 42',
-                    description:
-                        'Nama generated dapat diubah sebelum masuk room.',
-                    enabled: !_joining,
-                    textInputAction: TextInputAction.done,
-                    inputFormatters: [LengthLimitingTextInputFormatter(32)],
-                  ),
-                  const SizedBox(height: 18),
-                  if (user == null)
+                    const SizedBox(height: 16),
                     Text(
-                      'Login diperlukan untuk masuk dan menyimpan perubahan room.',
+                      copy.authJoinWorkspace,
                       textAlign: TextAlign.center,
-                      style: context.theme.typography.body.xs.copyWith(
+                      style: context.theme.typography.display.sm.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      copy.authJoinDescription,
+                      textAlign: TextAlign.center,
+                      style: context.theme.typography.body.sm.copyWith(
                         color: tokens.textMuted,
                       ),
                     ),
-                  const SizedBox(height: 12),
-                  UiButton(
-                    onPressed: _joining ? null : _joinRoom,
-                    mainAxisSize: MainAxisSize.max,
-                    prefix: _joining
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.login_outlined),
-                    child: Text(user == null ? 'LOGIN TO JOIN' : 'JOIN ROOM'),
-                  ),
+                    const SizedBox(height: 24),
+                    UiTextField(
+                      controller: _roomCodeController,
+                      label: copy.authRoomId,
+                      hint: copy.authRoomHint,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(6),
+                      ],
+                      textAlign: TextAlign.center,
+                      onSubmitted: (_) => _joinRoom(),
+                      enabled: !_joining,
+                    ),
+                    const SizedBox(height: 18),
+                    UiTextField(
+                      controller: _displayNameController,
+                      label: copy.authDisplayName,
+                      hint: copy.authDisplayNameHint,
+                      description: copy.authDisplayNameDescription,
+                      enabled: !_joining,
+                      textInputAction: TextInputAction.done,
+                      inputFormatters: [LengthLimitingTextInputFormatter(32)],
+                    ),
+                    const SizedBox(height: 18),
+                    if (user == null)
+                      Text(
+                        copy.authLoginRequired,
+                        textAlign: TextAlign.center,
+                        style: context.theme.typography.body.xs.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    const SizedBox(height: 12),
+                    UiButton(
+                      onPressed: _joining ? null : _joinRoom,
+                      mainAxisSize: MainAxisSize.max,
+                      prefix: _joining
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.login_outlined),
+                      child: Text(
+                        user == null ? copy.authLoginToJoin : copy.authJoinRoom,
+                      ),
+                    ),
                   ],
                 ),
               ),

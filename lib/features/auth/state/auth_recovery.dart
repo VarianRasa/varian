@@ -171,6 +171,8 @@ class AuthCallbackParser {
       parameters.addAll(uri.queryParameters);
     } on FormatException {
       parameters['encoding_error'] = 'malformed';
+    } on ArgumentError {
+      parameters['encoding_error'] = 'malformed';
     }
     if (_hasMalformedEncoding(uri.query)) {
       parameters['encoding_error'] = 'malformed';
@@ -186,6 +188,8 @@ class AuthCallbackParser {
     } on FormatException {
       // A malformed fragment is still an auth-shaped callback and will be
       // rendered as a safe malformed-link state.
+      parameters['fragment_error'] = 'malformed';
+    } on ArgumentError {
       parameters['fragment_error'] = 'malformed';
     }
     if (parameters.values.any((value) => value.contains('\uFFFD'))) {
@@ -273,6 +277,8 @@ class AuthCallbackParser {
       queryParametersAll.addAll(parsed.queryParametersAll);
     } on FormatException {
       return null;
+    } on ArgumentError {
+      return null;
     }
     for (final key in _safeReturnQueryKeys) {
       final values = queryParametersAll[key];
@@ -326,6 +332,7 @@ class AuthCallbackParser {
 class PasswordResetCooldown {
   final Duration duration;
   DateTime? _startedAt;
+  late Duration _activeDuration = duration;
 
   PasswordResetCooldown({this.duration = const Duration(seconds: 30)});
 
@@ -335,18 +342,22 @@ class PasswordResetCooldown {
     final startedAt = _startedAt;
     if (startedAt == null) return Duration.zero;
     final elapsed = now.difference(startedAt);
-    final remaining = duration - elapsed;
+    final remaining = _activeDuration - elapsed;
     return remaining.isNegative ? Duration.zero : remaining;
   }
 
-  bool tryStart({DateTime? now}) {
+  bool tryStart({DateTime? now, Duration? retryAfter}) {
     final current = now ?? DateTime.now();
     if (remainingAt(current) > Duration.zero) return false;
+    _activeDuration = retryAfter ?? duration;
     _startedAt = current;
     return true;
   }
 
-  void clear() => _startedAt = null;
+  void clear() {
+    _startedAt = null;
+    _activeDuration = duration;
+  }
 }
 
 class AuthReturnPathStore {

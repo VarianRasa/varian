@@ -65,6 +65,12 @@ void main() {
       AuthService.friendlyError('Password reset rate limit exceeded (429)'),
       'Too many attempts. Try again in a moment.',
     );
+    expect(
+      AuthService.retryAfter(
+        'For security purposes, you can only request this after 60 seconds',
+      ),
+      const Duration(seconds: 60),
+    );
   });
 
   test('checks Supabase initialization safely before client setup', () {

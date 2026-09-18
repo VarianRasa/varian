@@ -24,6 +24,7 @@ import 'features/auth/presentation/auth_screen.dart';
 import 'features/auth/presentation/update_password_screen.dart';
 import 'features/auth/state/auth_provider.dart';
 import 'features/auth/state/auth_recovery.dart';
+import 'features/canvas/presentation/canvas_screen.dart';
 import 'features/canvas/presentation/secure_share_screen.dart';
 import 'features/collaboration/presentation/join_room_screen.dart';
 import 'features/home/presentation/home_screen.dart';
@@ -105,6 +106,13 @@ final _router = GoRouter(
   initialLocation: '/',
   routes: [
     GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
+    GoRoute(
+      path: '/project/:projectId',
+      redirect: (context, state) =>
+          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+      builder: (context, state) =>
+          CanvasScreen(projectId: state.pathParameters['projectId'] ?? ''),
+    ),
     GoRoute(
       path: '/auth',
       builder: (context, state) =>

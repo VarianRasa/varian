@@ -115,8 +115,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         : 'TRY AGAIN IN ${seconds}s';
   }
 
-  void _startResetCooldown() {
-    _resetCooldown.tryStart();
+  void _startResetCooldown({Duration? retryAfter}) {
+    _resetCooldown.tryStart(retryAfter: retryAfter);
     _cooldownTimer?.cancel();
     void tick() {
       if (!mounted) return;
@@ -138,6 +138,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     if (_mode == _AuthMode.reset && _resetCooldown.isActive) {
       setState(() {
         _cooldownRemaining = _resetCooldown.remainingAt(DateTime.now());
@@ -207,7 +208,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         if (_mode == _AuthMode.reset &&
             AuthService.friendlyError(error) ==
                 'Too many attempts. Try again in a moment.') {
-          _startResetCooldown();
+          _startResetCooldown(retryAfter: AuthService.retryAfter(error));
         }
         setState(() => _error = message);
       }
@@ -302,13 +303,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
   Widget _buildCanvasIntro(BuildContext context, {bool compact = false}) {
     final tokens = context.theme.appTokens;
+    final copy = CreativeStudioLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const VarianBrandMark(size: 56),
         const SizedBox(height: 22),
         Text(
-          'CREATIVE WORKSTATION',
+          copy.authIntroLabel,
           style: context.theme.typography.body.xs.copyWith(
             color: tokens.textMuted,
             fontWeight: FontWeight.w800,
@@ -317,7 +319,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         ),
         const SizedBox(height: 16),
         Text(
-          'Your ideas,\nconnected.',
+          copy.authIntroHeadline,
           style: context.theme.typography.display.xl2.copyWith(
             color: tokens.text,
             fontWeight: FontWeight.w800,
@@ -327,7 +329,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         ),
         const SizedBox(height: 14),
         Text(
-          'Build visual systems, shape the story, and collaborate from one focused canvas.',
+          copy.authIntroDescription,
           style: context.theme.typography.body.md.copyWith(
             color: tokens.textMuted,
             height: 1.45,
@@ -348,7 +350,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     _buildLegendDot(tokens.accent),
                     const SizedBox(width: 8),
                     Text(
-                      'WORKSPACE READY',
+                      copy.authWorkspaceReady,
                       style: context.theme.typography.body.xs.copyWith(
                         color: tokens.textMuted,
                         fontWeight: FontWeight.w700,
@@ -373,6 +375,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
   Widget _buildAuthCard(BuildContext context) {
     final tokens = context.theme.appTokens;
+    final copy = CreativeStudioLocalizations.of(context);
     final auth = ref.watch(authServiceProvider);
     return UiSurface(
       color: tokens.panelElevated,
@@ -395,7 +398,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 ),
                 UiIconButton(
                   icon: Icons.close,
-                  tooltip: 'Back to canvas',
+                  tooltip: copy.authBackToCanvas,
                   onPressed: _busy ? null : () => context.go('/'),
                 ),
               ],
@@ -403,8 +406,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             const SizedBox(height: 6),
             Text(
               _mode == _AuthMode.signUp
-                  ? 'Create one account for every canvas you make.'
-                  : 'Pick up where your visual work left off.',
+                  ? copy.authCardSignUpHint
+                  : copy.authCardSignInHint,
               style: context.theme.typography.body.sm.copyWith(
                 color: tokens.textMuted,
               ),
@@ -432,7 +435,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Text(
-                    'OR EMAIL',
+                    copy.authOrEmail,
                     style: context.theme.typography.body.xs.copyWith(
                       color: tokens.textMuted,
                       fontWeight: FontWeight.w700,
@@ -447,8 +450,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             UiTextField(
               controller: _emailController,
               focusNode: _emailFocusNode,
-              label: 'Email',
-              hint: 'you@example.com',
+              label: copy.authEmail,
+              hint: copy.authEmailHint,
               autofillHints: const [AutofillHints.email],
               keyboardType: TextInputType.emailAddress,
               textInputAction: _needsPassword
@@ -471,8 +474,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               UiTextField(
                 controller: _passwordController,
                 focusNode: _passwordFocusNode,
-                label: 'Password',
-                hint: 'Minimum 8 characters',
+                label: copy.authPassword,
+                hint: copy.authPasswordMinimum,
                 autofillHints: const [AutofillHints.password],
                 obscureText: true,
                 textInputAction: TextInputAction.done,
@@ -490,7 +493,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   onPressed: _busy ? null : () => _setMode(_AuthMode.reset),
                   variant: FButtonVariant.ghost,
                   size: FButtonSizeVariant.sm,
-                  child: const Text('Forgot password?'),
+                  child: Text(copy.authForgotPassword),
                 ),
               ),
             ],
@@ -531,7 +534,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           ? Icons.mark_email_read_outlined
                           : Icons.arrow_forward,
                     ),
-              child: Text(_busy ? 'WORKING...' : _cooldownLabel),
+              child: Text(_busy ? copy.authWorking : _cooldownLabel),
             ),
             const SizedBox(height: 16),
             Row(
@@ -539,8 +542,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               children: [
                 Text(
                   _mode == _AuthMode.signUp
-                      ? 'Already have an account?'
-                      : 'New to Creative Workstation?',
+                      ? copy.authAlreadyAccount
+                      : copy.authNewToWorkspace,
                   style: context.theme.typography.body.xs.copyWith(
                     color: tokens.textMuted,
                   ),
@@ -556,7 +559,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   variant: FButtonVariant.ghost,
                   size: FButtonSizeVariant.sm,
                   child: Text(
-                    _mode == _AuthMode.signUp ? 'SIGN IN' : 'CREATE ACCOUNT',
+                    _mode == _AuthMode.signUp
+                        ? copy.authSignInAction
+                        : copy.authSignUpAction,
                   ),
                 ),
               ],
@@ -567,7 +572,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 onPressed: _busy ? null : () => _setMode(_AuthMode.signIn),
                 variant: FButtonVariant.ghost,
                 size: FButtonSizeVariant.sm,
-                child: const Text('Back to sign in'),
+                child: Text(copy.authBackToSignIn),
               ),
             ],
           ],
