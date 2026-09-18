@@ -10,6 +10,7 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app/platform/desktop_window_manager.dart';
+import 'app/runtime_bootstrap.dart';
 import 'app/theme.dart';
 import 'app/theme_mode_provider.dart';
 import 'features/canvas/presentation/canvas_screen.dart';
@@ -20,7 +21,28 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   JustAudioMediaKit.ensureInitialized();
 
-  // Try initializing Supabase if credentials are saved
+  if (kIsWeb) {
+    BrowserContextMenu.disableContextMenu();
+  } else if (defaultTargetPlatform == TargetPlatform.windows) {
+    await desktopWindowManager.ensureInitialized();
+  }
+
+  runApp(
+    ProviderScope(
+      child: RuntimeBootstrap(
+        initialization: _initializeRuntimeServices(),
+        child: const CreativeCanvasApp(),
+      ),
+    ),
+  );
+}
+
+Future<void> _initializeRuntimeServices() async {
+  // Keep local project rendering independent from optional backend startup.
+  // Let the local shell paint before optional backend work can consume the UI
+  // isolate during the first project-library frame.
+  await WidgetsBinding.instance.endOfFrame;
+
   try {
     final prefs = await SharedPreferences.getInstance();
     final url = prefs.getString('cfg_supabase_url');
@@ -30,19 +52,11 @@ Future<void> main() async {
         anonKey != null &&
         anonKey.isNotEmpty) {
       await Supabase.initialize(url: url, publishableKey: anonKey);
-      debugPrint('[Main] Supabase initialized successfully at $url');
+      debugPrint('[Main] Supabase initialized successfully.');
     }
-  } catch (err) {
-    debugPrint('[Main] Supabase initialization error: $err');
+  } catch (_) {
+    debugPrint('[Main] Supabase initialization failed.');
   }
-
-  if (kIsWeb) {
-    BrowserContextMenu.disableContextMenu();
-  } else if (defaultTargetPlatform == TargetPlatform.windows) {
-    await desktopWindowManager.ensureInitialized();
-  }
-
-  runApp(const ProviderScope(child: CreativeCanvasApp()));
 }
 
 final _router = GoRouter(

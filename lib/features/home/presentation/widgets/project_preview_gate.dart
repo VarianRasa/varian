@@ -1,0 +1,73 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:varian/data/local/local_storage_service.dart';
+
+import 'project_preview.dart';
+import 'project_preview_load_scheduler.dart';
+
+@visibleForTesting
+bool shouldDeferProjectPreview({
+  required bool isAndroid,
+  required bool isWeb,
+}) => isAndroid && !isWeb;
+
+/// Defers creating a document-backed preview until the first frame is ready.
+///
+/// Home cards are built in a burst. Delaying each preview keeps local document
+/// parsing out of the initial layout pass and serializes the work across cards.
+class DeferredProjectPreview extends StatefulWidget {
+  final LocalProjectMetadata project;
+
+  const DeferredProjectPreview({required this.project, super.key});
+
+  @override
+  State<DeferredProjectPreview> createState() => _DeferredProjectPreviewState();
+}
+
+class _DeferredProjectPreviewState extends State<DeferredProjectPreview> {
+  static final ProjectPreviewLoadScheduler _scheduler =
+      ProjectPreviewLoadScheduler();
+
+  late final bool _deferForPlatform;
+  late Future<void> _ready;
+
+  @override
+  void initState() {
+    super.initState();
+    _deferForPlatform = shouldDeferProjectPreview(
+      isAndroid: !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
+      isWeb: kIsWeb,
+    );
+    _ready = _schedulePreview();
+  }
+
+  @override
+  void didUpdateWidget(covariant DeferredProjectPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.project.id != widget.project.id ||
+        oldWidget.project.updatedAt != widget.project.updatedAt) {
+      _ready = _schedulePreview();
+    }
+  }
+
+  Future<void> _schedulePreview() {
+    if (!_deferForPlatform) return Future<void>.value();
+    return _scheduler.schedule(() async {
+      await WidgetsBinding.instance.endOfFrame;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_deferForPlatform) return ProjectPreview(project: widget.project);
+    return FutureBuilder<void>(
+      future: _ready,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const ColoredBox(color: Colors.transparent);
+        }
+        return ProjectPreview(project: widget.project);
+      },
+    );
+  }
+}

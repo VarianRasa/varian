@@ -3,7 +3,7 @@ import 'package:forui/forui.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/forui_primitives.dart';
 import '../../../../data/local/local_storage_service.dart';
-import 'project_preview.dart';
+import 'project_preview_gate.dart';
 
 class ProjectCard extends StatelessWidget {
   final LocalProjectMetadata project;
@@ -45,7 +45,7 @@ class ProjectCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: ProjectPreview(project: project)),
+                  Expanded(child: DeferredProjectPreview(project: project)),
                   _buildFooter(context),
                 ],
               ),

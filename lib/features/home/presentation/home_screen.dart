@@ -18,6 +18,7 @@ import '../../canvas/state/autosave_controller.dart';
 import '../state/home_provider.dart';
 import 'widgets/home_library_widgets.dart';
 import 'widgets/project_card.dart';
+import 'widgets/project_grid_layout.dart';
 
 enum ProjectSort { lastModified, name, created }
 
@@ -432,7 +433,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     }
 
-    return GridView.builder(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availableWidth = constraints.maxWidth;
+        if (!hasUsableProjectGridWidth(availableWidth)) {
+          return const SizedBox.shrink();
+        }
+        return GridView.builder(
       key: ValueKey('project-grid-${status.name}'),
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -480,6 +487,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             successMessage: 'Document duplicated.',
           ),
           onPurge: () => _confirmDelete(context, project, permanent: true),
+        );
+      },
         );
       },
     );
