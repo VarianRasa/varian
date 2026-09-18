@@ -1,20 +1,37 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/runtime_environment.dart';
+import 'package:go_router/go_router.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/desktop_window_title_bar.dart';
 import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/varian_logo.dart';
 import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/document.dart';
+import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/home/presentation/widgets/backend_settings_dialog.dart';
+import 'package:varian/features/home/presentation/widgets/collaboration_profile_dialog.dart';
 import 'package:varian/features/import/presentation/import_dialog.dart';
 import 'package:varian/features/templates/data/diagram_templates.dart';
+import 'package:varian/features/templates/domain/project_template.dart';
+import 'package:varian/features/templates/presentation/template_picker_dialog.dart';
+import 'package:varian/features/templates/presentation/project_template_wizard_dialog.dart';
+import 'package:varian/features/onboarding/presentation/onboarding_dialog.dart';
+import 'package:varian/features/onboarding/state/onboarding_provider.dart';
 import '../../canvas/presentation/canvas_screen.dart';
 import '../../canvas/state/document_nodes_provider.dart';
+import '../../canvas/state/document_assets_provider.dart';
 import '../../canvas/state/open_document_tabs_provider.dart';
 import '../../canvas/state/viewport_provider.dart';
 import '../../canvas/state/autosave_controller.dart';
+import '../../auth/state/auth_provider.dart';
+import '../../auth/state/auth_recovery.dart';
 import '../state/home_provider.dart';
 import 'widgets/home_library_widgets.dart';
 import 'widgets/project_card.dart';
@@ -33,11 +50,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   late final TextEditingController _searchController;
   String _query = '';
   ProjectSort _sort = ProjectSort.lastModified;
+  bool _firstFrameReady = false;
 
   @override
   void initState() {
     super.initState();
     _searchController = TextEditingController();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(ref.read(homeProjectsProvider.notifier).loadProjects());
+      unawaited(_maybeShowOnboarding());
+      setState(() => _firstFrameReady = true);
+    });
+  }
+
+  Future<void> _maybeShowOnboarding() async {
+    if (isFlutterTestEnvironmentRuntime) return;
+    final onboarding = ref.read(onboardingProvider.notifier);
+    await onboarding.load();
+    if (!mounted ||
+        !ref.read(onboardingProvider).shouldShow ||
+        ref.read(authCallbackCoordinatorProvider).status !=
+            AuthCallbackStatus.idle) {
+      return;
+    }
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted ||
+        !ref.read(onboardingProvider).shouldShow ||
+        ref.read(authCallbackCoordinatorProvider).status !=
+            AuthCallbackStatus.idle) {
+      return;
+    }
+    await showOnboardingDialog(context);
   }
 
   @override
@@ -48,10 +92,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final projectsAsync = ref.watch(homeProjectsProvider);
+    final loadedProjects = ref.watch(homeProjectsProvider);
+    final projectsAsync = _firstFrameReady
+        ? loadedProjects
+        : const AsyncValue<List<LocalProjectMetadata>>.loading();
     final selectedStatus = ref.watch(homeProjectStatusProvider);
     final tokens = context.theme.appTokens;
-    final compactHeader = MediaQuery.sizeOf(context).width < 520;
+    final compactHeader = MediaQuery.sizeOf(context).width < 640;
 
     return DesktopWindowTitleBar(
       onCreateProject: (tabContext) => _createNewProject(tabContext),
@@ -62,26 +109,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: Semantics(
           label: 'Creative Workstation',
           child: compactHeader
-              ? Icon(
-                  Icons.dashboard_customize_outlined,
-                  color: tokens.accent,
-                  size: 20,
-                )
+              ? const VarianBrandMark(size: 24)
               : Row(
-                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.dashboard_customize_outlined,
-                      color: tokens.accent,
-                      size: 20,
-                    ),
+                    const VarianBrandMark(size: 26),
                     const SizedBox(width: 10),
-                    Text(
-                      'CREATIVE WORKSTATION',
-                      style: context.theme.typography.body.sm.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.5,
+                    Flexible(
+                      child: Text(
+                        'CREATIVE WORKSTATION',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.theme.typography.body.sm.copyWith(
+                          color: tokens.text,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.5,
+                        ),
                       ),
                     ),
                   ],
@@ -94,6 +136,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             onPressed: () =>
                 ref.read(homeProjectsProvider.notifier).loadProjects(),
           ),
+          const WorkspaceHelpButton(),
+          UiIconButton(
+            icon: Icons.meeting_room_outlined,
+            tooltip: 'Join collaboration room',
+            onPressed: () => _joinRoom(context),
+          ),
           const UiThemeModeButton(),
           UiIconButton(
             icon: Icons.settings_ethernet,
@@ -102,6 +150,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               context: context,
               builder: (_) => const BackendSettingsDialog(),
             ),
+          ),
+          Consumer(
+            builder: (context, ref, _) {
+              final user = ref.watch(authUserProvider).asData?.value;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (user != null)
+                    UiIconButton(
+                      icon: Icons.account_circle_outlined,
+                      tooltip: 'Edit collaboration profile',
+                      onPressed: () => showCollaborationProfileDialog(context),
+                    ),
+                  UiIconButton(
+                    icon: user == null ? Icons.login : Icons.logout,
+                    tooltip: user == null
+                        ? 'Sign in to collaborate'
+                        : 'Sign out',
+                    onPressed: user == null
+                        ? () => context.push('/auth')
+                        : () async {
+                            try {
+                              await ref.read(authServiceProvider).signOut();
+                            } catch (error) {
+                              if (!context.mounted) return;
+                              showUiToast(
+                                context,
+                                AuthService.friendlyError(error),
+                                variant: UiToastVariant.error,
+                              );
+                            }
+                          },
+                  ),
+                ],
+              );
+            },
           ),
         ],
         child: projectsAsync.when(
@@ -165,53 +249,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 760;
+        final compact = constraints.maxWidth < AppBreakpoints.medium;
+        final pagePadding = AppResponsive.pagePadding(context);
         return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            compact ? 16 : 28,
-            compact ? 20 : 28,
-            compact ? 16 : 28,
-            20,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildIntro(context, projects, compact),
-              const SizedBox(height: 24),
-              _buildSummary(context, projects),
-              const SizedBox(height: 24),
-              _buildToolbar(context, compact),
-              const SizedBox(height: 20),
-              _buildStatusTabs(context, projects, selectedStatus),
-            ],
+          padding: pagePadding.copyWith(bottom: 18),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: AppBreakpoints.wide),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildIntro(context, compact),
+                  const SizedBox(height: 18),
+                  _buildSummary(context, projects),
+                  const SizedBox(height: 16),
+                  _buildToolbar(context, compact),
+                  const SizedBox(height: 14),
+                  _buildStatusTabs(context, projects, selectedStatus),
+                ],
+              ),
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _buildIntro(
-    BuildContext context,
-    List<LocalProjectMetadata> projects,
-    bool compact,
-  ) {
+  Widget _buildIntro(BuildContext context, bool compact) {
     final tokens = context.theme.appTokens;
     final title = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           'Project library',
-          style: context.theme.typography.display.xl2.copyWith(
+          style: context.theme.typography.display.lg.copyWith(
             color: tokens.text,
             fontWeight: FontWeight.w700,
-            letterSpacing: -0.4,
+            letterSpacing: -0.2,
           ),
         ),
         const SizedBox(height: 4),
         Text(
-          projects.isEmpty
-              ? 'A focused space for your next visual idea.'
-              : 'Keep your visual work organized, searchable, and ready to open.',
+          'Your canvas projects, in one place.',
           style: context.theme.typography.body.sm.copyWith(
             color: tokens.textMuted,
           ),
@@ -225,7 +304,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       alignment: compact ? WrapAlignment.start : WrapAlignment.end,
       children: [
         UiButton(
-          onPressed: () => _createFlowchartProject(context),
+          onPressed: () => _showTemplatePicker(context),
           variant: FButtonVariant.outline,
           size: FButtonSizeVariant.sm,
           prefix: const Icon(Icons.account_tree_outlined),
@@ -271,45 +350,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     BuildContext context,
     List<LocalProjectMetadata> projects,
   ) {
-    final metrics = [
-      (
-        status: ProjectStatus.active,
-        label: 'Active documents',
-        icon: Icons.folder_open_outlined,
-      ),
-      (
-        status: ProjectStatus.archived,
-        label: 'Archived documents',
-        icon: Icons.archive_outlined,
-      ),
-      (
-        status: ProjectStatus.trashed,
-        label: 'In trash',
-        icon: Icons.delete_outline,
-      ),
-    ];
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth >= 560
-            ? (constraints.maxWidth - 24) / 3
-            : constraints.maxWidth;
-        return Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            for (final metric in metrics)
-              SizedBox(
-                width: width,
-                child: ProjectSummaryCard(
-                  label: metric.label,
-                  count: _countFor(projects, metric.status),
-                  icon: metric.icon,
-                ),
-              ),
-          ],
-        );
-      },
+    return ProjectSummaryStrip(
+      metrics: [
+        ProjectSummaryMetric(
+          label: 'Active docs',
+          count: _countFor(projects, ProjectStatus.active),
+          icon: Icons.folder_open_outlined,
+        ),
+        ProjectSummaryMetric(
+          label: 'Archived docs',
+          count: _countFor(projects, ProjectStatus.archived),
+          icon: Icons.archive_outlined,
+        ),
+        ProjectSummaryMetric(
+          label: 'In trash',
+          count: _countFor(projects, ProjectStatus.trashed),
+          icon: Icons.delete_outline,
+        ),
+      ],
     );
   }
 
@@ -377,26 +435,96 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ProjectStatus selectedStatus,
   ) {
     final compact = MediaQuery.sizeOf(context).width < 420;
-    return FTabs(
-      key: const ValueKey('project-status-tabs'),
-      control: FTabControl.lifted(
-        index: ProjectStatus.values.indexOf(selectedStatus),
-        onChange: (index) =>
-            ref.read(homeProjectStatusProvider.notifier).state =
-                ProjectStatus.values[index],
-      ),
-      scrollable: true,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final status in ProjectStatus.values)
-          FTabEntry(
-            label: ProjectStatusTabLabel(
-              label: _statusLabel(status),
-              count: _countFor(projects, status),
-              compact: compact,
-            ),
-            child: _buildProjectCollection(context, projects, status),
+        _buildBulkActionBar(context, projects, selectedStatus),
+        const SizedBox(height: 10),
+        FTabs(
+          key: const ValueKey('project-status-tabs'),
+          control: FTabControl.lifted(
+            index: ProjectStatus.values.indexOf(selectedStatus),
+            onChange: (index) =>
+                ref.read(homeProjectStatusProvider.notifier).state =
+                    ProjectStatus.values[index],
           ),
+          scrollable: true,
+          children: [
+            for (final status in ProjectStatus.values)
+              FTabEntry(
+                label: ProjectStatusTabLabel(
+                  label: _statusLabel(status),
+                  count: _countFor(projects, status),
+                  compact: compact,
+                ),
+                child: _buildProjectCollection(context, projects, status),
+              ),
+          ],
+        ),
       ],
+    );
+  }
+
+  Widget _buildBulkActionBar(
+    BuildContext context,
+    List<LocalProjectMetadata> projects,
+    ProjectStatus status,
+  ) {
+    final statusProjects = projects
+        .where((project) => project.status == status)
+        .toList(growable: false);
+    if (statusProjects.isEmpty) return const SizedBox.shrink();
+
+    final permanent = status == ProjectStatus.trashed;
+    return Align(
+      alignment: Alignment.centerRight,
+      child: UiButton(
+        key: ValueKey(
+          permanent
+              ? 'empty-trash-button'
+              : 'move-all-${status.name}-to-trash-button',
+        ),
+        onPressed: () =>
+            _confirmBulkAction(context, statusProjects, permanent: permanent),
+        variant: FButtonVariant.destructive,
+        size: FButtonSizeVariant.sm,
+        prefix: Icon(
+          permanent ? Icons.delete_forever_outlined : Icons.delete_outline,
+        ),
+        child: Text(permanent ? 'EMPTY TRASH' : 'MOVE ALL TO TRASH'),
+      ),
+    );
+  }
+
+  Future<void> _confirmBulkAction(
+    BuildContext context,
+    List<LocalProjectMetadata> projects, {
+    required bool permanent,
+  }) async {
+    if (projects.isEmpty) return;
+    final status = projects.first.status;
+    final confirmed = await showUiDialog<bool>(
+      context: context,
+      builder: (dialogContext) => BulkProjectActionDialog(
+        status: status,
+        count: projects.length,
+        permanent: permanent,
+        onCancel: () => Navigator.of(dialogContext).pop(false),
+        onConfirm: () => Navigator.of(dialogContext).pop(true),
+      ),
+    );
+    if (!context.mounted || confirmed != true) return;
+
+    final ids = projects.map((project) => project.id).toSet();
+    final notifier = ref.read(homeProjectsProvider.notifier);
+    await _runProjectAction(
+      context,
+      permanent
+          ? () => notifier.purgeProjects(ids)
+          : () => notifier.moveProjectsToTrash(ids),
+      successMessage: permanent
+          ? '${projects.length} documents permanently deleted.'
+          : '${projects.length} documents moved to Trash.',
     );
   }
 
@@ -417,7 +545,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           child: UiEmptyState(
             icon: Icons.search_off_outlined,
             title: 'NO MATCHES',
-            message: 'No documents match “${_query.trim()}” in this view.',
+            message: 'No documents match "${_query.trim()}" in this view.',
             action: UiButton(
               onPressed: _clearSearch,
               variant: FButtonVariant.outline,
@@ -439,56 +567,59 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (!hasUsableProjectGridWidth(availableWidth)) {
           return const SizedBox.shrink();
         }
+        final cardHeight = availableWidth < AppBreakpoints.compact
+            ? 196.0
+            : 214.0;
         return GridView.builder(
-      key: ValueKey('project-grid-${status.name}'),
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.only(top: 16, bottom: 24),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 360,
-        mainAxisExtent: 244,
-        mainAxisSpacing: 16,
-        crossAxisSpacing: 16,
-      ),
-      itemCount: visibleProjects.length,
-      itemBuilder: (context, index) {
-        final project = visibleProjects[index];
-        final notifier = ref.read(homeProjectsProvider.notifier);
-        return ProjectCard(
-          key: ValueKey(project.id),
-          project: project,
-          onTap: () => _openProject(context, project.id, project.name),
-          onDelete: () => _confirmDelete(context, project),
-          onRename: (newName) => _runProjectAction(
-            context,
-            () => notifier.renameProject(project.id, newName),
-            successMessage: 'Document renamed.',
+          key: ValueKey('project-grid-${status.name}'),
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(top: 8, bottom: 20),
+          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 320,
+            mainAxisExtent: cardHeight,
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
           ),
-          onTogglePinned: () => _runProjectAction(
-            context,
-            () => notifier.togglePinned(project.id),
-            successMessage: project.isPinned
-                ? 'Document unpinned.'
-                : 'Document pinned.',
-          ),
-          onArchive: () => _runProjectAction(
-            context,
-            () => notifier.archiveProject(project.id),
-            successMessage: 'Document archived.',
-          ),
-          onRestore: () => _runProjectAction(
-            context,
-            () => notifier.restoreProject(project.id),
-            successMessage: 'Document restored.',
-          ),
-          onDuplicate: () => _runProjectAction(
-            context,
-            () => notifier.duplicateProject(project.id),
-            successMessage: 'Document duplicated.',
-          ),
-          onPurge: () => _confirmDelete(context, project, permanent: true),
-        );
-      },
+          itemCount: visibleProjects.length,
+          itemBuilder: (context, index) {
+            final project = visibleProjects[index];
+            final notifier = ref.read(homeProjectsProvider.notifier);
+            return ProjectCard(
+              key: ValueKey(project.id),
+              project: project,
+              onTap: () => _openProject(context, project.id, project.name),
+              onDelete: () => _confirmDelete(context, project),
+              onRename: (newName) => _runProjectAction(
+                context,
+                () => notifier.renameProject(project.id, newName),
+                successMessage: 'Document renamed.',
+              ),
+              onTogglePinned: () => _runProjectAction(
+                context,
+                () => notifier.togglePinned(project.id),
+                successMessage: project.isPinned
+                    ? 'Document unpinned.'
+                    : 'Document pinned.',
+              ),
+              onArchive: () => _runProjectAction(
+                context,
+                () => notifier.archiveProject(project.id),
+                successMessage: 'Document archived.',
+              ),
+              onRestore: () => _runProjectAction(
+                context,
+                () => notifier.restoreProject(project.id),
+                successMessage: 'Document restored.',
+              ),
+              onDuplicate: () => _runProjectAction(
+                context,
+                () => notifier.duplicateProject(project.id),
+                successMessage: 'Document duplicated.',
+              ),
+              onPurge: () => _confirmDelete(context, project, permanent: true),
+            );
+          },
         );
       },
     );
@@ -690,12 +821,81 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  Future<void> _joinRoom(BuildContext context) async {
+    final room = await context.push<CanvasRoom>('/join');
+    if (!context.mounted || room == null) return;
+    await ref
+        .read(homeProjectsProvider.notifier)
+        .rememberCollaborationRoom(room);
+    if (!context.mounted) return;
+    await _openProject(
+      context,
+      room.projectId,
+      room.projectName,
+      collaborationRole: CollaborationRole.fromWire(room.role),
+    );
+  }
+
   Future<void> _createFlowchartProject(BuildContext context) async {
+    await _createTemplateProject(context, 'flowchart');
+  }
+
+  Future<void> _showTemplatePicker(BuildContext context) async {
+    await showUiDialog<void>(
+      context: context,
+      builder: (_) => TemplatePickerDialog(
+        onSelected: (template) {
+          _createTemplateProject(context, template.id);
+        },
+        onOpenWizard: () => unawaited(_showProjectTemplateWizard(context)),
+      ),
+    );
+  }
+
+  Future<void> _showProjectTemplateWizard(BuildContext context) async {
+    final storage = ref.read(localStorageServiceProvider);
+    ProjectTemplateCatalog catalog;
     try {
+      catalog = await storage.loadProjectTemplates('local');
+    } catch (_) {
+      catalog = ProjectTemplateCatalog.withBuiltIns();
+    }
+    if (!context.mounted) return;
+    final request = await showUiDialog<StarterProjectRequest>(
+      context: context,
+      builder: (_) => ProjectTemplateWizardDialog(catalog: catalog),
+    );
+    if (!context.mounted || request == null) return;
+    final template = catalog.templates
+        .where((item) => item.id == request.templateId)
+        .firstOrNull;
+    final templateId = template?.diagramTemplateId;
+    if (templateId == null) {
+      await _createNewProject(context);
+      return;
+    }
+    await _createTemplateProject(
+      context,
+      templateId,
+      projectName: request.projectName,
+    );
+  }
+
+  Future<void> _createTemplateProject(
+    BuildContext context,
+    String templateId, {
+    String? projectName,
+  }) async {
+    try {
+      final metadata = DiagramTemplates.listTemplates().firstWhere(
+        (template) => template.id == templateId,
+      );
       final meta = await ref
           .read(homeProjectsProvider.notifier)
-          .createProject('Flowchart Diagram');
-      final (nodes, edges) = DiagramTemplates.createFlowchart();
+          .createProject(projectName ?? metadata.name);
+      final instance = DiagramTemplates.instantiate(templateId);
+      final nodes = instance.nodes;
+      final edges = instance.edges;
       ref.read(documentNodesProvider.notifier).setNodes(nodes);
       ref.read(documentEdgesProvider.notifier).setEdges(edges);
       ref.read(viewportProvider.notifier).reset();
@@ -761,8 +961,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     String projectId,
     String name, {
     bool replaceCurrent = false,
+    CollaborationRole? collaborationRole,
   }) async {
     final storage = ref.read(localStorageServiceProvider);
+    final knownProjects =
+        ref.read(homeProjectsProvider).value ?? await storage.getProjects();
+    final knownProject = knownProjects
+        .where((project) => project.id == projectId)
+        .firstOrNull;
+    final effectiveRole =
+        collaborationRole ??
+        (knownProject?.collaborationRole == null
+            ? null
+            : CollaborationRole.fromWire(knownProject!.collaborationRole));
     final CanvasDocument? doc;
     try {
       doc = await storage.loadDocument(projectId);
@@ -776,6 +987,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (doc != null) {
       ref.read(documentNodesProvider.notifier).setNodes(doc.nodes);
       ref.read(documentEdgesProvider.notifier).setEdges(doc.edges);
+      ref.read(documentAssetsProvider.notifier).setManifest(doc.assets);
       ref
           .read(viewportProvider.notifier)
           .setPosition(doc.viewport.x, doc.viewport.y);
@@ -783,6 +995,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } else {
       ref.read(documentNodesProvider.notifier).setNodes([]);
       ref.read(documentEdgesProvider.notifier).setEdges([]);
+      ref.read(documentAssetsProvider.notifier).clear();
       ref.read(viewportProvider.notifier).reset();
     }
 
@@ -791,6 +1004,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         builder: (_) => CanvasScreen(
           projectId: projectId,
           projectName: name,
+          collaborationRole: effectiveRole,
           onProjectNameChanged: (newName) => ref
               .read(homeProjectsProvider.notifier)
               .renameProject(projectId, newName),

@@ -7,14 +7,26 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../features/ai/data/comfy_ui_bridge_manager.dart';
 import '../../features/ai/data/video_provider.dart';
+import 'supabase_app_config.dart';
 
 String _webOpenAiApiKeySession = '';
 String _webVideoApiKeySession = '';
+String _webVideoBridgeTokenSession = '';
+String _webThreeDApiKeySession = '';
 
 enum ImageApiMode { auto, responses, chatCompletions, imagesGenerations }
 
 class BackendConfig {
+  static const supportedThreeDProviders = <String>{
+    'triposr',
+    'trellis',
+    'fal-trellis2',
+    'hunyuan3d',
+    'comfyui',
+  };
+
   final String supabaseUrl;
   final String supabaseAnonKey;
   final String openAiApiKey;
@@ -24,13 +36,20 @@ class BackendConfig {
   final ImageApiMode imageApiMode;
   final String videoApiBaseUrl;
   final String videoApiKey;
+  final String videoBridgeToken;
   final String videoModel;
   final VideoProviderMode videoProviderMode;
+  final String comfyUiPath;
+  final int comfyUiPort;
+  final bool threeDEnabled;
+  final String threeDBaseUrl;
+  final String threeDApiKey;
+  final String threeDProvider;
   final String currentUserName;
 
   const BackendConfig({
-    this.supabaseUrl = '',
-    this.supabaseAnonKey = '',
+    this.supabaseUrl = SupabaseAppConfig.url,
+    this.supabaseAnonKey = SupabaseAppConfig.publishableKey,
     this.openAiApiKey = '',
     this.openAiBaseUrl = 'https://api.openai.com/v1',
     this.openAiModel = 'gpt-4o-mini',
@@ -38,8 +57,15 @@ class BackendConfig {
     this.imageApiMode = ImageApiMode.auto,
     this.videoApiBaseUrl = '',
     this.videoApiKey = '',
+    this.videoBridgeToken = '',
     this.videoModel = '',
     this.videoProviderMode = VideoProviderMode.openAiVideos,
+    this.comfyUiPath = '',
+    this.comfyUiPort = 8188,
+    this.threeDEnabled = false,
+    this.threeDBaseUrl = 'http://127.0.0.1:20130/v1',
+    this.threeDApiKey = '',
+    this.threeDProvider = 'triposr',
     this.currentUserName = 'Architect',
   });
 
@@ -58,11 +84,19 @@ class BackendConfig {
     }
   }
 
-  String get effectiveVideoApiKey =>
-      videoApiKey.trim().isEmpty ? openAiApiKey.trim() : videoApiKey.trim();
+  String get effectiveVideoApiKey {
+    if (videoProviderMode == VideoProviderMode.comfyUiBridge) {
+      return videoBridgeToken.trim();
+    }
+    return videoApiKey.trim().isEmpty
+        ? openAiApiKey.trim()
+        : videoApiKey.trim();
+  }
 
   String get effectiveVideoBaseUrl {
-    final value = videoApiBaseUrl.trim().isEmpty
+    final value = videoProviderMode == VideoProviderMode.comfyUiBridge
+        ? 'http://127.0.0.1:20129/v1'
+        : videoApiBaseUrl.trim().isEmpty
         ? openAiBaseUrl
         : videoApiBaseUrl;
     final normalized = normalizeOpenAiBaseUrl(value);
@@ -75,7 +109,13 @@ class BackendConfig {
   }
 
   bool get isVideoConfigured {
+    if (videoProviderMode == VideoProviderMode.invalid) return false;
     if (videoProviderMode == VideoProviderMode.ffmpeg) return true;
+    if (videoProviderMode == VideoProviderMode.wanGradio) return true;
+    if (videoProviderMode == VideoProviderMode.comfyUiBridge) {
+      return effectiveVideoApiKey.isNotEmpty &&
+          videoModel.trim() == comfyUiBridgeModel;
+    }
     if (effectiveVideoApiKey.isEmpty || videoModel.trim().isEmpty) return false;
     try {
       effectiveVideoBaseUrl;
@@ -83,6 +123,29 @@ class BackendConfig {
     } on FormatException {
       return false;
     }
+  }
+
+  bool get isThreeDConfigured {
+    if (!threeDEnabled ||
+        !supportedThreeDProviders.contains(threeDProvider.trim().toLowerCase())) {
+      return false;
+    }
+    try {
+      normalizeOpenAiBaseUrl(threeDBaseUrl);
+      return true;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  String get effectiveThreeDBaseUrl {
+    final normalized = normalizeOpenAiBaseUrl(threeDBaseUrl);
+    if (!kIsWeb) return normalized;
+    final uri = Uri.tryParse(normalized);
+    if (uri == null || uri.host.toLowerCase() != 'localhost') {
+      return normalized;
+    }
+    return uri.replace(host: '127.0.0.1').toString();
   }
 
   String? get webEndpointWarning {
@@ -136,11 +199,15 @@ class BackendConfig {
         orElse: () => ImageApiMode.auto,
       );
 
-  static VideoProviderMode parseVideoProviderMode(String? value) =>
-      VideoProviderMode.values.firstWhere(
-        (mode) => mode.name == value,
-        orElse: () => VideoProviderMode.openAiVideos,
-      );
+  static VideoProviderMode parseVideoProviderMode(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return VideoProviderMode.openAiVideos;
+    }
+    return VideoProviderMode.values.firstWhere(
+      (mode) => mode.name == value,
+      orElse: () => VideoProviderMode.invalid,
+    );
+  }
 
   BackendConfig normalized() => copyWith(
     openAiBaseUrl: normalizeOpenAiBaseUrl(openAiBaseUrl),
@@ -154,8 +221,17 @@ class BackendConfig {
         ? ''
         : normalizeOpenAiBaseUrl(videoApiBaseUrl),
     videoApiKey: videoApiKey.trim(),
+    videoBridgeToken: videoBridgeToken.trim(),
     videoModel: videoModel.trim(),
     videoProviderMode: videoProviderMode,
+    comfyUiPath: comfyUiPath.trim(),
+    comfyUiPort: comfyUiPort,
+    threeDEnabled: threeDEnabled,
+    threeDBaseUrl: normalizeOpenAiBaseUrl(threeDBaseUrl),
+    threeDApiKey: threeDApiKey.trim(),
+    threeDProvider: threeDProvider.trim().isEmpty
+        ? 'triposr'
+        : threeDProvider.trim().toLowerCase(),
     supabaseUrl: supabaseUrl.trim(),
     supabaseAnonKey: supabaseAnonKey.trim(),
     currentUserName: currentUserName.trim().isEmpty
@@ -173,8 +249,15 @@ class BackendConfig {
     ImageApiMode? imageApiMode,
     String? videoApiBaseUrl,
     String? videoApiKey,
+    String? videoBridgeToken,
     String? videoModel,
     VideoProviderMode? videoProviderMode,
+    String? comfyUiPath,
+    int? comfyUiPort,
+    bool? threeDEnabled,
+    String? threeDBaseUrl,
+    String? threeDApiKey,
+    String? threeDProvider,
     String? currentUserName,
   }) {
     return BackendConfig(
@@ -187,8 +270,15 @@ class BackendConfig {
       imageApiMode: imageApiMode ?? this.imageApiMode,
       videoApiBaseUrl: videoApiBaseUrl ?? this.videoApiBaseUrl,
       videoApiKey: videoApiKey ?? this.videoApiKey,
+      videoBridgeToken: videoBridgeToken ?? this.videoBridgeToken,
       videoModel: videoModel ?? this.videoModel,
       videoProviderMode: videoProviderMode ?? this.videoProviderMode,
+      comfyUiPath: comfyUiPath ?? this.comfyUiPath,
+      comfyUiPort: comfyUiPort ?? this.comfyUiPort,
+      threeDEnabled: threeDEnabled ?? this.threeDEnabled,
+      threeDBaseUrl: threeDBaseUrl ?? this.threeDBaseUrl,
+      threeDApiKey: threeDApiKey ?? this.threeDApiKey,
+      threeDProvider: threeDProvider ?? this.threeDProvider,
       currentUserName: currentUserName ?? this.currentUserName,
     );
   }
@@ -330,8 +420,13 @@ final backendConfigProvider =
       return BackendConfigNotifier();
     });
 
+final backendConfigReadyProvider = FutureProvider<void>((ref) {
+  final notifier = ref.watch(backendConfigProvider.notifier);
+  return notifier.waitUntilReady();
+});
+
 class BackendConfigNotifier extends StateNotifier<BackendConfig> {
-  late final Future<void> ready;
+  late Future<void> ready;
 
   BackendConfigNotifier() : super(const BackendConfig()) {
     ready = loadConfig();
@@ -339,7 +434,14 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
 
   Future<void> waitUntilReady() => ready;
 
+  Future<void> reload() {
+    ready = loadConfig();
+    return ready;
+  }
+
   static const _videoApiKeyStorageKey = 'video_api_key';
+  static const _videoBridgeTokenStorageKey = 'video_bridge_token';
+  static const _threeDApiKeyStorageKey = 'three_d_api_key';
   static const _secureStorage = FlutterSecureStorage();
 
   Future<void> loadConfig() async {
@@ -351,8 +453,17 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
       if (_webVideoApiKeySession.isEmpty) {
         _webVideoApiKeySession = prefs.getString('cfg_video_key') ?? '';
       }
+      if (_webVideoBridgeTokenSession.isEmpty) {
+        _webVideoBridgeTokenSession =
+            prefs.getString('cfg_video_bridge_token') ?? '';
+      }
+      if (_webThreeDApiKeySession.isEmpty) {
+        _webThreeDApiKeySession = prefs.getString('cfg_three_d_api_key') ?? '';
+      }
       await prefs.remove('cfg_openai_key');
       await prefs.remove('cfg_video_key');
+      await prefs.remove('cfg_video_bridge_token');
+      await prefs.remove('cfg_three_d_api_key');
     }
     final openAiApiKey = kIsWeb
         ? _webOpenAiApiKeySession
@@ -368,9 +479,35 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
             secureKey: _videoApiKeyStorageKey,
             legacyKey: 'cfg_video_key',
           );
+    final videoBridgeToken = kIsWeb
+        ? _webVideoBridgeTokenSession
+        : await _readNativeKey(
+            prefs,
+            secureKey: _videoBridgeTokenStorageKey,
+            legacyKey: 'cfg_video_bridge_token',
+          );
+    final threeDApiKey = kIsWeb
+        ? _webThreeDApiKeySession
+        : await _readNativeKey(
+            prefs,
+            secureKey: _threeDApiKeyStorageKey,
+            legacyKey: 'cfg_three_d_api_key',
+          );
+    const useSavedSupabaseConfig =
+        kDebugMode || SupabaseAppConfig.allowRuntimeConfiguration;
+    final savedSupabaseUrl = useSavedSupabaseConfig
+        ? prefs.getString('cfg_supabase_url') ?? ''
+        : '';
+    final savedSupabaseKey = useSavedSupabaseConfig
+        ? prefs.getString('cfg_supabase_anon_key') ?? ''
+        : '';
     final loaded = BackendConfig(
-      supabaseUrl: prefs.getString('cfg_supabase_url') ?? '',
-      supabaseAnonKey: prefs.getString('cfg_supabase_anon_key') ?? '',
+      supabaseUrl: savedSupabaseUrl.trim().isEmpty
+          ? SupabaseAppConfig.url
+          : savedSupabaseUrl,
+      supabaseAnonKey: savedSupabaseKey.trim().isEmpty
+          ? SupabaseAppConfig.publishableKey
+          : savedSupabaseKey,
       openAiApiKey: openAiApiKey,
       openAiBaseUrl:
           prefs.getString('cfg_openai_base') ?? 'https://api.openai.com/v1',
@@ -382,10 +519,19 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
       ),
       videoApiBaseUrl: prefs.getString('cfg_video_base') ?? '',
       videoApiKey: videoApiKey,
+      videoBridgeToken: videoBridgeToken,
       videoModel: prefs.getString('cfg_video_model') ?? '',
       videoProviderMode: BackendConfig.parseVideoProviderMode(
         prefs.getString('cfg_video_mode'),
       ),
+      comfyUiPath: prefs.getString('cfg_comfyui_path') ?? '',
+      comfyUiPort: prefs.getInt('cfg_comfyui_port') ?? 8188,
+      threeDEnabled: prefs.getBool('cfg_three_d_enabled') ?? false,
+      threeDBaseUrl:
+          prefs.getString('cfg_three_d_base_url') ??
+          'http://127.0.0.1:20130/v1',
+      threeDApiKey: threeDApiKey,
+      threeDProvider: prefs.getString('cfg_three_d_provider') ?? 'triposr',
       currentUserName: prefs.getString('cfg_user_name') ?? 'Architect',
     );
     state = loaded.normalized();
@@ -413,11 +559,23 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
   Future<void> saveConfig(BackendConfig newConfig) async {
     final normalized = newConfig.normalized();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('cfg_supabase_url', normalized.supabaseUrl);
-    await prefs.setString('cfg_supabase_anon_key', normalized.supabaseAnonKey);
+    const useRuntimeSupabaseConfig =
+        kDebugMode || SupabaseAppConfig.allowRuntimeConfiguration;
+    await prefs.setString(
+      'cfg_supabase_url',
+      useRuntimeSupabaseConfig ? normalized.supabaseUrl : SupabaseAppConfig.url,
+    );
+    await prefs.setString(
+      'cfg_supabase_anon_key',
+      useRuntimeSupabaseConfig
+          ? normalized.supabaseAnonKey
+          : SupabaseAppConfig.publishableKey,
+    );
     if (kIsWeb) {
       _webOpenAiApiKeySession = normalized.openAiApiKey;
       _webVideoApiKeySession = normalized.videoApiKey;
+      _webVideoBridgeTokenSession = normalized.videoBridgeToken;
+      _webThreeDApiKeySession = normalized.threeDApiKey;
     } else {
       try {
         await _secureStorage.write(
@@ -427,6 +585,14 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
         await _secureStorage.write(
           key: _videoApiKeyStorageKey,
           value: normalized.videoApiKey,
+        );
+        await _secureStorage.write(
+          key: _videoBridgeTokenStorageKey,
+          value: normalized.videoBridgeToken,
+        );
+        await _secureStorage.write(
+          key: _threeDApiKeyStorageKey,
+          value: normalized.threeDApiKey,
         );
       } catch (_) {}
     }
@@ -443,6 +609,11 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
     await prefs.setString('cfg_video_base', normalized.videoApiBaseUrl);
     await prefs.setString('cfg_video_model', normalized.videoModel);
     await prefs.setString('cfg_video_mode', normalized.videoProviderMode.name);
+    await prefs.setString('cfg_comfyui_path', normalized.comfyUiPath);
+    await prefs.setInt('cfg_comfyui_port', normalized.comfyUiPort);
+    await prefs.setBool('cfg_three_d_enabled', normalized.threeDEnabled);
+    await prefs.setString('cfg_three_d_base_url', normalized.threeDBaseUrl);
+    await prefs.setString('cfg_three_d_provider', normalized.threeDProvider);
     await prefs.setString('cfg_user_name', normalized.currentUserName);
     state = normalized;
   }

@@ -1,0 +1,146 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/features/auth/state/auth_recovery.dart';
+
+void main() {
+  group('AuthCallbackParser', () {
+    test(
+      'classifies password recovery without retaining callback credentials',
+      () {
+        final uri = Uri.parse(
+          'http://localhost:3000/auth?code=one-time-code&type=recovery&returnTo=%2Fsettings%2Fsecurity',
+        );
+
+        final callback = AuthCallbackParser.parse(uri);
+
+        expect(callback.kind, AuthCallbackKind.passwordRecovery);
+        expect(callback.hasCode, isTrue);
+        expect(callback.safeReturnPath, '/settings/security');
+        expect(callback.toString(), isNot(contains('one-time-code')));
+        expect(
+          AuthCallbackParser.cleanedUri(uri).toString(),
+          'http://localhost:3000/auth?returnTo=%2Fsettings%2Fsecurity',
+        );
+      },
+    );
+
+    test('maps expired and access denied callbacks to safe states', () {
+      final expired = AuthCallbackParser.parse(
+        Uri.parse(
+          'http://localhost:3000/auth?error=access_denied&error_code=otp_expired&error_description=The+link+has+expired',
+        ),
+      );
+      final denied = AuthCallbackParser.parse(
+        Uri.parse(
+          'http://localhost:3000/auth?error=access_denied&error_code=access_denied',
+        ),
+      );
+
+      expect(expired.kind, AuthCallbackKind.expired);
+      expect(denied.kind, AuthCallbackKind.accessDenied);
+      expect(expired.message, isNot(contains('expired')));
+      expect(expired.message, isNot(contains('otp_expired')));
+      expect(AuthCallbackParser.cleanedUri(expired.uri).query, isEmpty);
+    });
+
+    test(
+      'rejects unsafe return paths and preserves only safe navigation state',
+      () {
+        final uri = Uri.parse(
+          'http://localhost:3000/auth?code=abc&next=https%3A%2F%2Fevil.example%2Fsteal&projectId=local-1',
+        );
+
+        final callback = AuthCallbackParser.parse(uri);
+
+        expect(callback.safeReturnPath, isNull);
+        expect(AuthCallbackParser.cleanedUri(uri).queryParameters, isEmpty);
+      },
+    );
+
+    test('classifies malformed credential fragments for cleanup', () {
+      final uri = Uri.parse('http://localhost:3000/auth#access_token=%ZZ');
+
+      final callback = AuthCallbackParser.parse(uri);
+
+      expect(callback.kind, AuthCallbackKind.malformed);
+      expect(AuthCallbackParser.cleanedUri(uri).fragment, isEmpty);
+    });
+
+    test('stores only sanitized callback metadata', () {
+      final callback = AuthCallbackParser.parse(
+        Uri.parse(
+          'http://user:password@localhost:3000/auth#access_token=secret-token&type=recovery',
+        ),
+      );
+
+      expect(callback.uri.queryParameters, isEmpty);
+      expect(callback.uri.fragment, isEmpty);
+      expect(callback.uri.userInfo, isEmpty);
+      expect(callback.uri.toString(), isNot(contains('secret-token')));
+      expect(callback.uri.toString(), isNot(contains('password')));
+    });
+  });
+
+  test(
+    'callback coordinator renders unavailable cloud state without retaining URI data',
+    () async {
+      final coordinator = AuthCallbackCoordinator(() => null);
+      await coordinator.handle(
+        Uri.parse('http://localhost:3000/auth?code=secret-code&type=recovery'),
+      );
+
+      expect(coordinator.state.status, AuthCallbackStatus.error);
+      expect(
+        coordinator.state.message,
+        contains('Local projects remain available'),
+      );
+      expect(coordinator.state.toString(), isNot(contains('secret-code')));
+      coordinator.dispose();
+    },
+  );
+
+  test('invalid callback states do not trigger a cloud request', () async {
+    var ensureReadyCalls = 0;
+    final coordinator = AuthCallbackCoordinator(
+      () => null,
+      ensureReady: () async => ensureReadyCalls++,
+    );
+    await coordinator.handle(
+      Uri.parse('http://localhost:3000/auth?error=access_denied'),
+    );
+
+    expect(ensureReadyCalls, 0);
+    expect(coordinator.state.status, AuthCallbackStatus.error);
+    expect(coordinator.state.kind, AuthCallbackKind.accessDenied);
+
+    await coordinator.handle(
+      Uri.parse('http://localhost:3000/auth?error=access_denied'),
+    );
+    expect(coordinator.state.message, contains('already used'));
+    coordinator.dispose();
+  });
+
+  test('password reset cooldown is bounded and deterministic', () {
+    final cooldown = PasswordResetCooldown(
+      duration: const Duration(seconds: 30),
+    );
+    final start = DateTime(2026, 9, 18, 12);
+
+    expect(cooldown.tryStart(now: start), isTrue);
+    expect(
+      cooldown.tryStart(now: start.add(const Duration(seconds: 1))),
+      isFalse,
+    );
+    expect(
+      cooldown.remainingAt(start.add(const Duration(seconds: 10))),
+      const Duration(seconds: 20),
+    );
+    expect(
+      cooldown.remainingAt(start.add(const Duration(seconds: 30))),
+      Duration.zero,
+    );
+    expect(
+      cooldown.tryStart(now: start.add(const Duration(seconds: 31))),
+      isTrue,
+    );
+  });
+}

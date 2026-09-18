@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,18 +9,33 @@ import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app/platform/desktop_window_manager.dart';
 import 'app/runtime_bootstrap.dart';
+import 'app/supabase_bootstrap.dart';
+import 'data/remote/supabase_service.dart';
+import 'features/ai/data/comfy_ui_bridge_manager.dart';
 import 'app/theme.dart';
 import 'app/theme_mode_provider.dart';
-import 'features/canvas/presentation/canvas_screen.dart';
+import 'app/localization/app_localizations.dart';
+import 'app/accessibility_runtime.dart';
+import 'features/governance/state/accessibility_settings_provider.dart';
+import 'features/auth/presentation/auth_screen.dart';
+import 'features/auth/presentation/update_password_screen.dart';
+import 'features/auth/state/auth_provider.dart';
+import 'features/auth/state/auth_recovery.dart';
+import 'features/canvas/presentation/secure_share_screen.dart';
+import 'features/collaboration/presentation/join_room_screen.dart';
 import 'features/home/presentation/home_screen.dart';
+import 'features/meeting/presentation/pre_join_screen.dart';
+import 'features/meeting/presentation/meeting_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    // Android and iOS use video_player; media_kit is only used for Windows playback.
+    MediaKit.ensureInitialized();
+  }
   JustAudioMediaKit.ensureInitialized();
 
   if (kIsWeb) {
@@ -27,55 +44,135 @@ Future<void> main() async {
     await desktopWindowManager.ensureInitialized();
   }
 
+  WidgetsBinding.instance.addObserver(_BridgeLifecycleObserver());
+
   runApp(
     ProviderScope(
       child: RuntimeBootstrap(
-        initialization: _initializeRuntimeServices(),
+        initialization: defaultSupabaseBootstrap.beginAfterFirstFrame(),
+        bootstrap: defaultSupabaseBootstrap,
         child: const CreativeCanvasApp(),
       ),
     ),
   );
 }
 
-Future<void> _initializeRuntimeServices() async {
-  // Keep local project rendering independent from optional backend startup.
-  // Let the local shell paint before optional backend work can consume the UI
-  // isolate during the first project-library frame.
-  await WidgetsBinding.instance.endOfFrame;
-
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    final url = prefs.getString('cfg_supabase_url');
-    final anonKey = prefs.getString('cfg_supabase_anon_key');
-    if (url != null &&
-        url.isNotEmpty &&
-        anonKey != null &&
-        anonKey.isNotEmpty) {
-      await Supabase.initialize(url: url, publishableKey: anonKey);
-      debugPrint('[Main] Supabase initialized successfully.');
+class _BridgeLifecycleObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      unawaited(shutdownComfyUiBridge());
     }
-  } catch (_) {
-    debugPrint('[Main] Supabase initialization failed.');
   }
 }
 
+bool _hasActiveSupabaseSession() {
+  if (!isSupabaseInitialized()) return false;
+  try {
+    return Supabase.instance.client.auth.currentSession != null;
+  } catch (_) {
+    return false;
+  }
+}
+
+String _authRedirectFor(GoRouterState state) {
+  final safeQuery = <String, String>{};
+  final projectId = state.uri.queryParameters['projectId'];
+  if (projectId != null && projectId.isNotEmpty) {
+    safeQuery['projectId'] = projectId;
+  }
+  final returnPath = state.uri.replace(queryParameters: safeQuery).toString();
+  return Uri(
+    path: '/auth',
+    queryParameters: returnPath == '/' ? null : {'returnTo': returnPath},
+  ).toString();
+}
+
+final _routerRefresh = ValueNotifier<int>(0);
+
 final _router = GoRouter(
+  refreshListenable: _routerRefresh,
   initialLocation: '/',
   routes: [
     GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
     GoRoute(
+      path: '/auth',
+      builder: (context, state) => AuthScreen(
+        returnPath: state.uri.queryParameters['returnTo'],
+      ),
+    ),
+    GoRoute(
+      path: '/auth/update-password',
+      builder: (context, state) => const UpdatePasswordScreen(),
+    ),
+    GoRoute(
+      path: '/auth/callback-error',
+      builder: (context, state) => const AuthCallbackErrorScreen(),
+    ),
+    GoRoute(path: '/join', builder: (context, state) => const JoinRoomScreen()),
+    GoRoute(
+      path: '/meeting/:meetingId/stage',
+      redirect: (context, state) =>
+          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+      builder: (context, state) => MeetingScreen(
+        meetingId: state.pathParameters['meetingId'] ?? '',
+        projectId: state.uri.queryParameters['projectId'] ?? '',
+      ),
+    ),
+    GoRoute(
+      path: '/meeting/:meetingId',
+      redirect: (context, state) =>
+          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+      builder: (context, state) => PreJoinScreen(
+        meetingId: state.pathParameters['meetingId'] ?? '',
+        projectId: state.uri.queryParameters['projectId'] ?? '',
+      ),
+    ),
+    GoRoute(
       path: '/share/:id',
       builder: (context, state) {
         final projectId = state.pathParameters['id'] ?? '';
-        return CanvasScreen(
+        final token = state.uri.queryParameters['token'] ?? '';
+        final embedRequested = state.uri.queryParameters['embed'] == '1';
+        return SecureShareScreen(
           projectId: projectId,
-          projectName: 'Shared Canvas Document',
-          readOnly: true,
+          token: token,
+          embedRequested: embedRequested,
         );
       },
     ),
   ],
 );
+
+String? _lastHandledCallbackNavigation;
+
+void _routeAuthCallback(AuthCallbackSnapshot snapshot) {
+  if (snapshot.status == AuthCallbackStatus.idle ||
+      snapshot.status == AuthCallbackStatus.processing) {
+    return;
+  }
+  final key = [
+    snapshot.status.name,
+    snapshot.kind.name,
+    snapshot.returnPath ?? '',
+    snapshot.message ?? '',
+  ].join('|');
+  if (_lastHandledCallbackNavigation == key) return;
+  _lastHandledCallbackNavigation = key;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    switch (snapshot.status) {
+      case AuthCallbackStatus.recovery:
+        _router.go('/auth/update-password');
+      case AuthCallbackStatus.error:
+        _router.go('/auth/callback-error');
+      case AuthCallbackStatus.signedIn:
+        _router.go(snapshot.returnPath ?? '/');
+      case AuthCallbackStatus.idle:
+      case AuthCallbackStatus.processing:
+        break;
+    }
+  });
+}
 
 class CreativeCanvasApp extends ConsumerWidget {
   const CreativeCanvasApp({super.key});
@@ -83,33 +180,70 @@ class CreativeCanvasApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(themeModeProvider);
-    final foruiTheme = resolveForuiTheme(context, mode);
+    final accessibility = ref.watch(accessibilitySettingsProvider);
+    final callback = ref.watch(authCallbackCoordinatorProvider);
+    ref.listen(authUserProvider, (_, __) => _routerRefresh.value++);
+    _routeAuthCallback(callback);
+    final accessibilityRuntime = AccessibilityRuntimeProfile.fromSettings(
+      accessibility,
+    );
+    final supportedLocales = [
+      ...FlutterQuillLocalizations.supportedLocales,
+      ...CreativeStudioLocalizations.supportedLocales,
+    ];
     return MaterialApp.router(
       title: 'Creative Canvas Studio',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: mode,
+      locale: Locale(accessibility.locale),
       routerConfig: _router,
       localizationsDelegates: const [
         ...FLocalizations.localizationsDelegates,
         FlutterQuillLocalizations.delegate,
+        CreativeStudioLocalizations.delegate,
       ],
-      supportedLocales: FlutterQuillLocalizations.supportedLocales,
-      builder: (context, child) => FTheme(
-        data: foruiTheme,
-        platform: resolveForuiPlatform(),
-        child: FAccessibilityScope(
-          data: const FAccessibility(
-            accessibleNavigation: false,
-            motion: FAccessibilityMotion.all,
-            focusHighlight: true,
+      supportedLocales: supportedLocales,
+      onGenerateTitle: (context) =>
+          CreativeStudioLocalizations.of(context).appTitle,
+      builder: (context, child) {
+        final mediaQuery = MediaQuery.of(context);
+        return FTheme(
+          data: resolveForuiTheme(context, mode),
+          platform: resolveForuiPlatform(context),
+          child: FAccessibilityScope(
+            data: FAccessibility(
+              accessibleNavigation: accessibilityRuntime.accessibleNavigation,
+              motion: accessibilityRuntime.motion,
+              focusHighlight: accessibilityRuntime.focusHighlight,
+            ),
+            child: FToaster(
+              child: FTooltipGroup(
+                child: MediaQuery(
+                  data: mediaQuery.copyWith(
+                    highContrast:
+                        mediaQuery.highContrast ||
+                        accessibilityRuntime.highContrast,
+                    disableAnimations:
+                        mediaQuery.disableAnimations ||
+                        accessibilityRuntime.disableAnimations,
+                    textScaler: TextScaler.linear(
+                      accessibilityRuntime.textScaleFactor,
+                    ),
+                  ),
+                  child: Directionality(
+                    textDirection: accessibility.forceRtl
+                        ? TextDirection.rtl
+                        : Directionality.maybeOf(context) ?? TextDirection.ltr,
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                ),
+              ),
+            ),
           ),
-          child: FToaster(
-            child: FTooltipGroup(child: child ?? const SizedBox.shrink()),
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
