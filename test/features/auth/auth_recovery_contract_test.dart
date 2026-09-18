@@ -3,6 +3,19 @@ import 'package:varian/features/auth/state/auth_recovery.dart';
 
 void main() {
   group('AuthCallbackParser', () {
+    test('parses callback values from a hash route', () {
+      final uri = Uri.parse(
+        'http://localhost:3000/#/auth?code=one-time-code&type=recovery',
+      );
+
+      final callback = AuthCallbackParser.parse(uri);
+
+      expect(callback.kind, AuthCallbackKind.passwordRecovery);
+      expect(callback.hasCode, isTrue);
+      expect(callback.uri.fragment, isEmpty);
+      expect(callback.uri.query, isEmpty);
+    });
+
     test(
       'classifies password recovery without retaining callback credentials',
       () {
@@ -63,6 +76,31 @@ void main() {
 
       expect(callback.kind, AuthCallbackKind.malformed);
       expect(AuthCallbackParser.cleanedUri(uri).fragment, isEmpty);
+    });
+
+    test('rejects malformed UTF-8 query values for cleanup', () {
+      final uri = Uri.parse(
+        'http://localhost:3000/auth?code=%C3%28&type=recovery',
+      );
+
+      final callback = AuthCallbackParser.parse(uri);
+
+      expect(callback.kind, AuthCallbackKind.malformed);
+      expect(callback.hasCode, isFalse);
+      expect(callback.uri.queryParameters, isEmpty);
+      expect(callback.uri.fragment, isEmpty);
+    });
+
+    test('drops malformed UTF-8 in a return path without throwing', () {
+      final uri = Uri.parse(
+        'http://localhost:3000/auth?code=abc&returnTo=%2Fjoin%3FprojectId%3D%FF',
+      );
+
+      final callback = AuthCallbackParser.parse(uri);
+
+      expect(callback.kind, AuthCallbackKind.malformed);
+      expect(callback.safeReturnPath, isNull);
+      expect(AuthCallbackParser.cleanedUri(uri).queryParameters, isEmpty);
     });
 
     test('stores only sanitized callback metadata', () {

@@ -127,7 +127,9 @@ class BackendConfig {
 
   bool get isThreeDConfigured {
     if (!threeDEnabled ||
-        !supportedThreeDProviders.contains(threeDProvider.trim().toLowerCase())) {
+        !supportedThreeDProviders.contains(
+          threeDProvider.trim().toLowerCase(),
+        )) {
       return false;
     }
     try {
@@ -413,6 +415,11 @@ class BackendConfig {
       client.close();
     }
   }
+}
+
+Future<void> clearAccountScopedBackendConfig() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove('cfg_user_name');
 }
 
 final backendConfigProvider =

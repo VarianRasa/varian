@@ -55,6 +55,16 @@ void main() {
       AuthService.friendlyError('Email not confirmed'),
       'Confirm your email address before signing in.',
     );
+    expect(
+      AuthService.friendlyError(
+        'For security purposes, you can only request this after 60 seconds',
+      ),
+      'Too many attempts. Try again in a moment.',
+    );
+    expect(
+      AuthService.friendlyError('Password reset rate limit exceeded (429)'),
+      'Too many attempts. Try again in a moment.',
+    );
   });
 
   test('checks Supabase initialization safely before client setup', () {

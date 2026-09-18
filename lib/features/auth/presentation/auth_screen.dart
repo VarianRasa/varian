@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../app/localization/app_localizations.dart';
 import '../../../app/responsive.dart';
 import '../../../app/theme.dart';
 import '../../../app/widgets/forui_primitives.dart';
@@ -41,23 +42,27 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   bool get _isConfigured => ref.read(authServiceProvider).canAttempt;
 
   String get _title => switch (_mode) {
-    _AuthMode.signIn => 'Sign in to your canvas',
-    _AuthMode.signUp => 'Create your canvas account',
-    _AuthMode.reset => 'Reset your password',
+    _AuthMode.signIn => CreativeStudioLocalizations.of(context).authSignInTitle,
+    _AuthMode.signUp => CreativeStudioLocalizations.of(context).authSignUpTitle,
+    _AuthMode.reset => CreativeStudioLocalizations.of(context).authResetTitle,
   };
 
   String get _actionLabel => switch (_mode) {
-    _AuthMode.signIn => 'SIGN IN',
-    _AuthMode.signUp => 'CREATE ACCOUNT',
-    _AuthMode.reset => 'SEND RESET EMAIL',
+    _AuthMode.signIn => CreativeStudioLocalizations.of(
+      context,
+    ).authSignInAction,
+    _AuthMode.signUp => CreativeStudioLocalizations.of(
+      context,
+    ).authSignUpAction,
+    _AuthMode.reset => CreativeStudioLocalizations.of(context).authResetAction,
   };
 
   String get _googleLabel => _mode == _AuthMode.signUp
-      ? 'Sign up with Google'
-      : 'Continue with Google';
+      ? CreativeStudioLocalizations.of(context).authGoogleSignUp
+      : CreativeStudioLocalizations.of(context).authGoogleSignIn;
 
   String get _configurationMessage =>
-      'Authentication is unavailable right now. Local projects remain available.';
+      CreativeStudioLocalizations.of(context).authUnavailable;
 
   @override
   void initState() {
@@ -91,19 +96,23 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
   String? _validate() {
     final email = _emailController.text.trim();
+    final copy = CreativeStudioLocalizations.of(context);
     if (email.isEmpty ||
         !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
-      return 'Enter a valid email address.';
+      return copy.authInvalidEmail;
     }
     if (_needsPassword && _passwordController.text.length < 8) {
-      return 'Password must be at least 8 characters.';
+      return copy.authWeakPassword;
     }
     return null;
   }
 
   String get _cooldownLabel {
     final seconds = _cooldownRemaining.inSeconds.ceil();
-    return seconds <= 0 ? _actionLabel : 'TRY AGAIN IN ${seconds}s';
+    if (seconds <= 0) return _actionLabel;
+    return CreativeStudioLocalizations.of(context).isIndonesian
+        ? 'COBA LAGI DALAM ${seconds}d'
+        : 'TRY AGAIN IN ${seconds}s';
   }
 
   void _startResetCooldown() {
@@ -132,8 +141,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     if (_mode == _AuthMode.reset && _resetCooldown.isActive) {
       setState(() {
         _cooldownRemaining = _resetCooldown.remainingAt(DateTime.now());
-        _error =
-            'Please wait for the cooldown before requesting another email.';
+        _error = CreativeStudioLocalizations.of(context).authCooldownWait;
       });
       return;
     }
@@ -176,8 +184,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           context.go(await _returnPath() ?? '/');
         } else {
           setState(() {
-            _message =
-                'Account created. Check your email to confirm your account.';
+            _message = CreativeStudioLocalizations.of(
+              context,
+            ).authSignupConfirmation;
           });
         }
       } else {
@@ -186,14 +195,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         if (!mounted) return;
         _startResetCooldown();
         setState(() {
-          _message = 'Password reset instructions were sent to your email.';
+          _message = CreativeStudioLocalizations.of(context).authResetSent;
         });
       }
     } catch (error) {
       if (mounted) {
-        final message = AuthService.friendlyError(error);
+        final message = AuthService.friendlyErrorFor(
+          error,
+          Localizations.localeOf(context).languageCode,
+        );
         if (_mode == _AuthMode.reset &&
-            message == 'Too many attempts. Try again in a moment.') {
+            AuthService.friendlyError(error) ==
+                'Too many attempts. Try again in a moment.') {
           _startResetCooldown();
         }
         setState(() => _error = message);
@@ -220,11 +233,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       final launched = await ref.read(authServiceProvider).signInWithGoogle();
       if (!launched && mounted) {
         setState(() {
-          _error = 'The browser login could not be opened. Try again.';
+          _error = CreativeStudioLocalizations.of(
+            context,
+          ).authBrowserLoginFailed;
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _error = AuthService.friendlyError(error));
+      if (mounted) {
+        setState(
+          () => _error = AuthService.friendlyErrorFor(
+            error,
+            Localizations.localeOf(context).languageCode,
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

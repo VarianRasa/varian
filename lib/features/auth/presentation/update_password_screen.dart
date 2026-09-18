@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../app/localization/app_localizations.dart';
 import '../../../app/responsive.dart';
 import '../../../app/theme.dart';
 import '../../../app/widgets/forui_primitives.dart';
@@ -34,16 +35,17 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
   Future<void> _submit() async {
     final password = _passwordController.text;
     final confirmation = _confirmationController.text;
+    final copy = CreativeStudioLocalizations.of(context);
     if (password.length < 8) {
       setState(() {
-        _error = 'Password must be at least 8 characters.';
+        _error = copy.authWeakPassword;
         _message = null;
       });
       return;
     }
     if (password != confirmation) {
       setState(() {
-        _error = 'Passwords do not match.';
+        _error = copy.authPasswordsMismatch;
         _message = null;
       });
       return;
@@ -59,11 +61,16 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
       if (!mounted) return;
       ref.read(authCallbackCoordinatorProvider.notifier).dismiss();
       setState(() {
-        _message = 'Password updated. Your workspace is ready.';
+        _message = CreativeStudioLocalizations.of(context).authPasswordUpdated;
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = AuthService.friendlyError(error));
+      setState(
+        () => _error = AuthService.friendlyErrorFor(
+          error,
+          Localizations.localeOf(context).languageCode,
+        ),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -73,8 +80,9 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
   Widget build(BuildContext context) {
     final tokens = context.theme.appTokens;
     final callback = ref.watch(authCallbackCoordinatorProvider);
+    final copy = CreativeStudioLocalizations.of(context);
     final callbackMessage = callback.status == AuthCallbackStatus.error
-        ? callback.message
+        ? AuthCallback.messageForKind(callback.kind, copy.locale.languageCode)
         : null;
     return UiPageScaffold(
       title: const SizedBox.shrink(),
@@ -101,7 +109,7 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'Set a new password',
+                        copy.authRecoveryTitle,
                         textAlign: TextAlign.center,
                         style: context.theme.typography.body.lg.copyWith(
                           color: tokens.text,
@@ -110,8 +118,7 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        callbackMessage ??
-                            'Use at least 8 characters, then confirm the new password.',
+                        callbackMessage ?? copy.authRecoveryHint,
                         textAlign: TextAlign.center,
                         style: context.theme.typography.body.sm.copyWith(
                           color: tokens.textMuted,
@@ -122,8 +129,8 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
                       UiTextField(
                         key: const ValueKey('update-password-field'),
                         controller: _passwordController,
-                        label: 'New password',
-                        hint: 'Minimum 8 characters',
+                        label: copy.authNewPassword,
+                        hint: copy.authRecoveryMinimum,
                         obscureText: true,
                         enabled: !_busy,
                       ),
@@ -131,8 +138,8 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
                       UiTextField(
                         key: const ValueKey('update-password-confirmation'),
                         controller: _confirmationController,
-                        label: 'Confirm new password',
-                        hint: 'Enter it again',
+                        label: copy.authConfirmPassword,
+                        hint: copy.authRecoveryAgain,
                         obscureText: true,
                         enabled: !_busy,
                       ),
@@ -158,13 +165,15 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
                                 ),
                               )
                             : const Icon(Icons.check),
-                        child: Text(_busy ? 'WORKING...' : 'UPDATE PASSWORD'),
+                        child: Text(
+                          _busy ? copy.authWorking : copy.authUpdatePassword,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       UiButton(
                         onPressed: _busy ? null : () => context.go('/'),
                         variant: FButtonVariant.ghost,
-                        child: const Text('BACK TO LOCAL WORKSPACE'),
+                        child: Text(copy.authBackLocalWorkspace),
                       ),
                     ],
                   ),
@@ -184,7 +193,12 @@ class AuthCallbackErrorScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.theme.appTokens;
+    final copy = CreativeStudioLocalizations.of(context);
     final snapshot = ref.watch(authCallbackCoordinatorProvider);
+    final localizedCallbackMessage = AuthCallback.messageForKind(
+      snapshot.kind,
+      copy.locale.languageCode,
+    );
     return UiPageScaffold(
       title: const SizedBox.shrink(),
       showHeader: false,
@@ -211,7 +225,7 @@ class AuthCallbackErrorScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'Authentication link unavailable',
+                        copy.authCallbackTitle,
                         textAlign: TextAlign.center,
                         style: context.theme.typography.body.lg.copyWith(
                           color: tokens.text,
@@ -220,8 +234,9 @@ class AuthCallbackErrorScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        snapshot.message ??
-                            'Request a new link to continue. Your local projects are safe.',
+                        localizedCallbackMessage.isNotEmpty
+                            ? localizedCallbackMessage
+                            : snapshot.message ?? copy.authCallbackLocalSafe,
                         textAlign: TextAlign.center,
                         style: context.theme.typography.body.sm.copyWith(
                           color: tokens.textMuted,
@@ -233,7 +248,7 @@ class AuthCallbackErrorScreen extends ConsumerWidget {
                         key: const ValueKey('auth-callback-request-link'),
                         onPressed: () => context.go('/auth'),
                         prefix: const Icon(Icons.mark_email_read_outlined),
-                        child: const Text('REQUEST A NEW LINK'),
+                        child: Text(copy.authCallbackRequestLink),
                       ),
                       const SizedBox(height: 10),
                       UiButton(
@@ -244,7 +259,7 @@ class AuthCallbackErrorScreen extends ConsumerWidget {
                           context.go('/');
                         },
                         variant: FButtonVariant.ghost,
-                        child: const Text('BACK TO LOCAL WORKSPACE'),
+                        child: Text(copy.authBackLocalWorkspace),
                       ),
                     ],
                   ),

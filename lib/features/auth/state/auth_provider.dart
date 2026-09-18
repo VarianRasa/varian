@@ -5,17 +5,31 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../app/supabase_bootstrap.dart';
+import '../../../data/remote/backend_config.dart';
 import '../../../data/remote/supabase_app_config.dart';
 import '../../../data/remote/supabase_service.dart';
+import '../../canvas/state/autosave_controller.dart';
+import '../../collaboration/state/collaboration_session_provider.dart';
 import 'auth_recovery.dart';
 
 final authUserProvider = StreamProvider<User?>((ref) {
   final client = ref.watch(supabaseClientProvider);
   if (client == null) return Stream<User?>.value(null);
   return (() async* {
+    var previousUserId =
+        client.auth.currentSession?.user.id ?? client.auth.currentUser?.id;
     yield client.auth.currentSession?.user ?? client.auth.currentUser;
     yield* client.auth.onAuthStateChange
-        .map((change) => change.session?.user)
+        .asyncMap((change) async {
+          final nextUser = change.session?.user;
+          final nextUserId = nextUser?.id;
+          if (previousUserId != null && previousUserId != nextUserId) {
+            await clearAccountScopedAuthState();
+            invalidateAccountScopedProviders(ref);
+          }
+          previousUserId = nextUserId;
+          return nextUser;
+        })
         .handleError((_) {});
   })();
 });
@@ -114,12 +128,16 @@ class AuthService {
         message.contains('already been registered')) {
       return 'That email is already registered. Sign in instead.';
     }
+    if (message.contains('rate limit') ||
+        message.contains('too many') ||
+        message.contains('for security purposes') ||
+        message.contains('only request') ||
+        message.contains('429')) {
+      return 'Too many attempts. Try again in a moment.';
+    }
     if (message.contains('password should be at least') ||
         message.contains('password')) {
       return 'The password does not meet the requirements.';
-    }
-    if (message.contains('rate limit') || message.contains('too many')) {
-      return 'Too many attempts. Try again in a moment.';
     }
     if (message.contains('network') || message.contains('connection')) {
       return 'Connection problem. Check your internet and try again.';
@@ -130,10 +148,38 @@ class AuthService {
     return 'Authentication failed. Check your details and try again.';
   }
 
+  static String friendlyErrorFor(Object error, String languageCode) {
+    final english = friendlyError(error);
+    if (!languageCode.toLowerCase().startsWith('id')) return english;
+    return switch (english) {
+      'Incorrect email or password.' => 'Email atau kata sandi salah.',
+      'Confirm your email address before signing in.' =>
+        'Konfirmasi alamat email sebelum masuk.',
+      'That email is already registered. Sign in instead.' =>
+        'Email tersebut sudah terdaftar. Silakan masuk.',
+      'The password does not meet the requirements.' =>
+        'Kata sandi tidak memenuhi persyaratan.',
+      'Too many attempts. Try again in a moment.' =>
+        'Terlalu banyak percobaan. Coba lagi sebentar.',
+      'Connection problem. Check your internet and try again.' =>
+        'Masalah koneksi. Periksa internet lalu coba lagi.',
+      'This link is expired or invalid. Request a new one.' =>
+        'Tautan ini kedaluwarsa atau tidak valid. Minta tautan baru.',
+      _ => 'Autentikasi gagal. Periksa data Anda lalu coba lagi.',
+    };
+  }
+
   Future<void> signOut() async {
     final client = _currentClient;
-    if (client == null) return;
-    await client.auth.signOut();
+    if (client == null) {
+      await clearAccountScopedAuthState();
+      return;
+    }
+    try {
+      await client.auth.signOut();
+    } finally {
+      await clearAccountScopedAuthState();
+    }
   }
 
   Future<SupabaseClient> _requireClient() async {
@@ -147,6 +193,28 @@ class AuthService {
     }
     return client;
   }
+}
+
+Future<void> clearAccountScopedAuthState() async {
+  await Future.wait([
+    _clearSafely(CollaborationRoomCache.clearAll),
+    _clearSafely(clearAccountScopedBackendConfig),
+    _clearSafely(AuthReturnPathStore.clear),
+  ]);
+}
+
+Future<void> _clearSafely(Future<void> Function() operation) async {
+  try {
+    await operation();
+  } catch (_) {
+    // A local cleanup failure must not leave the signed-out shell blocked.
+  }
+}
+
+void invalidateAccountScopedProviders(Ref ref) {
+  ref.invalidate(backendConfigProvider);
+  ref.invalidate(supabaseSyncServiceProvider);
+  ref.invalidate(collaborationSessionProvider);
 }
 
 /// Keep provider invalidation deterministic after a deferred bootstrap.

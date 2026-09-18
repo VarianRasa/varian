@@ -67,6 +67,13 @@ class _BridgeLifecycleObserver with WidgetsBindingObserver {
 }
 
 bool _hasActiveSupabaseSession() {
+  final bootstrapStatus = defaultSupabaseBootstrap.state.status;
+  if (bootstrapStatus == SupabaseBootstrapStatus.deferred ||
+      bootstrapStatus == SupabaseBootstrapStatus.initializing) {
+    // Let Supabase restore its persisted session before deciding whether a
+    // protected deep link needs an auth redirect.
+    return true;
+  }
   if (!isSupabaseInitialized()) return false;
   try {
     return Supabase.instance.client.auth.currentSession != null;
@@ -81,7 +88,10 @@ String _authRedirectFor(GoRouterState state) {
   if (projectId != null && projectId.isNotEmpty) {
     safeQuery['projectId'] = projectId;
   }
-  final returnPath = state.uri.replace(queryParameters: safeQuery).toString();
+  final returnPath = Uri(
+    path: state.uri.path,
+    queryParameters: safeQuery.isEmpty ? null : safeQuery,
+  ).toString();
   return Uri(
     path: '/auth',
     queryParameters: returnPath == '/' ? null : {'returnTo': returnPath},
@@ -97,9 +107,8 @@ final _router = GoRouter(
     GoRoute(path: '/', builder: (context, state) => const HomeScreen()),
     GoRoute(
       path: '/auth',
-      builder: (context, state) => AuthScreen(
-        returnPath: state.uri.queryParameters['returnTo'],
-      ),
+      builder: (context, state) =>
+          AuthScreen(returnPath: state.uri.queryParameters['returnTo']),
     ),
     GoRoute(
       path: '/auth/update-password',
@@ -109,7 +118,12 @@ final _router = GoRouter(
       path: '/auth/callback-error',
       builder: (context, state) => const AuthCallbackErrorScreen(),
     ),
-    GoRoute(path: '/join', builder: (context, state) => const JoinRoomScreen()),
+    GoRoute(
+      path: '/join',
+      redirect: (context, state) =>
+          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+      builder: (context, state) => const JoinRoomScreen(),
+    ),
     GoRoute(
       path: '/meeting/:meetingId/stage',
       redirect: (context, state) =>

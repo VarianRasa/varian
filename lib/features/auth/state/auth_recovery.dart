@@ -47,7 +47,9 @@ class AuthCallback {
 
   String get message => messageFor('en');
 
-  String messageFor(String languageCode) {
+  String messageFor(String languageCode) => messageForKind(kind, languageCode);
+
+  static String messageForKind(AuthCallbackKind kind, String languageCode) {
     final indonesian = languageCode.toLowerCase().startsWith('id');
     switch (kind) {
       case AuthCallbackKind.passwordRecovery:
@@ -105,7 +107,10 @@ class AuthCallbackParser {
     );
 
     AuthCallbackKind kind;
-    if ((type == 'recovery' || type == 'passwordrecovery') &&
+    if (parameters['encoding_error'] == 'malformed' ||
+        parameters['fragment_error'] == 'malformed') {
+      kind = AuthCallbackKind.malformed;
+    } else if ((type == 'recovery' || type == 'passwordrecovery') &&
         (hasCode || hasAccessToken)) {
       kind = AuthCallbackKind.passwordRecovery;
     } else if (_isExpired(errorCode, error, errorDescription)) {
@@ -161,17 +166,56 @@ class AuthCallbackParser {
   static String? safeLocalPath(String? value) => _safeLocalPath(value);
 
   static Map<String, String> _parameters(Uri uri) {
-    final parameters = <String, String>{...uri.queryParameters};
-    if (uri.fragment.isEmpty) return parameters;
+    final parameters = <String, String>{};
     try {
-      parameters.addAll(Uri.splitQueryString(uri.fragment));
+      parameters.addAll(uri.queryParameters);
+    } on FormatException {
+      parameters['encoding_error'] = 'malformed';
+    }
+    if (_hasMalformedEncoding(uri.query)) {
+      parameters['encoding_error'] = 'malformed';
+    }
+    if (uri.fragment.isEmpty) return parameters;
+    final fragmentQuery = _fragmentQuery(uri.fragment);
+    if (_hasMalformedEncoding(uri.fragment) ||
+        _hasMalformedEncoding(fragmentQuery)) {
+      parameters['encoding_error'] = 'malformed';
+    }
+    try {
+      parameters.addAll(Uri.splitQueryString(fragmentQuery));
     } on FormatException {
       // A malformed fragment is still an auth-shaped callback and will be
       // rendered as a safe malformed-link state.
       parameters['fragment_error'] = 'malformed';
     }
+    if (parameters.values.any((value) => value.contains('\uFFFD'))) {
+      parameters['encoding_error'] = 'malformed';
+    }
     return parameters;
   }
+
+  static String _fragmentQuery(String fragment) {
+    final queryStart = fragment.indexOf('?');
+    return queryStart < 0 ? fragment : fragment.substring(queryStart + 1);
+  }
+
+  static bool _hasMalformedEncoding(String value) {
+    for (var index = 0; index < value.length; index++) {
+      if (value.codeUnitAt(index) != 0x25) continue;
+      if (index + 2 >= value.length ||
+          !_isHexDigit(value.codeUnitAt(index + 1)) ||
+          !_isHexDigit(value.codeUnitAt(index + 2))) {
+        return true;
+      }
+      index += 2;
+    }
+    return false;
+  }
+
+  static bool _isHexDigit(int codeUnit) =>
+      (codeUnit >= 0x30 && codeUnit <= 0x39) ||
+      (codeUnit >= 0x41 && codeUnit <= 0x46) ||
+      (codeUnit >= 0x61 && codeUnit <= 0x66);
 
   static bool _looksLikeCallback(Map<String, String> parameters) =>
       parameters.keys.any(
@@ -184,7 +228,8 @@ class AuthCallbackParser {
             key == 'access_token' ||
             key == 'refresh_token' ||
             key == 'expires_in' ||
-            key == 'fragment_error',
+            key == 'fragment_error' ||
+            key == 'encoding_error',
       );
 
   static bool _isExpired(
@@ -223,8 +268,14 @@ class AuthCallbackParser {
       return null;
     }
     final safeQuery = <String, List<String>>{};
+    final queryParametersAll = <String, List<String>>{};
+    try {
+      queryParametersAll.addAll(parsed.queryParametersAll);
+    } on FormatException {
+      return null;
+    }
     for (final key in _safeReturnQueryKeys) {
-      final values = parsed.queryParametersAll[key];
+      final values = queryParametersAll[key];
       if (values != null && values.isNotEmpty) {
         safeQuery[key] = values;
       }
@@ -318,6 +369,11 @@ class AuthReturnPathStore {
     final safePath = AuthCallbackParser.safeLocalPath(prefs.getString(_key));
     await prefs.remove(_key);
     return safePath;
+  }
+
+  static Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key);
   }
 }
 

@@ -374,6 +374,18 @@ class CollaborationRoomCache {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key(projectId));
   }
+
+  /// Removes room metadata before another account can use this device.
+  static Future<void> clearAll() async {
+    final prefs = await SharedPreferences.getInstance();
+    final keys = prefs
+        .getKeys()
+        .where((key) => key.startsWith(_keyPrefix))
+        .toList(growable: false);
+    for (final key in keys) {
+      await prefs.remove(key);
+    }
+  }
 }
 
 Future<void> ensureAnonymousSupabaseSession(SupabaseClient client) async {
@@ -2550,8 +2562,8 @@ class SupabaseSyncService {
           fallbackContentType ??
           _contentTypeFromPath(uri.path);
       return (bytes: response.bodyBytes, contentType: contentType);
-    } catch (error) {
-      debugPrint('[SupabaseSync] Asset download failed: $error');
+    } catch (_) {
+      debugPrint('[SupabaseSync] Asset download failed.');
       return null;
     }
   }

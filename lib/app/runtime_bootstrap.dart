@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/auth/state/auth_provider.dart';
+import 'localization/app_localizations.dart';
 import 'supabase_bootstrap.dart';
 
 /// Keeps the local application shell usable while optional runtime services
@@ -145,6 +146,10 @@ class _BootstrapStatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final locale =
+        Localizations.maybeLocaleOf(context) ??
+        WidgetsBinding.instance.platformDispatcher.locale;
+    final copy = CreativeStudioLocalizations(locale);
     final isError =
         state.status == SupabaseBootstrapStatus.unavailable ||
         state.status == SupabaseBootstrapStatus.notConfigured;
@@ -152,15 +157,11 @@ class _BootstrapStatusBanner extends StatelessWidget {
         ? Theme.of(context).colorScheme.error
         : Theme.of(context).colorScheme.primary;
     final label = switch (state.status) {
-      SupabaseBootstrapStatus.deferred =>
-        'Local workspace ready. Cloud services will connect shortly.',
-      SupabaseBootstrapStatus.initializing =>
-        'Local workspace ready. Connecting cloud services…',
+      SupabaseBootstrapStatus.deferred => copy.bootstrapDeferred,
+      SupabaseBootstrapStatus.initializing => copy.bootstrapConnecting,
       SupabaseBootstrapStatus.ready => '',
-      SupabaseBootstrapStatus.unavailable =>
-        'Cloud services unavailable. Local projects remain available.',
-      SupabaseBootstrapStatus.notConfigured =>
-        'Cloud services are not configured. Local projects remain available.',
+      SupabaseBootstrapStatus.unavailable => copy.bootstrapUnavailable,
+      SupabaseBootstrapStatus.notConfigured => copy.bootstrapNotConfigured,
     };
     if (label.isEmpty) return const SizedBox.shrink();
     return Material(
@@ -182,7 +183,7 @@ class _BootstrapStatusBanner extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(child: Text(label)),
               if (onRetry != null)
-                TextButton(onPressed: onRetry, child: const Text('Retry')),
+                TextButton(onPressed: onRetry, child: Text(copy.retry)),
             ],
           ),
         ),
