@@ -430,7 +430,7 @@ class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
     _started = true;
 
     if (kIsWeb) {
-      await handle(Uri.base);
+      await handle(currentAuthUri());
       return;
     }
 
