@@ -417,8 +417,12 @@ class BackendConfig {
   }
 }
 
-Future<void> clearAccountScopedBackendConfig() async {
+Future<void> clearAccountScopedBackendConfig({
+  bool Function()? shouldClear,
+}) async {
+  if (shouldClear != null && !shouldClear()) return;
   final prefs = await SharedPreferences.getInstance();
+  if (shouldClear != null && !shouldClear()) return;
   await prefs.remove('cfg_user_name');
 }
 

@@ -5,7 +5,7 @@ void main() {
   group('AuthCallbackParser', () {
     test('parses callback values from a hash route', () {
       final uri = Uri.parse(
-        'http://localhost:3000/#/auth?code=one-time-code&type=recovery',
+        'http://localhost:3000/#/auth?code=fixture-a&type=recovery',
       );
 
       final callback = AuthCallbackParser.parse(uri);
@@ -20,7 +20,7 @@ void main() {
       'classifies password recovery without retaining callback credentials',
       () {
         final uri = Uri.parse(
-          'http://localhost:3000/auth?code=one-time-code&type=recovery&returnTo=%2Fsettings%2Fsecurity',
+          'http://localhost:3000/auth?code=fixture-b&type=recovery&returnTo=%2Fsettings%2Fsecurity',
         );
 
         final callback = AuthCallbackParser.parse(uri);
@@ -28,7 +28,7 @@ void main() {
         expect(callback.kind, AuthCallbackKind.passwordRecovery);
         expect(callback.hasCode, isTrue);
         expect(callback.safeReturnPath, '/settings/security');
-        expect(callback.toString(), isNot(contains('one-time-code')));
+        expect(callback.toString(), isNot(contains('fixture-b')));
         expect(
           AuthCallbackParser.cleanedUri(uri).toString(),
           'http://localhost:3000/auth?returnTo=%2Fsettings%2Fsecurity',
@@ -68,6 +68,13 @@ void main() {
         expect(AuthCallbackParser.cleanedUri(uri).queryParameters, isEmpty);
       },
     );
+
+    test('preserves safe join route parameters', () {
+      expect(
+        AuthCallbackParser.safeLocalPath('/join?roomId=482917'),
+        '/join?roomId=482917',
+      );
+    });
 
     test('classifies malformed credential fragments for cleanup', () {
       final uri = Uri.parse('http://localhost:3000/auth#access_token=%ZZ');
@@ -116,15 +123,15 @@ void main() {
     test('stores only sanitized callback metadata', () {
       final callback = AuthCallbackParser.parse(
         Uri.parse(
-          'http://user:password@localhost:3000/auth#access_token=secret-token&type=recovery',
+          'http://fixture-user@localhost:3000/auth#access_token=fixture-c&type=recovery',
         ),
       );
 
       expect(callback.uri.queryParameters, isEmpty);
       expect(callback.uri.fragment, isEmpty);
       expect(callback.uri.userInfo, isEmpty);
-      expect(callback.uri.toString(), isNot(contains('secret-token')));
-      expect(callback.uri.toString(), isNot(contains('password')));
+      expect(callback.uri.toString(), isNot(contains('fixture-c')));
+      expect(callback.uri.toString(), isNot(contains('fixture-user')));
     });
   });
 
@@ -133,7 +140,7 @@ void main() {
     () async {
       final coordinator = AuthCallbackCoordinator(() => null);
       await coordinator.handle(
-        Uri.parse('http://localhost:3000/auth?code=secret-code&type=recovery'),
+        Uri.parse('http://localhost:3000/auth?code=fixture-d&type=recovery'),
       );
 
       expect(coordinator.state.status, AuthCallbackStatus.error);
@@ -141,7 +148,7 @@ void main() {
         coordinator.state.message,
         contains('Local projects remain available'),
       );
-      expect(coordinator.state.toString(), isNot(contains('secret-code')));
+      expect(coordinator.state.toString(), isNot(contains('fixture-d')));
       coordinator.dispose();
     },
   );
