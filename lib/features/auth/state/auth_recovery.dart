@@ -428,58 +428,78 @@ class AuthReturnPathStore {
 
   static const _key = 'auth_return_path';
   static const _ownerKey = 'auth_return_path_owner';
+  static Future<void>? _writeQueue;
+
+  static Future<T> _enqueue<T>(Future<T> Function() operation) async {
+    final previous = _writeQueue ?? Future<void>.value();
+    final next = previous.then((_) => operation());
+    final queued = next.then<void>((_) {}).catchError((_) {});
+    _writeQueue = queued;
+    try {
+      return await next;
+    } finally {
+      if (identical(_writeQueue, queued)) _writeQueue = null;
+    }
+  }
 
   /// Stores a sanitized route and, once known, the account that initiated it.
   /// The owner fence prevents a late account-A cleanup from consuming a path
-  /// saved by account B during a fast account switch.
-  static Future<void> save(String? path, {String? ownerAccountId}) async {
-    final safePath = AuthCallbackParser.safeLocalPath(path);
-    final owner = ownerAccountId?.trim();
-    final prefs = await SharedPreferences.getInstance();
-    if (safePath == null) {
-      await prefs.remove(_key);
-      await prefs.remove(_ownerKey);
-    } else {
-      await prefs.setString(_key, safePath);
-      if (owner == null || owner.isEmpty) {
+  /// saved by account B during a fast account switch. All two-key operations
+  /// are serialized so a replacement save cannot interleave with cleanup.
+  static Future<void> save(String? path, {String? ownerAccountId}) {
+    return _enqueue(() async {
+      final safePath = AuthCallbackParser.safeLocalPath(path);
+      final owner = ownerAccountId?.trim();
+      final prefs = await SharedPreferences.getInstance();
+      if (safePath == null) {
+        await prefs.remove(_key);
         await prefs.remove(_ownerKey);
       } else {
-        await prefs.setString(_ownerKey, owner);
+        await prefs.setString(_key, safePath);
+        if (owner == null || owner.isEmpty) {
+          await prefs.remove(_ownerKey);
+        } else {
+          await prefs.setString(_ownerKey, owner);
+        }
       }
-    }
+    });
   }
 
-  static Future<String?> consume({String? accountId}) async {
-    final prefs = await SharedPreferences.getInstance();
-    final owner = prefs.getString(_ownerKey);
-    final normalizedAccountId = accountId?.trim();
-    if (owner != null &&
-        owner.isNotEmpty &&
-        normalizedAccountId != null &&
-        normalizedAccountId != owner) {
-      return null;
-    }
-    final safePath = AuthCallbackParser.safeLocalPath(prefs.getString(_key));
-    await prefs.remove(_key);
-    await prefs.remove(_ownerKey);
-    return safePath;
+  static Future<String?> consume({String? accountId}) {
+    return _enqueue(() async {
+      final prefs = await SharedPreferences.getInstance();
+      final owner = prefs.getString(_ownerKey);
+      final normalizedAccountId = accountId?.trim();
+      if (owner != null &&
+          owner.isNotEmpty &&
+          normalizedAccountId != null &&
+          normalizedAccountId != owner) {
+        return null;
+      }
+      final safePath = AuthCallbackParser.safeLocalPath(prefs.getString(_key));
+      await prefs.remove(_key);
+      await prefs.remove(_ownerKey);
+      return safePath;
+    });
   }
 
-  static Future<void> clear({String? expectedOwner}) async {
-    final prefs = await SharedPreferences.getInstance();
-    final owner = prefs.getString(_ownerKey);
-    final normalizedExpectedOwner = expectedOwner?.trim();
-    if (normalizedExpectedOwner != null &&
-        normalizedExpectedOwner.isNotEmpty &&
-        (owner == null ||
-            owner.isEmpty ||
-            owner != normalizedExpectedOwner)) {
-      // An account-fenced cleanup must never remove an ownerless path that a
-      // replacement account may have saved during the switch.
-      return;
-    }
-    await prefs.remove(_key);
-    await prefs.remove(_ownerKey);
+  static Future<void> clear({String? expectedOwner}) {
+    return _enqueue(() async {
+      final prefs = await SharedPreferences.getInstance();
+      final owner = prefs.getString(_ownerKey);
+      final normalizedExpectedOwner = expectedOwner?.trim();
+      if (normalizedExpectedOwner != null &&
+          normalizedExpectedOwner.isNotEmpty &&
+          (owner == null ||
+              owner.isEmpty ||
+              owner != normalizedExpectedOwner)) {
+        // An account-fenced cleanup must never remove an ownerless path that a
+        // replacement account may have saved during the switch.
+        return;
+      }
+      await prefs.remove(_key);
+      await prefs.remove(_ownerKey);
+    });
   }
 }
 

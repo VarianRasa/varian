@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/data/local/account_scoped_local_storage.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/auth/state/auth_recovery.dart';
 
 void main() {
   test(
@@ -126,6 +127,25 @@ void main() {
 
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('auth_return_path'), '/project/replacement');
+    },
+  );
+
+  test(
+    'return-path cleanup cannot erase a concurrent replacement OAuth path',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'auth_return_path': '/project/previous-account',
+        'auth_return_path_owner': 'fixture-a',
+      });
+
+      await Future.wait([
+        AuthReturnPathStore.clear(expectedOwner: 'fixture-a'),
+        AuthReturnPathStore.save('/project/replacement'),
+      ]);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('auth_return_path'), '/project/replacement');
+      expect(prefs.getString('auth_return_path_owner'), isNull);
     },
   );
 
