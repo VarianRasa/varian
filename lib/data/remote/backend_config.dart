@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../features/ai/data/comfy_ui_bridge_manager.dart';
 import '../../features/ai/data/video_provider.dart';
@@ -15,6 +16,27 @@ String _webOpenAiApiKeySession = '';
 String _webVideoApiKeySession = '';
 String _webVideoBridgeTokenSession = '';
 String _webThreeDApiKeySession = '';
+
+Future<void>? _backendConfigWriteQueue;
+
+Future<T> _enqueueBackendConfigWrite<T>(Future<T> Function() operation) async {
+  final previous = _backendConfigWriteQueue ?? Future<void>.value();
+  final next = previous.then((_) => operation());
+  final queued = next.then<void>((_) {}).catchError((_) {});
+  _backendConfigWriteQueue = queued;
+  try {
+    return await next;
+  } finally {
+    if (identical(_backendConfigWriteQueue, queued)) {
+      _backendConfigWriteQueue = null;
+    }
+  }
+}
+
+Future<void> _waitForBackendConfigWrites() async {
+  final pending = _backendConfigWriteQueue;
+  if (pending != null) await pending;
+}
 
 enum ImageApiMode { auto, responses, chatCompletions, imagesGenerations }
 
@@ -417,13 +439,35 @@ class BackendConfig {
   }
 }
 
+String? _currentBackendAccountId() {
+  try {
+    final client = Supabase.instance.client;
+    return client.auth.currentUser?.id ?? client.auth.currentSession?.user.id;
+  } catch (_) {
+    return null;
+  }
+}
+
 Future<void> clearAccountScopedBackendConfig({
+  String? expectedAccountId,
   bool Function()? shouldClear,
-}) async {
-  if (shouldClear != null && !shouldClear()) return;
-  final prefs = await SharedPreferences.getInstance();
-  if (shouldClear != null && !shouldClear()) return;
-  await prefs.remove('cfg_user_name');
+}) {
+  return _enqueueBackendConfigWrite(() async {
+    if (shouldClear != null && !shouldClear()) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (shouldClear != null && !shouldClear()) return;
+    final expectedOwner = expectedAccountId?.trim();
+    final owner = prefs.getString('cfg_user_name_owner')?.trim();
+    if (expectedOwner != null &&
+        expectedOwner.isNotEmpty &&
+        owner != null &&
+        owner.isNotEmpty &&
+        owner != expectedOwner) {
+      return;
+    }
+    await prefs.remove('cfg_user_name');
+    await prefs.remove('cfg_user_name_owner');
+  });
 }
 
 final backendConfigProvider =
@@ -456,6 +500,7 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
   static const _secureStorage = FlutterSecureStorage();
 
   Future<void> loadConfig() async {
+    await _waitForBackendConfigWrites();
     final prefs = await SharedPreferences.getInstance();
     if (kIsWeb) {
       if (_webOpenAiApiKeySession.isEmpty) {
@@ -512,6 +557,18 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
     final savedSupabaseKey = useSavedSupabaseConfig
         ? prefs.getString('cfg_supabase_anon_key') ?? ''
         : '';
+    final savedUserName = prefs.getString('cfg_user_name') ?? '';
+    final savedUserOwner = prefs.getString('cfg_user_name_owner')?.trim();
+    final currentAccountId = _currentBackendAccountId();
+    final scopedUserName = savedUserName.isEmpty
+        ? 'Architect'
+        : savedUserOwner == null || savedUserOwner.isEmpty
+        ? currentAccountId == null
+              ? savedUserName
+              : 'Architect'
+        : savedUserOwner == currentAccountId
+        ? savedUserName
+        : 'Architect';
     final loaded = BackendConfig(
       supabaseUrl: savedSupabaseUrl.trim().isEmpty
           ? SupabaseAppConfig.url
@@ -543,7 +600,7 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
           'http://127.0.0.1:20130/v1',
       threeDApiKey: threeDApiKey,
       threeDProvider: prefs.getString('cfg_three_d_provider') ?? 'triposr',
-      currentUserName: prefs.getString('cfg_user_name') ?? 'Architect',
+      currentUserName: scopedUserName,
     );
     state = loaded.normalized();
   }
@@ -567,7 +624,10 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
     }
   }
 
-  Future<void> saveConfig(BackendConfig newConfig) async {
+  Future<void> saveConfig(BackendConfig newConfig) =>
+      _enqueueBackendConfigWrite(() => _saveConfigUnlocked(newConfig));
+
+  Future<void> _saveConfigUnlocked(BackendConfig newConfig) async {
     final normalized = newConfig.normalized();
     final prefs = await SharedPreferences.getInstance();
     const useRuntimeSupabaseConfig =
@@ -626,6 +686,12 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
     await prefs.setString('cfg_three_d_base_url', normalized.threeDBaseUrl);
     await prefs.setString('cfg_three_d_provider', normalized.threeDProvider);
     await prefs.setString('cfg_user_name', normalized.currentUserName);
+    final accountId = _currentBackendAccountId();
+    if (accountId == null || accountId.isEmpty) {
+      await prefs.remove('cfg_user_name_owner');
+    } else {
+      await prefs.setString('cfg_user_name_owner', accountId);
+    }
     state = normalized;
   }
 }

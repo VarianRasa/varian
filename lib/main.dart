@@ -34,6 +34,8 @@ import 'features/meeting/presentation/meeting_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorWidget.builder = (details) =>
+      BootstrapFatalErrorSurface(details: details);
   if (defaultTargetPlatform == TargetPlatform.windows) {
     // Android and iOS use video_player; media_kit is only used for Windows playback.
     MediaKit.ensureInitialized();
@@ -279,7 +281,7 @@ class CreativeCanvasApp extends ConsumerWidget {
                     textDirection: accessibility.forceRtl
                         ? TextDirection.rtl
                         : Directionality.maybeOf(context) ?? TextDirection.ltr,
-                    child: child ?? const SizedBox.shrink(),
+                    child: child ?? const BootstrapFatalErrorSurface(),
                   ),
                 ),
               ),

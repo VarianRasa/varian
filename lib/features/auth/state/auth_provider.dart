@@ -265,20 +265,21 @@ Future<void> clearAccountScopedAuthState({
       expectedAccountId: expectedAccountId,
     );
   }
-  bool shouldClear() {
-    final currentAccountId = _currentSupabaseAccountId();
-    if (expectedAccountId == null) {
-      // Unscoped cleanup is allowed only after the app is unauthenticated.
-      return currentAccountId == null;
-    }
-    // A signed-out session has no replacement account to protect. If another
-    // account is already active, a late cleanup belongs to the old account.
-    return currentAccountId == null || currentAccountId == expectedAccountId;
+  bool shouldClearUnscopedState() {
+    // Unscoped cleanup is allowed only after the app is unauthenticated. An
+    // account-owned cleanup is fenced by the ownership marker of each store,
+    // not by the currently active account, because the replacement session may
+    // already be published when the late cleanup finishes.
+    return _currentSupabaseAccountId() == null;
   }
+
+  final shouldClear = expectedAccountId == null
+      ? shouldClearUnscopedState
+      : null;
 
   await Future.wait([
     _clearSafely(() async {
-      if (!shouldClear()) return;
+      if (shouldClear != null && !shouldClear()) return;
       await CollaborationRoomCache.clearAll(
         expectedAccountId: expectedAccountId,
       );
@@ -291,14 +292,18 @@ Future<void> clearAccountScopedAuthState({
     ),
     _clearSafely(
       () => LocalStorageService().clearAllAccountScopedCollaborationQueues(
+        expectedAccountId: expectedAccountId,
         shouldClear: shouldClear,
       ),
     ),
     _clearSafely(
-      () => clearAccountScopedBackendConfig(shouldClear: shouldClear),
+      () => clearAccountScopedBackendConfig(
+        expectedAccountId: expectedAccountId,
+        shouldClear: shouldClear,
+      ),
     ),
     _clearSafely(() async {
-      if (!shouldClear()) return;
+      if (shouldClear != null && !shouldClear()) return;
       await AuthReturnPathStore.clear(expectedOwner: expectedAccountId);
     }),
   ]);

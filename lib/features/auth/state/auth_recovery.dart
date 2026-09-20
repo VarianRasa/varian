@@ -471,9 +471,11 @@ class AuthReturnPathStore {
     final normalizedExpectedOwner = expectedOwner?.trim();
     if (normalizedExpectedOwner != null &&
         normalizedExpectedOwner.isNotEmpty &&
-        owner != null &&
-        owner.isNotEmpty &&
-        owner != normalizedExpectedOwner) {
+        (owner == null ||
+            owner.isEmpty ||
+            owner != normalizedExpectedOwner)) {
+      // An account-fenced cleanup must never remove an ownerless path that a
+      // replacement account may have saved during the switch.
       return;
     }
     await prefs.remove(_key);

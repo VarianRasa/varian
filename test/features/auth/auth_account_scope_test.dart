@@ -116,6 +116,20 @@ void main() {
   );
 
   test(
+    'account-scoped cleanup preserves a replacement ownerless return path',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'auth_return_path': '/project/replacement',
+      });
+
+      await clearAccountScopedAuthState(expectedAccountId: 'fixture-a');
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('auth_return_path'), '/project/replacement');
+    },
+  );
+
+  test(
     'account-scoped cleanup does not clear replacement account metadata',
     () async {
       final created = DateTime(2026, 9, 19);
@@ -172,6 +186,78 @@ void main() {
             .collaborationRoomCode,
         isNull,
       );
+      expect(
+        projects
+            .singleWhere((project) => project.id == 'replacement-project')
+            .collaborationRoomCode,
+        '654321',
+      );
+    },
+  );
+
+  test(
+    'late account cleanup preserves replacement queues, profile, and room cache',
+    () async {
+      final created = DateTime(2026, 9, 19);
+      final previous = LocalProjectMetadata(
+        id: 'previous-project',
+        name: 'Previous project',
+        createdAt: created,
+        updatedAt: created,
+        collaborationRoomCode: '123456',
+        collaborationRole: 'editor',
+        collaborationAccountId: 'fixture-a',
+      );
+      final replacement = LocalProjectMetadata(
+        id: 'replacement-project',
+        name: 'Replacement project',
+        createdAt: created,
+        updatedAt: created,
+        collaborationRoomCode: '654321',
+        collaborationRole: 'owner',
+        collaborationAccountId: 'fixture-b',
+      );
+      SharedPreferences.setMockInitialValues({
+        'ccs_local_projects_list': jsonEncode([
+          previous.toJson(),
+          replacement.toJson(),
+        ]),
+        'ccs_collab_queue_replacement-project': jsonEncode([]),
+        'ccs_collab_queue_replacement-project_generation': 7,
+        'ccs_account_scoped_generation': 7,
+        'ccs_account_scoped_owner': 'fixture-b',
+        'ccs_collaboration_room_previous-project': jsonEncode({
+          'projectId': 'previous-project',
+          'roomCode': '123456',
+          'accountId': 'fixture-a',
+        }),
+        'ccs_collaboration_room_replacement-project': jsonEncode({
+          'projectId': 'replacement-project',
+          'roomCode': '654321',
+          'accountId': 'fixture-b',
+        }),
+        'cfg_user_name': 'Replacement profile',
+        'cfg_user_name_owner': 'fixture-b',
+      });
+
+      await clearAccountScopedAuthState(expectedAccountId: 'fixture-a');
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString('ccs_collab_queue_replacement-project'),
+        '[]',
+      );
+      expect(
+        prefs.getInt('ccs_collab_queue_replacement-project_generation'),
+        7,
+      );
+      expect(
+        prefs.getString('ccs_collaboration_room_replacement-project'),
+        isNotNull,
+      );
+      expect(prefs.getString('cfg_user_name'), 'Replacement profile');
+      expect(prefs.getString('cfg_user_name_owner'), 'fixture-b');
+      final projects = await LocalStorageService().getProjects();
       expect(
         projects
             .singleWhere((project) => project.id == 'replacement-project')

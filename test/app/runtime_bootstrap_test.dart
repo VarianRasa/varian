@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/runtime_bootstrap.dart';
 import 'package:varian/app/supabase_bootstrap.dart';
 
@@ -20,6 +22,53 @@ void main() {
     );
     expect(bootstrap.state.diagnostic, isNot(contains('secret')));
     bootstrap.dispose();
+  });
+
+  testWidgets('fatal bootstrap surface renders safe recovery copy', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: BootstrapFatalErrorSurface()));
+
+    expect(find.text('Creative Canvas Studio could not load.'), findsOneWidget);
+    expect(
+      find.text('Reload the app to try again. Your local work is preserved.'),
+      findsOneWidget,
+    );
+
+    final details = FlutterErrorDetails(
+      exception: StateError('callback credential=redacted-fixture'),
+    );
+    expect(
+      BootstrapFatalErrorSurface.messageFor(details),
+      isNot(contains('redacted-fixture')),
+    );
+  });
+
+  testWidgets('fatal bootstrap surface localizes recovery copy', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        locale: Locale('id'),
+        supportedLocales: CreativeStudioLocalizations.supportedLocales,
+        localizationsDelegates: [
+          CreativeStudioLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+        ],
+        home: BootstrapFatalErrorSurface(),
+      ),
+    );
+
+    expect(
+      find.text('Creative Canvas Studio tidak dapat dimuat.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Muat ulang aplikasi untuk mencoba lagi. Pekerjaan lokal Anda tetap tersimpan.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets(

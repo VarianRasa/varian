@@ -22,6 +22,7 @@ import '../../domain/models/media_timeline.dart';
 import '../../domain/models/workspace_governance.dart';
 import '../../features/governance/domain/operability.dart';
 import '../../features/governance/domain/remote_operability.dart';
+import '../../features/collaboration/domain/crdt_engine.dart';
 import '../../features/governance/domain/plugin_registry.dart';
 import '../../features/governance/domain/usage_billing.dart';
 import '../../features/templates/domain/project_template.dart';
@@ -319,10 +320,38 @@ class CanvasRoom {
 
 class CollaborationRoomCache {
   static const _keyPrefix = 'ccs_collaboration_room_';
+  static Future<void>? _writeQueue;
 
   static String _key(String projectId) => '$_keyPrefix$projectId';
 
+  static Future<T> _enqueue<T>(Future<T> Function() operation) async {
+    final previous = _writeQueue ?? Future<void>.value();
+    final next = previous.then((_) => operation());
+    final queued = next.then<void>((_) {}).catchError((_) {});
+    _writeQueue = queued;
+    try {
+      return await next;
+    } finally {
+      if (identical(_writeQueue, queued)) _writeQueue = null;
+    }
+  }
+
+  static Future<void> _waitForWrites() async {
+    final pending = _writeQueue;
+    if (pending != null) await pending;
+  }
+
+  static String? _currentAccountId() {
+    try {
+      final client = Supabase.instance.client;
+      return client.auth.currentUser?.id ?? client.auth.currentSession?.user.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<CanvasRoom?> read(String projectId) async {
+    await _waitForWrites();
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key(projectId));
     if (raw == null) return null;
@@ -330,6 +359,11 @@ class CollaborationRoomCache {
       final data = jsonDecode(raw);
       if (data is! Map) return null;
       final record = Map<String, dynamic>.from(data);
+      final storedAccountId = record['accountId']?.toString();
+      if (storedAccountId == null || storedAccountId != _currentAccountId()) {
+        await clear(projectId);
+        return null;
+      }
       final roomCode = record['roomCode']?.toString() ?? '';
       final expiresAt = DateTime.tryParse(
         record['expiresAt']?.toString() ?? '',
@@ -354,37 +388,75 @@ class CollaborationRoomCache {
     }
   }
 
-  static Future<void> write(CanvasRoom room) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _key(room.projectId),
-      jsonEncode({
+  static Future<void> write(CanvasRoom room, {String? accountId}) {
+    return _enqueue(() async {
+      if (accountId != null && _currentAccountId() != accountId) return;
+      final prefs = await SharedPreferences.getInstance();
+      if (accountId != null && _currentAccountId() != accountId) return;
+      final encoded = jsonEncode({
         'id': room.id,
         'projectId': room.projectId,
         'projectName': room.projectName,
         'roomCode': room.roomCode,
         'role': room.role,
+        'accountId': accountId,
         'createdAt': room.createdAt?.toIso8601String(),
         'expiresAt': room.expiresAt?.toIso8601String(),
-      }),
-    );
+      });
+      await prefs.setString(_key(room.projectId), encoded);
+      if (accountId != null && _currentAccountId() != accountId) {
+        if (prefs.getString(_key(room.projectId)) == encoded) {
+          await prefs.remove(_key(room.projectId));
+        }
+      }
+    });
   }
 
-  static Future<void> clear(String projectId) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_key(projectId));
+  static Future<void> clear(String projectId, {String? expectedAccountId}) {
+    return _enqueue(() async {
+      final prefs = await SharedPreferences.getInstance();
+      if (expectedAccountId != null) {
+        final raw = prefs.getString(_key(projectId));
+        if (raw == null) return;
+        try {
+          final data = jsonDecode(raw);
+          if (data is! Map ||
+              data['accountId']?.toString() != expectedAccountId) {
+            return;
+          }
+        } catch (_) {
+          return;
+        }
+      }
+      await prefs.remove(_key(projectId));
+    });
   }
 
   /// Removes room metadata before another account can use this device.
-  static Future<void> clearAll() async {
-    final prefs = await SharedPreferences.getInstance();
-    final keys = prefs
-        .getKeys()
-        .where((key) => key.startsWith(_keyPrefix))
-        .toList(growable: false);
-    for (final key in keys) {
-      await prefs.remove(key);
-    }
+  static Future<void> clearAll({String? expectedAccountId}) {
+    return _enqueue(() async {
+      final prefs = await SharedPreferences.getInstance();
+      final keys = prefs
+          .getKeys()
+          .where((key) => key.startsWith(_keyPrefix))
+          .toList(growable: false);
+      for (final key in keys) {
+        if (expectedAccountId != null) {
+          final raw = prefs.getString(key);
+          if (raw == null) continue;
+          try {
+            final data = jsonDecode(raw);
+            if (data is! Map ||
+                data['accountId']?.toString() != expectedAccountId) {
+              continue;
+            }
+          } catch (_) {
+            continue;
+          }
+        }
+        await prefs.remove(key);
+      }
+    });
   }
 }
 
@@ -528,13 +600,19 @@ class SupabaseSyncService {
       _client?.auth.currentUser != null ||
       _client?.auth.currentSession?.user != null;
 
-  Future<void> claimProjectOwnership(String projectId) async {
+  String? get currentUserId =>
+      _client?.auth.currentUser?.id ?? _client?.auth.currentSession?.user.id;
+
+  Future<void> claimProjectOwnership(
+    String projectId, {
+    String? expectedUserId,
+  }) async {
     final client = _client;
     if (client == null) {
       throw const SyncException('Cloud backend is not configured.');
     }
     try {
-      _authenticatedUserId();
+      _authenticatedUserId(expectedUserId: expectedUserId);
       await client.rpc(
         'claim_canvas_project_ownership',
         params: {'p_project_id': projectId},
@@ -546,11 +624,14 @@ class SupabaseSyncService {
     }
   }
 
-  Future<List<CanvasMember>> listProjectMembers(String projectId) async {
+  Future<List<CanvasMember>> listProjectMembers(
+    String projectId, {
+    String? expectedUserId,
+  }) async {
     final client = _client;
     if (client == null) return const [];
     try {
-      _authenticatedUserId();
+      _authenticatedUserId(expectedUserId: expectedUserId);
       final response = await client
           .from('workspace_members')
           .select(
@@ -572,13 +653,14 @@ class SupabaseSyncService {
     required String projectId,
     required String displayName,
     String? avatarUrl,
+    String? expectedUserId,
   }) async {
     final client = _client;
     if (client == null) {
       throw const SyncException('Cloud backend is not configured.');
     }
     try {
-      _authenticatedUserId();
+      _authenticatedUserId(expectedUserId: expectedUserId);
       final response = await client.rpc(
         'upsert_workspace_member_profile',
         params: {
@@ -598,13 +680,16 @@ class SupabaseSyncService {
     }
   }
 
-  Future<CanvasMember> touchWorkspaceMember(String projectId) async {
+  Future<CanvasMember> touchWorkspaceMember(
+    String projectId, {
+    String? expectedUserId,
+  }) async {
     final client = _client;
     if (client == null) {
       throw const SyncException('Cloud backend is not configured.');
     }
     try {
-      _authenticatedUserId();
+      _authenticatedUserId(expectedUserId: expectedUserId);
       final response = await client.rpc(
         'touch_workspace_member',
         params: {'p_project_id': projectId},
@@ -624,6 +709,7 @@ class SupabaseSyncService {
     required String projectId,
     required String userId,
     required String role,
+    String? expectedUserId,
   }) async {
     final client = _client;
     if (client == null) {
@@ -633,7 +719,7 @@ class SupabaseSyncService {
       throw const SyncException('Invalid canvas member role.');
     }
     try {
-      _authenticatedUserId();
+      _authenticatedUserId(expectedUserId: expectedUserId);
       final response = await client.rpc(
         'set_canvas_member_role',
         params: {
@@ -642,6 +728,7 @@ class SupabaseSyncService {
           'p_role': role,
         },
       );
+      _authenticatedUserId(expectedUserId: expectedUserId);
       if (response is! Map) {
         throw const FormatException('Member-role RPC returned no member.');
       }
@@ -656,17 +743,19 @@ class SupabaseSyncService {
   Future<void> removeProjectMember({
     required String projectId,
     required String userId,
+    String? expectedUserId,
   }) async {
     final client = _client;
     if (client == null) {
       throw const SyncException('Cloud backend is not configured.');
     }
     try {
-      _authenticatedUserId();
+      _authenticatedUserId(expectedUserId: expectedUserId);
       await client.rpc(
         'remove_canvas_member',
         params: {'p_project_id': projectId, 'p_user_id': userId},
       );
+      _authenticatedUserId(expectedUserId: expectedUserId);
     } catch (error) {
       debugPrint('[SupabaseSync] removeProjectMember failed: $error');
       if (error is SyncException) rethrow;
@@ -678,13 +767,14 @@ class SupabaseSyncService {
     required String projectId,
     required String projectName,
     DateTime? expiresAt,
+    String? expectedUserId,
   }) async {
     final client = _client;
     if (client == null) {
       throw const SyncException('Cloud backend is not configured.');
     }
     try {
-      _authenticatedUserId();
+      _authenticatedUserId(expectedUserId: expectedUserId);
       final response = await client.rpc(
         'create_collaboration_room',
         params: {
@@ -693,6 +783,7 @@ class SupabaseSyncService {
           'p_expires_at': expiresAt?.toUtc().toIso8601String(),
         },
       );
+      _authenticatedUserId(expectedUserId: expectedUserId);
       final room = CanvasRoom.fromRpcResponse(response);
       if (room.id.isEmpty ||
           room.projectId.isEmpty ||
@@ -712,6 +803,7 @@ class SupabaseSyncService {
   Future<CanvasRoom> joinCollaborationRoom({
     required String roomCode,
     String displayName = 'Collaborator',
+    String? expectedUserId,
   }) async {
     final client = _client;
     if (client == null) {
@@ -722,7 +814,7 @@ class SupabaseSyncService {
       throw const SyncException('Room ID must contain six digits.');
     }
     try {
-      _authenticatedUserId();
+      _authenticatedUserId(expectedUserId: expectedUserId);
       final response = await client.rpc(
         'join_collaboration_room',
         params: {
@@ -732,6 +824,7 @@ class SupabaseSyncService {
               : displayName.trim(),
         },
       );
+      _authenticatedUserId(expectedUserId: expectedUserId);
       final room = CanvasRoom.fromRpcResponse(response);
       if (room.projectId.isEmpty || room.projectName.isEmpty) {
         throw const FormatException(
@@ -754,18 +847,25 @@ class SupabaseSyncService {
     }
   }
 
-  Future<void> revokeCollaborationRoom(String projectId) async {
+  Future<void> revokeCollaborationRoom(
+    String projectId, {
+    String? expectedUserId,
+  }) async {
     final client = _client;
     if (client == null) {
       throw const SyncException('Cloud backend is not configured.');
     }
     try {
-      _authenticatedUserId();
+      _authenticatedUserId(expectedUserId: expectedUserId);
       await client.rpc(
         'revoke_collaboration_room',
         params: {'p_project_id': projectId},
       );
-      await CollaborationRoomCache.clear(projectId);
+      _authenticatedUserId(expectedUserId: expectedUserId);
+      await CollaborationRoomCache.clear(
+        projectId,
+        expectedAccountId: expectedUserId,
+      );
     } catch (error) {
       debugPrint('[SupabaseSync] revokeCollaborationRoom failed: $error');
       if (error is SyncException) rethrow;
@@ -2055,12 +2155,17 @@ class SupabaseSyncService {
         orElse: () => PublishedDownloadPolicy.allowed,
       );
 
-  String _authenticatedUserId() {
+  String _authenticatedUserId({String? expectedUserId}) {
     final userId =
         _client?.auth.currentUser?.id ?? _client?.auth.currentSession?.user.id;
     if (userId == null || userId.isEmpty) {
       throw const SyncException(
         'Sign in is required before writing cloud canvas data.',
+      );
+    }
+    if (expectedUserId != null && userId != expectedUserId) {
+      throw const SyncException(
+        'The cloud account changed during this action.',
       );
     }
     return userId;
@@ -2099,10 +2204,13 @@ class SupabaseSyncService {
     }
   }
 
-  Future<void> syncDocumentSnapshot(CanvasDocument doc) async {
+  Future<void> syncDocumentSnapshot(
+    CanvasDocument doc, {
+    String? expectedUserId,
+  }) async {
     if (_client == null) return;
     try {
-      final userId = _authenticatedUserId();
+      final userId = _authenticatedUserId(expectedUserId: expectedUserId);
       final now = DateTime.now().toIso8601String();
       Map<String, dynamic>? project;
       try {
@@ -2114,14 +2222,19 @@ class SupabaseSyncService {
         if (response != null) {
           project = Map<String, dynamic>.from(response);
         }
+        _authenticatedUserId(expectedUserId: expectedUserId);
       } on PostgrestException catch (error) {
         // A guest may not see a legacy project row until the room membership
         // has propagated. Do not attempt to claim ownership in that case;
         // the collaboration CRDT remains the authoritative write path.
-        if (error.code == '42501') return;
+        if (error.code == '42501') {
+          _authenticatedUserId(expectedUserId: expectedUserId);
+          return;
+        }
         rethrow;
       }
 
+      _authenticatedUserId(expectedUserId: expectedUserId);
       final ownerId = project?['owner_id']?.toString();
       if (ownerId != null && ownerId.isNotEmpty && ownerId != userId) {
         // This is a collaboration project owned by another account. Legacy
@@ -2130,11 +2243,14 @@ class SupabaseSyncService {
         return;
       }
       if (ownerId == null || ownerId.isEmpty) {
+        _authenticatedUserId(expectedUserId: expectedUserId);
         await _client.rpc(
           'claim_canvas_project_ownership',
           params: {'p_project_id': doc.projectId},
         );
+        _authenticatedUserId(expectedUserId: expectedUserId);
       }
+      _authenticatedUserId(expectedUserId: expectedUserId);
       await _client.from('canvas_snapshots').upsert({
         'project_id': doc.projectId,
         'user_id': userId,
@@ -2142,6 +2258,7 @@ class SupabaseSyncService {
         'document_data': doc.toJson(),
         'updated_at': now,
       });
+      _authenticatedUserId(expectedUserId: expectedUserId);
     } on SyncException {
       rethrow;
     } catch (e) {
@@ -2176,6 +2293,87 @@ class SupabaseSyncService {
       );
     }
     return null;
+  }
+
+  /// Reads and materializes the latest collaboration CRDT snapshot and
+  /// operations when the legacy canvas snapshot is absent.
+  Future<CanvasDocument?> fetchCollaborationSnapshot(String projectId) async {
+    if (_client == null) return null;
+    try {
+      _authenticatedUserId();
+      final response = await _client.rpc(
+        'get_canvas_crdt_delta',
+        params: {'p_project_id': projectId, 'p_version_vector': const {}},
+      );
+      if (response is! List) return null;
+
+      CanvasDocument? document;
+      var version = CrdtVersionVector();
+      var crdtState = <String, dynamic>{};
+      final comments = <CanvasComment>[];
+      final operations = <CrdtOperation>[];
+      for (final rawRow in response) {
+        if (rawRow is! Map) continue;
+        final row = Map<String, dynamic>.from(rawRow);
+        final snapshot = row['snapshot'];
+        if (snapshot is Map) {
+          final versionValue = snapshot['version'];
+          version = CrdtVersionVector.fromJson(versionValue);
+          final rawState = snapshot['state'];
+          if (rawState is Map) {
+            final envelope = Map<String, dynamic>.from(rawState);
+            final rawDocument = envelope['document'];
+            if (rawDocument is Map) {
+              document = CanvasDocument.fromJson(
+                Map<String, dynamic>.from(rawDocument),
+              );
+            }
+            final rawCrdt = envelope['crdt'];
+            if (rawCrdt is Map) {
+              crdtState = Map<String, dynamic>.from(rawCrdt);
+            }
+            final rawComments = envelope['comments'];
+            if (rawComments is List) {
+              comments.addAll(
+                rawComments.whereType<Map>().map(
+                  (comment) => CanvasComment.fromJson(
+                    Map<String, dynamic>.from(comment),
+                  ),
+                ),
+              );
+            }
+          }
+        }
+        final rawOperation = row['operation'];
+        if (rawOperation is Map) {
+          try {
+            operations.add(
+              CrdtOperation.fromJson(Map<String, dynamic>.from(rawOperation)),
+            );
+          } catch (_) {
+            // Ignore malformed historical operations and keep the snapshot.
+          }
+        }
+      }
+      if (document == null) return null;
+      final session = CrdtDocumentSession.fromSnapshot(
+        document: document,
+        actorId: 'route-hydrator',
+        version: version,
+        state: crdtState,
+        comments: comments,
+      );
+      for (final operation in operations) {
+        session.applyRemote(operation);
+      }
+      return _hydrateVideoArtifacts(session.document);
+    } catch (e) {
+      debugPrint('[SupabaseSync] fetchCollaborationSnapshot failed: $e');
+      throw SyncException(
+        'Failed to fetch collaboration snapshot for project: $projectId',
+        e,
+      );
+    }
   }
 
   Future<CanvasDocument> _hydrateVideoArtifacts(CanvasDocument document) async {
@@ -2409,9 +2607,11 @@ class SupabaseSyncService {
     required Uint8List bytes,
     String? contentType,
     bool upsert = true,
+    String? expectedUserId,
   }) async {
     if (_client == null) return null;
     try {
+      _authenticatedUserId(expectedUserId: expectedUserId);
       await _client.storage
           .from(bucket)
           .uploadBinary(
@@ -2427,8 +2627,10 @@ class SupabaseSyncService {
               },
             ),
           );
+      _authenticatedUserId(expectedUserId: expectedUserId);
       return _client.storage.from(bucket).getPublicUrl(path);
     } catch (e) {
+      if (e is SyncException) rethrow;
       debugPrint('[SupabaseSync] uploadAsset failed: $e');
       return null;
     }
@@ -2438,13 +2640,16 @@ class SupabaseSyncService {
     required String projectId,
     required String assetId,
     required String source,
+    String? expectedUserId,
   }) async {
     if (_client == null) return null;
+    _authenticatedUserId(expectedUserId: expectedUserId);
     final normalizedSource = source.trim();
     if (normalizedSource.isEmpty) return null;
     if (_isPublicAssetUrl(normalizedSource)) return normalizedSource;
 
     final asset = await _readImageAsset(normalizedSource);
+    _authenticatedUserId(expectedUserId: expectedUserId);
     if (asset == null || asset.bytes.isEmpty) return null;
 
     final safeProjectId = _safeStorageSegment(projectId);
@@ -2455,12 +2660,14 @@ class SupabaseSyncService {
       path: '$safeProjectId/ai/$safeAssetId$extension',
       bytes: asset.bytes,
       contentType: asset.contentType,
+      expectedUserId: expectedUserId,
     );
   }
 
   Future<DocumentAsset?> prepareCollaborativeAsset({
     required String projectId,
     required DocumentAsset asset,
+    String? expectedUserId,
   }) async {
     if (_client == null || !_needsCollaborativeAssetUpload(asset)) {
       return asset;
@@ -2470,6 +2677,7 @@ class SupabaseSyncService {
       source,
       fallbackContentType: asset.mimeType,
     );
+    _authenticatedUserId(expectedUserId: expectedUserId);
     if (decoded == null || decoded.bytes.isEmpty) return null;
     final safeProjectId = _safeStorageSegment(projectId);
     final safeAssetId = _safeStorageSegment(asset.id);
@@ -2483,6 +2691,7 @@ class SupabaseSyncService {
           '$safeProjectId/collaboration/$safeAssetId-v${asset.version}$extension',
       bytes: decoded.bytes,
       contentType: decoded.contentType,
+      expectedUserId: expectedUserId,
     );
     if (remoteUrl == null || remoteUrl.isEmpty) return null;
     return asset.copyWith(

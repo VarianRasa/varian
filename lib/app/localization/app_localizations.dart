@@ -22,6 +22,86 @@ class CreativeStudioLocalizations {
   String get retry => isIndonesian ? 'Coba lagi' : 'Retry';
   String get unavailable => isIndonesian ? 'Tidak tersedia' : 'Unavailable';
   String get offline => isIndonesian ? 'Offline' : 'Offline';
+  String get projectLibraryUnavailable => isIndonesian
+      ? 'LIBRARY PROYEK TIDAK TERSEDIA'
+      : 'PROJECT LIBRARY UNAVAILABLE';
+  String get projectLibraryUnavailableDescription => isIndonesian
+      ? 'Library proyek lokal tidak dapat dibaca. Coba lagi tanpa kehilangan pekerjaan lokal.'
+      : 'The local project library could not be read. Retry without losing local work.';
+  String get projectLoading =>
+      isIndonesian ? 'Memuat proyek' : 'Loading project';
+  String get projectNotFound =>
+      isIndonesian ? 'Proyek tidak ditemukan' : 'Project not found';
+  String get projectUnavailable =>
+      isIndonesian ? 'Proyek tidak tersedia' : 'Project unavailable';
+  String get projectNotFoundDescription => isIndonesian
+      ? 'Proyek lokal ini mungkin sudah dipindahkan atau dihapus. Kembali ke library untuk memilih proyek lain.'
+      : 'This local project may have been moved or deleted. Return to the library to choose another project.';
+  String get projectUnavailableDescription => isIndonesian
+      ? 'Proyek tidak dapat dimuat sekarang. Coba lagi; pekerjaan lokal yang tersimpan tetap dipertahankan.'
+      : 'The project could not be loaded right now. Retry; saved local work is preserved.';
+  String get projectAuthRequired => isIndonesian
+      ? 'Masuk diperlukan untuk membuka proyek kolaborasi'
+      : 'Sign in required for this collaboration project';
+  String get projectAuthRequiredDescription => isIndonesian
+      ? 'Masuk kembali untuk memuat data cloud proyek ini. Proyek lokal lain tetap tersedia.'
+      : 'Sign in again to load this project’s cloud data. Other local projects remain available.';
+  String get projectMembershipRequired => isIndonesian
+      ? 'Gabung ulang untuk membuka proyek kolaborasi'
+      : 'Rejoin to open this collaboration project';
+  String get projectMembershipRequiredDescription => isIndonesian
+      ? 'Sesi akun sebelumnya telah dibersihkan dari perangkat ini. Masukkan Room ID lagi untuk memulihkan akses; proyek lokal tetap aman.'
+      : 'The previous account session was cleared from this device. Enter the Room ID again to restore access; local projects remain safe.';
+  String get projectRejoinAction =>
+      isIndonesian ? 'GABUNG ULANG' : 'REJOIN ROOM';
+  String get projectActionUnavailable => isIndonesian
+      ? 'Aksi proyek tidak tersedia sekarang. Coba lagi.'
+      : 'This project action is unavailable right now. Try again.';
+  String get onboardingLocalTitle =>
+      isIndonesian ? 'Bekerja lokal terlebih dahulu' : 'Work locally first';
+  String get onboardingLocalBody => isIndonesian
+      ? 'Buat dan edit proyek di perangkat ini meskipun layanan cloud tidak tersedia.'
+      : 'Create and edit projects on this device even when cloud services are unavailable.';
+  String get onboardingCreateTitle =>
+      isIndonesian ? 'Buat canvas berikutnya' : 'Create your next canvas';
+  String get onboardingCreateBody => isIndonesian
+      ? 'Mulai dengan dokumen kosong atau template, lalu buka library proyek kapan saja.'
+      : 'Start with a blank document or a template, then open the project library whenever you need it.';
+  String get onboardingToolsTitle =>
+      isIndonesian ? 'Kembali ke alat kerja' : 'Return to the tools';
+  String get onboardingToolsBody => isIndonesian
+      ? 'Gunakan menu bantuan untuk membuka panduan ini lagi, dan buka pengaturan saat siap menghubungkan integrasi.'
+      : 'Use the help menu for this guide again, and open settings when you are ready to connect integrations.';
+  String get onboardingLocalNote => isIndonesian
+      ? 'Workspace lokal tetap tersedia saat Anda menentukan kapan ingin menghubungkan cloud.'
+      : 'Your local workspace stays available while you decide when to connect the cloud.';
+  String get onboardingSkip => isIndonesian ? 'LEWATI DULU' : 'SKIP FOR NOW';
+  String get onboardingNext => isIndonesian ? 'LANJUT' : 'NEXT';
+  String get onboardingStart =>
+      isIndonesian ? 'MULAI BERKARYA' : 'START CREATING';
+  String get onboardingSemanticsLabel => isIndonesian
+      ? 'Panduan workspace lokal terlebih dahulu'
+      : 'Local-first onboarding';
+  String get workspaceHelpLabel =>
+      isIndonesian ? 'Bantuan workspace' : 'Workspace help';
+  String get workspaceHelpClose =>
+      isIndonesian ? 'Tutup bantuan workspace' : 'Close workspace help';
+  String get workspaceQuickStart =>
+      isIndonesian ? 'Mulai cepat' : 'Quick start';
+  String get workspaceHelpStepOne => isIndonesian
+      ? 'Buat canvas kosong atau mulai dari template.'
+      : 'Create a blank canvas or start from a template.';
+  String get workspaceHelpStepTwo => isIndonesian
+      ? 'Tambahkan node, media, dan koneksi untuk membentuk ide Anda.'
+      : 'Add nodes, media, and connections to shape your idea.';
+  String get workspaceHelpStepThree => isIndonesian
+      ? 'Perubahan tersimpan otomatis. Buka kartu untuk melanjutkan.'
+      : 'Changes save automatically. Open a card to continue.';
+  String get workspaceHelpStepFour => isIndonesian
+      ? 'Gunakan Bagikan atau Publikasikan saat canvas siap.'
+      : 'Use Share or Publish when your canvas is ready.';
+  String get workspaceResumeGuide =>
+      isIndonesian ? 'LANJUTKAN PANDUAN' : 'RESUME GUIDE';
   String get recentAuditActivity =>
       isIndonesian ? 'Aktivitas audit terbaru' : 'Recent audit activity';
   String get authUnavailable => isIndonesian
@@ -99,6 +179,12 @@ class CreativeStudioLocalizations {
   String get bootstrapNotConfigured => isIndonesian
       ? 'Layanan cloud belum dikonfigurasi. Proyek lokal tetap dapat digunakan.'
       : 'Cloud services are not configured. Local projects remain available.';
+  String get fatalBootstrapTitle => isIndonesian
+      ? 'Creative Canvas Studio tidak dapat dimuat.'
+      : 'Creative Canvas Studio could not load.';
+  String get fatalBootstrapDescription => isIndonesian
+      ? 'Muat ulang aplikasi untuk mencoba lagi. Pekerjaan lokal Anda tetap tersimpan.'
+      : 'Reload the app to try again. Your local work is preserved.';
   String get authCallbackLocalSafe => isIndonesian
       ? 'Minta tautan baru untuk melanjutkan. Proyek lokal Anda aman.'
       : 'Request a new link to continue. Your local projects are safe.';

@@ -7,6 +7,69 @@ import '../features/auth/state/auth_provider.dart';
 import 'localization/app_localizations.dart';
 import 'supabase_bootstrap.dart';
 
+/// A safe root-level error surface for failures that occur before the normal
+/// app shell can render. Flutter's default error widget includes exception
+/// details, which may contain callback credentials or provider URLs.
+class BootstrapFatalErrorSurface extends StatelessWidget {
+  final FlutterErrorDetails? details;
+
+  const BootstrapFatalErrorSurface({this.details, super.key});
+
+  static String messageFor(
+    FlutterErrorDetails details, {
+    String languageCode = 'en',
+  }) => languageCode.toLowerCase().startsWith('id')
+      ? 'Muat ulang aplikasi untuk mencoba lagi. Pekerjaan lokal Anda tetap tersimpan.'
+      : 'Reload the app to try again. Your local work is preserved.';
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = CreativeStudioLocalizations.of(context);
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surface,
+      child: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Semantics(
+                scopesRoute: true,
+                explicitChildNodes: true,
+                namesRoute: true,
+                label: copy.fatalBootstrapTitle,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.error_outline,
+                      size: 40,
+                      color: theme.colorScheme.error,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      copy.fatalBootstrapTitle,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      copy.fatalBootstrapDescription,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Keeps the local application shell usable while optional runtime services
 /// finish initializing. Cloud readiness is visible but never gates local work.
 class RuntimeBootstrap extends ConsumerStatefulWidget {

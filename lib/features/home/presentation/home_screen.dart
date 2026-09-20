@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/runtime_environment.dart';
+import 'package:varian/app/localization/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/desktop_window_title_bar.dart';
@@ -14,7 +15,6 @@ import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/collaboration.dart';
-import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/home/presentation/widgets/backend_settings_dialog.dart';
 import 'package:varian/features/home/presentation/widgets/collaboration_profile_dialog.dart';
 import 'package:varian/features/import/presentation/import_dialog.dart';
@@ -24,11 +24,7 @@ import 'package:varian/features/templates/presentation/template_picker_dialog.da
 import 'package:varian/features/templates/presentation/project_template_wizard_dialog.dart';
 import 'package:varian/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:varian/features/onboarding/state/onboarding_provider.dart';
-import '../../canvas/presentation/canvas_screen.dart';
-import '../../canvas/state/document_nodes_provider.dart';
-import '../../canvas/state/document_assets_provider.dart';
 import '../../canvas/state/open_document_tabs_provider.dart';
-import '../../canvas/state/viewport_provider.dart';
 import '../../canvas/state/autosave_controller.dart';
 import '../../auth/state/auth_provider.dart';
 import '../../auth/state/auth_recovery.dart';
@@ -197,8 +193,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Widget _buildLoadError(BuildContext context, Object error) {
+  Widget _buildLoadError(BuildContext context, Object _) {
     final tokens = context.theme.appTokens;
+    final copy = CreativeStudioLocalizations.of(context);
     return Center(
       child: UiSurface(
         padding: const EdgeInsets.all(24),
@@ -208,14 +205,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Icon(Icons.cloud_off_outlined, color: tokens.danger, size: 32),
             const SizedBox(height: 12),
             Text(
-              'PROJECTS UNAVAILABLE',
+              copy.projectLibraryUnavailable,
               style: context.theme.typography.body.md.copyWith(
                 fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 6),
             Text(
-              'We could not read your local project library.',
+              copy.projectLibraryUnavailableDescription,
               style: context.theme.typography.body.sm.copyWith(
                 color: tokens.textMuted,
               ),
@@ -226,15 +223,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onPressed: () =>
                   ref.read(homeProjectsProvider.notifier).loadProjects(),
               prefix: const Icon(Icons.refresh_outlined),
-              child: const Text('TRY AGAIN'),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '$error',
-              style: context.theme.typography.body.xs.copyWith(
-                color: tokens.textMuted,
-              ),
-              textAlign: TextAlign.center,
+              child: Text(copy.retry),
             ),
           ],
         ),
@@ -761,11 +750,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (context.mounted && successMessage != null) {
         showUiToast(context, successMessage, variant: UiToastVariant.success);
       }
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
         showUiToast(
           context,
-          'Project action failed: $error',
+          CreativeStudioLocalizations.of(context).projectActionUnavailable,
           variant: UiToastVariant.error,
         );
       }
@@ -816,11 +805,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           replaceCurrent: replaceCurrent,
         );
       }
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
         showUiToast(
           context,
-          'Could not create document: $error',
+          CreativeStudioLocalizations.of(context).projectActionUnavailable,
           variant: UiToastVariant.error,
         );
       }
@@ -828,21 +817,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _joinRoom(BuildContext context) async {
+    final client = ref.read(supabaseClientProvider);
+    final startingAccountId =
+        client?.auth.currentUser?.id ?? client?.auth.currentSession?.user.id;
     final room = await context.push<CanvasRoom>('/join');
     if (!context.mounted || room == null) return;
-    final storage = ref.read(localStorageServiceProvider);
-    final projects = await storage.getProjects();
-    if (!projects.any((project) => project.id == room.projectId)) {
-      final now = DateTime.now();
-      await storage.saveProjectMetadata(
-        LocalProjectMetadata(
-          id: room.projectId,
-          name: room.projectName,
-          createdAt: now,
-          updatedAt: now,
-        ),
-      );
+    final currentClient = ref.read(supabaseClientProvider);
+    final currentAccountId =
+        currentClient?.auth.currentUser?.id ??
+        currentClient?.auth.currentSession?.user.id;
+    if (startingAccountId == null || currentAccountId != startingAccountId) {
+      return;
     }
+    await ref
+        .read(homeProjectsProvider.notifier)
+        .rememberCollaborationRoom(room, expectedAccountId: startingAccountId);
     await ref.read(homeProjectsProvider.notifier).loadProjects();
     if (!context.mounted) return;
     await _openProject(
@@ -911,40 +900,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           .read(homeProjectsProvider.notifier)
           .createProject(projectName ?? metadata.name);
       final instance = DiagramTemplates.instantiate(templateId);
-      final nodes = instance.nodes;
-      final edges = instance.edges;
-      ref.read(documentNodesProvider.notifier).setNodes(nodes);
-      ref.read(documentEdgesProvider.notifier).setEdges(edges);
-      ref.read(viewportProvider.notifier).reset();
-
-      if (context.mounted) {
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => CanvasScreen(
+      await ref
+          .read(localStorageServiceProvider)
+          .saveDocument(
+            CanvasDocument(
               projectId: meta.id,
-              projectName: meta.name,
-              onProjectNameChanged: (newName) => ref
-                  .read(homeProjectsProvider.notifier)
-                  .renameProject(meta.id, newName),
-              onCreateProject: (tabContext) =>
-                  _createNewProject(tabContext, replaceCurrent: true),
-              onSelectDocument: (tabContext, tab) => _openProject(
-                tabContext,
-                tab.projectId,
-                tab.name,
-                replaceCurrent: true,
-              ),
-              onCloseDocument: _closeDocumentTab,
+              nodes: instance.nodes,
+              edges: instance.edges,
+              updatedAt: DateTime.now(),
             ),
-          ),
-        );
+          );
+      if (context.mounted) {
+        await _openProject(context, meta.id, meta.name, replaceCurrent: true);
       }
-    } catch (error) {
+    } catch (_) {
       if (context.mounted) {
         showUiToast(
           context,
-          'Could not create template: $error',
+          CreativeStudioLocalizations.of(context).projectActionUnavailable,
           variant: UiToastVariant.error,
         );
       }
@@ -980,58 +953,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     bool replaceCurrent = false,
     CollaborationRole? collaborationRole,
   }) async {
-    final storage = ref.read(localStorageServiceProvider);
-    final effectiveRole = collaborationRole;
-    final CanvasDocument? doc;
-    try {
-      doc = await storage.loadDocument(projectId);
-    } on LocalStorageException catch (error) {
-      if (context.mounted) {
-        showUiToast(context, error.message, variant: UiToastVariant.error);
-      }
-      return;
-    }
-
-    if (doc != null) {
-      ref.read(documentNodesProvider.notifier).setNodes(doc.nodes);
-      ref.read(documentEdgesProvider.notifier).setEdges(doc.edges);
-      ref.read(documentAssetsProvider.notifier).setManifest(doc.assets);
-      ref
-          .read(viewportProvider.notifier)
-          .setPosition(doc.viewport.x, doc.viewport.y);
-      ref.read(viewportProvider.notifier).setZoom(doc.viewport.zoom);
+    if (!context.mounted) return;
+    final query = collaborationRole == null
+        ? null
+        : {'role': collaborationRole.wireName};
+    final location = Uri(
+      path: '/project/${Uri.encodeComponent(projectId)}',
+      queryParameters: query,
+    ).toString();
+    if (replaceCurrent) {
+      context.go(location);
     } else {
-      ref.read(documentNodesProvider.notifier).setNodes([]);
-      ref.read(documentEdgesProvider.notifier).setEdges([]);
-      ref.read(documentAssetsProvider.notifier).clear();
-      ref.read(viewportProvider.notifier).reset();
-    }
-
-    if (context.mounted) {
-      final route = MaterialPageRoute(
-        builder: (_) => CanvasScreen(
-          projectId: projectId,
-          projectName: name,
-          collaborationRole: effectiveRole,
-          onProjectNameChanged: (newName) => ref
-              .read(homeProjectsProvider.notifier)
-              .renameProject(projectId, newName),
-          onCreateProject: (tabContext) =>
-              _createNewProject(tabContext, replaceCurrent: true),
-          onSelectDocument: (tabContext, tab) => _openProject(
-            tabContext,
-            tab.projectId,
-            tab.name,
-            replaceCurrent: true,
-          ),
-          onCloseDocument: _closeDocumentTab,
-        ),
-      );
-      if (replaceCurrent) {
-        await Navigator.pushReplacement(context, route);
-      } else {
-        await Navigator.push(context, route);
-      }
+      await context.push(location);
     }
   }
 }
