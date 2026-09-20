@@ -14,6 +14,7 @@ import 'app/platform/desktop_window_manager.dart';
 import 'app/runtime_bootstrap.dart';
 import 'app/supabase_bootstrap.dart';
 import 'data/remote/supabase_service.dart';
+import 'domain/models/collaboration.dart';
 import 'features/ai/data/comfy_ui_bridge_manager.dart';
 import 'app/theme.dart';
 import 'app/theme_mode_provider.dart';
@@ -24,10 +25,10 @@ import 'features/auth/presentation/auth_screen.dart';
 import 'features/auth/presentation/update_password_screen.dart';
 import 'features/auth/state/auth_provider.dart';
 import 'features/auth/state/auth_recovery.dart';
-import 'features/canvas/presentation/canvas_screen.dart';
 import 'features/canvas/presentation/secure_share_screen.dart';
 import 'features/collaboration/presentation/join_room_screen.dart';
 import 'features/home/presentation/home_screen.dart';
+import 'features/home/presentation/project_route_screen.dart';
 import 'features/meeting/presentation/pre_join_screen.dart';
 import 'features/meeting/presentation/meeting_screen.dart';
 
@@ -71,9 +72,10 @@ bool _hasActiveSupabaseSession() {
   final bootstrapStatus = defaultSupabaseBootstrap.state.status;
   if (bootstrapStatus == SupabaseBootstrapStatus.deferred ||
       bootstrapStatus == SupabaseBootstrapStatus.initializing) {
-    // Let Supabase restore its persisted session before deciding whether a
-    // protected deep link needs an auth redirect.
-    return true;
+    // Protected routes must not construct cloud repositories against a null
+    // client. AuthScreen explicitly resumes bootstrap and returns to the
+    // sanitized route once a persisted session is available.
+    return false;
   }
   if (!isSupabaseInitialized()) return false;
   try {
@@ -84,15 +86,25 @@ bool _hasActiveSupabaseSession() {
 }
 
 String _authRedirectFor(GoRouterState state) {
+  const safeQueryKeys = {
+    'projectId',
+    'meetingId',
+    'section',
+    'embed',
+    'stage',
+    'roomId',
+    'role',
+  };
   final safeQuery = <String, String>{};
-  final projectId = state.uri.queryParameters['projectId'];
-  if (projectId != null && projectId.isNotEmpty) {
-    safeQuery['projectId'] = projectId;
+  for (final key in safeQueryKeys) {
+    final value = state.uri.queryParameters[key];
+    if (value != null && value.isNotEmpty) safeQuery[key] = value;
   }
-  final returnPath = Uri(
+  final candidate = Uri(
     path: state.uri.path,
     queryParameters: safeQuery.isEmpty ? null : safeQuery,
   ).toString();
+  final returnPath = AuthCallbackParser.safeLocalPath(candidate) ?? '/';
   return Uri(
     path: '/auth',
     queryParameters: returnPath == '/' ? null : {'returnTo': returnPath},
@@ -109,9 +121,16 @@ final _router = GoRouter(
     GoRoute(
       path: '/project/:projectId',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
-      builder: (context, state) =>
-          CanvasScreen(projectId: state.pathParameters['projectId'] ?? ''),
+          state.uri.queryParameters['role'] == null ||
+              _hasActiveSupabaseSession()
+          ? null
+          : _authRedirectFor(state),
+      builder: (context, state) => ProjectRouteScreen(
+        projectId: state.pathParameters['projectId'] ?? '',
+        collaborationRole: state.uri.queryParameters['role'] == null
+            ? null
+            : CollaborationRole.fromWire(state.uri.queryParameters['role']),
+      ),
     ),
     GoRoute(
       path: '/auth',
@@ -130,7 +149,8 @@ final _router = GoRouter(
       path: '/join',
       redirect: (context, state) =>
           _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
-      builder: (context, state) => const JoinRoomScreen(),
+      builder: (context, state) =>
+          JoinRoomScreen(initialRoomCode: state.uri.queryParameters['roomId']),
     ),
     GoRoute(
       path: '/meeting/:meetingId/stage',
@@ -174,6 +194,7 @@ void _routeAuthCallback(AuthCallbackSnapshot snapshot) {
     return;
   }
   final key = [
+    snapshot.eventId,
     snapshot.status.name,
     snapshot.kind.name,
     snapshot.returnPath ?? '',

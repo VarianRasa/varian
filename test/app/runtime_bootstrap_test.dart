@@ -4,8 +4,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/runtime_bootstrap.dart';
+import 'package:varian/app/supabase_bootstrap.dart';
 
 void main() {
+  test('manual bootstrap diagnostics are redacted to safe text', () {
+    final bootstrap = SupabaseBootstrapController();
+
+    bootstrap.markUnavailable(
+      diagnostic: 'https://example.invalid/callback?access_token=secret',
+    );
+
+    expect(
+      bootstrap.state.diagnostic,
+      'Cloud services are unavailable right now.',
+    );
+    expect(bootstrap.state.diagnostic, isNot(contains('secret')));
+    bootstrap.dispose();
+  });
+
   testWidgets(
     'renders a visible degraded state when optional bootstrap fails',
     (tester) async {
@@ -33,6 +49,36 @@ void main() {
     },
   );
 
+  testWidgets(
+    'shows initialization failure even when bootstrap state is still deferred',
+    (tester) async {
+      final initialization = Completer<void>();
+      final bootstrap = SupabaseBootstrapController();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: RuntimeBootstrap(
+            initialization: initialization.future,
+            bootstrap: bootstrap,
+            child: const MaterialApp(home: Text('LOCAL LIBRARY')),
+          ),
+        ),
+      );
+      initialization.completeError(StateError('provider detail'));
+      await tester.pump();
+
+      expect(find.text('LOCAL LIBRARY'), findsOneWidget);
+      expect(
+        find.text(
+          'Cloud services unavailable. Local projects remain available.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('provider detail'), findsNothing);
+      bootstrap.dispose();
+    },
+  );
+
   testWidgets('keeps local UI visible while runtime services initialize', (
     tester,
   ) async {
@@ -54,4 +100,40 @@ void main() {
 
     expect(find.text('LOCAL LIBRARY'), findsOneWidget);
   });
+
+  test('prefers saved runtime Supabase configuration when enabled', () {
+    final resolved = SupabaseBootstrapController.resolveConfiguration(
+      compiledUrl: 'https://compiled.example',
+      compiledPublishableKey: 'compiled-key-fixture',
+      savedUrl: 'https://saved.example',
+      savedPublishableKey: 'saved-key-fixture',
+      useSavedConfiguration: true,
+    );
+
+    expect(resolved.url, 'https://saved.example');
+    expect(resolved.publishableKey, 'saved-key-fixture');
+  });
+
+  testWidgets(
+    'cancels deferred startup before explicit retry initializes once',
+    (tester) async {
+      var attempts = 0;
+      final bootstrap = SupabaseBootstrapController(
+        initialize: () async {
+          attempts++;
+        },
+      );
+
+      final deferred = bootstrap.beginAfterFirstFrame(
+        quietPeriod: Duration.zero,
+      );
+      await bootstrap.retry();
+      await tester.pump();
+      await deferred;
+
+      expect(attempts, 1);
+      expect(bootstrap.state.status, SupabaseBootstrapStatus.ready);
+      bootstrap.dispose();
+    },
+  );
 }

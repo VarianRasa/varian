@@ -106,14 +106,16 @@ class _RuntimeBootstrapState extends ConsumerState<RuntimeBootstrap> {
   Widget build(BuildContext context) {
     final bootstrap = widget.bootstrap;
     final state = bootstrap?.state;
+    final bootstrapStillStarting =
+        state?.status == SupabaseBootstrapStatus.deferred ||
+        state?.status == SupabaseBootstrapStatus.initializing;
     final visibleState =
-        state ??
-        (_initializationFailed
-            ? const SupabaseBootstrapState(
-                status: SupabaseBootstrapStatus.unavailable,
-                diagnostic: 'Cloud services are unavailable right now.',
-              )
-            : null);
+        _initializationFailed && (state == null || bootstrapStillStarting)
+        ? const SupabaseBootstrapState(
+            status: SupabaseBootstrapStatus.unavailable,
+            diagnostic: 'Cloud services are unavailable right now.',
+          )
+        : state;
     return Stack(
       alignment: Alignment.topLeft,
       fit: StackFit.expand,

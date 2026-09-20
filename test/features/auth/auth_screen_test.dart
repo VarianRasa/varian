@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/app/supabase_bootstrap.dart';
 import 'package:varian/data/remote/supabase_app_config.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/auth/presentation/auth_screen.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/auth/state/auth_recovery.dart';
 
 import '../../test_app.dart';
 
@@ -46,6 +48,34 @@ void main() {
     expect(find.text('Continue with Google'), findsNothing);
   });
 
+  testWidgets('keeps local validation available when cloud bootstrap failed', (
+    tester,
+  ) async {
+    final bootstrap = SupabaseBootstrapController(initialize: () async {})
+      ..markUnavailable();
+    final auth = AuthService(null, bootstrap: bootstrap);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          supabaseClientProvider.overrideWithValue(null),
+          authServiceProvider.overrideWithValue(auth),
+        ],
+        child: testForuiApp(const AuthScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final submit = find.text('SIGN IN');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Enter a valid email address.'), findsOneWidget);
+    expect(find.text('Authentication is unavailable right now.'), findsNothing);
+    bootstrap.dispose();
+  });
+
   test('maps backend auth errors to safe user-facing messages', () {
     expect(
       AuthService.friendlyError('Invalid login credentials'),
@@ -75,6 +105,17 @@ void main() {
 
   test('checks Supabase initialization safely before client setup', () {
     expect(() => isSupabaseInitialized(), returnsNormally);
+  });
+
+  test('keeps reset cooldown state across AuthScreen instances', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final first = container.read(passwordResetCooldownProvider);
+    final start = DateTime(2026, 9, 18, 12);
+
+    expect(first.tryStart(now: start), isTrue);
+    expect(container.read(passwordResetCooldownProvider), same(first));
+    expect(first.remainingAt(start), const Duration(seconds: 30));
   });
 
   test('uses the publisher Supabase defaults without build flags', () {

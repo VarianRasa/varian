@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 
+import '../../../app/localization/app_localizations.dart';
 import '../../../app/theme.dart';
 import '../../../app/widgets/forui_primitives.dart';
 import '../state/onboarding_provider.dart';
@@ -16,36 +17,33 @@ Future<void> showOnboardingDialog(BuildContext context) async {
 class OnboardingDialog extends ConsumerWidget {
   const OnboardingDialog({super.key});
 
-  static const _steps = [
-    (
-      title: 'Work locally first',
-      body:
-          'Create and edit projects on this device even when cloud services are unavailable.',
-      icon: Icons.offline_bolt_outlined,
-    ),
-    (
-      title: 'Create your next canvas',
-      body:
-          'Start with a blank document or a template, then open the project library whenever you need it.',
-      icon: Icons.add_box_outlined,
-    ),
-    (
-      title: 'Return to the tools',
-      body:
-          'Use the help menu for this guide again, and open settings when you are ready to connect integrations.',
-      icon: Icons.dashboard_customize_outlined,
-    ),
-  ];
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final copy = CreativeStudioLocalizations.of(context);
+    final steps = [
+      (
+        title: copy.onboardingLocalTitle,
+        body: copy.onboardingLocalBody,
+        icon: Icons.offline_bolt_outlined,
+      ),
+      (
+        title: copy.onboardingCreateTitle,
+        body: copy.onboardingCreateBody,
+        icon: Icons.add_box_outlined,
+      ),
+      (
+        title: copy.onboardingToolsTitle,
+        body: copy.onboardingToolsBody,
+        icon: Icons.dashboard_customize_outlined,
+      ),
+    ];
     final state = ref.watch(onboardingProvider);
-    final step = state.step.clamp(0, _steps.length - 1);
-    final current = _steps[step];
+    final step = state.step.clamp(0, steps.length - 1);
+    final current = steps[step];
     final tokens = context.theme.appTokens;
     return FDialog(
       key: const ValueKey('onboarding-dialog'),
-      semanticsLabel: 'Local-first onboarding',
+      semanticsLabel: copy.onboardingSemanticsLabel,
       constraints: const BoxConstraints(minWidth: 0, maxWidth: 520),
       builder: (context, style) => Padding(
         padding: const EdgeInsets.all(24),
@@ -61,7 +59,7 @@ class OnboardingDialog extends ConsumerWidget {
                   child: Text(current.title, style: style.titleTextStyle),
                 ),
                 Text(
-                  '${step + 1}/${_steps.length}',
+                  '${step + 1}/${steps.length}',
                   style: context.theme.typography.body.xs.copyWith(
                     color: tokens.textMuted,
                   ),
@@ -81,7 +79,7 @@ class OnboardingDialog extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    'Your local workspace stays available while you decide when to connect the cloud.',
+                    copy.onboardingLocalNote,
                     style: context.theme.typography.body.xs.copyWith(
                       color: tokens.textMuted,
                     ),
@@ -102,12 +100,12 @@ class OnboardingDialog extends ConsumerWidget {
                     if (context.mounted) Navigator.of(context).pop();
                   },
                   variant: FButtonVariant.ghost,
-                  child: const Text('SKIP FOR NOW'),
+                  child: Text(copy.onboardingSkip),
                 ),
                 UiButton(
                   key: const ValueKey('onboarding-next'),
                   onPressed: () {
-                    if (step < _steps.length - 1) {
+                    if (step < steps.length - 1) {
                       ref.read(onboardingProvider.notifier).setStep(step + 1);
                     } else {
                       ref.read(onboardingProvider.notifier).skip();
@@ -115,12 +113,12 @@ class OnboardingDialog extends ConsumerWidget {
                     }
                   },
                   prefix: Icon(
-                    step < _steps.length - 1
-                        ? Icons.arrow_forward
-                        : Icons.check,
+                    step < steps.length - 1 ? Icons.arrow_forward : Icons.check,
                   ),
                   child: Text(
-                    step < _steps.length - 1 ? 'NEXT' : 'START CREATING',
+                    step < steps.length - 1
+                        ? copy.onboardingNext
+                        : copy.onboardingStart,
                   ),
                 ),
               ],

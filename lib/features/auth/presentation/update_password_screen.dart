@@ -57,7 +57,14 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
       _message = null;
     });
     try {
-      await ref.read(authServiceProvider).updatePassword(password);
+      final auth = ref.read(authServiceProvider);
+      await auth.updatePassword(password);
+      final accountId = auth.currentUser?.id;
+      if (accountId == null) {
+        await AuthReturnPathStore.clear();
+      } else {
+        await AuthReturnPathStore.clear(expectedOwner: accountId);
+      }
       if (!mounted) return;
       ref.read(authCallbackCoordinatorProvider.notifier).dismiss();
       setState(() {

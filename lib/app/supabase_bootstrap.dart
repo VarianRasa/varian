@@ -41,10 +41,19 @@ class SupabaseBootstrapState {
 /// work explicitly requests it. Failures remain visible but never block local
 /// project actions.
 class SupabaseBootstrapController extends ChangeNotifier {
+  /// Optional deterministic initializer used by fault-injection tests and
+  /// embedders that own the Supabase boundary. Production uses the built-in
+  /// configuration path below.
+  final Future<void> Function()? _initializeOverride;
+
+  SupabaseBootstrapController({Future<void> Function()? initialize})
+    : _initializeOverride = initialize;
+
   SupabaseBootstrapState _state = const SupabaseBootstrapState();
   Future<void>? _initialization;
   bool _deferredPending = false;
   bool _deferredCancelled = false;
+  int _generation = 0;
   bool _disposed = false;
 
   SupabaseBootstrapState get state => _state;
@@ -58,21 +67,25 @@ class SupabaseBootstrapController extends ChangeNotifier {
     if (existing != null) return existing;
     _deferredPending = true;
     _deferredCancelled = false;
-    final future = _initializeAfterFirstFrame(quietPeriod);
+    final generation = ++_generation;
+    final future = _initializeAfterFirstFrame(quietPeriod, generation);
     _initialization = future;
     return future;
   }
 
-  Future<void> _initializeAfterFirstFrame(Duration quietPeriod) async {
+  Future<void> _initializeAfterFirstFrame(
+    Duration quietPeriod,
+    int generation,
+  ) async {
     try {
       await WidgetsBinding.instance.endOfFrame;
       if (quietPeriod > Duration.zero) {
         await Future<void>.delayed(quietPeriod);
       }
-      if (_deferredCancelled) return;
-      await _initialize();
+      if (_deferredCancelled || generation != _generation) return;
+      await _initialize(generation: generation);
     } finally {
-      _deferredPending = false;
+      if (generation == _generation) _deferredPending = false;
     }
   }
 
@@ -89,12 +102,14 @@ class SupabaseBootstrapController extends ChangeNotifier {
       _deferredCancelled = true;
       _deferredPending = false;
       _initialization = null;
-      final future = _initialize();
+      final generation = ++_generation;
+      final future = _initialize(generation: generation);
       _initialization = future;
       return future;
     }
     if (existing != null) return existing;
-    final future = _initialize();
+    final generation = ++_generation;
+    final future = _initialize(generation: generation);
     _initialization = future;
     return future;
   }
@@ -115,6 +130,7 @@ class SupabaseBootstrapController extends ChangeNotifier {
   void markReady() {
     _deferredCancelled = true;
     _deferredPending = false;
+    _generation++;
     _initialization ??= Future<void>.value();
     _setState(
       const SupabaseBootstrapState(status: SupabaseBootstrapStatus.ready),
@@ -122,38 +138,81 @@ class SupabaseBootstrapController extends ChangeNotifier {
   }
 
   void markUnavailable({String? diagnostic}) {
+    // Keep manually supplied diagnostics bounded to known-safe text. Provider
+    // exceptions can contain URLs, headers, or callback credentials.
+    final safeDiagnostic = switch (diagnostic) {
+      'Cloud authentication is not configured for this build.' => diagnostic,
+      'Cloud services are unavailable right now.' => diagnostic,
+      _ =>
+        diagnostic == null ? null : 'Cloud services are unavailable right now.',
+    };
     _setState(
       SupabaseBootstrapState(
         status: SupabaseBootstrapStatus.unavailable,
-        diagnostic: diagnostic,
+        diagnostic: safeDiagnostic,
       ),
     );
   }
 
-  Future<void> _initialize() async {
+  /// Resolves the effective public Supabase configuration without allowing a
+  /// blank saved field to erase a valid compiled default. Runtime settings are
+  /// intentionally considered only for debug/runtime-configurable builds.
+  static ({String url, String publishableKey}) resolveConfiguration({
+    required String compiledUrl,
+    required String compiledPublishableKey,
+    required String savedUrl,
+    required String savedPublishableKey,
+    required bool useSavedConfiguration,
+  }) {
+    final normalizedCompiledUrl = compiledUrl.trim();
+    final normalizedCompiledKey = compiledPublishableKey.trim();
+    final normalizedSavedUrl = savedUrl.trim();
+    final normalizedSavedKey = savedPublishableKey.trim();
+    return (
+      url: useSavedConfiguration && normalizedSavedUrl.isNotEmpty
+          ? normalizedSavedUrl
+          : normalizedCompiledUrl,
+      publishableKey: useSavedConfiguration && normalizedSavedKey.isNotEmpty
+          ? normalizedSavedKey
+          : normalizedCompiledKey,
+    );
+  }
+
+  Future<void> _initialize({required int generation}) async {
+    if (generation != _generation) return;
     _setState(
       const SupabaseBootstrapState(
         status: SupabaseBootstrapStatus.initializing,
       ),
     );
     try {
+      final initializeOverride = _initializeOverride;
+      if (initializeOverride != null) {
+        await initializeOverride();
+        if (generation != _generation) return;
+        _setState(
+          const SupabaseBootstrapState(status: SupabaseBootstrapStatus.ready),
+        );
+        return;
+      }
+
       final prefs = await SharedPreferences.getInstance();
       final savedUrl = prefs.getString('cfg_supabase_url') ?? '';
       final savedKey = prefs.getString('cfg_supabase_anon_key') ?? '';
       const useSavedSupabaseConfig =
           kDebugMode || SupabaseAppConfig.allowRuntimeConfiguration;
-      final url = SupabaseAppConfig.url.trim().isNotEmpty
-          ? SupabaseAppConfig.url.trim()
-          : useSavedSupabaseConfig
-          ? savedUrl.trim()
-          : '';
-      final publishableKey = SupabaseAppConfig.publishableKey.trim().isNotEmpty
-          ? SupabaseAppConfig.publishableKey.trim()
-          : useSavedSupabaseConfig
-          ? savedKey.trim()
-          : '';
+      final resolved = resolveConfiguration(
+        compiledUrl: SupabaseAppConfig.url,
+        compiledPublishableKey: SupabaseAppConfig.publishableKey,
+        savedUrl: savedUrl,
+        savedPublishableKey: savedKey,
+        useSavedConfiguration: useSavedSupabaseConfig,
+      );
+      final url = resolved.url;
+      final publishableKey = resolved.publishableKey;
 
       if (url.isEmpty || publishableKey.isEmpty) {
+        if (generation != _generation) return;
         _setState(
           const SupabaseBootstrapState(
             status: SupabaseBootstrapStatus.notConfigured,
@@ -172,10 +231,12 @@ class SupabaseBootstrapController extends ChangeNotifier {
           detectSessionInUri: false,
         ),
       );
+      if (generation != _generation) return;
       _setState(
         const SupabaseBootstrapState(status: SupabaseBootstrapStatus.ready),
       );
     } catch (_) {
+      if (generation != _generation) return;
       // Deliberately omit the provider exception and all URL/config values.
       _setState(
         const SupabaseBootstrapState(

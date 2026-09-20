@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/features/auth/state/auth_recovery.dart';
 
 void main() {
@@ -72,6 +73,20 @@ void main() {
     test('preserves safe join route parameters', () {
       expect(
         AuthCallbackParser.safeLocalPath('/join?roomId=482917'),
+        '/join?roomId=482917',
+      );
+    });
+
+    test('selects a safe fallback when the first return path is unsafe', () {
+      final uri = Uri.parse(
+        'http://localhost:3000/auth?returnTo=https%3A%2F%2Fevil.example&next=%2Fjoin%3FroomId%3D482917',
+      );
+
+      final callback = AuthCallbackParser.parse(uri);
+
+      expect(callback.safeReturnPath, '/join?roomId=482917');
+      expect(
+        AuthCallbackParser.cleanedUri(uri).queryParameters['returnTo'],
         '/join?roomId=482917',
       );
     });
@@ -197,5 +212,75 @@ void main() {
       cooldown.tryStart(now: start.add(const Duration(seconds: 31))),
       isTrue,
     );
+  });
+
+  test('caps provider cooldown hints to a bounded retry window', () {
+    final cooldown = PasswordResetCooldown();
+    final start = DateTime(2026, 9, 18, 12);
+
+    expect(
+      cooldown.tryStart(now: start, retryAfter: const Duration(minutes: 30)),
+      isTrue,
+    );
+    expect(cooldown.remainingAt(start), const Duration(minutes: 5));
+  });
+
+  test('normalizes invalid cooldown durations to a safe bounded default', () {
+    final cooldown = PasswordResetCooldown(duration: Duration.zero);
+    final start = DateTime(2026, 9, 18, 12);
+
+    expect(cooldown.tryStart(now: start), isTrue);
+    expect(cooldown.remainingAt(start), const Duration(seconds: 30));
+  });
+
+  test('normalizes hash-router callbacks for the SDK exchange', () {
+    final exchangeUri = AuthCallbackParser.exchangeUri(
+      Uri.parse('http://localhost:3000/#/auth?code=fixture-e&type=recovery'),
+    );
+
+    expect(exchangeUri.fragment, isEmpty);
+    expect(exchangeUri.queryParameters['code'], 'fixture-e');
+    expect(exchangeUri.queryParameters['type'], 'recovery');
+  });
+
+  test('recognizes the SDK passwordRecovery redirect event', () {
+    expect(
+      AuthCallbackParser.isPasswordRecoveryRedirectType('passwordRecovery'),
+      isTrue,
+    );
+    expect(
+      AuthCallbackParser.isPasswordRecoveryRedirectType('recovery'),
+      isTrue,
+    );
+    expect(
+      AuthCallbackParser.isPasswordRecoveryRedirectType('signedIn'),
+      isFalse,
+    );
+  });
+
+  test('does not consume a return path owned by another account', () async {
+    SharedPreferences.setMockInitialValues({});
+    await AuthReturnPathStore.save(
+      '/project/account-a',
+      ownerAccountId: 'account-a',
+    );
+
+    expect(await AuthReturnPathStore.consume(accountId: 'account-b'), isNull);
+    expect(
+      await AuthReturnPathStore.consume(accountId: 'account-a'),
+      '/project/account-a',
+    );
+  });
+
+  test('consumes protected return paths once', () async {
+    SharedPreferences.setMockInitialValues({
+      'auth_return_path': '/project/local-1?projectId=local-1',
+    });
+
+    expect(
+      await AuthReturnPathStore.consume(),
+      '/project/local-1?projectId=local-1',
+    );
+    expect(await AuthReturnPathStore.consume(), isNull);
   });
 }

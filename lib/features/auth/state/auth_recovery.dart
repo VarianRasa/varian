@@ -85,14 +85,16 @@ class AuthCallback {
 class AuthCallbackParser {
   const AuthCallbackParser._();
 
-  static const _returnPathKeys = {'returnTo', 'next', 'redirectTo'};
-  static const _safeReturnQueryKeys = {
+  static const _returnPathKeys = ['returnTo', 'next', 'redirectTo'];
+  static const _safeReturnQueryKeys = [
     'projectId',
     'meetingId',
     'section',
     'embed',
     'stage',
-  };
+    'roomId',
+    'role',
+  ];
 
   static AuthCallback parse(Uri uri) {
     final parameters = _parameters(uri);
@@ -102,9 +104,7 @@ class AuthCallbackParser {
     final error = parameters['error']?.trim().toLowerCase();
     final errorCode = parameters['error_code']?.trim().toLowerCase();
     final errorDescription = parameters['error_description']?.trim();
-    final safeReturnPath = _safeLocalPath(
-      parameters['returnTo'] ?? parameters['next'] ?? parameters['redirectTo'],
-    );
+    final safeReturnPath = _firstSafeReturnPath(parameters);
 
     AuthCallbackKind kind;
     if (parameters['encoding_error'] == 'malformed' ||
@@ -139,17 +139,47 @@ class AuthCallbackParser {
     );
   }
 
+  /// Builds the short-lived URI that Supabase needs for its callback
+  /// exchange. Flutter's hash-router puts callback parameters after the
+  /// fragment (`/#/auth?code=...`), while GoTrue expects them in the query.
+  /// Only documented auth fields are copied; return paths and arbitrary
+  /// callback input never cross the SDK boundary.
+  static Uri exchangeUri(Uri uri) {
+    const exchangeKeys = {
+      'code',
+      'access_token',
+      'refresh_token',
+      'expires_in',
+      'token_type',
+      'provider_token',
+      'provider_refresh_token',
+      'type',
+      'error',
+      'error_code',
+      'error_description',
+    };
+    final parameters = _parameters(uri);
+    final exchangeParameters = <String, String>{};
+    for (final key in exchangeKeys) {
+      final value = parameters[key];
+      if (value != null && value.isNotEmpty) {
+        exchangeParameters[key] = value;
+      }
+    }
+    return Uri(
+      scheme: uri.scheme,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: uri.path,
+      queryParameters: exchangeParameters,
+    );
+  }
+
   /// Removes callback credentials and error details while preserving a safe
   /// local return path when one was supplied by the application.
   static Uri cleanedUri(Uri uri) {
     final parameters = _parameters(uri);
-    final candidateKey = _returnPathKeys.firstWhere(
-      (key) => _safeLocalPath(parameters[key]) != null,
-      orElse: () => '',
-    );
-    final candidate = candidateKey.isEmpty
-        ? null
-        : _safeLocalPath(parameters[candidateKey]);
+    final candidate = _firstSafeReturnPath(parameters);
     final cleaned = Uri(
       scheme: uri.scheme,
       host: uri.host,
@@ -159,6 +189,21 @@ class AuthCallbackParser {
       fragment: '',
     );
     return Uri.parse(_stripEmptySuffix(cleaned.toString()));
+  }
+
+  /// GoTrue uses the URL type `recovery` for implicit callbacks and the
+  /// AuthChangeEvent name `passwordRecovery` for PKCE callbacks.
+  static bool isPasswordRecoveryRedirectType(String? redirectType) {
+    final normalized = redirectType?.trim().toLowerCase();
+    return normalized == 'recovery' || normalized == 'passwordrecovery';
+  }
+
+  static String? _firstSafeReturnPath(Map<String, String> parameters) {
+    for (final key in _returnPathKeys) {
+      final path = _safeLocalPath(parameters[key]);
+      if (path != null) return path;
+    }
+    return null;
   }
 
   static bool isAuthCallbackUri(Uri uri) => parse(uri).isAuthCallback;
@@ -329,12 +374,25 @@ class AuthCallbackParser {
   }
 }
 
+final passwordResetCooldownProvider = Provider<PasswordResetCooldown>((ref) {
+  return PasswordResetCooldown();
+});
+
 class PasswordResetCooldown {
+  static const _defaultDuration = Duration(seconds: 30);
+  static const _maximumDuration = Duration(minutes: 5);
+
   final Duration duration;
   DateTime? _startedAt;
-  late Duration _activeDuration = duration;
+  late Duration _activeDuration = _safeDuration;
 
-  PasswordResetCooldown({this.duration = const Duration(seconds: 30)});
+  PasswordResetCooldown({this.duration = _defaultDuration});
+
+  Duration get _safeDuration {
+    if (duration <= Duration.zero) return _defaultDuration;
+    if (duration > _maximumDuration) return _maximumDuration;
+    return duration;
+  }
 
   bool get isActive => remainingAt(DateTime.now()) > Duration.zero;
 
@@ -349,14 +407,19 @@ class PasswordResetCooldown {
   bool tryStart({DateTime? now, Duration? retryAfter}) {
     final current = now ?? DateTime.now();
     if (remainingAt(current) > Duration.zero) return false;
-    _activeDuration = retryAfter ?? duration;
+    final requested = retryAfter ?? _safeDuration;
+    _activeDuration = requested < _safeDuration
+        ? _safeDuration
+        : requested > _maximumDuration
+        ? _maximumDuration
+        : requested;
     _startedAt = current;
     return true;
   }
 
   void clear() {
     _startedAt = null;
-    _activeDuration = duration;
+    _activeDuration = _safeDuration;
   }
 }
 
@@ -364,27 +427,57 @@ class AuthReturnPathStore {
   const AuthReturnPathStore._();
 
   static const _key = 'auth_return_path';
+  static const _ownerKey = 'auth_return_path_owner';
 
-  static Future<void> save(String? path) async {
+  /// Stores a sanitized route and, once known, the account that initiated it.
+  /// The owner fence prevents a late account-A cleanup from consuming a path
+  /// saved by account B during a fast account switch.
+  static Future<void> save(String? path, {String? ownerAccountId}) async {
     final safePath = AuthCallbackParser.safeLocalPath(path);
+    final owner = ownerAccountId?.trim();
     final prefs = await SharedPreferences.getInstance();
     if (safePath == null) {
       await prefs.remove(_key);
+      await prefs.remove(_ownerKey);
     } else {
       await prefs.setString(_key, safePath);
+      if (owner == null || owner.isEmpty) {
+        await prefs.remove(_ownerKey);
+      } else {
+        await prefs.setString(_ownerKey, owner);
+      }
     }
   }
 
-  static Future<String?> consume() async {
+  static Future<String?> consume({String? accountId}) async {
     final prefs = await SharedPreferences.getInstance();
+    final owner = prefs.getString(_ownerKey);
+    final normalizedAccountId = accountId?.trim();
+    if (owner != null &&
+        owner.isNotEmpty &&
+        normalizedAccountId != null &&
+        normalizedAccountId != owner) {
+      return null;
+    }
     final safePath = AuthCallbackParser.safeLocalPath(prefs.getString(_key));
     await prefs.remove(_key);
+    await prefs.remove(_ownerKey);
     return safePath;
   }
 
-  static Future<void> clear() async {
+  static Future<void> clear({String? expectedOwner}) async {
     final prefs = await SharedPreferences.getInstance();
+    final owner = prefs.getString(_ownerKey);
+    final normalizedExpectedOwner = expectedOwner?.trim();
+    if (normalizedExpectedOwner != null &&
+        normalizedExpectedOwner.isNotEmpty &&
+        owner != null &&
+        owner.isNotEmpty &&
+        owner != normalizedExpectedOwner) {
+      return;
+    }
     await prefs.remove(_key);
+    await prefs.remove(_ownerKey);
   }
 }
 
@@ -395,12 +488,14 @@ class AuthCallbackSnapshot {
   final AuthCallbackKind kind;
   final String? message;
   final String? returnPath;
+  final int eventId;
 
   const AuthCallbackSnapshot({
     this.status = AuthCallbackStatus.idle,
     this.kind = AuthCallbackKind.none,
     this.message,
     this.returnPath,
+    this.eventId = 0,
   });
 
   AuthCallbackSnapshot copyWith({
@@ -408,6 +503,7 @@ class AuthCallbackSnapshot {
     AuthCallbackKind? kind,
     String? message,
     String? returnPath,
+    int? eventId,
     bool clearMessage = false,
     bool clearReturnPath = false,
   }) => AuthCallbackSnapshot(
@@ -415,6 +511,7 @@ class AuthCallbackSnapshot {
     kind: kind ?? this.kind,
     message: clearMessage ? null : message ?? this.message,
     returnPath: clearReturnPath ? null : returnPath ?? this.returnPath,
+    eventId: eventId ?? this.eventId,
   );
 }
 
@@ -428,6 +525,9 @@ class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
   final Set<String> _handledCallbackKeys = <String>{};
   bool _started = false;
   bool _processing = false;
+  int _eventSequence = 0;
+
+  int _nextEventId() => ++_eventSequence;
 
   AuthCallbackCoordinator(this._clientProvider, {this._ensureReady})
     : super(const AuthCallbackSnapshot());
@@ -463,11 +563,12 @@ class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
     final callbackKey = _callbackKey(uri);
     if (_handledCallbackKeys.contains(callbackKey)) {
       await clearHandledAuthUrl();
-      state = const AuthCallbackSnapshot(
+      state = AuthCallbackSnapshot(
         status: AuthCallbackStatus.error,
         kind: AuthCallbackKind.malformed,
         message:
             'This sign-in link is invalid or already used. Request a new link.',
+        eventId: _nextEventId(),
       );
       return;
     }
@@ -477,6 +578,7 @@ class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
     state = AuthCallbackSnapshot(
       status: AuthCallbackStatus.processing,
       kind: callback.kind,
+      eventId: _nextEventId(),
     );
     try {
       if (callback.kind == AuthCallbackKind.accessDenied ||
@@ -487,6 +589,7 @@ class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
           status: AuthCallbackStatus.error,
           kind: callback.kind,
           message: callback.message,
+          eventId: _nextEventId(),
         );
         return;
       }
@@ -499,33 +602,47 @@ class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
       }
       if (client == null) {
         await clearHandledAuthUrl();
-        state = const AuthCallbackSnapshot(
+        state = AuthCallbackSnapshot(
           status: AuthCallbackStatus.error,
           kind: AuthCallbackKind.malformed,
           message:
               'Cloud authentication is unavailable. Local projects remain available.',
+          eventId: _nextEventId(),
         );
         return;
       }
 
-      final response = await client.auth.getSessionFromUrl(uri);
+      final response = await client.auth.getSessionFromUrl(
+        AuthCallbackParser.exchangeUri(uri),
+      );
       await clearHandledAuthUrl();
-      if (callback.kind == AuthCallbackKind.passwordRecovery ||
-          response.redirectType == 'recovery') {
+      final accountId = response.session.user.id;
+      final isRecovery =
+          callback.kind == AuthCallbackKind.passwordRecovery ||
+          AuthCallbackParser.isPasswordRecoveryRedirectType(
+            response.redirectType,
+          );
+      if (isRecovery) {
         if (callback.safeReturnPath != null) {
-          await AuthReturnPathStore.save(callback.safeReturnPath);
+          await AuthReturnPathStore.save(
+            callback.safeReturnPath,
+            ownerAccountId: accountId,
+          );
         }
         state = AuthCallbackSnapshot(
           status: AuthCallbackStatus.recovery,
           kind: AuthCallbackKind.passwordRecovery,
           message: callback.message,
+          eventId: _nextEventId(),
         );
       } else {
         state = AuthCallbackSnapshot(
           status: AuthCallbackStatus.signedIn,
           kind: AuthCallbackKind.signIn,
           returnPath:
-              await AuthReturnPathStore.consume() ?? callback.safeReturnPath,
+              await AuthReturnPathStore.consume(accountId: accountId) ??
+              callback.safeReturnPath,
+          eventId: _nextEventId(),
         );
       }
     } on AuthException catch (error) {
@@ -543,13 +660,15 @@ class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
           errorCode: null,
           errorDescription: null,
         ).message,
+        eventId: _nextEventId(),
       );
     } catch (_) {
       await clearHandledAuthUrl();
-      state = const AuthCallbackSnapshot(
+      state = AuthCallbackSnapshot(
         status: AuthCallbackStatus.error,
         kind: AuthCallbackKind.malformed,
         message: 'This sign-in link could not be verified. Request a new one.',
+        eventId: _nextEventId(),
       );
     } finally {
       _processing = false;

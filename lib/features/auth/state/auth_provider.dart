@@ -5,11 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../app/supabase_bootstrap.dart';
+import '../../../data/local/account_scoped_local_storage.dart';
+import '../../../data/local/local_storage_service.dart';
 import '../../../data/remote/backend_config.dart';
 import '../../../data/remote/supabase_app_config.dart';
 import '../../../data/remote/supabase_service.dart';
 import '../../canvas/state/autosave_controller.dart';
 import '../../collaboration/state/collaboration_session_provider.dart';
+import '../../home/state/home_provider.dart';
+import '../../meeting/state/meeting_controller.dart';
 import 'auth_recovery.dart';
 
 final authUserProvider = StreamProvider<User?>((ref) {
@@ -18,21 +22,53 @@ final authUserProvider = StreamProvider<User?>((ref) {
   return (() async* {
     var previousUserId =
         client.auth.currentSession?.user.id ?? client.auth.currentUser?.id;
+    var transitionGeneration = 0;
     yield client.auth.currentSession?.user ?? client.auth.currentUser;
     yield* client.auth.onAuthStateChange
-        .asyncMap((change) async {
+        .map((change) {
           final nextUser = change.session?.user;
           final nextUserId = nextUser?.id;
-          if (previousUserId != null && previousUserId != nextUserId) {
-            await clearAccountScopedAuthState();
-            invalidateAccountScopedProviders(ref);
+          final previousAccountId = previousUserId;
+          if (previousAccountId != null && previousAccountId != nextUserId) {
+            final generation = ++transitionGeneration;
+            unawaited(
+              _cleanUpAccountTransition(
+                ref,
+                generation: generation,
+                transitionGeneration: () => transitionGeneration,
+                previousAccountId: previousAccountId,
+              ),
+            );
           }
+          // Publish the new auth state before cleanup. Protected routes and
+          // account controls must gate the new session immediately.
           previousUserId = nextUserId;
           return nextUser;
         })
         .handleError((_) {});
   })();
 });
+
+Future<void> _cleanUpAccountTransition(
+  Ref ref, {
+  required int generation,
+  required int Function() transitionGeneration,
+  required String previousAccountId,
+}) async {
+  try {
+    await discardActiveCollaborationCloudState(
+      expectedAccountId: previousAccountId,
+    );
+    await clearAccountScopedAuthState(
+      discardControllers: false,
+      expectedAccountId: previousAccountId,
+    );
+    if (generation != transitionGeneration()) return;
+    await invalidateAccountScopedProviders(ref);
+  } catch (_) {
+    // Auth publication remains authoritative even when cleanup is degraded.
+  }
+}
 
 final authServiceProvider = Provider<AuthService>((ref) {
   return AuthService.lazy(
@@ -182,14 +218,21 @@ class AuthService {
 
   Future<void> signOut() async {
     final client = _currentClient;
+    final outgoingAccountId =
+        client?.auth.currentUser?.id ??
+        client?.auth.currentSession?.user.id ??
+        _currentSupabaseAccountId();
     if (client == null) {
-      await clearAccountScopedAuthState();
+      await clearAccountScopedAuthState(expectedAccountId: outgoingAccountId);
       return;
     }
     try {
       await client.auth.signOut();
     } finally {
-      await clearAccountScopedAuthState();
+      // The auth stream may publish a replacement account before this remote
+      // sign-out future completes. Fence cleanup to the outgoing account so a
+      // late completion cannot erase the replacement account's state.
+      await clearAccountScopedAuthState(expectedAccountId: outgoingAccountId);
     }
   }
 
@@ -206,12 +249,61 @@ class AuthService {
   }
 }
 
-Future<void> clearAccountScopedAuthState() async {
+Future<void> clearAccountScopedAuthState({
+  bool discardControllers = true,
+  String? expectedAccountId,
+}) async {
+  if (discardControllers) {
+    await discardActiveCollaborationCloudState(
+      expectedAccountId: expectedAccountId,
+    );
+  }
+  bool shouldClear() {
+    final currentAccountId = _currentSupabaseAccountId();
+    if (expectedAccountId == null) {
+      // Unscoped cleanup is allowed only after the app is unauthenticated.
+      return currentAccountId == null;
+    }
+    // A signed-out session has no replacement account to protect. If another
+    // account is already active, a late cleanup belongs to the old account.
+    return currentAccountId == null || currentAccountId == expectedAccountId;
+  }
+
   await Future.wait([
-    _clearSafely(CollaborationRoomCache.clearAll),
-    _clearSafely(clearAccountScopedBackendConfig),
-    _clearSafely(AuthReturnPathStore.clear),
+    _clearSafely(() async {
+      if (!shouldClear()) return;
+      await CollaborationRoomCache.clearAll(
+        expectedAccountId: expectedAccountId,
+      );
+    }),
+    _clearSafely(
+      () => LocalStorageService().clearAccountScopedCollaborationMetadata(
+        expectedAccountId: expectedAccountId,
+        shouldClear: shouldClear,
+      ),
+    ),
+    _clearSafely(
+      () => LocalStorageService().clearAllAccountScopedCollaborationQueues(
+        shouldClear: shouldClear,
+      ),
+    ),
+    _clearSafely(
+      () => clearAccountScopedBackendConfig(shouldClear: shouldClear),
+    ),
+    _clearSafely(() async {
+      if (!shouldClear()) return;
+      await AuthReturnPathStore.clear(expectedOwner: expectedAccountId);
+    }),
   ]);
+}
+
+String? _currentSupabaseAccountId() {
+  try {
+    final client = Supabase.instance.client;
+    return client.auth.currentUser?.id ?? client.auth.currentSession?.user.id;
+  } catch (_) {
+    return null;
+  }
 }
 
 Future<void> _clearSafely(Future<void> Function() operation) async {
@@ -222,10 +314,14 @@ Future<void> _clearSafely(Future<void> Function() operation) async {
   }
 }
 
-void invalidateAccountScopedProviders(Ref ref) {
+Future<void> invalidateAccountScopedProviders(Ref ref) async {
   ref.invalidate(backendConfigProvider);
+  ref.invalidate(homeProjectsProvider);
+  unawaited(ref.read(homeProjectsProvider.notifier).loadProjects());
   ref.invalidate(supabaseSyncServiceProvider);
+  ref.invalidate(autosaveControllerProvider);
   ref.invalidate(collaborationSessionProvider);
+  ref.invalidate(meetingControllerProvider);
 }
 
 /// Keep provider invalidation deterministic after a deferred bootstrap.

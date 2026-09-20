@@ -7,6 +7,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/localization/app_localizations.dart';
 import '../../../app/responsive.dart';
+import '../../../app/supabase_bootstrap.dart';
+import '../../../data/remote/supabase_service.dart';
 import '../../../app/theme.dart';
 import '../../../app/widgets/forui_primitives.dart';
 import '../../../app/widgets/varian_logo.dart';
@@ -67,7 +69,31 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   @override
   void initState() {
     super.initState();
-    _resetCooldown = widget.resetCooldown ?? PasswordResetCooldown();
+    _resetCooldown =
+        widget.resetCooldown ?? ref.read(passwordResetCooldownProvider);
+    _cooldownRemaining = _resetCooldown.remainingAt(DateTime.now());
+    if (_cooldownRemaining > Duration.zero) _scheduleCooldownTicker();
+    if (widget.returnPath != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_resumeProtectedReturn());
+      });
+    }
+  }
+
+  Future<void> _resumeProtectedReturn() async {
+    final status = defaultSupabaseBootstrap.state.status;
+    if (status == SupabaseBootstrapStatus.deferred ||
+        status == SupabaseBootstrapStatus.initializing) {
+      await defaultSupabaseBootstrap.ensureReady(explicit: true);
+    }
+    if (!mounted) return;
+    final client = ref.read(supabaseClientProvider);
+    final session = client?.auth.currentSession;
+    if (session == null) return;
+    final returnPath = await _consumeReturnPathAfterAuth(
+      accountId: session.user.id,
+    );
+    if (mounted) context.go(returnPath ?? '/');
   }
 
   @override
@@ -115,26 +141,48 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         : 'TRY AGAIN IN ${seconds}s';
   }
 
-  void _startResetCooldown({Duration? retryAfter}) {
-    _resetCooldown.tryStart(retryAfter: retryAfter);
+  void _scheduleCooldownTicker() {
     _cooldownTimer?.cancel();
     void tick() {
-      if (!mounted) return;
       final remaining = _resetCooldown.remainingAt(DateTime.now());
-      setState(() => _cooldownRemaining = remaining);
-      if (remaining <= Duration.zero) {
-        _cooldownTimer?.cancel();
+      if (mounted) {
+        setState(() => _cooldownRemaining = remaining);
+      } else {
+        _cooldownRemaining = remaining;
       }
+      if (remaining <= Duration.zero) _cooldownTimer?.cancel();
     }
 
     tick();
-    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (_) => tick());
+    if (_cooldownRemaining > Duration.zero) {
+      _cooldownTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => tick(),
+      );
+    }
+  }
+
+  void _startResetCooldown({Duration? retryAfter}) {
+    _resetCooldown.tryStart(retryAfter: retryAfter);
+    _scheduleCooldownTicker();
   }
 
   Future<String?> _returnPath() async {
     final path = AuthCallbackParser.safeLocalPath(widget.returnPath);
-    await AuthReturnPathStore.save(path);
+    await AuthReturnPathStore.save(
+      path,
+      ownerAccountId: ref.read(authServiceProvider).currentUser?.id,
+    );
     return path;
+  }
+
+  Future<String?> _consumeReturnPathAfterAuth({String? accountId}) async {
+    final explicitPath = AuthCallbackParser.safeLocalPath(widget.returnPath);
+    if (explicitPath != null) {
+      await AuthReturnPathStore.clear(expectedOwner: accountId);
+      return explicitPath;
+    }
+    return AuthReturnPathStore.consume(accountId: accountId);
   }
 
   Future<void> _submit() async {
@@ -174,7 +222,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           email: _emailController.text,
           password: _passwordController.text,
         );
-        if (mounted) context.go(await _returnPath() ?? '/');
+        final returnPath = await _consumeReturnPathAfterAuth(
+          accountId: auth.currentUser?.id,
+        );
+        if (mounted) context.go(returnPath ?? '/');
       } else if (_mode == _AuthMode.signUp) {
         final hasSession = await auth.signUp(
           email: _emailController.text,
@@ -182,7 +233,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         );
         if (!mounted) return;
         if (hasSession) {
-          context.go(await _returnPath() ?? '/');
+          final returnPath = await _consumeReturnPathAfterAuth(
+            accountId: auth.currentUser?.id,
+          );
+          if (mounted) context.go(returnPath ?? '/');
         } else {
           setState(() {
             _message = CreativeStudioLocalizations.of(
@@ -191,7 +245,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           });
         }
       } else {
-        await _returnPath();
+        await AuthReturnPathStore.clear();
         await auth.sendPasswordReset(_emailController.text);
         if (!mounted) return;
         _startResetCooldown();
@@ -232,6 +286,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     try {
       await _returnPath();
       final launched = await ref.read(authServiceProvider).signInWithGoogle();
+      if (!launched) {
+        await AuthReturnPathStore.clear();
+      }
       if (!launched && mounted) {
         setState(() {
           _error = CreativeStudioLocalizations.of(
@@ -240,6 +297,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         });
       }
     } catch (error) {
+      await AuthReturnPathStore.clear();
       if (mounted) {
         setState(
           () => _error = AuthService.friendlyErrorFor(
@@ -516,10 +574,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             ],
             const SizedBox(height: 16),
             UiButton(
+              // Keep the email action enabled while cloud is unavailable so
+              // local validation stays actionable and no network request is
+              // attempted for incomplete input. _submit gates cloud work
+              // only after the local checks pass.
               onPressed:
-                  _busy ||
-                      !auth.canAttempt ||
-                      (_mode == _AuthMode.reset && _resetCooldown.isActive)
+                  _busy || (_mode == _AuthMode.reset && _resetCooldown.isActive)
                   ? null
                   : _submit,
               mainAxisSize: MainAxisSize.max,
