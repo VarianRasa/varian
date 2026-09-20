@@ -222,6 +222,13 @@ class AuthService {
         client?.auth.currentUser?.id ??
         client?.auth.currentSession?.user.id ??
         _currentSupabaseAccountId();
+    // Clear any route saved by the outgoing flow before a replacement account
+    // can publish a session. Owner matching preserves a path created later by
+    // the replacement account. An anonymous flow is fenced by the scoped
+    // cleanup below instead of clearing an active replacement path.
+    if (outgoingAccountId != null) {
+      await AuthReturnPathStore.clear(expectedOwner: outgoingAccountId);
+    }
     if (client == null) {
       await clearAccountScopedAuthState(expectedAccountId: outgoingAccountId);
       return;

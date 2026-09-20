@@ -100,6 +100,22 @@ void main() {
   });
 
   test(
+    'fenced cleanup clears the outgoing return path after sign-out',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'auth_return_path': '/project/previous-account',
+        'auth_return_path_owner': 'fixture-a',
+      });
+
+      await clearAccountScopedAuthState(expectedAccountId: 'fixture-a');
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('auth_return_path'), isNull);
+      expect(prefs.getString('auth_return_path_owner'), isNull);
+    },
+  );
+
+  test(
     'account-scoped cleanup does not clear replacement account metadata',
     () async {
       final created = DateTime(2026, 9, 19);
