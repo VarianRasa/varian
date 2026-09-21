@@ -110,13 +110,20 @@ class AuthCallbackParser {
     if (parameters['encoding_error'] == 'malformed' ||
         parameters['fragment_error'] == 'malformed') {
       kind = AuthCallbackKind.malformed;
-    } else if ((type == 'recovery' || type == 'passwordrecovery') &&
-        (hasCode || hasAccessToken)) {
-      kind = AuthCallbackKind.passwordRecovery;
     } else if (_isExpired(errorCode, error, errorDescription)) {
+      // Provider errors are authoritative even when a callback also contains
+      // stale credentials. Never route an expired recovery link to password
+      // update just because a code or access token is present.
       kind = AuthCallbackKind.expired;
     } else if (error == 'access_denied' || errorCode == 'access_denied') {
       kind = AuthCallbackKind.accessDenied;
+    } else if (_hasProviderError(errorCode, error, errorDescription)) {
+      // Unknown provider errors must remain a safe error state rather than
+      // being treated as a successful sign-in callback.
+      kind = AuthCallbackKind.malformed;
+    } else if ((type == 'recovery' || type == 'passwordrecovery') &&
+        (hasCode || hasAccessToken)) {
+      kind = AuthCallbackKind.passwordRecovery;
     } else if (hasCode || hasAccessToken) {
       kind = type == 'recovery'
           ? AuthCallbackKind.passwordRecovery
@@ -280,6 +287,16 @@ class AuthCallbackParser {
             key == 'fragment_error' ||
             key == 'encoding_error',
       );
+
+  static bool _hasProviderError(
+    String? errorCode,
+    String? error,
+    String? description,
+  ) => [
+    errorCode,
+    error,
+    description,
+  ].any((value) => value?.trim().isNotEmpty == true);
 
   static bool _isExpired(
     String? errorCode,

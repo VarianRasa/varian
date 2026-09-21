@@ -101,6 +101,14 @@ void main() {
       ),
       const Duration(seconds: 60),
     );
+    expect(
+      AuthService.friendlyError('The password recovery link has expired'),
+      'This link is expired or invalid. Request a new one.',
+    );
+    expect(
+      AuthService.friendlyError('Authentication is unavailable right now.'),
+      'Authentication is unavailable right now. Local projects remain available.',
+    );
   });
 
   test('checks Supabase initialization safely before client setup', () {

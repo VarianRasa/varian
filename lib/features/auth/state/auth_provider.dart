@@ -171,15 +171,27 @@ class AuthService {
         message.contains('429')) {
       return 'Too many attempts. Try again in a moment.';
     }
+    if (message.contains('expired') ||
+        message.contains('invalid link') ||
+        message.contains('link_invalid') ||
+        message.contains('invalid grant')) {
+      return 'This link is expired or invalid. Request a new one.';
+    }
+    if (message.contains('access denied') ||
+        message.contains('access_denied')) {
+      return 'This sign-in link was denied. Request a new one or try again.';
+    }
+    if (message.contains('authentication is unavailable') ||
+        message.contains('cloud backend is not configured') ||
+        message.contains('cloud services are unavailable')) {
+      return 'Authentication is unavailable right now. Local projects remain available.';
+    }
     if (message.contains('password should be at least') ||
         message.contains('password')) {
       return 'The password does not meet the requirements.';
     }
     if (message.contains('network') || message.contains('connection')) {
       return 'Connection problem. Check your internet and try again.';
-    }
-    if (message.contains('expired') || message.contains('invalid link')) {
-      return 'This link is expired or invalid. Request a new one.';
     }
     return 'Authentication failed. Check your details and try again.';
   }
@@ -208,6 +220,10 @@ class AuthService {
         'Kata sandi tidak memenuhi persyaratan.',
       'Too many attempts. Try again in a moment.' =>
         'Terlalu banyak percobaan. Coba lagi sebentar.',
+      'This sign-in link was denied. Request a new one or try again.' =>
+        'Tautan masuk ditolak. Minta tautan baru atau coba lagi.',
+      'Authentication is unavailable right now. Local projects remain available.' =>
+        'Autentikasi sedang tidak tersedia. Proyek lokal tetap dapat digunakan.',
       'Connection problem. Check your internet and try again.' =>
         'Masalah koneksi. Periksa internet lalu coba lagi.',
       'This link is expired or invalid. Request a new one.' =>

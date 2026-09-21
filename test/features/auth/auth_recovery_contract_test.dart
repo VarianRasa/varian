@@ -56,6 +56,26 @@ void main() {
       expect(AuthCallbackParser.cleanedUri(expired.uri).query, isEmpty);
     });
 
+    test('provider errors take precedence over callback credentials', () {
+      final expiredRecovery = AuthCallbackParser.parse(
+        Uri.parse(
+          'http://localhost:3000/auth?type=recovery&code=fixture-recovery&error=access_denied&error_code=otp_expired',
+        ),
+      );
+      final deniedSignIn = AuthCallbackParser.parse(
+        Uri.parse(
+          'http://localhost:3000/auth?code=fixture-sign-in&error=access_denied',
+        ),
+      );
+
+      expect(expiredRecovery.kind, AuthCallbackKind.expired);
+      expect(deniedSignIn.kind, AuthCallbackKind.accessDenied);
+      expect(
+        AuthCallbackParser.exchangeUri(expiredRecovery.uri).query,
+        isEmpty,
+      );
+    });
+
     test(
       'rejects unsafe return paths and preserves only safe navigation state',
       () {
