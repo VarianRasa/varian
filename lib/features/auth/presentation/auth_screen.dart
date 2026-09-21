@@ -179,7 +179,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   Future<String?> _consumeReturnPathAfterAuth({String? accountId}) async {
     final explicitPath = AuthCallbackParser.safeLocalPath(widget.returnPath);
     if (explicitPath != null) {
-      await AuthReturnPathStore.clear(expectedOwner: accountId);
+      await AuthReturnPathStore.clearIfMatches(
+        explicitPath,
+        expectedOwner: accountId,
+      );
       return explicitPath;
     }
     return AuthReturnPathStore.consume(accountId: accountId);

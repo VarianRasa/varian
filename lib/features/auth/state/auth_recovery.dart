@@ -518,6 +518,33 @@ class AuthReturnPathStore {
       await prefs.remove(_ownerKey);
     });
   }
+
+  /// Clears an explicitly handled route only when it is still the same
+  /// sanitized path saved by this auth flow. This prevents a late callback or
+  /// sign-out cleanup from deleting a replacement account's newer path.
+  static Future<void> clearIfMatches(String? path, {String? expectedOwner}) {
+    return _enqueue(() async {
+      final safePath = AuthCallbackParser.safeLocalPath(path);
+      if (safePath == null) return;
+      final prefs = await SharedPreferences.getInstance();
+      final currentPath = AuthCallbackParser.safeLocalPath(
+        prefs.getString(_key),
+      );
+      if (currentPath != safePath) return;
+
+      final owner = prefs.getString(_ownerKey);
+      final normalizedExpectedOwner = expectedOwner?.trim();
+      if (normalizedExpectedOwner != null &&
+          normalizedExpectedOwner.isNotEmpty &&
+          (owner == null ||
+              owner.isEmpty ||
+              owner != normalizedExpectedOwner)) {
+        return;
+      }
+      await prefs.remove(_key);
+      await prefs.remove(_ownerKey);
+    });
+  }
 }
 
 enum AuthCallbackStatus { idle, processing, recovery, signedIn, error }

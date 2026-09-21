@@ -292,6 +292,38 @@ void main() {
     );
   });
 
+  test('clears a matching explicit return path after authentication', () async {
+    SharedPreferences.setMockInitialValues({
+      'auth_return_path': '/project/current?projectId=current',
+      'auth_return_path_owner': 'account-b',
+    });
+
+    await AuthReturnPathStore.clearIfMatches(
+      '/project/current?projectId=current',
+      expectedOwner: 'account-b',
+    );
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('auth_return_path'), isNull);
+  });
+
+  test(
+    'preserves a different replacement return path when paths do not match',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'auth_return_path': '/project/replacement',
+      });
+
+      await AuthReturnPathStore.clearIfMatches(
+        '/project/current',
+        expectedOwner: 'account-b',
+      );
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('auth_return_path'), '/project/replacement');
+    },
+  );
+
   test('consumes protected return paths once', () async {
     SharedPreferences.setMockInitialValues({
       'auth_return_path': '/project/local-1?projectId=local-1',
