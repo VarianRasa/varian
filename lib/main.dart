@@ -9,6 +9,7 @@ import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app/platform/desktop_window_manager.dart';
 import 'app/runtime_bootstrap.dart';
@@ -34,6 +35,7 @@ import 'features/meeting/presentation/meeting_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) usePathUrlStrategy();
   ErrorWidget.builder = (details) =>
       BootstrapFatalErrorSurface(details: details);
   if (defaultTargetPlatform == TargetPlatform.windows) {
