@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/domain/models/document.dart';
 
 import 'project_preview.dart';
 import 'project_preview_load_scheduler.dart';
@@ -29,7 +30,7 @@ class _DeferredProjectPreviewState extends State<DeferredProjectPreview> {
       ProjectPreviewLoadScheduler();
 
   late final bool _deferForPlatform;
-  late Future<void> _ready;
+  late Future<CanvasDocument?> _ready;
 
   @override
   void initState() {
@@ -50,23 +51,25 @@ class _DeferredProjectPreviewState extends State<DeferredProjectPreview> {
     }
   }
 
-  Future<void> _schedulePreview() {
-    if (!_deferForPlatform) return Future<void>.value();
+  Future<CanvasDocument?> _schedulePreview() {
+    if (!_deferForPlatform) return Future<CanvasDocument?>.value();
+    final projectId = widget.project.id;
     return _scheduler.schedule(() async {
       await WidgetsBinding.instance.endOfFrame;
+      return await LocalStorageService().loadDocument(projectId);
     });
   }
 
   @override
   Widget build(BuildContext context) {
     if (!_deferForPlatform) return ProjectPreview(project: widget.project);
-    return FutureBuilder<void>(
+    return FutureBuilder<CanvasDocument?>(
       future: _ready,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const ColoredBox(color: Colors.transparent);
         }
-        return ProjectPreview(project: widget.project);
+        return ProjectPreview(project: widget.project, documentFuture: _ready);
       },
     );
   }

@@ -4,56 +4,104 @@ import 'package:flutter/material.dart';
 import 'package:forui/forui.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/forui_primitives.dart';
-import '../../../../data/local/local_storage_service.dart';
+import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/domain/models/document.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/viewport.dart' as canvas_model;
+import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
+import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
+import 'package:varian/features/canvas/domain/canvas_precision.dart';
 
-class ProjectPreview extends StatelessWidget {
+class ProjectPreview extends StatefulWidget {
   final LocalProjectMetadata project;
+  final Future<CanvasDocument?>? documentFuture;
 
-  const ProjectPreview({required this.project, super.key});
+  const ProjectPreview({required this.project, this.documentFuture, super.key});
+
+  @override
+  State<ProjectPreview> createState() => _ProjectPreviewState();
+}
+
+class _ProjectPreviewState extends State<ProjectPreview> {
+  late Future<CanvasDocument?> _documentFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _documentFuture = widget.documentFuture ?? _loadDocument();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProjectPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.project.id != widget.project.id ||
+        oldWidget.project.updatedAt != widget.project.updatedAt ||
+        oldWidget.documentFuture != widget.documentFuture) {
+      _documentFuture = widget.documentFuture ?? _loadDocument();
+    }
+  }
+
+  Future<CanvasDocument?> _loadDocument() =>
+      LocalStorageService().loadDocument(widget.project.id);
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.theme.appTokens;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        CustomPaint(painter: _ProjectPreviewPainter(tokens)),
-        Positioned(
-          top: 12,
-          left: 12,
-          child: UiBadge(
-            _statusLabel(project.status),
-            variant: FBadgeVariant.secondary,
+    return RepaintBoundary(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          FutureBuilder<CanvasDocument?>(
+            future: _documentFuture,
+            builder: (context, snapshot) {
+              final document = snapshot.data;
+              final loading =
+                  snapshot.connectionState == ConnectionState.waiting;
+              final hasNodes =
+                  document?.nodes.any((node) => node.visible) == true;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  CustomPaint(
+                    painter: _ProjectPreviewPainter(
+                      document: document,
+                      tokens: tokens,
+                    ),
+                  ),
+                  if (!loading && (snapshot.hasError || !hasNodes))
+                    _EmptyCanvasPreview(
+                      error: snapshot.hasError,
+                      tokens: tokens,
+                    ),
+                ],
+              );
+            },
           ),
-        ),
-        if (project.isPinned)
-          const Positioned(
-            top: 12,
-            right: 12,
-            child: UiBadge('PINNED', variant: FBadgeVariant.outline),
+          Positioned(
+            top: 10,
+            left: 10,
+            child: UiBadge(
+              _statusLabel(widget.project.status),
+              variant: FBadgeVariant.secondary,
+            ),
           ),
-        Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.dashboard_customize_outlined,
-                size: 28,
-                color: tokens.textMuted.withValues(alpha: .7),
+          if (widget.project.isPinned)
+            const Positioned(
+              top: 10,
+              right: 10,
+              child: UiBadge('PINNED', variant: FBadgeVariant.outline),
+            ),
+          if (widget.project.isCollaborationRoom)
+            Positioned(
+              left: 10,
+              bottom: 10,
+              child: UiBadge(
+                'ROOM ${widget.project.collaborationRoomCode}',
+                variant: FBadgeVariant.outline,
               ),
-              const SizedBox(height: 6),
-              Text(
-                'CANVAS WORKSPACE',
-                style: context.theme.typography.body.xs.copyWith(
-                  color: tokens.textMuted,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.1,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+            ),
+        ],
+      ),
     );
   }
 
@@ -64,82 +112,108 @@ class ProjectPreview extends StatelessWidget {
   };
 }
 
-class _ProjectPreviewPainter extends CustomPainter {
+class _EmptyCanvasPreview extends StatelessWidget {
+  final bool error;
   final AppTokens tokens;
 
-  const _ProjectPreviewPainter(this.tokens);
+  const _EmptyCanvasPreview({required this.error, required this.tokens});
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          error
+              ? Icons.broken_image_outlined
+              : Icons.dashboard_customize_outlined,
+          size: 24,
+          color: tokens.textMuted.withValues(alpha: .72),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          error ? 'PREVIEW UNAVAILABLE' : 'EMPTY CANVAS',
+          style: context.theme.typography.body.xs.copyWith(
+            color: tokens.textMuted,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _ProjectPreviewPainter extends CustomPainter {
+  final CanvasDocument? document;
+  final AppTokens tokens;
+
+  const _ProjectPreviewPainter({required this.document, required this.tokens});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final background = Paint()..color = tokens.panel;
-    canvas.drawRect(Offset.zero & size, background);
+    if (size.width <= 0 || size.height <= 0) return;
 
-    final grid = Paint()
-      ..color = tokens.panelBorder.withValues(alpha: .42)
-      ..strokeWidth = 1;
-    const spacing = 24.0;
-    for (var x = 0.0; x <= size.width; x += spacing) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
+    final palette = CanvasRenderTokens.fromAppTokens(tokens);
+    GridPainter(
+      panX: 0,
+      panY: 0,
+      zoom: 1,
+      tokens: palette,
+      gridPreset: CanvasGridPreset.dots,
+      gridSpacing: 28,
+    ).paint(canvas, size);
+
+    final currentDocument = document;
+    if (currentDocument == null) return;
+
+    final nodes = currentDocument.nodes
+        .where((node) => node.visible)
+        .toList(growable: false);
+    if (nodes.isEmpty) return;
+
+    final sceneBounds = _sceneBounds(nodes);
+    final width = math.max(sceneBounds.width, 1);
+    final height = math.max(sceneBounds.height, 1);
+    final scale = math
+        .min(
+          math.max(size.width - 18, 1) / width,
+          math.max(size.height - 18, 1) / height,
+        )
+        .clamp(0.08, 1.0)
+        .toDouble();
+    final viewport = canvas_model.Viewport(
+      x: size.width / 2 - sceneBounds.center.dx * scale,
+      y: size.height / 2 - sceneBounds.center.dy * scale,
+      zoom: scale,
+    );
+
+    CanvasPainter(
+      nodes: nodes,
+      edges: currentDocument.edges,
+      viewport: viewport,
+      selectedNodeIds: const {},
+      renderTokens: palette,
+      designTokens: currentDocument.tokens,
+      renderForeground: false,
+    ).paint(canvas, size);
+  }
+
+  Rect _sceneBounds(List<CanvasNode> nodes) {
+    var left = nodes.first.x;
+    var top = nodes.first.y;
+    var right = nodes.first.x + nodes.first.width;
+    var bottom = nodes.first.y + nodes.first.height;
+    for (final node in nodes.skip(1)) {
+      left = math.min(left, node.x);
+      top = math.min(top, node.y);
+      right = math.max(right, node.x + node.width);
+      bottom = math.max(bottom, node.y + node.height);
     }
-    for (var y = 0.0; y <= size.height; y += spacing) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-
-    final line = Paint()
-      ..color = tokens.textMuted.withValues(alpha: .34)
-      ..strokeWidth = 1.5
-      ..style = PaintingStyle.stroke;
-    final shape = Paint()
-      ..color = tokens.accent.withValues(alpha: .42)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-    final fill = Paint()..color = tokens.accentSoft.withValues(alpha: .7);
-
-    final center = Offset(size.width * .5, size.height * .52);
-    final left = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: Offset(size.width * .26, size.height * .39),
-        width: math.min(74, size.width * .22),
-        height: 34,
-      ),
-      const Radius.circular(5),
-    );
-    final right = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: Offset(size.width * .73, size.height * .62),
-        width: math.min(74, size.width * .22),
-        height: 34,
-      ),
-      const Radius.circular(5),
-    );
-    final main = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: center,
-        width: math.min(96, size.width * .28),
-        height: 42,
-      ),
-      const Radius.circular(6),
-    );
-
-    canvas.drawRRect(left, fill);
-    canvas.drawRRect(right, fill);
-    canvas.drawRRect(main, fill);
-    canvas.drawRRect(left, shape);
-    canvas.drawRRect(right, shape);
-    canvas.drawRRect(main, shape);
-    canvas.drawLine(
-      Offset(left.right, left.center.dy),
-      Offset(main.left, main.center.dy),
-      line,
-    );
-    canvas.drawLine(
-      Offset(main.right, main.center.dy),
-      Offset(right.left, right.center.dy),
-      line,
-    );
+    return Rect.fromLTRB(left, top, right, bottom).inflate(24);
   }
 
   @override
   bool shouldRepaint(covariant _ProjectPreviewPainter oldDelegate) =>
-      oldDelegate.tokens != tokens;
+      oldDelegate.document != document || oldDelegate.tokens != tokens;
 }
