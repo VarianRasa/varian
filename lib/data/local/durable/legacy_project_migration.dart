@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import '../../../features/history/snapshot_manager.dart';
 import '../local_storage_service.dart';
 import 'durable_project_store.dart';
@@ -7,10 +9,7 @@ import 'durable_project_store.dart';
 /// Copies recoverable project data from SharedPreferences into the durable
 /// project store without deleting the compatibility source.
 final class LegacyProjectMigration {
-  LegacyProjectMigration({
-    required this.store,
-    required this.legacy,
-  });
+  LegacyProjectMigration({required this.store, required this.legacy});
 
   final DurableProjectStore store;
   final LocalStorageService legacy;
@@ -18,7 +17,15 @@ final class LegacyProjectMigration {
   Future<void> run() async {
     final projects = await legacy.getProjects();
     for (final project in projects) {
-      await migrateProject(project.id);
+      try {
+        await migrateProject(project.id);
+      } catch (error) {
+        // One corrupt or unavailable legacy project must not prevent the
+        // remaining projects from becoming durable.
+        debugPrint(
+          '[LegacyProjectMigration] Project ${project.id} deferred: $error',
+        );
+      }
     }
   }
 
@@ -91,8 +98,8 @@ final class LegacyProjectMigration {
 
   static String? _encodeRecords(List<DocumentSnapshotRecord> records) =>
       records.isEmpty
-          ? null
-          : jsonEncode(records.map((record) => record.toJson()).toList());
+      ? null
+      : jsonEncode(records.map((record) => record.toJson()).toList());
 
   static bool _isJsonObject(String payload) {
     try {
