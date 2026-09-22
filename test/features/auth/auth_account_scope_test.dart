@@ -150,6 +150,24 @@ void main() {
   );
 
   test(
+    'owner-fenced cleanup preserves a replacement save invoked first',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'auth_return_path': '/project/previous-account',
+        'auth_return_path_owner': 'fixture-a',
+      });
+
+      final replacement = AuthReturnPathStore.save('/project/replacement');
+      final cleanup = AuthReturnPathStore.clear(expectedOwner: 'fixture-a');
+      await Future.wait([replacement, cleanup]);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('auth_return_path'), '/project/replacement');
+      expect(prefs.getString('auth_return_path_owner'), isNull);
+    },
+  );
+
+  test(
     'account-scoped cleanup does not clear replacement account metadata',
     () async {
       final created = DateTime(2026, 9, 19);
