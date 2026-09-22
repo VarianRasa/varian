@@ -3,6 +3,7 @@ import 'component_payload.dart';
 import 'connector_edge.dart';
 import 'drawing_paper_payload.dart';
 import 'drawing_payload.dart';
+import 'model3d_payload.dart';
 import 'node.dart';
 import 'pdf_annotation.dart';
 import 'rich_text.dart';
@@ -28,6 +29,7 @@ enum NodeType {
   drawingPaper,
   // Infinite Board - Content
   fileCard,
+  model3d,
   linkCard,
   videoCard,
   audioCard,
@@ -83,6 +85,8 @@ abstract class NodePayload {
         return GroupPayload.fromJson(json);
       case NodeType.fileCard:
         return FilePayload.fromJson(json);
+      case NodeType.model3d:
+        return Model3DPayload.fromJson(json);
       case NodeType.linkCard:
         return LinkPayload.fromJson(json);
       case NodeType.videoCard:

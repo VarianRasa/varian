@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/component_payload.dart';
+import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 
@@ -82,6 +83,10 @@ class SearchService {
       case FilePayload p:
         buffer.writeln(p.fileName);
         break;
+      case Model3DPayload p:
+        buffer.writeln(p.displayName);
+        buffer.writeln(p.fileSizeText);
+        break;
       case TodoListPayload p:
         buffer.writeln(p.title);
         for (final i in p.items) {
@@ -157,6 +162,8 @@ class SearchService {
         return p.title;
       case FilePayload p:
         return p.fileName;
+      case Model3DPayload p:
+        return p.displayName;
       case TodoListPayload p:
         return p.title;
       case TablePayload _:
@@ -198,6 +205,8 @@ class SearchService {
         return Icons.link_outlined;
       case NodeType.fileCard:
         return Icons.insert_drive_file_outlined;
+      case NodeType.model3d:
+        return Icons.view_in_ar_outlined;
       case NodeType.todoList:
         return Icons.checklist_outlined;
       case NodeType.tableGrid:
@@ -241,6 +250,8 @@ class SearchService {
         return const Color(0xFF38BDF8);
       case NodeType.fileCard:
         return const Color(0xFFEF4444);
+      case NodeType.model3d:
+        return const Color(0xFF60A5FA);
       case NodeType.todoList:
         return const Color(0xFF34D399);
       case NodeType.tableGrid:

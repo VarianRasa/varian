@@ -22,6 +22,7 @@ enum CanvasTool {
   component,
   comment,
   fileCard,
+  model3d,
   linkCard,
   videoCard,
   audioCard,

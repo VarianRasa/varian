@@ -46,4 +46,28 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('keeps project cards out of the first startup frame', (
+    tester,
+  ) async {
+    final timestamp = DateTime.utc(2026, 9, 18, 12);
+    final project = LocalProjectMetadata(
+      id: 'first-frame-project',
+      name: 'First frame project',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    );
+    SharedPreferences.setMockInitialValues({
+      'ccs_local_projects_list': jsonEncode([project.toJson()]),
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(child: testForuiApp(const HomeScreen())),
+    );
+
+    expect(find.byKey(const ValueKey('project-grid-active')), findsNothing);
+
+    await tester.pump();
+    expect(find.byKey(const ValueKey('project-grid-active')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

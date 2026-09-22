@@ -495,6 +495,7 @@ class _CanvasMinimapPainter extends CustomPainter {
         return tokens.warning;
       case NodeType.image:
       case NodeType.annotatedImage:
+      case NodeType.model3d:
       case NodeType.videoCard:
       case NodeType.audioCard:
         return tokens.success;

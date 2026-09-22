@@ -5,12 +5,13 @@ import 'package:forui/forui.dart';
 
 import '../../../app/theme.dart';
 import '../../../app/widgets/forui_primitives.dart';
+import '../../../domain/models/model3d_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../canvas/utils/canvas_image_cache.dart';
 
 /// The media categories exposed by the node-derived asset library.
-enum AssetLibraryTypeFilter { all, images, files, videos, audio }
+enum AssetLibraryTypeFilter { all, images, files, models3d, videos, audio }
 
 /// Returns visible, source-bearing nodes that can be reused from the library.
 List<CanvasNode> filterAssetLibraryNodes(
@@ -31,6 +32,7 @@ List<CanvasNode> filterAssetLibraryNodes(
 bool _isSupportedType(NodeType type) =>
     type == NodeType.image ||
     type == NodeType.fileCard ||
+    type == NodeType.model3d ||
     type == NodeType.videoCard ||
     type == NodeType.audioCard;
 
@@ -42,6 +44,8 @@ bool _matchesType(NodeType nodeType, AssetLibraryTypeFilter filter) {
       return nodeType == NodeType.image;
     case AssetLibraryTypeFilter.files:
       return nodeType == NodeType.fileCard;
+    case AssetLibraryTypeFilter.models3d:
+      return nodeType == NodeType.model3d;
     case AssetLibraryTypeFilter.videos:
       return nodeType == NodeType.videoCard;
     case AssetLibraryTypeFilter.audio:
@@ -59,6 +63,10 @@ bool _hasSource(CanvasNode node) {
       return _hasText(p.localPath) ||
           _hasText(p.base64Data) ||
           _hasText(p.remoteUrl);
+    case Model3DPayload p:
+      return _hasText(p.modelPath) ||
+          _hasText(p.modelUrl) ||
+          _hasText(p.artifactReference);
     case VideoPayload p:
       return _hasText(p.videoPath) ||
           _hasText(p.videoUrl) ||
@@ -77,6 +85,8 @@ String _searchText(CanvasNode node) {
       values.addAll([p.assetId ?? '', p.caption ?? '']);
     case FilePayload p:
       values.addAll([p.fileName, p.fileExtension, p.description ?? '']);
+    case Model3DPayload p:
+      values.addAll([p.displayName, p.fileSizeText]);
     case VideoPayload p:
       values.addAll([p.title, p.caption ?? '']);
     case AudioPayload p:
@@ -93,6 +103,8 @@ String assetLibraryTypeLabel(NodeType type) {
       return 'Image';
     case NodeType.fileCard:
       return 'File';
+    case NodeType.model3d:
+      return '3D Model';
     case NodeType.videoCard:
       return 'Video';
     case NodeType.audioCard:
@@ -111,6 +123,8 @@ String assetLibraryTitle(CanvasNode node) {
       return assetId?.isNotEmpty == true ? assetId! : 'Image';
     case FilePayload p:
       return p.fileName;
+    case Model3DPayload p:
+      return p.displayName;
     case VideoPayload p:
       return p.title;
     case AudioPayload p:
@@ -203,6 +217,7 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
                         'All': AssetLibraryTypeFilter.all,
                         'Images': AssetLibraryTypeFilter.images,
                         'Files': AssetLibraryTypeFilter.files,
+                        '3D Models': AssetLibraryTypeFilter.models3d,
                         'Video': AssetLibraryTypeFilter.videos,
                         'Audio': AssetLibraryTypeFilter.audio,
                       },
@@ -221,7 +236,7 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
                         icon: Icons.perm_media_outlined,
                         title: 'NO ASSETS FOUND',
                         message:
-                            'Place an image, file, video, or audio asset on the canvas first.',
+                            'Place an image, file, 3D model, video, or audio asset on the canvas first.',
                       )
                     : ListView.separated(
                         shrinkWrap: true,
@@ -376,6 +391,7 @@ class _AssetThumbnailState extends State<_AssetThumbnail> {
     final tokens = context.theme.appTokens;
     final icon = switch (widget.node.type) {
       NodeType.image => Icons.image_outlined,
+      NodeType.model3d => Icons.view_in_ar_outlined,
       NodeType.videoCard => Icons.videocam_outlined,
       NodeType.audioCard => Icons.audiotrack_outlined,
       _ => Icons.insert_drive_file_outlined,

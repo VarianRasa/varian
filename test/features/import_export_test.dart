@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/document.dart';
+import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
@@ -78,6 +79,16 @@ B -->|No| D[Show Error]
           ),
         );
 
+        final model = CanvasNode(
+          id: 'model_1',
+          type: NodeType.model3d,
+          x: 350,
+          y: 240,
+          width: 120,
+          height: 80,
+          payload: Model3DPayload(fileName: 'chair.glb', fileSizeText: '4 KB'),
+        );
+
         const edge = CanvasEdge(
           id: 'e1',
           sourceNodeId: 'rect_1',
@@ -87,7 +98,7 @@ B -->|No| D[Show Error]
 
         final doc = CanvasDocument(
           projectId: 'test_p',
-          nodes: [rect, vectorPath],
+          nodes: [rect, vectorPath, model],
           edges: [edge],
           updatedAt: DateTime.now(),
         );
@@ -97,6 +108,12 @@ B -->|No| D[Show Error]
         expect(svgXml, contains('<svg xmlns="http://www.w3.org/2000/svg"'));
         expect(svgXml, contains('<rect x="10.0" y="20.0"'));
         expect(svgXml, contains('<path d="M 200.0 100.0'));
+        expect(
+          svgXml,
+          contains(
+            '<path d="M 410.0 268.0 l 28 16 v 32 l -28 16 l -28 -16 v -32 z"',
+          ),
+        );
         expect(svgXml, contains('Flow Link'));
         expect(svgXml, contains('</svg>'));
       },

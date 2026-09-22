@@ -23,6 +23,7 @@ import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
+import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/rich_text.dart';
@@ -85,6 +86,9 @@ import 'package:varian/features/media/image_crop_screen.dart';
 import 'package:varian/features/media/map_viewer_screen.dart';
 import 'package:varian/features/media/map_location_preview.dart';
 import 'package:varian/features/media/video_player_screen.dart';
+import 'package:varian/features/model3d/data/model3d_import_service.dart';
+import 'package:varian/features/model3d/data/model3d_validation.dart';
+import 'package:varian/features/model3d/presentation/model3d_node_widget.dart';
 import 'package:varian/features/media/inline_video_card_widget.dart';
 import 'package:varian/features/media/inline_audio_card_widget.dart';
 import 'package:varian/features/video_card/data/video_thumbnail_service.dart';
@@ -189,6 +193,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   final TextEditingController _feedbackController = TextEditingController();
   AutosaveController? _autosaveController;
   final Set<String> _ownedVideoObjectUrls = {};
+  final Map<String, int> _model3DResetCommands = {};
+  final Map<String, int> _model3DRetryCommands = {};
   final DrawingPaperPersistence _drawingPaperPersistence =
       DrawingPaperPersistence();
   final Set<String> _drawingPaperPreviewLoads = {};
@@ -1087,6 +1093,49 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             ),
         ],
       );
+    } else if (node.type == NodeType.model3d && payload is Model3DPayload) {
+      child = Transform.rotate(
+        angle: node.rotation,
+        child: FittedBox(
+          fit: BoxFit.fill,
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: node.width,
+            height: node.height,
+            child: Opacity(
+              opacity: node.opacity,
+              child: Model3DNodeWidget(
+                payload: payload,
+                readOnly: widget.readOnly,
+                canMove: !widget.readOnly && selected,
+                selected: selected,
+                interactive: selected,
+                width: node.width,
+                height: node.height,
+                resetCommand: _model3DResetCommands[node.id] ?? 0,
+                retryCommand: _model3DRetryCommands[node.id] ?? 0,
+                canvasColor: renderTokens.canvas,
+                panelColor: renderTokens.canvas,
+                borderColor: selected
+                    ? renderTokens.accent
+                    : renderTokens.textMuted.withValues(alpha: 0.45),
+                textColor: renderTokens.text,
+                mutedColor: renderTokens.textMuted,
+                onSelect: () =>
+                    ref.read(selectionProvider.notifier).select(node.id),
+                onAutoRotateChanged: widget.readOnly
+                    ? null
+                    : (value) => _setModel3DAutoRotate(node, value),
+                // The header receives deltas in the logical node space after
+                // the viewport transform, so it is already in world units.
+                onDragDelta: (delta) => _moveNodeByDelta(node, delta, 1.0),
+                onSecondaryTap: (globalPosition) =>
+                    _showModel3DContextMenu(globalPosition, node),
+              ),
+            ),
+          ),
+        ),
+      );
     } else if (node.type == NodeType.embed && payload is EmbedPayload) {
       child = Transform.rotate(
         angle: node.rotation,
@@ -1699,7 +1748,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                     child: Listener(
                                       onPointerSignal: (pointerSignal) {
                                         if (pointerSignal
-                                            is PointerScrollEvent) {
+                                                is PointerScrollEvent &&
+                                            !_isPointerOverSelectedModel(
+                                              pointerSignal.position,
+                                            )) {
                                           final delta =
                                               pointerSignal.scrollDelta.dy > 0
                                               ? 0.9
@@ -2181,6 +2233,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                                     !_showAIPanel,
                                               )
                                             : null,
+                                        onModel3dPressed:
+                                            _importModel3DFromToolbar,
                                       ),
                                     ),
                                   if (!widget.readOnly) ..._buildInlineEditor(),
@@ -2269,7 +2323,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                           ),
                         ),
                         if (inspectorVisible && !compactPanels)
-                          const InspectorPanel(),
+                          InspectorPanel(
+                            onResetModel3d: _resetModel3DView,
+                            onRetryModel3d: _retryModel3DPreview,
+                            onReplaceModel3d: _replaceModel3D,
+                          ),
                         if (_showAIPanel &&
                             panelPreferences.showAiStudioButton &&
                             !widget.readOnly &&
@@ -2293,12 +2351,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                       child: LayersPanel(width: compactPanelWidth),
                     ),
                   if (compactPanels && inspectorVisible)
-                    const Positioned(
+                    Positioned(
                       right: 0,
                       top: 0,
                       bottom: 0,
                       width: compactPanelWidth,
-                      child: InspectorPanel(width: compactPanelWidth),
+                      child: InspectorPanel(
+                        width: compactPanelWidth,
+                        onResetModel3d: _resetModel3DView,
+                        onRetryModel3d: _retryModel3DPreview,
+                        onReplaceModel3d: _replaceModel3D,
+                      ),
                     ),
                 ],
               );
@@ -2309,17 +2372,201 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     );
   }
 
+  String _formatModelSize(int byteLength) {
+    if (byteLength < 1024) return '$byteLength B';
+    if (byteLength < 1024 * 1024) {
+      return '${(byteLength / 1024).toStringAsFixed(1)} KB';
+    }
+    if (byteLength < 1024 * 1024 * 1024) {
+      return '${(byteLength / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(byteLength / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  Future<CanvasNode?> _createModel3DNode(
+    Uint8List bytes, {
+    required String fileName,
+    required Offset worldPosition,
+  }) async {
+    try {
+      final result = await Model3DImportService(
+        syncService: ref.read(supabaseSyncServiceProvider),
+      ).importBytes(bytes, fileName: fileName, projectId: widget.projectId);
+      if (!mounted) return null;
+      final artifact = result.artifact;
+      return CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.model3d,
+        x: worldPosition.dx - 160,
+        y: worldPosition.dy - 120,
+        width: 320,
+        height: 240,
+        payload: Model3DPayload(
+          fileName: result.fileName,
+          fileSizeText: _formatModelSize(result.byteLength),
+          modelPath: artifact.path,
+          modelUrl: artifact.url ?? result.remoteUrl,
+          artifactReference: artifact.reference,
+        ),
+      );
+    } on Model3DValidationException catch (error) {
+      if (mounted) {
+        showUiToast(context, error.message, variant: UiToastVariant.error);
+      }
+    } catch (error) {
+      debugPrint('[CanvasEditorSurface] Error importing GLB: $error');
+      if (mounted) {
+        showUiToast(
+          context,
+          'The GLB model could not be imported.',
+          variant: UiToastVariant.error,
+        );
+      }
+    }
+    return null;
+  }
+
+  Future<Uint8List?> _readDroppedModelBytes(DropItem file) async {
+    try {
+      final bytes = await file.readAsBytes();
+      if (bytes.isNotEmpty) return bytes;
+    } catch (_) {}
+    if (!kIsWeb && file.path.isNotEmpty) {
+      return readCanvasFileBytes(file.path);
+    }
+    return null;
+  }
+
+  Future<CanvasNode?> _pickModel3DNode(Offset worldPosition) async {
+    try {
+      final picked = await AssetService().pickGlb();
+      if (!mounted || picked == null) return null;
+      Uint8List? bytes = picked.bytes;
+      if ((bytes == null || bytes.isEmpty) &&
+          !kIsWeb &&
+          picked.path != null &&
+          picked.path!.isNotEmpty) {
+        bytes = await readCanvasFileBytes(picked.path!);
+        if (!mounted) return null;
+      }
+      if (bytes == null || bytes.isEmpty) {
+        throw const Model3DValidationException(
+          'The selected GLB file could not be read.',
+        );
+      }
+      return _createModel3DNode(
+        bytes,
+        fileName: picked.name,
+        worldPosition: worldPosition,
+      );
+    } on Model3DValidationException catch (error) {
+      if (mounted) {
+        showUiToast(context, error.message, variant: UiToastVariant.error);
+      }
+    } catch (error) {
+      debugPrint('[CanvasEditorSurface] Error picking GLB: $error');
+      if (mounted) {
+        showUiToast(
+          context,
+          'The GLB model could not be selected.',
+          variant: UiToastVariant.error,
+        );
+      }
+    }
+    return null;
+  }
+
+  Future<void> _importModel3DFromToolbar() async {
+    await _spawnNodeAt(CanvasTool.model3d, _quickCaptureWorldCenter());
+    if (mounted) {
+      ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+    }
+  }
+
+  void _resetModel3DView(CanvasNode node) {
+    if (widget.readOnly || node.type != NodeType.model3d) return;
+    setState(() {
+      _model3DResetCommands[node.id] =
+          (_model3DResetCommands[node.id] ?? 0) + 1;
+    });
+  }
+
+  void _setModel3DAutoRotate(CanvasNode node, bool value) {
+    if (widget.readOnly || node.type != NodeType.model3d) return;
+    final current = ref
+        .read(documentNodesProvider)
+        .where((candidate) => candidate.id == node.id)
+        .firstOrNull;
+    if (current == null || current.payload is! Model3DPayload) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(
+          current.copyWith(
+            payload: (current.payload as Model3DPayload).copyWith(
+              autoRotate: value,
+            ),
+          ),
+        );
+  }
+
+  void _retryModel3DPreview(CanvasNode node) {
+    if (widget.readOnly || node.type != NodeType.model3d) return;
+    setState(() {
+      _model3DRetryCommands[node.id] =
+          (_model3DRetryCommands[node.id] ?? 0) + 1;
+    });
+  }
+
+  Future<void> _replaceModel3D(CanvasNode node) async {
+    if (widget.readOnly || node.type != NodeType.model3d) return;
+    final replacement = await _pickModel3DNode(node.bounds.center);
+    if (replacement == null || !mounted) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(node.copyWith(payload: replacement.payload));
+    ref.read(selectionProvider.notifier).select(node.id);
+  }
+
+  bool _isPointerOverSelectedModel(Offset globalPosition) {
+    final renderObject = _canvasKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox) return false;
+    final localPosition = renderObject.globalToLocal(globalPosition);
+    final worldPosition = ref
+        .read(viewportProvider.notifier)
+        .toWorld(localPosition);
+    final selectedIds = ref.read(selectionProvider);
+    return ref
+        .read(documentNodesProvider)
+        .any(
+          (node) =>
+              node.visible &&
+              node.type == NodeType.model3d &&
+              selectedIds.contains(node.id) &&
+              node.bounds.contains(worldPosition),
+        );
+  }
+
+  Offset _dropPositionInCanvas(DropDoneDetails detail) {
+    final renderObject = _canvasKey.currentContext?.findRenderObject();
+    if (renderObject is RenderBox) {
+      return renderObject.globalToLocal(detail.globalPosition);
+    }
+    return detail.localPosition;
+  }
+
   Future<void> _handleFileDrop(DropDoneDetails detail) async {
     if (widget.readOnly || detail.files.isEmpty) return;
 
-    // Convert screen local drop position to canvas world coordinates
-    final dropScreenPos = detail.localPosition;
+    // DropTarget.localPosition is local to the DropTarget scaffold, not the
+    // transformed canvas. Convert the global pointer position at the boundary.
+    final dropScreenPos = _dropPositionInCanvas(detail);
     final worldPos = ref.read(viewportProvider.notifier).toWorld(dropScreenPos);
 
     for (int i = 0; i < detail.files.length; i++) {
       final xfile = detail.files[i];
       final fileName = xfile.name;
       final fileNameLower = fileName.toLowerCase();
+      final isModel3D = fileNameLower.endsWith('.glb');
       final isImage =
           fileNameLower.endsWith('.png') ||
           fileNameLower.endsWith('.jpg') ||
@@ -2342,6 +2589,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           fileNameLower.endsWith('.avi');
 
       final dropOffset = Offset(i * 30.0, i * 30.0);
+
+      if (isModel3D) {
+        final bytes = await _readDroppedModelBytes(xfile);
+        if (!mounted) return;
+        if (bytes == null || bytes.isEmpty) {
+          if (mounted) {
+            showUiToast(
+              context,
+              'The dropped GLB file could not be read.',
+              variant: UiToastVariant.error,
+            );
+          }
+          continue;
+        }
+        final node = await _createModel3DNode(
+          bytes,
+          fileName: fileName,
+          worldPosition: worldPos + dropOffset,
+        );
+        if (!mounted) return;
+        if (node != null) {
+          ref.read(documentNodesProvider.notifier).addNode(node);
+          ref.read(selectionProvider.notifier).select(node.id);
+        }
+        continue;
+      }
 
       if (isAudio && !kIsWeb && xfile.path.isNotEmpty) {
         final node = CanvasNode(
@@ -2884,6 +3157,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       ref.read(selectionProvider.notifier).clear();
       _showEmptyCanvasContextMenu(details.globalPosition, worldPos);
     }
+  }
+
+  void _showModel3DContextMenu(Offset globalPosition, CanvasNode node) {
+    final renderObject = _canvasKey.currentContext?.findRenderObject();
+    final localPosition = renderObject is RenderBox
+        ? renderObject.globalToLocal(globalPosition)
+        : null;
+    final worldPosition = localPosition == null
+        ? Offset(node.x, node.y)
+        : ref.read(viewportProvider.notifier).toWorld(localPosition);
+    _showNodeContextMenu(globalPosition, node, worldPosition);
   }
 
   void _showNodeContextMenu(
@@ -5291,6 +5575,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         });
       }
     } else if (activeTool == CanvasTool.image ||
+        activeTool == CanvasTool.model3d ||
         activeTool == CanvasTool.fileCard ||
         activeTool == CanvasTool.linkCard ||
         activeTool == CanvasTool.videoCard ||
@@ -5638,6 +5923,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             isClosed: true,
           ),
         );
+        break;
+      case CanvasTool.model3d:
+        newNode = await _pickModel3DNode(pos);
         break;
       case CanvasTool.fileCard:
         final filePicker = AssetService();

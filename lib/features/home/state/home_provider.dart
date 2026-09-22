@@ -25,9 +25,7 @@ class HomeProjectsNotifier
   final OpenDocumentTabsNotifier _openDocumentTabs;
 
   HomeProjectsNotifier(this._storageService, this._openDocumentTabs)
-    : super(const AsyncValue.loading()) {
-    loadProjects();
-  }
+    : super(const AsyncValue.loading());
 
   Future<void> loadProjects() async {
     try {

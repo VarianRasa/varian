@@ -8,6 +8,7 @@ import '../../domain/models/connector_edge.dart';
 import '../../domain/models/document.dart';
 import '../../domain/models/drawing_paper_payload.dart';
 import '../../domain/models/drawing_payload.dart';
+import '../../domain/models/model3d_payload.dart';
 import '../drawing_paper/domain/services/drawing_paper_renderer.dart';
 import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
@@ -59,6 +60,10 @@ class ExportService {
           break;
         case FilePayload p:
           sb.writeln('[${p.fileName}](${p.localPath ?? ''})');
+          sb.writeln();
+          break;
+        case Model3DPayload p:
+          sb.writeln('**3D Model:** ${p.displayName} (${p.fileSizeText})');
           sb.writeln();
           break;
         case TodoListPayload p:
@@ -188,6 +193,10 @@ class ExportService {
           break;
         case FilePayload p:
           sb.writeln(p.fileName);
+          sb.writeln();
+          break;
+        case Model3DPayload p:
+          sb.writeln('3D Model: ${p.displayName} (${p.fileSizeText})');
           sb.writeln();
           break;
         case TodoListPayload p:
@@ -598,6 +607,8 @@ class ExportService {
         text = (node.payload as StickyNotePayload).text;
       } else if (node.payload is FramePayload) {
         text = (node.payload as FramePayload).title;
+      } else if (node.payload is Model3DPayload) {
+        text = (node.payload as Model3DPayload).displayName;
       }
 
       if (text != null && text.isNotEmpty) {
@@ -926,6 +937,12 @@ class ExportService {
             ? node.payload as GroupPayload
             : GroupPayload();
         return '  <rect x="$x" y="$y" width="$w" height="$h" rx="2" fill="none" stroke="#D97706" stroke-width="1" stroke-dasharray="4,4" opacity="$opacity" /><text x="${x + 6}" y="${y - 4}" fill="#D97706" font-size="10" font-family="sans-serif">${_escapeXml(p.name)}</text>';
+
+      case NodeType.model3d:
+        final p = node.payload is Model3DPayload
+            ? node.payload as Model3DPayload
+            : Model3DPayload();
+        return '  <g opacity="$opacity"><rect x="$x" y="$y" width="$w" height="$h" rx="8" fill="#151B2B" stroke="#475569" stroke-width="1" /><path d="M ${x + w / 2} ${y + 28} l 28 16 v 32 l -28 16 l -28 -16 v -32 z" fill="none" stroke="#60A5FA" stroke-width="2" /><text x="${x + w / 2}" y="${y + h - 28}" fill="#E2E8F0" font-size="11" text-anchor="middle" font-family="sans-serif">${_escapeXml(p.displayName)}</text><text x="${x + w / 2}" y="${y + h - 12}" fill="#94A3B8" font-size="9" text-anchor="middle" font-family="sans-serif">${_escapeXml(p.fileSizeText)}</text></g>';
 
       case NodeType.image:
         return '  <rect x="$x" y="$y" width="$w" height="$h" rx="4" fill="#2B2E36" stroke="#373A44" stroke-width="1" opacity="$opacity" /><text x="${x + w / 2}" y="${y + h / 2 + 4}" fill="#9CA3AF" font-size="11" text-anchor="middle" font-family="sans-serif">Image Asset</text>';

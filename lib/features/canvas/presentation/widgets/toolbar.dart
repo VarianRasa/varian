@@ -31,8 +31,14 @@ class ToolCategory {
 class CanvasToolbar extends ConsumerStatefulWidget {
   final bool aiActive;
   final VoidCallback? onAiPressed;
+  final VoidCallback? onModel3dPressed;
 
-  const CanvasToolbar({super.key, this.aiActive = false, this.onAiPressed});
+  const CanvasToolbar({
+    super.key,
+    this.aiActive = false,
+    this.onAiPressed,
+    this.onModel3dPressed,
+  });
 
   @override
   ConsumerState<CanvasToolbar> createState() => _CanvasToolbarState();
@@ -168,6 +174,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           CanvasTool.fileCard,
           Icons.insert_drive_file_outlined,
           'File Card',
+        ),
+        ToolItem(
+          CanvasTool.model3d,
+          Icons.view_in_ar_outlined,
+          '3D Model (GLB)',
         ),
         ToolItem(CanvasTool.linkCard, Icons.link_outlined, 'Link Card'),
         ToolItem(CanvasTool.videoCard, Icons.videocam_outlined, 'Video Card'),
@@ -358,6 +369,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                         setState(() {
                           _expandedCategoryId = null;
                         });
+                        if (item.tool == CanvasTool.model3d) {
+                          widget.onModel3dPressed?.call();
+                        }
                       },
                       child: Semantics(
                         button: true,

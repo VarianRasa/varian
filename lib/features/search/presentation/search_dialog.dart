@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:varian/app/theme.dart';
@@ -19,6 +21,15 @@ class SearchDialog extends ConsumerStatefulWidget {
 class _SearchDialogState extends ConsumerState<SearchDialog> {
   final TextEditingController _controller = TextEditingController();
   String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !ref.read(homeProjectsProvider).isLoading) return;
+      unawaited(ref.read(homeProjectsProvider.notifier).loadProjects());
+    });
+  }
 
   @override
   void dispose() {

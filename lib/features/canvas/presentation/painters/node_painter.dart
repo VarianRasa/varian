@@ -6,6 +6,7 @@ import 'grid_painter.dart';
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
+import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/domain/models/rich_text.dart';
@@ -107,6 +108,9 @@ class NodePainter {
         break;
       case NodeType.fileCard:
         _paintFileCard(canvas, node);
+        break;
+      case NodeType.model3d:
+        _paintModel3D(canvas, node);
         break;
       case NodeType.linkCard:
         _paintLinkCard(canvas, node);
@@ -3313,6 +3317,102 @@ class NodePainter {
         Offset(leftOffset, max(26.0, (node.height / 2) + 2)),
       );
     }
+  }
+
+  static void _paintModel3D(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is Model3DPayload
+        ? node.payload as Model3DPayload
+        : Model3DPayload();
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(8));
+
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFF172033));
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = const Color(0xFF38BDF8).withValues(alpha: 0.65)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+    final gridPaint = Paint()
+      ..color = const Color(0xFF334155).withValues(alpha: 0.55)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (double x = 0; x < node.width; x += 28) {
+      canvas.drawLine(Offset(x, 0), Offset(x, node.height), gridPaint);
+    }
+    for (double y = 0; y < node.height; y += 28) {
+      canvas.drawLine(Offset(0, y), Offset(node.width, y), gridPaint);
+    }
+    canvas.restore();
+
+    final center = Offset(node.width / 2, node.height / 2 - 8);
+    final cube = Path()
+      ..moveTo(center.dx, center.dy - 38)
+      ..lineTo(center.dx + 34, center.dy - 18)
+      ..lineTo(center.dx + 34, center.dy + 20)
+      ..lineTo(center.dx, center.dy + 40)
+      ..lineTo(center.dx - 34, center.dy + 20)
+      ..lineTo(center.dx - 34, center.dy - 18)
+      ..close();
+    canvas.drawPath(cube, Paint()..color = const Color(0xFF0EA5E9));
+    canvas.drawLine(
+      Offset(center.dx, center.dy - 38),
+      Offset(center.dx, center.dy + 40),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.75)
+        ..strokeWidth = 1.2,
+    );
+    canvas.drawLine(
+      Offset(center.dx - 34, center.dy - 18),
+      Offset(center.dx, center.dy),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.75)
+        ..strokeWidth = 1.2,
+    );
+    canvas.drawLine(
+      Offset(center.dx + 34, center.dy - 18),
+      Offset(center.dx, center.dy),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.75)
+        ..strokeWidth = 1.2,
+    );
+
+    final title = TextPainter(
+      text: TextSpan(
+        text: payload.displayName,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(24, node.width - 24));
+    title.paint(canvas, Offset(12, max(8, node.height - 34)));
+
+    final subtitle = TextPainter(
+      text: TextSpan(
+        text: payload.sourceError?.trim().isNotEmpty == true
+            ? 'Interactive preview unavailable'
+            : 'GLB • ${payload.fileSizeText}',
+        style: TextStyle(
+          color: payload.sourceError?.trim().isNotEmpty == true
+              ? const Color(0xFFFBBF24)
+              : const Color(0xFFBAE6FD),
+          fontSize: 10,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(24, node.width - 24));
+    subtitle.paint(canvas, Offset(12, max(8, node.height - 18)));
   }
 
   static void _paintLinkCard(Canvas canvas, CanvasNode node) {

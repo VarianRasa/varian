@@ -15,6 +15,9 @@ import 'app/platform/desktop_window_manager.dart';
 import 'app/runtime_bootstrap.dart';
 import 'app/supabase_bootstrap.dart';
 import 'data/remote/supabase_service.dart';
+import 'data/local/durable/durable_project_store.dart';
+import 'data/local/durable/legacy_project_migration.dart';
+import 'data/local/local_storage_service.dart';
 import 'domain/models/collaboration.dart';
 import 'features/ai/data/comfy_ui_bridge_manager.dart';
 import 'app/theme.dart';
@@ -35,6 +38,7 @@ import 'features/meeting/presentation/meeting_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await _migrateLegacyProjectStorage();
   if (kIsWeb) usePathUrlStrategy();
   ErrorWidget.builder = (details) =>
       BootstrapFatalErrorSurface(details: details);
@@ -61,6 +65,20 @@ Future<void> main() async {
       ),
     ),
   );
+}
+
+Future<void> _migrateLegacyProjectStorage() async {
+  final store = DurableProjectStore();
+  try {
+    await LegacyProjectMigration(
+      store: store,
+      legacy: LocalStorageService(),
+    ).run();
+  } catch (error) {
+    debugPrint('[RuntimeBootstrap] Legacy project migration deferred: $error');
+  } finally {
+    await store.close();
+  }
 }
 
 class _BridgeLifecycleObserver with WidgetsBindingObserver {

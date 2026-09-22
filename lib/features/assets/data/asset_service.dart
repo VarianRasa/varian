@@ -200,6 +200,16 @@ class AssetService {
     projectId: projectId,
   );
 
+  Future<AssetPickerResult?> pickGlb() async {
+    final files = await _pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['glb'],
+    );
+    if (files == null || files.isEmpty) return null;
+    final file = files.first;
+    return _result(file, bytes: await _extractBytes(file));
+  }
+
   Future<AssetPickerResult?> pickVideo({String? projectId}) => _pickAsset(
     type: FileType.custom,
     allowedExtensions: ['mp4', 'mov', 'avi', 'mkv', 'webm'],

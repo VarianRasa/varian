@@ -36,6 +36,7 @@ class VectorGeometryHelper {
       case NodeType.component:
       case NodeType.group:
       case NodeType.image:
+      case NodeType.model3d:
       case NodeType.cylinder:
       case NodeType.parallelogram:
       case NodeType.line:

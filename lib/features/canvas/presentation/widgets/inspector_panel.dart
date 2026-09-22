@@ -40,6 +40,8 @@ import 'package:varian/features/link_card/presentation/link_card_inspector.dart'
 import 'package:varian/features/link_card/state/link_preview_controller.dart';
 import '../../../../domain/models/component_payload.dart';
 import '../../../../domain/models/drawing_payload.dart';
+import '../../../../domain/models/model3d_payload.dart';
+import '../../../model3d/presentation/model3d_inspector.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/rich_text.dart';
@@ -716,8 +718,17 @@ class _ColorPickerDialogState extends State<_ColorPickerDialog> {
 
 class InspectorPanel extends ConsumerWidget {
   final double width;
+  final ValueChanged<CanvasNode>? onResetModel3d;
+  final ValueChanged<CanvasNode>? onRetryModel3d;
+  final Future<void> Function(CanvasNode node)? onReplaceModel3d;
 
-  const InspectorPanel({super.key, this.width = 280});
+  const InspectorPanel({
+    super.key,
+    this.width = 280,
+    this.onResetModel3d,
+    this.onRetryModel3d,
+    this.onReplaceModel3d,
+  });
 
   Widget _mapNumberField(
     String label,
@@ -1334,12 +1345,26 @@ class InspectorPanel extends ConsumerWidget {
     );
   }
 
+  Widget _buildModel3DControls(CanvasNode node, Model3DPayload payload) =>
+      Model3DInspectorControls(
+        node: node,
+        payload: payload,
+        onReset: onResetModel3d == null ? null : () => onResetModel3d!(node),
+        onRetry: onRetryModel3d == null ? null : () => onRetryModel3d!(node),
+        onReplace: onReplaceModel3d == null
+            ? null
+            : () => onReplaceModel3d!(node),
+      );
+
   Widget _buildPayloadControls(
     BuildContext context,
     WidgetRef ref,
     CanvasNode node,
   ) {
     final tokens = context.theme.appTokens;
+    if (node.payload is Model3DPayload) {
+      return _buildModel3DControls(node, node.payload as Model3DPayload);
+    }
     if (node.payload is FramePayload) {
       return _buildFrameControls(
         context,

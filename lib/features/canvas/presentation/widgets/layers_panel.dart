@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/forui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/component_payload.dart';
@@ -443,6 +444,8 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       value = payload.componentName;
     } else if (payload is FilePayload) {
       value = payload.fileName;
+    } else if (payload is Model3DPayload) {
+      value = payload.displayName;
     } else if (payload is DocumentPayload) {
       value = payload.title;
     } else if (payload is EmbedPayload) {
@@ -478,6 +481,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       '${_nodeLabel(node)} ${_typeLabel(node.type)}'.toLowerCase();
 
   String _typeLabel(NodeType type) {
+    if (type == NodeType.model3d) return '3D Model';
     final spaced = type.name.replaceAllMapped(
       RegExp(r'([a-z])([A-Z])'),
       (match) => '${match.group(1)} ${match.group(2)}',
@@ -528,6 +532,8 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
         return Icons.description_outlined;
       case 'fileCard':
         return Icons.insert_drive_file_outlined;
+      case 'model3d':
+        return Icons.view_in_ar_outlined;
       case 'linkCard':
         return Icons.link;
       case 'videoCard':

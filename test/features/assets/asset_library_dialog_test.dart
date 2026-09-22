@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/assets/presentation/asset_library_dialog.dart';
@@ -31,11 +32,24 @@ void main() {
       remoteUrl: 'https://cdn.example.com/brand.pdf',
     ),
   );
+  final model = CanvasNode(
+    id: 'model-1',
+    type: NodeType.model3d,
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+    payload: Model3DPayload(
+      fileName: 'Chair.glb',
+      artifactReference: 'varian-model3d://chair',
+    ),
+  );
 
   test('filters hidden, unsupported, and source-less nodes', () {
     final result = filterAssetLibraryNodes([
       image,
       file,
+      model,
       CanvasNode(
         id: 'hidden',
         type: NodeType.image,
@@ -66,7 +80,7 @@ void main() {
       ),
     ]);
 
-    expect(result.map((node) => node.id), ['image-1', 'file-1']);
+    expect(result.map((node) => node.id), ['image-1', 'file-1', 'model-1']);
   });
 
   test('searches metadata and applies type filters', () {
@@ -77,6 +91,14 @@ void main() {
         file,
       ], type: AssetLibraryTypeFilter.images),
       [image],
+    );
+    expect(
+      filterAssetLibraryNodes([
+        image,
+        file,
+        model,
+      ], type: AssetLibraryTypeFilter.models3d),
+      [model],
     );
   });
 

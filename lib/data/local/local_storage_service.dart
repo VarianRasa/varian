@@ -7,8 +7,10 @@ import 'package:uuid/uuid.dart';
 import '../../domain/models/document.dart';
 import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
+import '../../domain/models/model3d_payload.dart';
 import '../../features/ai/data/video_artifact_store.dart';
 import '../../features/drawing_paper/domain/services/drawing_paper_persistence.dart';
+import '../../features/model3d/data/model3d_artifact_store.dart';
 import '../../features/history/snapshot_manager.dart';
 
 const _documentSizeLimit = 4 * 1024 * 1024;
@@ -350,6 +352,35 @@ class LocalStorageService {
               payload: payload.copyWith(
                 videoPath: artifact.path,
                 videoUrl: artifact.url,
+                isTemporary: false,
+              ),
+            ),
+          );
+          continue;
+        }
+      }
+      nodes.add(node);
+    }
+    return _hydrateModel3DArtifacts(document.copyWith(nodes: nodes));
+  }
+
+  Future<CanvasDocument> _hydrateModel3DArtifacts(
+    CanvasDocument document,
+  ) async {
+    final nodes = <CanvasNode>[];
+    for (final node in document.nodes) {
+      final payload = node.payload;
+      if (payload is Model3DPayload &&
+          payload.artifactReference?.isNotEmpty == true) {
+        final artifact = await hydrateModel3DArtifact(
+          payload.artifactReference!,
+        );
+        if (artifact != null) {
+          nodes.add(
+            node.copyWith(
+              payload: payload.copyWith(
+                modelPath: artifact.path,
+                modelUrl: artifact.url,
                 isTemporary: false,
               ),
             ),

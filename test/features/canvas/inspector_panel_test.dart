@@ -6,6 +6,7 @@ import 'package:forui/forui.dart';
 import 'package:varian/app/widgets/forui_primitives.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/theme_mode_provider.dart';
+import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/color_picker_primitives.dart';
@@ -81,6 +82,224 @@ void main() {
       expect(container.read(documentNodesProvider).single.x, 120);
     },
   );
+
+  testWidgets('model inspector exposes preview actions and metadata', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final node = CanvasNode(
+      id: 'model-node',
+      type: NodeType.model3d,
+      x: 0,
+      y: 0,
+      width: 320,
+      height: 240,
+      payload: Model3DPayload(
+        fileName: 'chair.glb',
+        fileSizeText: '24 B',
+        artifactReference: 'varian-model3d://model-1',
+      ),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([node]);
+    container.read(selectionProvider.notifier).select(node.id);
+
+    var resetCount = 0;
+    var retryCount = 0;
+    var replaceCount = 0;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: FTheme(
+            data: AppTheme.darkForui,
+            platform: resolveForuiPlatform(),
+            child: InspectorPanel(
+              width: 240,
+              onResetModel3d: (_) => resetCount++,
+              onRetryModel3d: (_) => retryCount++,
+              onReplaceModel3d: (_) async => replaceCount++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('GLB MODEL'), findsOneWidget);
+    expect(find.text('chair.glb'), findsOneWidget);
+    expect(find.text('Reset view'), findsOneWidget);
+    expect(find.text('Retry preview'), findsOneWidget);
+
+    await tester.tap(find.text('Reset view'));
+    await tester.tap(find.text('Retry preview'));
+    await tester.tap(find.text('Replace GLB'));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(resetCount, 1);
+    expect(retryCount, 1);
+    expect(replaceCount, 1);
+  });
+
+  testWidgets('model inspector exposes Sketchfab display controls', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final node = CanvasNode(
+      id: 'model-controls',
+      type: NodeType.model3d,
+      x: 0,
+      y: 0,
+      width: 320,
+      height: 240,
+      payload: Model3DPayload(
+        fileName: 'car.glb',
+        artifactReference: 'varian-model3d://model-controls',
+      ),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([node]);
+    container.read(selectionProvider.notifier).select(node.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: FTheme(
+            data: AppTheme.darkForui,
+            platform: resolveForuiPlatform(),
+            child: const InspectorPanel(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final label in [
+      'WIREFRAME (5)',
+      'Single Sided',
+      'VIEWPORT',
+      '3D',
+      '3D + 2D',
+      '2D',
+      'Transparent background',
+      'RENDER (1)',
+      'Final Render',
+      'No Post-Processing',
+      'MATERIAL CHANNELS (2)',
+      'Base Color',
+      'Metalness',
+      'Roughness',
+      'Normal Map',
+      'AO map',
+      'Cavity',
+      'Opacity',
+      'Specular F0',
+      'Clear Coat',
+      'Clear Coat Roughness',
+      'Clear Coat Normal Map',
+      'GEOMETRY (3)',
+      'Matcap',
+      'Matcap+Surface',
+      'Wireframe',
+      'Vertex Normals',
+      'UV (4)',
+      'UV Checker',
+    ]) {
+      expect(
+        find.text(label),
+        label == 'Opacity' ? findsWidgets : findsOneWidget,
+        reason: label,
+      );
+    }
+
+    Future<void> tapLabel(String label) async {
+      final finder = find.text(label).last;
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+
+    await tapLabel('3D + 2D');
+    await tapLabel('No Post-Processing');
+    var updated =
+        container.read(documentNodesProvider).single.payload as Model3DPayload;
+    expect(
+      updated.inspectorSelection,
+      Model3DInspectorSelection.noPostProcessing,
+    );
+    expect(updated.renderMode, Model3DRenderMode.noPostProcessing);
+    expect(updated.materialChannel, Model3DMaterialChannel.baseColor);
+    expect(updated.geometryMode, Model3DGeometryMode.none);
+    expect(updated.uvChecker, isFalse);
+
+    await tapLabel('Metalness');
+    updated =
+        container.read(documentNodesProvider).single.payload as Model3DPayload;
+    expect(updated.inspectorSelection, Model3DInspectorSelection.metalness);
+    expect(updated.renderMode, Model3DRenderMode.finalRender);
+    expect(updated.materialChannel, Model3DMaterialChannel.metalness);
+    expect(updated.geometryMode, Model3DGeometryMode.none);
+    expect(updated.uvChecker, isFalse);
+
+    await tapLabel('Vertex Normals');
+    updated =
+        container.read(documentNodesProvider).single.payload as Model3DPayload;
+    expect(updated.inspectorSelection, Model3DInspectorSelection.vertexNormals);
+    expect(updated.renderMode, Model3DRenderMode.finalRender);
+    expect(updated.materialChannel, Model3DMaterialChannel.baseColor);
+    expect(updated.geometryMode, Model3DGeometryMode.vertexNormals);
+    expect(updated.uvChecker, isFalse);
+
+    await tapLabel('Wireframe');
+    updated =
+        container.read(documentNodesProvider).single.payload as Model3DPayload;
+    expect(updated.inspectorSelection, Model3DInspectorSelection.wireframe);
+    expect(updated.geometryMode, Model3DGeometryMode.wireframe);
+    expect(updated.uvChecker, isFalse);
+
+    final disableWireframe = find.bySemanticsLabel('Disable wireframe');
+    await tester.drag(find.byType(ListView).last, const Offset(0, 500));
+    await tester.pump();
+    await tester.ensureVisible(disableWireframe);
+    await tester.tap(disableWireframe);
+    await tester.pump(const Duration(milliseconds: 150));
+    updated =
+        container.read(documentNodesProvider).single.payload as Model3DPayload;
+    expect(updated.inspectorSelection, Model3DInspectorSelection.finalRender);
+    expect(updated.geometryMode, Model3DGeometryMode.none);
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, -500));
+    await tester.pump();
+    await tapLabel('UV Checker');
+
+    final switches = find.byType(FSwitch);
+    await tester.ensureVisible(switches.at(2));
+    await tester.tap(switches.at(2));
+    await tester.pump(const Duration(milliseconds: 150));
+
+    updated =
+        container.read(documentNodesProvider).single.payload as Model3DPayload;
+    expect(updated.viewportMode, Model3DViewportMode.threeDAndTwoD);
+    expect(updated.inspectorSelection, Model3DInspectorSelection.uvChecker);
+    expect(updated.renderMode, Model3DRenderMode.finalRender);
+    expect(updated.materialChannel, Model3DMaterialChannel.baseColor);
+    expect(updated.geometryMode, Model3DGeometryMode.none);
+    expect(updated.uvChecker, isTrue);
+    expect(updated.transparentBackground, isTrue);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('board inspector controls stay within the panel width', (
     tester,
