@@ -134,6 +134,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final bool coveredByCompactPanel;
   final double panelTopInset;
   final VoidCallback? onModel3dPressed;
+  final VoidCallback? onBulkStickyPressed;
 
   const CanvasToolbar({
     super.key,
@@ -142,6 +143,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.coveredByCompactPanel = false,
     this.panelTopInset = AppSpacing.md,
     this.onModel3dPressed,
+    this.onBulkStickyPressed,
   });
 
   @override
@@ -164,7 +166,10 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   LayerLink _categoryLink(String categoryId) =>
       _categoryLinks.putIfAbsent(categoryId, LayerLink.new);
 
-  Future<void> _openToolLauncher(BuildContext context) {
+  Future<void> _openToolLauncher(
+    BuildContext context, {
+    required Set<String> visibleCategoryIds,
+  }) {
     setState(() => _expandedCategoryId = null);
     return showUiDialog<void>(
       context: context,
@@ -173,7 +178,19 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         onClose: () => Navigator.of(dialogContext).pop(),
         onToolSelected: (tool) {
           ref.read(activeToolProvider.notifier).setTool(tool);
-          if (tool == CanvasTool.model3d) {
+          if (tool == CanvasTool.diagramShape &&
+              visibleCategoryIds.contains('diagrams')) {
+            setState(() {
+              _expandedCategoryId = 'diagrams';
+              _flyoutAnchorCategoryId = 'diagrams';
+            });
+          } else if (tool == CanvasTool.chart &&
+              visibleCategoryIds.contains('charts')) {
+            setState(() {
+              _expandedCategoryId = 'charts';
+              _flyoutAnchorCategoryId = 'charts';
+            });
+          } else if (tool == CanvasTool.model3d) {
             widget.onModel3dPressed?.call();
           }
         },
@@ -388,17 +405,16 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           if (navigationInFlyout) navigationCategory,
           ...allVisibleCategories,
         ];
-        const launcherTargetCount = 1;
         final needsMoreCategory =
-            dockNavigationTools.length +
-                categoriesForDock.length +
-                launcherTargetCount >
+            dockNavigationTools.length + categoriesForDock.length >
             maxDockTargets;
+        final showLauncherInDock =
+            !needsMoreCategory &&
+            (dockNavigationTools.length + categoriesForDock.length + 1 <=
+                maxDockTargets);
+        final launcherTargetCount = showLauncherInDock ? 1 : 0;
         final primaryCategoryCount = needsMoreCategory
-            ? (maxDockTargets -
-                      dockNavigationTools.length -
-                      launcherTargetCount -
-                      1)
+            ? (maxDockTargets - dockNavigationTools.length - 1)
                   .clamp(0, categoriesForDock.length)
                   .toInt()
             : categoriesForDock.length;
@@ -779,44 +795,51 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                 child: categoryButton,
                               );
                       }),
-                      Tooltip(
-                        message: 'Tools & Search (+)',
-                        preferBelow: false,
-                        excludeFromSemantics: true,
-                        child: Semantics(
-                          button: true,
-                          label: 'Tools & Search (+)',
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.pill,
-                              ),
-                              onTap: () => _openToolLauncher(context),
-                              child: SizedBox(
-                                key: const ValueKey(
-                                  'canvas-toolbar-launcher-button',
+                      if (showLauncherInDock)
+                        Tooltip(
+                          message: 'Tools & Search (+)',
+                          preferBelow: false,
+                          excludeFromSemantics: true,
+                          child: Semantics(
+                            button: true,
+                            label: 'Tools & Search (+)',
+                            child: Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.pill,
                                 ),
-                                width: AppControlSize.minimumHitTarget,
-                                height: AppControlSize.minimumHitTarget,
-                                child: Center(
-                                  child: Container(
-                                    width: AppControlSize.regular,
-                                    height: AppControlSize.regular,
-                                    decoration: BoxDecoration(
-                                      color: tokens.accentSoft,
-                                      borderRadius: BorderRadius.circular(
-                                        AppRadius.pill,
+                                onTap: () => _openToolLauncher(
+                                  context,
+                                  visibleCategoryIds: {
+                                    for (final c in visibleCategories) c.id,
+                                  },
+                                ),
+                                child: SizedBox(
+                                  key: const ValueKey(
+                                    'canvas-toolbar-launcher-button',
+                                  ),
+                                  width: AppControlSize.minimumHitTarget,
+                                  height: AppControlSize.minimumHitTarget,
+                                  child: Center(
+                                    child: Container(
+                                      width: AppControlSize.regular,
+                                      height: AppControlSize.regular,
+                                      decoration: BoxDecoration(
+                                        color: tokens.accentSoft,
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.pill,
+                                        ),
+                                        border: Border.all(
+                                          color: tokens.panelBorder,
+                                          width: AppBorder.thin,
+                                        ),
                                       ),
-                                      border: Border.all(
-                                        color: tokens.panelBorder,
-                                        width: AppBorder.thin,
+                                      child: Icon(
+                                        Icons.add,
+                                        size: 19,
+                                        color: tokens.text,
                                       ),
-                                    ),
-                                    child: Icon(
-                                      Icons.add,
-                                      size: 19,
-                                      color: tokens.text,
                                     ),
                                   ),
                                 ),
@@ -824,7 +847,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                             ),
                           ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -900,6 +922,30 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                                 ),
                                           ),
                                           const SizedBox(width: AppSpacing.lg),
+                                          if (flyoutCategory.id == 'more' &&
+                                              !showLauncherInDock) ...[
+                                            UiIconButton(
+                                              key: const ValueKey(
+                                                'canvas-toolbar-launcher-button',
+                                              ),
+                                              tooltip: 'Tools & Search (+)',
+                                              icon: Icons.add,
+                                              onPressed: () =>
+                                                  _openToolLauncher(
+                                                    context,
+                                                    visibleCategoryIds: {
+                                                      for (final c
+                                                          in visibleCategories)
+                                                        c.id,
+                                                    },
+                                                  ),
+                                              variant: UiButtonVariant.ghost,
+                                              size: UiButtonSize.sm,
+                                            ),
+                                            const SizedBox(
+                                              width: AppSpacing.xxs,
+                                            ),
+                                          ],
                                           UiIconButton(
                                             tooltip:
                                                 'Close ${flyoutCategory.title} tools',
@@ -1092,6 +1138,80 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                       ChartPalette(
                                         onClose: () => setState(
                                           () => _expandedCategoryId = null,
+                                        ),
+                                      ),
+                                    ],
+                                    if (flyoutCategory.id == 'text' &&
+                                        widget.onBulkStickyPressed != null) ...[
+                                      const SizedBox(height: AppSpacing.xs),
+                                      Semantics(
+                                        label: 'Bulk Create Stickies',
+                                        button: true,
+                                        key: const ValueKey(
+                                          'canvas-toolbar-bulk-sticky',
+                                        ),
+                                        child: Material(
+                                          color: Colors.transparent,
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(
+                                              tokens.controlRadius,
+                                            ),
+                                            onTap: () {
+                                              setState(() {
+                                                _expandedCategoryId = null;
+                                              });
+                                              widget.onBulkStickyPressed!();
+                                            },
+                                            child: ExcludeSemantics(
+                                              child: ConstrainedBox(
+                                                constraints:
+                                                    const BoxConstraints(
+                                                      minHeight: AppControlSize
+                                                          .minimumHitTarget,
+                                                    ),
+                                                child: Container(
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal:
+                                                            AppSpacing.sm,
+                                                        vertical:
+                                                            AppSpacing.xs +
+                                                            AppSpacing.xxs,
+                                                      ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Icon(
+                                                        Icons
+                                                            .library_add_outlined,
+                                                        size: 16,
+                                                        color: tokens.textMuted,
+                                                      ),
+                                                      const SizedBox(
+                                                        width: AppSpacing.sm,
+                                                      ),
+                                                      Text(
+                                                        'Bulk Create Stickies',
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .labelMedium!
+                                                            .copyWith(
+                                                              color: tokens
+                                                                  .textMuted,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w400,
+                                                            ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ],

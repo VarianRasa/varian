@@ -241,6 +241,14 @@ void main() {
         ctrlOrMetaPressed: false,
         isTrackpadGesture: true,
       ),
+      isFalse,
+    );
+    expect(
+      CanvasErgonomicsMath.shouldWheelZoom(
+        mode: CanvasNavigationMode.mouse,
+        ctrlOrMetaPressed: true,
+        isTrackpadGesture: true,
+      ),
       isTrue,
     );
     expect(
@@ -265,7 +273,7 @@ void main() {
         ctrlOrMetaPressed: false,
         isTrackpadGesture: false,
       ),
-      isTrue,
+      isFalse,
     );
     expect(
       CanvasErgonomicsMath.shouldWheelZoom(

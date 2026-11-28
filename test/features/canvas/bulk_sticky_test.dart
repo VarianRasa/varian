@@ -275,7 +275,8 @@ void main() {
         );
         await tester.pump();
         expect(submitButton().onPressed, isNotNull);
-        expect(find.text('Create 1 sticky note'), findsWidgets);
+        expect(find.text('1 sticky note ready'), findsOneWidget);
+        expect(find.text('Create 1 sticky note'), findsOneWidget);
 
         // Type 3 non-empty lines with a blank line in between
         await tester.enterText(
@@ -283,7 +284,8 @@ void main() {
           'First\n\nSecond\nThird',
         );
         await tester.pump();
-        expect(find.text('Create 3 sticky notes'), findsWidgets);
+        expect(find.text('3 sticky notes ready'), findsOneWidget);
+        expect(find.text('Create 3 sticky notes'), findsOneWidget);
 
         // Pick second color swatch (Mint)
         await tester.tap(find.byKey(const ValueKey('bulk-sticky-color-1')));
@@ -305,5 +307,27 @@ void main() {
         expect(captured!.cycleColors, isTrue);
       },
     );
+
+    testWidgets('shows truncation notice when lines exceed maxNotes', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.materialThemeFor(AppTokens.light),
+            home: const Scaffold(body: BulkStickyDialog(maxNotes: 2)),
+          ),
+        ),
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('bulk-sticky-input')),
+        'One\nTwo\nThree\nFour',
+      );
+      await tester.pump();
+
+      expect(find.text('2 sticky notes ready'), findsOneWidget);
+      expect(find.text('Capped at 2 of 4 lines'), findsOneWidget);
+    });
   });
 }

@@ -172,4 +172,33 @@ void main() {
       expect(find.byKey(const ValueKey('tool-launcher-search')), findsNothing);
     },
   );
+
+  testWidgets(
+    'compact 390px CanvasToolbar exposes launcher inside More Tools flyout',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(_wrapWithApp(const CanvasToolbar()));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('More Tools (Click to open)'));
+      await tester.pumpAndSettle();
+
+      final launcherButton = find.byKey(
+        const ValueKey('canvas-toolbar-launcher-button'),
+      );
+      expect(launcherButton, findsOneWidget);
+
+      await tester.tap(launcherButton);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('tool-launcher-search')),
+        findsOneWidget,
+      );
+    },
+  );
 }

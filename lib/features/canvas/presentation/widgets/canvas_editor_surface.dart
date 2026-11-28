@@ -1010,6 +1010,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       final activePageId = pages.any((page) => page.id == loaded.activePageId)
           ? loaded.activePageId
           : pages.first.id;
+      final wasLoaded = _navigationLoaded;
       if (!mounted) return;
       ref.read(documentNodesProvider.notifier).setActivePageId(activePageId);
       final next = loaded.copyWith(pages: pages, activePageId: activePageId);
@@ -1018,6 +1019,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         _navigationState = next;
         _navigationLoaded = true;
       });
+      if (!wasLoaded && next.startViewBookmark != null) {
+        _applyViewportBookmark(next.startViewBookmark!);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _navigationLoaded = true);
@@ -6240,6 +6244,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                       AppSpacing.md +
                       compactBootstrapNoticeReserve,
                   onModel3dPressed: _importModel3DFromToolbar,
+                  onBulkStickyPressed: _collaborationReadOnly
+                      ? null
+                      : _openBulkStickyDialog,
                 ),
               );
               final Widget? compactPanelContent = aiInCompactPanel

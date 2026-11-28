@@ -552,9 +552,9 @@ class CanvasErgonomicsMath {
   }) {
     if (ctrlOrMetaPressed) return true;
     return switch (mode) {
-      CanvasNavigationMode.mouse => true,
+      CanvasNavigationMode.mouse => !isTrackpadGesture,
       CanvasNavigationMode.trackpad => false,
-      CanvasNavigationMode.auto => !isTrackpadGesture,
+      CanvasNavigationMode.auto => false,
     };
   }
 

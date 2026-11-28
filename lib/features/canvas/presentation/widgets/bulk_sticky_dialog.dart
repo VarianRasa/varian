@@ -63,6 +63,16 @@ class _BulkStickyDialogState extends State<BulkStickyDialog> {
   List<String> get _parsedLines =>
       BulkStickyBuilder.parseLines(_controller.text, maxNotes: widget.maxNotes);
 
+  int get _rawNonEmptyLineCount {
+    var count = 0;
+    for (final rawLine in _controller.text.split(RegExp(r'\r?\n'))) {
+      if (rawLine.trim().isNotEmpty) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   void _submit() {
     final lines = _parsedLines;
     if (lines.isEmpty) return;
@@ -79,10 +89,14 @@ class _BulkStickyDialogState extends State<BulkStickyDialog> {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final lines = _parsedLines;
+    final rawNonEmptyCount = _rawNonEmptyLineCount;
     final count = lines.length;
     final countLabel = count == 1
         ? 'Create 1 sticky note'
         : 'Create $count sticky notes';
+    final counterLabel = count == 0
+        ? 'Enter one note per line'
+        : '$count sticky ${count == 1 ? 'note' : 'notes'} ready';
     final maxWidth = AppResponsive.dialogWidth(context, preferred: 520);
     final maxHeight = AppResponsive.dialogHeight(context, preferred: 560);
 
@@ -174,13 +188,24 @@ class _BulkStickyDialogState extends State<BulkStickyDialog> {
                     spacing: AppSpacing.sm,
                     runSpacing: AppSpacing.sm,
                     children: [
-                      Text(
-                        count == 0
-                            ? 'Enter at least one line (max ${widget.maxNotes})'
-                            : countLabel,
-                        key: const ValueKey('bulk-sticky-counter'),
-                        style: Theme.of(dialogContext).textTheme.bodySmall
-                            ?.copyWith(color: tokens.textMuted),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            counterLabel,
+                            key: const ValueKey('bulk-sticky-counter'),
+                            style: Theme.of(dialogContext).textTheme.bodySmall
+                                ?.copyWith(color: tokens.textMuted),
+                          ),
+                          if (rawNonEmptyCount > widget.maxNotes)
+                            Text(
+                              'Capped at ${widget.maxNotes} of $rawNonEmptyCount lines',
+                              key: const ValueKey('bulk-sticky-capped-notice'),
+                              style: Theme.of(dialogContext).textTheme.bodySmall
+                                  ?.copyWith(color: tokens.warning),
+                            ),
+                        ],
                       ),
                       Wrap(
                         spacing: AppSpacing.xs,
