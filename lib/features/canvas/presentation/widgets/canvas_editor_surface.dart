@@ -188,7 +188,9 @@ import 'package:varian/features/publishing/presentation/published_snapshot_dialo
 import 'package:varian/features/governance/presentation/workspace_governance_dialog.dart';
 import 'package:varian/features/review/presentation/review_workflow_dialog.dart';
 import 'package:varian/features/search/presentation/search_dialog.dart';
+import 'package:varian/features/canvas/domain/bulk_sticky_builder.dart';
 import 'package:varian/features/canvas/domain/command_palette.dart';
+import 'package:varian/features/canvas/presentation/widgets/bulk_sticky_dialog.dart';
 import 'package:varian/features/templates/data/diagram_templates.dart';
 import 'package:varian/features/templates/domain/project_template.dart';
 import 'package:varian/features/templates/presentation/template_picker_dialog.dart';
@@ -11036,6 +11038,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       case 'canvas.toggle_focus':
         _toggleCanvasFocusMode();
         return;
+      case 'create.bulk_sticky':
+        unawaited(_openBulkStickyDialog());
+        return;
       case 'history.undo':
         if (!_collaborationReadOnly) {
           ref.read(documentNodesProvider.notifier).undo();
@@ -11110,6 +11115,49 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       ref.read(documentNodesProvider.notifier).deleteEdges(edgeIds);
     }
     ref.read(selectionProvider.notifier).clear();
+  }
+
+  Future<void> _openBulkStickyDialog() async {
+    if (!mounted || _collaborationReadOnly) return;
+    final result = await showUiDialog<BulkStickyResult>(
+      context: context,
+      builder: (_) => const BulkStickyDialog(),
+    );
+    if (!mounted ||
+        result == null ||
+        result.lines.isEmpty ||
+        _collaborationReadOnly) {
+      return;
+    }
+    final canvasSize = _canvasKey.currentContext?.size;
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+    final originCenter = (canvasSize != null && !canvasSize.isEmpty)
+        ? viewportNotifier.toWorld(
+            Offset(canvasSize.width / 2, canvasSize.height / 2),
+          )
+        : viewportNotifier.toWorld(Offset.zero);
+    final currentNodes = ref.read(documentNodesProvider);
+    final startZIndex = currentNodes.isEmpty
+        ? 0
+        : currentNodes.map((node) => node.zIndex).reduce(math.max) + 1;
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final createdNodes = BulkStickyBuilder.buildNodes(
+      lines: result.lines,
+      originCenter: originCenter,
+      startZIndex: startZIndex,
+      pageId: pageId,
+      config: BulkStickyConfig(
+        selectedColor: result.selectedColor,
+        cycleColors: result.cycleColors,
+      ),
+    );
+    if (createdNodes.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(CreateNodesCommand(nodes: createdNodes));
+    ref
+        .read(selectionProvider.notifier)
+        .selectAll(createdNodes.map((node) => node.id).toList(growable: false));
   }
 
   Future<void> _openCanvasPrecisionSettings() async {
