@@ -1,0 +1,175 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/features/canvas/presentation/widgets/tool_launcher_popover.dart';
+import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
+import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
+import 'package:varian/features/canvas/state/tool_provider.dart';
+
+Widget _wrapWithApp(Widget child, {ProviderContainer? container}) {
+  final app = MaterialApp(
+    theme: AppTheme.themeForPalette(AppColorTheme.blueprint),
+    home: Scaffold(body: Center(child: child)),
+  );
+  if (container != null) {
+    return UncontrolledProviderScope(container: container, child: app);
+  }
+  return ProviderScope(child: app);
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('searching filters tools and shows empty state when unmatched', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrapWithApp(CanvasToolLauncherPopover(onToolSelected: (_) {})),
+    );
+    await tester.pumpAndSettle();
+
+    final searchField = find.byKey(const ValueKey('tool-launcher-search'));
+    expect(searchField, findsOneWidget);
+
+    await tester.enterText(searchField, 'Mermaid');
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('tool-launcher-item-mermaid')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('tool-launcher-item-rectangle')),
+      findsNothing,
+    );
+
+    await tester.enterText(searchField, 'zzzz-no-such-tool');
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('No tools match'), findsOneWidget);
+  });
+
+  testWidgets('tapping a tool invokes onToolSelected', (tester) async {
+    CanvasTool? selectedTool;
+    var closeCalled = false;
+
+    await tester.pumpWidget(
+      _wrapWithApp(
+        CanvasToolLauncherPopover(
+          onToolSelected: (tool) => selectedTool = tool,
+          onClose: () => closeCalled = true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('tool-launcher-search')),
+      'Mermaid',
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('tool-launcher-item-mermaid')));
+    await tester.pumpAndSettle();
+
+    expect(selectedTool, CanvasTool.mermaid);
+    expect(closeCalled, isTrue);
+  });
+
+  testWidgets('tapping Pin and Unpin updates pinnedToolsProvider', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      _wrapWithApp(
+        CanvasToolLauncherPopover(onToolSelected: (_) {}),
+        container: container,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      container.read(pinnedToolsProvider),
+      isNot(contains(CanvasTool.mermaid)),
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('tool-launcher-search')),
+      'Mermaid',
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('tool-pin-mermaid')));
+    await tester.pumpAndSettle();
+
+    expect(container.read(pinnedToolsProvider), contains(CanvasTool.mermaid));
+
+    await tester.tap(find.byKey(const ValueKey('tool-pin-mermaid')));
+    await tester.pumpAndSettle();
+
+    expect(
+      container.read(pinnedToolsProvider),
+      isNot(contains(CanvasTool.mermaid)),
+    );
+  });
+
+  testWidgets(
+    'CanvasToolbar launcher button opens popover and activates tool',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      var model3dPressed = false;
+      await tester.pumpWidget(
+        _wrapWithApp(
+          SizedBox(
+            width: 1200,
+            height: 700,
+            child: CanvasToolbar(onModel3dPressed: () => model3dPressed = true),
+          ),
+          container: container,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final launcherButton = find.byKey(
+        const ValueKey('canvas-toolbar-launcher-button'),
+      );
+      expect(launcherButton, findsOneWidget);
+
+      await tester.tap(launcherButton);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('tool-launcher-search')),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('tool-launcher-search')),
+        '3D Model',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('tool-launcher-item-model3d')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(container.read(activeToolProvider), CanvasTool.model3d);
+      expect(model3dPressed, isTrue);
+      expect(find.byKey(const ValueKey('tool-launcher-search')), findsNothing);
+    },
+  );
+}
