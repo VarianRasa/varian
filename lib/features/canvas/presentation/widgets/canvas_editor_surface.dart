@@ -449,6 +449,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   final Map<String, int> _drawingPaperPreviewLoads = {};
   CanvasNavigationState _navigationState = const CanvasNavigationState();
   bool _navigationLoaded = false;
+  bool _minimapPinned = false;
   Timer? _semanticIndexSyncTimer;
   bool _semanticIndexSyncInFlight = false;
   bool _semanticIndexSyncQueued = false;
@@ -1623,14 +1624,60 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
   Future<bool> _deleteViewportBookmark(ViewportBookmark bookmark) async {
     if (_collaborationReadOnly) return false;
+    final remaining = _navigationState.bookmarks
+        .where((item) => item.id != bookmark.id)
+        .toList(growable: false);
+    final nextStartViewId = _navigationState.startViewBookmarkId == bookmark.id
+        ? null
+        : _navigationState.startViewBookmarkId;
     _commitCanvasNavigation(
       _navigationState.copyWith(
-        bookmarks: _navigationState.bookmarks
-            .where((item) => item.id != bookmark.id)
-            .toList(growable: false),
+        bookmarks: remaining,
+        startViewBookmarkId: nextStartViewId,
       ),
     );
     return true;
+  }
+
+  void _applyViewportBookmark(ViewportBookmark bookmark) {
+    ref.read(viewportProvider.notifier).setViewport(bookmark.viewport);
+    final nodes = ref.read(documentNodesProvider);
+    final selectedIds = bookmark.selectedNodeIds
+        .where((id) => nodes.any((node) => node.id == id))
+        .toList(growable: false);
+    if (selectedIds.isEmpty) {
+      ref.read(selectionProvider.notifier).clear();
+    } else {
+      ref.read(selectionProvider.notifier).selectAll(selectedIds);
+    }
+    if (bookmark.pageId != null &&
+        _navigationState.pages.any((page) => page.id == bookmark.pageId)) {
+      _commitCanvasNavigation(
+        _navigationState.copyWith(activePageId: bookmark.pageId),
+      );
+    }
+  }
+
+  Future<void> _setStartViewBookmark(String? bookmarkId) async {
+    if (_collaborationReadOnly) return;
+    _commitCanvasNavigation(_navigationState.withStartView(bookmarkId));
+  }
+
+  void _jumpToStartView() {
+    final bookmark = _navigationState.startViewBookmark;
+    if (bookmark == null) return;
+    _applyViewportBookmark(bookmark);
+  }
+
+  void _setCurrentViewportAsStartView() {
+    if (!_navigationLoaded || _collaborationReadOnly) return;
+    unawaited(_createStartViewBookmark());
+  }
+
+  Future<void> _createStartViewBookmark() async {
+    final bookmark = await _createViewportBookmark('Start view');
+    if (bookmark == null) return;
+    _commitCanvasNavigation(_navigationState.withStartView(bookmark.id));
   }
 
   Future<void> _openViewportBookmarks() async {
@@ -1639,30 +1686,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       context: context,
       builder: (_) => ViewportBookmarksDialog(
         bookmarks: _navigationState.bookmarks,
+        startViewBookmarkId: _navigationState.startViewBookmarkId,
         readOnly: _collaborationReadOnly,
         onCreate: _collaborationReadOnly ? null : _createViewportBookmark,
         onRename: _collaborationReadOnly ? null : _renameViewportBookmark,
         onDelete: _collaborationReadOnly ? null : _deleteViewportBookmark,
-        onSelect: (bookmark) {
-          ref.read(viewportProvider.notifier).setViewport(bookmark.viewport);
-          final nodes = ref.read(documentNodesProvider);
-          final selectedIds = bookmark.selectedNodeIds
-              .where((id) => nodes.any((node) => node.id == id))
-              .toList(growable: false);
-          if (selectedIds.isEmpty) {
-            ref.read(selectionProvider.notifier).clear();
-          } else {
-            ref.read(selectionProvider.notifier).selectAll(selectedIds);
-          }
-          if (bookmark.pageId != null &&
-              _navigationState.pages.any(
-                (page) => page.id == bookmark.pageId,
-              )) {
-            _commitCanvasNavigation(
-              _navigationState.copyWith(activePageId: bookmark.pageId),
-            );
-          }
-        },
+        onSetStartView: _collaborationReadOnly ? null : _setStartViewBookmark,
+        onSelect: _applyViewportBookmark,
       ),
     );
   }
@@ -7225,6 +7255,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                               selectedNodeIds: selectedIds,
                                               canvasSize: canvasSize,
                                               initiallyCollapsed: true,
+                                              autoCollapseWhenEmpty: true,
+                                              isPinned: _minimapPinned,
+                                              onPinnedChanged: (pinned) =>
+                                                  setState(
+                                                    () =>
+                                                        _minimapPinned = pinned,
+                                                  ),
+                                              onJumpToStartView:
+                                                  _navigationLoaded &&
+                                                      _navigationState
+                                                              .startViewBookmark !=
+                                                          null
+                                                  ? _jumpToStartView
+                                                  : null,
+                                              onSetStartView:
+                                                  _navigationLoaded &&
+                                                      !_collaborationReadOnly &&
+                                                      _navigationState
+                                                              .startViewBookmark ==
+                                                          null
+                                                  ? _setCurrentViewportAsStartView
+                                                  : null,
                                               onViewportCenterChanged:
                                                   (center) {
                                                     final zoom =
