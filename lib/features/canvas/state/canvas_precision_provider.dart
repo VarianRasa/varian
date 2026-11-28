@@ -100,12 +100,14 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (_hasLocalChange) return;
+      if (!mounted || _hasLocalChange) return;
       final raw = prefs.getString(_key);
       if (raw == null) return;
       state = CanvasPrecisionState.fromJson(jsonDecode(raw));
     } catch (_) {
-      state = const CanvasPrecisionState();
+      if (mounted && !_hasLocalChange) {
+        state = const CanvasPrecisionState();
+      }
     }
   }
 

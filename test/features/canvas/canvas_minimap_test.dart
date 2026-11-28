@@ -375,5 +375,38 @@ void main() {
       await tester.pump();
       expect(jumpCalls, 1);
     });
+
+    testWidgets('unpinning while empty re-collapses cleanly', (tester) async {
+      await tester.pumpWidget(smartHost(nodes: const [], isPinned: true));
+      expect(find.text('MINIMAP'), findsOneWidget);
+
+      await tester.pumpWidget(smartHost(nodes: const [], isPinned: false));
+      await tester.pump();
+      expect(find.byTooltip('Expand minimap'), findsOneWidget);
+      expect(find.text('MINIMAP'), findsNothing);
+
+      // Adding nodes afterwards still auto-expands because it was auto-collapsed.
+      await tester.pumpWidget(smartHost(nodes: [node()], isPinned: false));
+      await tester.pump();
+      expect(find.text('MINIMAP'), findsOneWidget);
+    });
+
+    testWidgets(
+      'flipping autoCollapseWhenEmpty from true to false expands an auto-collapsed minimap',
+      (tester) async {
+        await tester.pumpWidget(
+          smartHost(nodes: const [], autoCollapseWhenEmpty: true),
+        );
+        expect(find.byTooltip('Expand minimap'), findsOneWidget);
+        expect(find.text('MINIMAP'), findsNothing);
+
+        await tester.pumpWidget(
+          smartHost(nodes: const [], autoCollapseWhenEmpty: false),
+        );
+        await tester.pump();
+        expect(find.text('MINIMAP'), findsOneWidget);
+        expect(find.byTooltip('Expand minimap'), findsNothing);
+      },
+    );
   });
 }

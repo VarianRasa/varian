@@ -69,7 +69,7 @@ class PinnedToolsNotifier extends StateNotifier<List<CanvasTool>> {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (_hasLocalChange) return;
+      if (!mounted || _hasLocalChange) return;
       final raw = prefs.getString(pinnedToolsStorageKey);
       if (raw == null) return;
       final decoded = jsonDecode(raw);

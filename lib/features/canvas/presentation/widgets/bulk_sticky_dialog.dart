@@ -166,10 +166,15 @@ class _BulkStickyDialogState extends State<BulkStickyDialog> {
                   label: const Text('Cycle palette colors'),
                 ),
                 const SizedBox(height: AppSpacing.lg),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    children: [
+                      Text(
                         count == 0
                             ? 'Enter at least one line (max ${widget.maxNotes})'
                             : countLabel,
@@ -177,21 +182,25 @@ class _BulkStickyDialogState extends State<BulkStickyDialog> {
                         style: Theme.of(dialogContext).textTheme.bodySmall
                             ?.copyWith(color: tokens.textMuted),
                       ),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    UiButton(
-                      variant: UiButtonVariant.ghost,
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: const Text('Cancel'),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    UiButton(
-                      key: const ValueKey('bulk-sticky-submit'),
-                      variant: UiButtonVariant.primary,
-                      onPressed: count == 0 ? null : _submit,
-                      child: Text(countLabel),
-                    ),
-                  ],
+                      Wrap(
+                        spacing: AppSpacing.xs,
+                        runSpacing: AppSpacing.xs,
+                        children: [
+                          UiButton(
+                            variant: UiButtonVariant.ghost,
+                            onPressed: () => Navigator.of(dialogContext).pop(),
+                            child: const Text('Cancel'),
+                          ),
+                          UiButton(
+                            key: const ValueKey('bulk-sticky-submit'),
+                            variant: UiButtonVariant.primary,
+                            onPressed: count == 0 ? null : _submit,
+                            child: Text(countLabel),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -229,25 +238,35 @@ class _ColorSwatchButton extends StatelessWidget {
         message: label,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.control),
-          child: AnimatedOpacity(
-            duration: AppMotion.durationFor(context, AppMotion.short),
-            opacity: dimmed ? 0.55 : 1.0,
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                border: Border.all(
-                  color: selected ? tokens.accent : tokens.panelBorder,
-                  width: selected ? 2.0 : AppBorder.thin,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: AppControlSize.minimumHitTarget,
+            height: AppControlSize.minimumHitTarget,
+            child: Center(
+              child: AnimatedOpacity(
+                duration: AppMotion.durationFor(context, AppMotion.short),
+                opacity: dimmed ? 0.55 : 1.0,
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: selected ? tokens.accent : tokens.panelBorder,
+                      width: selected ? 2.0 : AppBorder.thin,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: selected
+                      ? const Icon(
+                          Icons.check,
+                          size: 16,
+                          color: Color(0xFF1E293B),
+                        )
+                      : null,
                 ),
               ),
-              alignment: Alignment.center,
-              child: selected
-                  ? const Icon(Icons.check, size: 16, color: Color(0xFF1E293B))
-                  : null,
             ),
           ),
         ),

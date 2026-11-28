@@ -1425,11 +1425,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             _stylusPreviousTool = currentTool;
             ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
           }
-        } else if (_stylusPreviousTool != null &&
-            currentTool == CanvasTool.brush) {
+        } else if (_stylusPreviousTool != null) {
           final previous = _stylusPreviousTool!;
           _stylusPreviousTool = null;
-          ref.read(activeToolProvider.notifier).setTool(previous);
+          if (currentTool == CanvasTool.brush) {
+            ref.read(activeToolProvider.notifier).setTool(previous);
+          }
         }
       }
     }
@@ -1703,6 +1704,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   void didUpdateWidget(covariant CanvasEditorSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.projectId != widget.projectId) {
+      _stylusPreviousTool = null;
+      _minimapPinned = false;
       _documentTitleFocusNode.unfocus();
       _documentTitle = widget.projectName.trim().isEmpty
           ? 'Untitled Project'
@@ -7256,7 +7259,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                               viewport: viewport,
                                               selectedNodeIds: selectedIds,
                                               canvasSize: canvasSize,
-                                              initiallyCollapsed: true,
+                                              initiallyCollapsed:
+                                                  context.isCompactLayout,
                                               autoCollapseWhenEmpty: true,
                                               isPinned: _minimapPinned,
                                               onPinnedChanged: (pinned) =>

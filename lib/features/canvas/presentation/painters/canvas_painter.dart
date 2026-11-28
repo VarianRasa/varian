@@ -1543,30 +1543,35 @@ class CanvasPainter extends CustomPainter {
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout();
-
-    final padX = 6.0 / safeZoom;
-    final padY = 3.0 / safeZoom;
-    final badgeWidth = tp.width + padX * 2;
-    final badgeHeight = tp.height + padY * 2;
-    final badgeOffset = 10.0 / safeZoom;
-    final badgeRect = Rect.fromCenter(
-      center: Offset(
-        unionBounds.center.dx,
-        unionBounds.bottom + badgeOffset + badgeHeight / 2,
-      ),
-      width: badgeWidth,
-      height: badgeHeight,
     );
+    try {
+      tp.layout();
 
-    final bgPaint = Paint()
-      ..color = palette.selection
-      ..style = PaintingStyle.fill;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(badgeRect, Radius.circular(6.0 / safeZoom)),
-      bgPaint,
-    );
-    tp.paint(canvas, Offset(badgeRect.left + padX, badgeRect.top + padY));
+      final padX = 6.0 / safeZoom;
+      final padY = 3.0 / safeZoom;
+      final badgeWidth = tp.width + padX * 2;
+      final badgeHeight = tp.height + padY * 2;
+      final badgeOffset = 10.0 / safeZoom;
+      final badgeRect = Rect.fromCenter(
+        center: Offset(
+          unionBounds.center.dx,
+          unionBounds.bottom + badgeOffset + badgeHeight / 2,
+        ),
+        width: badgeWidth,
+        height: badgeHeight,
+      );
+
+      final bgPaint = Paint()
+        ..color = palette.selection
+        ..style = PaintingStyle.fill;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(badgeRect, Radius.circular(6.0 / safeZoom)),
+        bgPaint,
+      );
+      tp.paint(canvas, Offset(badgeRect.left + padX, badgeRect.top + padY));
+    } finally {
+      tp.dispose();
+    }
   }
 
   @override

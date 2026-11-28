@@ -146,5 +146,19 @@ void main() {
         equals(const [CanvasTool.stickyNote, CanvasTool.chart]),
       );
     });
+
+    test(
+      'disposing before async load completes does not throw or mutate state',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          pinnedToolsStorageKey: jsonEncode(['stickyNote', 'chart']),
+        });
+
+        final notifier = PinnedToolsNotifier();
+        notifier.dispose();
+
+        await expectLater(notifier.ready, completes);
+      },
+    );
   });
 }

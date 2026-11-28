@@ -98,6 +98,17 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
       _autoCollapsed = false;
       _userExpandedWhileEmpty = false;
     }
+    if (oldWidget.autoCollapseWhenEmpty &&
+        !widget.autoCollapseWhenEmpty &&
+        _autoCollapsed) {
+      _autoCollapsed = false;
+      _collapsed = widget.initiallyCollapsed;
+    }
+    if (oldWidget.isPinned && !widget.isPinned && _shouldAutoCollapse) {
+      _userExpandedWhileEmpty = false;
+      _collapsed = true;
+      _autoCollapsed = true;
+    }
     if (widget.nodes.isNotEmpty) {
       _userExpandedWhileEmpty = false;
       if (_autoCollapsed) {
