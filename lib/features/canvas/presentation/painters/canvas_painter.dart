@@ -1,6 +1,11 @@
 import 'dart:math';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart' hide Viewport;
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/collaboration.dart';
+import 'package:varian/domain/models/design_tokens.dart';
 import 'grid_painter.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
@@ -8,9 +13,13 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
 import 'package:varian/domain/models/viewport.dart';
+import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
+import 'package:varian/features/canvas/domain/canvas_precision.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/utils/brush_path_smoother.dart';
+import 'package:varian/features/canvas/utils/hit_tester.dart';
 import 'package:varian/features/canvas/utils/snap_engine.dart';
+import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'package:varian/features/collaboration/presentation/painters/cursor_painter.dart';
 import 'edge_painter.dart';
 import 'node_painter.dart';
@@ -34,19 +43,27 @@ class CanvasPainter extends CustomPainter {
   final bool activeBrushSmooth;
 
   final CanvasTool? activeCreationTool;
+  final String? activeDiagramShapeId;
   final Rect? creationPreviewRect;
   final (Offset, Offset)? creationPreviewLine;
 
   final (Offset, Offset)? connectorPreview;
+  final CanvasEdge? connectorEditPreview;
+  final String? connectorSnapNodeId;
+  final Offset? connectorSnapPoint;
 
   final List<BezierPoint> activePenPoints;
   final Offset? penHoverPosition;
   final Offset? brushCursorPosition;
   final String? editingNodeId;
   final CanvasRenderTokens? renderTokens;
+  final DesignTokenSet? designTokens;
   final bool renderEdges;
   final bool renderNodes;
   final bool renderForeground;
+  final bool showRotationHandle;
+  final bool showObjectDimensions;
+  final CanvasImageCache? imageCache;
 
   const CanvasPainter({
     required this.nodes,
@@ -64,17 +81,25 @@ class CanvasPainter extends CustomPainter {
     this.activeBrushOpacity = 1.0,
     this.activeBrushSmooth = true,
     this.activeCreationTool,
+    this.activeDiagramShapeId,
     this.creationPreviewRect,
     this.creationPreviewLine,
     this.connectorPreview,
+    this.connectorEditPreview,
+    this.connectorSnapNodeId,
+    this.connectorSnapPoint,
     this.activePenPoints = const [],
     this.penHoverPosition,
     this.brushCursorPosition,
     this.editingNodeId,
     this.renderTokens,
+    this.designTokens,
     this.renderEdges = true,
     this.renderNodes = true,
     this.renderForeground = true,
+    this.showRotationHandle = false,
+    this.showObjectDimensions = false,
+    this.imageCache,
   });
 
   @override
@@ -98,10 +123,14 @@ class CanvasPainter extends CustomPainter {
     if (renderEdges) {
       final nodeMap = {for (final n in nodes) n.id: n};
       for (final edge in edges) {
+        final preview = connectorEditPreview?.id == edge.id
+            ? connectorEditPreview
+            : null;
+        final edgeToPaint = preview ?? edge;
         final isSelected = selectedNodeIds.contains(edge.id);
         EdgePainter.paint(
           canvas,
-          edge,
+          edgeToPaint,
           nodeMap,
           isSelected: isSelected,
           zoom: viewport.zoom,
@@ -117,9 +146,38 @@ class CanvasPainter extends CustomPainter {
 
       // Render frame containers first, then children with clipping if enabled
       for (final node in sortedNodes) {
-        if (!node.bounds.overlaps(worldViewportRect)) continue;
-        // Do not paint canvas node text if it is currently being edited in the inline TextField
+        final effectiveBounds =
+            node.type == NodeType.drawing && node.payload is DrawingPayload
+            ? node.bounds.inflate(
+                math.max(8.0, (node.payload as DrawingPayload).strokeWidth * 3),
+              )
+            : node.bounds;
+        if (!effectiveBounds.overlaps(worldViewportRect)) continue;
+        // Do not paint canvas node text if it is currently being edited in the inline TextField.
         if (node.id == editingNodeId && node.type == NodeType.text) continue;
+        final nodeToPaint =
+            node.id == editingNodeId && node.payload is ShapePayload
+            ? node.copyWith(
+                payload: (node.payload as ShapePayload).copyWith(label: ''),
+              )
+            : node;
+        final textPathNode = nodeToPaint.payload is TextPayload
+            ? nodeMap[(nodeToPaint.payload as TextPayload).textPathNodeId]
+            : null;
+
+        final vectorMask = nodeToPaint.payload is VectorPathPayload
+            ? nodeMap[(nodeToPaint.payload as VectorPathPayload).maskNodeId]
+            : null;
+        final vectorMaskPayload = vectorMask?.payload is VectorPathPayload
+            ? vectorMask!.payload as VectorPathPayload
+            : null;
+        final hasVectorMask = vectorMaskPayload != null;
+        final maskLayerBounds = hasVectorMask
+            ? _maskLayerBounds(nodeToPaint, vectorMask!)
+            : Rect.zero;
+        if (hasVectorMask) {
+          canvas.saveLayer(maskLayerBounds, Paint());
+        }
 
         if (node.parentId != null) {
           final parent = nodeMap[node.parentId];
@@ -135,24 +193,54 @@ class CanvasPainter extends CustomPainter {
                 parent.width,
                 parent.height,
               );
-              if (framePayload.cornerRadius > 0) {
-                canvas.clipRRect(
-                  RRect.fromRectAndRadius(
-                    parentRect,
-                    Radius.circular(framePayload.cornerRadius),
-                  ),
-                );
-              } else {
-                canvas.clipRect(parentRect);
-              }
-              NodePainter.paint(canvas, node, renderTokens: palette);
+              clipToFrame(
+                canvas,
+                frameRect: parentRect,
+                rotation: parent.rotation,
+                cornerRadius: framePayload.cornerRadius,
+              );
+              NodePainter.paint(
+                canvas,
+                nodeToPaint,
+                renderTokens: palette,
+                textPathNode: textPathNode,
+                designTokens: designTokens,
+                imageCache: imageCache,
+              );
               canvas.restore();
+              if (hasVectorMask) {
+                _paintVectorMask(
+                  canvas,
+                  vectorMask!,
+                  vectorMaskPayload,
+                  maskMode: (nodeToPaint.payload as VectorPathPayload).maskMode,
+                  layerBounds: maskLayerBounds,
+                );
+                canvas.restore();
+              }
               continue;
             }
           }
         }
 
-        NodePainter.paint(canvas, node, renderTokens: palette);
+        NodePainter.paint(
+          canvas,
+          nodeToPaint,
+          renderTokens: palette,
+          textPathNode: textPathNode,
+          designTokens: designTokens,
+          imageCache: imageCache,
+        );
+        if (hasVectorMask) {
+          _paintVectorMask(
+            canvas,
+            vectorMask!,
+            vectorMaskPayload,
+            maskMode: (nodeToPaint.payload as VectorPathPayload).maskMode,
+            layerBounds: maskLayerBounds,
+          );
+          canvas.restore();
+        }
       }
     }
 
@@ -161,12 +249,16 @@ class CanvasPainter extends CustomPainter {
       _paintActiveBrushStroke(canvas);
       _paintCreationPreview(canvas);
       _paintConnectorPreview(canvas);
+      _paintConnectorControls(canvas, palette);
+      _paintConnectorSnapTarget(canvas, palette);
       _paintPenPathPreview(canvas);
       _paintBrushCursor(canvas);
 
       _paintSelectionHighlights(canvas);
+      _paintSelectionDimensionsBadge(canvas);
       _paintSnapGuides(canvas, worldViewportRect);
       _paintMeasurements(canvas);
+      _paintRemoteSelections(canvas);
 
       for (final cursor in cursors) {
         CursorPainter.paint(canvas, cursor, viewport.zoom);
@@ -189,12 +281,254 @@ class CanvasPainter extends CustomPainter {
     canvas.restore();
   }
 
+  /// Clips to a frame boundary while preserving the child's current canvas
+  /// transform. The path is transformed instead of the canvas so a child
+  /// that already carries its own rotation is not rotated twice.
+  static void clipToFrame(
+    Canvas canvas, {
+    required Rect frameRect,
+    required double rotation,
+    required double cornerRadius,
+  }) {
+    if (!rotation.isFinite || rotation == 0.0) {
+      if (cornerRadius > 0) {
+        canvas.clipRRect(
+          RRect.fromRectAndRadius(frameRect, Radius.circular(cornerRadius)),
+        );
+      } else {
+        canvas.clipRect(frameRect);
+      }
+      return;
+    }
+    canvas.clipPath(
+      rotatedFrameClipPath(
+        frameRect: frameRect,
+        rotation: rotation,
+        cornerRadius: cornerRadius,
+      ),
+    );
+  }
+
+  static Path rotatedFrameClipPath({
+    required Rect frameRect,
+    required double rotation,
+    required double cornerRadius,
+  }) {
+    final path = Path();
+    if (cornerRadius > 0) {
+      path.addRRect(
+        RRect.fromRectAndRadius(frameRect, Radius.circular(cornerRadius)),
+      );
+    } else {
+      path.addRect(frameRect);
+    }
+
+    if (!rotation.isFinite || rotation == 0.0) return path;
+    final center = frameRect.center;
+    final cosine = math.cos(rotation);
+    final sine = math.sin(rotation);
+    final translateX = center.dx - cosine * center.dx + sine * center.dy;
+    final translateY = center.dy - sine * center.dx - cosine * center.dy;
+    return path.transform(
+      Float64List.fromList([
+        cosine,
+        sine,
+        0,
+        0,
+        -sine,
+        cosine,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        translateX,
+        translateY,
+        0,
+        1,
+      ]),
+    );
+  }
+
+  static Rect _maskLayerBounds(CanvasNode node, CanvasNode mask) {
+    final nodeBounds = _rotatedNodeBounds(node);
+    final maskBounds = _rotatedNodeBounds(mask);
+    final left = math.min(nodeBounds.left, maskBounds.left);
+    final top = math.min(nodeBounds.top, maskBounds.top);
+    final right = math.max(nodeBounds.right, maskBounds.right);
+    final bottom = math.max(nodeBounds.bottom, maskBounds.bottom);
+    return Rect.fromLTRB(left, top, right, bottom).inflate(1.0);
+  }
+
+  static Rect _rotatedNodeBounds(CanvasNode node) {
+    final cosine = math.cos(node.rotation).abs();
+    final sine = math.sin(node.rotation).abs();
+    final width = node.width * cosine + node.height * sine;
+    final height = node.width * sine + node.height * cosine;
+    final center = Offset(
+      node.x + node.width / 2.0,
+      node.y + node.height / 2.0,
+    );
+    return Rect.fromCenter(center: center, width: width, height: height);
+  }
+
+  static void _paintVectorMask(
+    Canvas canvas,
+    CanvasNode maskNode,
+    VectorPathPayload maskPayload, {
+    required VectorMaskMode maskMode,
+    required Rect layerBounds,
+  }) {
+    final path = maskPayload.toPath(closeOpenSubpaths: true);
+    if (maskPayload.allSubpaths.isEmpty) return;
+
+    final maskPaint = Paint()
+      ..style = PaintingStyle.fill
+      ..colorFilter = ColorFilter.matrix(
+        _vectorMaskColorFilterMatrix(maskMode),
+      );
+    if (maskPayload.isGradientFill) {
+      final colors = [maskPayload.fill, maskPayload.gradientEndColor];
+      final bounds = Rect.fromLTWH(0, 0, maskNode.width, maskNode.height);
+      maskPaint.shader = switch (maskPayload.gradientType) {
+        FillType.radialGradient => RadialGradient(
+          colors: colors,
+        ).createShader(bounds),
+        FillType.angularGradient => SweepGradient(
+          colors: colors,
+        ).createShader(bounds),
+        _ => LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors,
+        ).createShader(bounds),
+      };
+    } else {
+      maskPaint.color = maskPayload.fill;
+    }
+
+    canvas.saveLayer(layerBounds, Paint()..blendMode = BlendMode.dstIn);
+    canvas.save();
+    canvas.translate(maskNode.x, maskNode.y);
+    if (maskNode.rotation != 0.0) {
+      canvas.translate(maskNode.width / 2.0, maskNode.height / 2.0);
+      canvas.rotate(maskNode.rotation);
+      canvas.translate(-maskNode.width / 2.0, -maskNode.height / 2.0);
+    }
+    canvas.drawPath(path, maskPaint);
+    canvas.restore();
+    canvas.restore();
+  }
+
+  static List<double> _vectorMaskColorFilterMatrix(VectorMaskMode mode) {
+    switch (mode) {
+      case VectorMaskMode.alpha:
+        return const [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+        ];
+      case VectorMaskMode.luminance:
+        return const [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0.2126,
+          0.7152,
+          0.0722,
+          0,
+          0,
+        ];
+      case VectorMaskMode.invertedLuminance:
+        return const [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          -0.2126,
+          -0.7152,
+          -0.0722,
+          0,
+          255,
+        ];
+    }
+  }
+
+  void _paintRemoteSelections(Canvas canvas) {
+    final nodesById = {for (final node in nodes) node.id: node};
+    for (final cursor in cursors) {
+      final selectedIds = <String>{
+        ...cursor.selectedNodeIds,
+        if (cursor.selectedNodeId != null) cursor.selectedNodeId!,
+      };
+      if (selectedIds.isEmpty) continue;
+      final paint = Paint()
+        ..color = cursor.userColor.withValues(alpha: 0.75)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0 / viewport.zoom;
+      for (final nodeId in selectedIds) {
+        final node = nodesById[nodeId];
+        if (node == null) continue;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(node.bounds, const Radius.circular(4)),
+          paint,
+        );
+      }
+    }
+  }
+
   void _paintActiveBrushStroke(Canvas canvas) {
     if (activeBrushStroke.length < 2) return;
     if (activeBrushType == BrushType.eraser) return;
 
+    final safeScale = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+
     final paint = Paint()
-      ..strokeWidth = activeBrushWidth
+      ..isAntiAlias = true
+      ..strokeWidth = activeBrushWidth * safeScale
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke;
@@ -215,7 +549,7 @@ class CanvasPainter extends CustomPainter {
         );
         paint.maskFilter = MaskFilter.blur(
           BlurStyle.normal,
-          activeBrushWidth * 0.5,
+          (activeBrushWidth * 0.5 * safeScale).clamp(0.5, 48.0).toDouble(),
         );
         break;
       case BrushType.highlighter:
@@ -223,7 +557,7 @@ class CanvasPainter extends CustomPainter {
           alpha: (activeBrushOpacity * 0.4).clamp(0.0, 1.0),
         );
         paint.strokeCap = StrokeCap.square;
-        paint.strokeWidth = activeBrushWidth * 2.5;
+        paint.strokeWidth = activeBrushWidth * 2.5 * safeScale;
         break;
       case BrushType.calligraphy:
         paint.color = activeBrushColor.withValues(alpha: activeBrushOpacity);
@@ -233,25 +567,42 @@ class CanvasPainter extends CustomPainter {
         paint.color = activeBrushColor.withValues(
           alpha: (activeBrushOpacity * 0.7).clamp(0.0, 1.0),
         );
-        paint.maskFilter = const MaskFilter.blur(BlurStyle.solid, 0.4);
-        paint.strokeWidth = activeBrushWidth * 0.8;
+        paint.maskFilter = MaskFilter.blur(
+          BlurStyle.solid,
+          (0.4 * safeScale).clamp(0.3, 6.0).toDouble(),
+        );
+        paint.strokeWidth = activeBrushWidth * 0.8 * safeScale;
         break;
       case BrushType.eraser:
         return;
     }
 
-    final path = activeBrushSmooth
-        ? BrushPathSmoother.buildSmoothPath(activeBrushStroke)
+    final basePath = activeBrushSmooth
+        ? BrushPathSmoother.buildSmoothPath(
+            activeBrushStroke,
+            simplificationTolerance:
+                BrushPathSmoother.defaultToleranceForStroke(activeBrushWidth),
+          )
         : BrushPathSmoother.buildLinearPath(activeBrushStroke);
+    final scaledPath = safeScale == 1.0
+        ? basePath
+        : basePath.transform(
+            Matrix4.diagonal3Values(safeScale, safeScale, 1.0).storage,
+          );
 
-    if (activeBrushType == BrushType.calligraphy) {
-      const ribbonOffset = Offset(1.5, 1.5);
-      canvas.drawPath(path.shift(-ribbonOffset), paint);
-      canvas.drawPath(path, paint);
-      canvas.drawPath(path.shift(ribbonOffset), paint);
-    } else {
-      canvas.drawPath(path, paint);
+    canvas.save();
+    if (safeScale != 1.0) {
+      canvas.scale(1.0 / safeScale, 1.0 / safeScale);
     }
+    if (activeBrushType == BrushType.calligraphy) {
+      final ribbonOffset = Offset(1.5 * safeScale, 1.5 * safeScale);
+      canvas.drawPath(scaledPath.shift(-ribbonOffset), paint);
+      canvas.drawPath(scaledPath, paint);
+      canvas.drawPath(scaledPath.shift(ribbonOffset), paint);
+    } else {
+      canvas.drawPath(scaledPath, paint);
+    }
+    canvas.restore();
   }
 
   void _paintBrushCursor(Canvas canvas) {
@@ -372,13 +723,27 @@ class CanvasPainter extends CustomPainter {
     final rect = creationPreviewRect!;
 
     final previewFill = Paint()
-      ..color = palette.accent.withValues(alpha: 0.18)
+      ..color = CanvasBlueprintDefaults.shapeFill.withValues(alpha: 0.72)
       ..style = PaintingStyle.fill;
 
     final previewStroke = Paint()
-      ..color = palette.accent
+      ..color = CanvasBlueprintDefaults.shapeStroke
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5 / viewport.zoom;
+
+    if (activeCreationTool == CanvasTool.diagramShape &&
+        activeDiagramShapeId != null) {
+      final shapeRect = DiagramShapeCatalog.normalizeCreationRect(
+        activeDiagramShapeId,
+        rect,
+      );
+      final path = DiagramShapeCatalog.resolve(
+        activeDiagramShapeId!,
+      ).buildPath(shapeRect.size);
+      canvas.drawPath(path.shift(shapeRect.topLeft), previewFill);
+      canvas.drawPath(path.shift(shapeRect.topLeft), previewStroke);
+      return;
+    }
 
     switch (activeCreationTool!) {
       case CanvasTool.rectangle:
@@ -465,16 +830,22 @@ class CanvasPainter extends CustomPainter {
         break;
       case CanvasTool.stickyNote:
         final noteFill = Paint()
-          ..color = const Color(0xFFFEF08A).withValues(alpha: 0.75)
+          ..color = CanvasBlueprintDefaults.stickyNoteBackground
           ..style = PaintingStyle.fill;
         canvas.drawRect(rect, noteFill);
         canvas.drawRect(rect, previewStroke);
         break;
       case CanvasTool.frame:
+        final frameFill = Paint()
+          ..color = CanvasBlueprintDefaults.frameBackground.withValues(
+            alpha: 0.85,
+          )
+          ..style = PaintingStyle.fill;
         final frameStroke = Paint()
-          ..color = palette.info
+          ..color = CanvasBlueprintDefaults.frameBorder
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5 / viewport.zoom;
+        canvas.drawRect(rect, frameFill);
         canvas.drawRect(rect, frameStroke);
         break;
       case CanvasTool.text:
@@ -483,10 +854,12 @@ class CanvasPainter extends CustomPainter {
         break;
       case CanvasTool.component:
         final compFill = Paint()
-          ..color = palette.info.withValues(alpha: 0.18)
+          ..color = CanvasBlueprintDefaults.cardBackground.withValues(
+            alpha: 0.9,
+          )
           ..style = PaintingStyle.fill;
         final compStroke = Paint()
-          ..color = palette.info
+          ..color = CanvasBlueprintDefaults.ink
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5 / viewport.zoom;
         canvas.drawRRect(
@@ -503,6 +876,55 @@ class CanvasPainter extends CustomPainter {
         canvas.drawRect(rect, previewStroke);
         break;
     }
+  }
+
+  void _paintConnectorControls(Canvas canvas, CanvasRenderTokens palette) {
+    final nodeMap = {for (final node in nodes) node.id: node};
+    for (final edge in edges) {
+      if (!selectedNodeIds.contains(edge.id)) continue;
+      final edgeToPaint = connectorEditPreview?.id == edge.id
+          ? connectorEditPreview!
+          : edge;
+      EdgePainter.paintControls(
+        canvas,
+        edgeToPaint,
+        nodeMap,
+        zoom: viewport.zoom,
+        renderTokens: palette,
+      );
+    }
+  }
+
+  void _paintConnectorSnapTarget(Canvas canvas, CanvasRenderTokens palette) {
+    final point = connectorSnapPoint;
+    if (point == null) return;
+    final node = connectorSnapNodeId == null
+        ? null
+        : nodes
+              .where((candidate) => candidate.id == connectorSnapNodeId)
+              .firstOrNull;
+    if (node != null) {
+      final outline = Paint()
+        ..color = palette.accent.withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0 / viewport.zoom;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          node.bounds.inflate(5.0 / viewport.zoom),
+          Radius.circular(6.0 / viewport.zoom),
+        ),
+        outline,
+      );
+    }
+    final fill = Paint()
+      ..color = palette.accent.withValues(alpha: 0.95)
+      ..style = PaintingStyle.fill;
+    final stroke = Paint()
+      ..color = palette.canvas
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 / viewport.zoom;
+    canvas.drawCircle(point, 6.0 / viewport.zoom, fill);
+    canvas.drawCircle(point, 6.0 / viewport.zoom, stroke);
   }
 
   void _paintConnectorPreview(Canvas canvas) {
@@ -728,41 +1150,15 @@ class CanvasPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2 / viewport.zoom;
 
+      if (showRotationHandle && selectedNodeIds.length == 1) {
+        _paintRotationHandle(canvas, node, palette);
+      }
+
       if (node.type == NodeType.vectorPath &&
           node.payload is VectorPathPayload) {
         final vp = node.payload as VectorPathPayload;
         if (vp.points.isNotEmpty) {
-          final path = Path();
-          path.moveTo(vp.points.first.point.dx, vp.points.first.point.dy);
-          for (int i = 0; i < vp.points.length - 1; i++) {
-            final p1 = vp.points[i];
-            final p2 = vp.points[i + 1];
-            final cp1 = p1.point + p1.handleOut;
-            final cp2 = p2.point + p2.handleIn;
-            path.cubicTo(
-              cp1.dx,
-              cp1.dy,
-              cp2.dx,
-              cp2.dy,
-              p2.point.dx,
-              p2.point.dy,
-            );
-          }
-          if (vp.isClosed && vp.points.length > 2) {
-            final last = vp.points.last;
-            final first = vp.points.first;
-            final cp1 = last.point + last.handleOut;
-            final cp2 = first.point + first.handleIn;
-            path.cubicTo(
-              cp1.dx,
-              cp1.dy,
-              cp2.dx,
-              cp2.dy,
-              first.point.dx,
-              first.point.dy,
-            );
-            path.close();
-          }
+          final path = vp.toPath();
 
           final vectorGlow = Paint()
             ..color = palette.selection.withValues(alpha: 0.35)
@@ -960,13 +1356,19 @@ class CanvasPainter extends CustomPainter {
       }
 
       // Figma-style interactive corner radius handle (inner circle)
-      if (node.type == NodeType.rectangle && node.payload is ShapePayload) {
-        final shapePayload = node.payload as ShapePayload;
-        final cornerInset = (shapePayload.cornerRadius + 12.0)
-            .clamp(14.0, min(node.width, node.height) / 2)
-            .toDouble();
-        final cornerHandle = Offset(cornerInset, cornerInset);
-
+      final shapePayload = node.payload is ShapePayload
+          ? node.payload as ShapePayload
+          : null;
+      final diagramDefinition = shapePayload == null
+          ? null
+          : DiagramShapeCatalog.resolve(
+              shapePayload.diagramShapeId ?? 'rectangle',
+            );
+      final cornerHandle = diagramDefinition?.cornerRadiusHandlePosition(
+        Size(node.width, node.height),
+        shapePayload?.cornerRadius ?? 0.0,
+      );
+      if (cornerHandle != null) {
         final cornerFill = Paint()
           ..color = const Color(0xFF3B82F6)
           ..style = PaintingStyle.fill;
@@ -976,8 +1378,9 @@ class CanvasPainter extends CustomPainter {
 
         canvas.drawCircle(cornerHandle, 3.5 / viewport.zoom, cornerFill);
         canvas.drawCircle(cornerHandle, 1.8 / viewport.zoom, cornerInner);
-      } else if (node.type == NodeType.ellipse &&
-          node.payload is ShapePayload) {
+      }
+
+      if (node.type == NodeType.ellipse && node.payload is ShapePayload) {
         final payload = node.payload as ShapePayload;
         Offset polar(double angle, double ratio) {
           final radians = (angle - 90.0) * pi / 180.0;
@@ -1037,6 +1440,135 @@ class CanvasPainter extends CustomPainter {
     }
   }
 
+  void _paintRotationHandle(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens palette,
+  ) {
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+    final handleDistance =
+        CanvasSelectionGeometry.rotationHandleDistance / safeZoom;
+    final handleCenter = Offset(node.width / 2, -handleDistance);
+    final topCenter = Offset(node.width / 2, 0);
+    final handleRadius = 7.0 / safeZoom;
+    final stemPaint = Paint()
+      ..color = palette.selection
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2 / safeZoom;
+    final fillPaint = Paint()
+      ..color = palette.handle
+      ..style = PaintingStyle.fill;
+    final borderPaint = Paint()
+      ..color = palette.selection
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2 / safeZoom;
+    final iconPaint = Paint()
+      ..color = palette.selection
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4 / safeZoom
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawLine(
+      topCenter,
+      handleCenter + Offset(0, handleRadius),
+      stemPaint,
+    );
+    canvas.drawCircle(handleCenter, handleRadius, fillPaint);
+    canvas.drawCircle(handleCenter, handleRadius, borderPaint);
+
+    final iconRadius = 3.4 / safeZoom;
+    final iconRect = Rect.fromCircle(center: handleCenter, radius: iconRadius);
+    const startAngle = -math.pi * 0.85;
+    const sweepAngle = math.pi * 1.45;
+    canvas.drawArc(iconRect, startAngle, sweepAngle, false, iconPaint);
+    const arrowAngle = startAngle + sweepAngle;
+    final arrowTip = Offset(
+      handleCenter.dx + math.cos(arrowAngle) * iconRadius,
+      handleCenter.dy + math.sin(arrowAngle) * iconRadius,
+    );
+    final tangent = Offset(-math.sin(arrowAngle), math.cos(arrowAngle));
+    final arrowPath = Path()
+      ..moveTo(arrowTip.dx, arrowTip.dy)
+      ..lineTo(
+        arrowTip.dx - tangent.dx * 2.4 / safeZoom,
+        arrowTip.dy - tangent.dy * 2.4 / safeZoom,
+      )
+      ..lineTo(
+        arrowTip.dx -
+            tangent.dx * 2.4 / safeZoom -
+            math.cos(arrowAngle) * 2.4 / safeZoom,
+        arrowTip.dy -
+            tangent.dy * 2.4 / safeZoom -
+            math.sin(arrowAngle) * 2.4 / safeZoom,
+      );
+    canvas.drawPath(arrowPath, iconPaint);
+  }
+
+  void _paintSelectionDimensionsBadge(Canvas canvas) {
+    if (!showObjectDimensions || selectedNodeIds.isEmpty) return;
+
+    Rect? unionBounds;
+    for (final node in nodes) {
+      if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
+      final bounds = node.rotation != 0.0
+          ? _rotatedNodeBounds(node)
+          : node.bounds;
+      unionBounds = unionBounds == null
+          ? bounds
+          : unionBounds.expandToInclude(bounds);
+    }
+    if (unionBounds == null) return;
+
+    final palette = renderTokens ?? CanvasRenderTokens.dark;
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+    final labelText = CanvasErgonomicsMath.formatObjectDimensions(
+      unionBounds.width,
+      unionBounds.height,
+    );
+    final textColor = palette.selection.computeLuminance() > 0.5
+        ? Colors.black
+        : Colors.white;
+    final tp = TextPainter(
+      text: TextSpan(
+        text: labelText,
+        style: TextStyle(
+          color: textColor,
+          fontSize: 11.0 / safeZoom,
+          fontWeight: FontWeight.w600,
+          fontFamily: 'monospace',
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final padX = 6.0 / safeZoom;
+    final padY = 3.0 / safeZoom;
+    final badgeWidth = tp.width + padX * 2;
+    final badgeHeight = tp.height + padY * 2;
+    final badgeOffset = 10.0 / safeZoom;
+    final badgeRect = Rect.fromCenter(
+      center: Offset(
+        unionBounds.center.dx,
+        unionBounds.bottom + badgeOffset + badgeHeight / 2,
+      ),
+      width: badgeWidth,
+      height: badgeHeight,
+    );
+
+    final bgPaint = Paint()
+      ..color = palette.selection
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(badgeRect, Radius.circular(6.0 / safeZoom)),
+      bgPaint,
+    );
+    tp.paint(canvas, Offset(badgeRect.left + padX, badgeRect.top + padY));
+  }
+
   @override
   bool shouldRepaint(covariant CanvasPainter oldDelegate) {
     return oldDelegate.nodes != nodes ||
@@ -1054,15 +1586,21 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.activeBrushOpacity != activeBrushOpacity ||
         oldDelegate.activeBrushSmooth != activeBrushSmooth ||
         oldDelegate.activeCreationTool != activeCreationTool ||
+        oldDelegate.activeDiagramShapeId != activeDiagramShapeId ||
         oldDelegate.creationPreviewRect != creationPreviewRect ||
         oldDelegate.creationPreviewLine != creationPreviewLine ||
         oldDelegate.connectorPreview != connectorPreview ||
+        oldDelegate.connectorEditPreview != connectorEditPreview ||
+        oldDelegate.connectorSnapNodeId != connectorSnapNodeId ||
+        oldDelegate.connectorSnapPoint != connectorSnapPoint ||
         oldDelegate.activePenPoints != activePenPoints ||
         oldDelegate.penHoverPosition != penHoverPosition ||
         oldDelegate.brushCursorPosition != brushCursorPosition ||
         oldDelegate.renderTokens != renderTokens ||
         oldDelegate.renderEdges != renderEdges ||
         oldDelegate.renderNodes != renderNodes ||
-        oldDelegate.renderForeground != renderForeground;
+        oldDelegate.renderForeground != renderForeground ||
+        oldDelegate.showRotationHandle != showRotationHandle ||
+        oldDelegate.showObjectDimensions != showObjectDimensions;
   }
 }
