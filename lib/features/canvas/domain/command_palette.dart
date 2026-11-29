@@ -11,6 +11,37 @@ enum CanvasCommandCategory {
   export,
 }
 
+class CanvasMultiStepOption {
+  final String id;
+  final String label;
+  final String? subtitle;
+
+  const CanvasMultiStepOption({
+    required this.id,
+    required this.label,
+    this.subtitle,
+  });
+
+  bool matches(String query) {
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) return true;
+    final haystack = [id, label, ?subtitle].join(' ').toLowerCase();
+    return haystack.contains(normalized);
+  }
+}
+
+class CanvasMultiStepPrompt {
+  final String commandId;
+  final String stepTitle;
+  final List<CanvasMultiStepOption> options;
+
+  const CanvasMultiStepPrompt({
+    required this.commandId,
+    required this.stepTitle,
+    required this.options,
+  });
+}
+
 class CanvasCommandDescriptor {
   final String id;
   final String title;
@@ -187,6 +218,45 @@ class CanvasCommandCatalog {
         enabled: !readOnly && hasSelection,
         requiresEdit: true,
         keywords: ['cluster', 'sentiment', 'sticky', 'feedback', 'retro', 'ai'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'arrange.diagram_auto_layout',
+        title: 'Auto-layout diagram',
+        description:
+            'Arrange connected diagram nodes into a clean layered layout.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly,
+        requiresEdit: true,
+        keywords: ['layout', 'diagram', 'flowchart', 'auto', 'layers', 'graph'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'arrange.swap_nodes',
+        title: 'Swap two selected nodes (preserve connectors)',
+        description:
+            'Swap the centers of two selected nodes while preserving all attached connectors.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['swap', 'exchange', 'switch', 'connectors', 'nodes'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'arrange.semantic_move',
+        title: 'Move selection relative to target...',
+        description:
+            'Position the selected node above, below, left, or right of another node.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: [
+          'move',
+          'position',
+          'relative',
+          'semantic',
+          'above',
+          'below',
+          'left',
+          'right',
+        ],
       ),
       CanvasCommandDescriptor(
         id: 'navigation.new_page',

@@ -103,7 +103,11 @@ import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/utils/brush_eraser_engine.dart';
 import 'package:varian/features/canvas/utils/brush_path_smoother.dart';
 import 'package:varian/features/canvas/utils/align_engine.dart';
+import 'package:varian/features/canvas/utils/auto_layout_engine.dart';
+import 'package:varian/features/canvas/utils/connector_quick_create.dart';
 import 'package:varian/features/canvas/utils/connector_router.dart';
+import 'package:varian/features/canvas/domain/semantic_positioning.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_command_palette.dart';
 import 'package:varian/features/canvas/utils/hit_tester.dart';
 import 'package:varian/features/canvas/utils/snap_engine.dart';
 import 'package:varian/features/collaboration/presentation/widgets/collaborator_overlay.dart';
@@ -321,6 +325,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   List<BezierPoint> _activePenPoints = [];
   bool _isDraggingPenHandle = false;
   bool _isDraggingNodes = false;
+  AutoLayoutDropZone? _activeDropZone;
   String? _resizingNodeId;
   ResizeHandle? _activeResizeHandle;
   double? _rotationStartPointerAngle;
@@ -6770,6 +6775,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                       showRotationHandle: true,
                                       showObjectDimensions:
                                           precision.showObjectDimensions,
+                                      activeDropZone: _activeDropZone,
+                                      showQuickCreateHandles:
+                                          !_collaborationReadOnly &&
+                                          activeTool == CanvasTool.select,
                                       imageCache: _imageCache,
                                     );
                                     return Stack(
@@ -11423,7 +11432,240 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       case 'selection.cluster_sentiment':
         _clusterSelectionLocally(ClusterStrategy.sentiment);
         return;
+      case 'arrange.diagram_auto_layout':
+        _runDiagramAutoLayout();
+        return;
+      case 'arrange.swap_nodes':
+        _swapSelectedNodes();
+        return;
+      case 'arrange.semantic_move':
+        unawaited(_openSemanticMovePalette());
+        return;
     }
+  }
+
+  void _runDiagramAutoLayout() {
+    if (_collaborationReadOnly) return;
+    final allNodes = ref.read(documentNodesProvider);
+    final edges = ref.read(documentEdgesProvider);
+    final selectedIds = ref.read(selectionProvider);
+    final pageId = _navigationState.activePageId;
+    final scopedNodes = pageId == null
+        ? allNodes
+        : CanvasNavigationMath.nodesForPage(allNodes, pageId);
+    final unlockedNodes = scopedNodes
+        .where((node) => node.visible && !node.locked)
+        .toList(growable: false);
+
+    final selectedUnlocked = unlockedNodes
+        .where((node) => selectedIds.contains(node.id))
+        .toList(growable: false);
+    final targetNodes = selectedUnlocked.length >= 2
+        ? selectedUnlocked
+        : unlockedNodes;
+
+    if (targetNodes.length < 2) {
+      showUiToast(
+        context,
+        'Need at least 2 unlocked nodes to run diagram auto-layout.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final layout = SemanticPositioningEngine.computeLayeredDiagramLayout(
+      nodes: targetNodes,
+      edges: edges,
+    );
+    if (layout.isEmpty) return;
+
+    final updatedNodes = targetNodes
+        .map((node) {
+          final pos = layout[node.id];
+          if (pos == null) return node;
+          return node.copyWith(x: pos.dx, y: pos.dy);
+        })
+        .toList(growable: false);
+
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(
+          AlignNodesCommand(
+            previousNodes: targetNodes,
+            alignedNodes: updatedNodes,
+          ),
+        );
+    showUiToast(
+      context,
+      'Arranged ${updatedNodes.length} nodes into layered diagram layout.',
+      variant: UiToastVariant.success,
+    );
+  }
+
+  void _swapSelectedNodes() {
+    if (_collaborationReadOnly) return;
+    final selectedIds = ref.read(selectionProvider);
+    final allNodes = ref.read(documentNodesProvider);
+    final selectedNodes = allNodes
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) && node.visible && !node.locked,
+        )
+        .toList(growable: false);
+    if (selectedNodes.length != 2) {
+      showUiToast(
+        context,
+        'Select exactly 2 unlocked nodes to swap.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final swapped = SemanticPositioningEngine.swapNodesPreservingConnectors(
+      selectedNodes[0],
+      selectedNodes[1],
+    );
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(
+          AlignNodesCommand(
+            previousNodes: selectedNodes,
+            alignedNodes: [swapped.updatedA, swapped.updatedB],
+          ),
+        );
+    showUiToast(
+      context,
+      'Swapped 2 nodes while preserving connectors.',
+      variant: UiToastVariant.success,
+    );
+  }
+
+  Future<void> _openSemanticMovePalette() async {
+    if (!mounted || _collaborationReadOnly) return;
+    final selectedIds = ref.read(selectionProvider);
+    final allNodes = ref.read(documentNodesProvider);
+    final pageId = _navigationState.activePageId;
+    final scopedNodes = pageId == null
+        ? allNodes
+        : CanvasNavigationMath.nodesForPage(allNodes, pageId);
+    final movingNodes = scopedNodes
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) && node.visible && !node.locked,
+        )
+        .toList(growable: false);
+    if (movingNodes.length != 1) {
+      showUiToast(
+        context,
+        'Select 1 unlocked node to move relative to a target.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+    final moving = movingNodes.first;
+    final targets = scopedNodes
+        .where((node) => node.id != moving.id && node.visible)
+        .toList(growable: false);
+    if (targets.isEmpty) {
+      showUiToast(
+        context,
+        'Add another visible node to use as a positioning anchor.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    SemanticDirection? chosenDirection;
+    await showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final prompt = chosenDirection == null
+              ? const CanvasMultiStepPrompt(
+                  commandId: 'arrange.semantic_move',
+                  stepTitle: 'Choose relative direction',
+                  options: [
+                    CanvasMultiStepOption(
+                      id: 'above',
+                      label: 'Above target',
+                      subtitle: 'Center horizontally above the anchor node',
+                    ),
+                    CanvasMultiStepOption(
+                      id: 'below',
+                      label: 'Below target',
+                      subtitle: 'Center horizontally below the anchor node',
+                    ),
+                    CanvasMultiStepOption(
+                      id: 'left',
+                      label: 'Left of target',
+                      subtitle: 'Center vertically to the left of the anchor',
+                    ),
+                    CanvasMultiStepOption(
+                      id: 'right',
+                      label: 'Right of target',
+                      subtitle: 'Center vertically to the right of the anchor',
+                    ),
+                  ],
+                )
+              : CanvasMultiStepPrompt(
+                  commandId: 'arrange.semantic_move',
+                  stepTitle: 'Choose anchor node (${chosenDirection!.name})',
+                  options: targets
+                      .map(
+                        (target) => CanvasMultiStepOption(
+                          id: target.id,
+                          label: (target.name?.trim().isNotEmpty ?? false)
+                              ? target.name!.trim()
+                              : '${target.type.name} (${target.id.substring(0, math.min(6, target.id.length))})',
+                          subtitle:
+                              '${target.width.round()}×${target.height.round()} at (${target.x.round()}, ${target.y.round()})',
+                        ),
+                      )
+                      .toList(growable: false),
+                );
+
+          return CanvasCommandPalette(
+            commands: const [],
+            onSelected: (_) {},
+            activeMultiStep: prompt,
+            onMultiStepBack: () {
+              if (chosenDirection != null) {
+                setDialogState(() => chosenDirection = null);
+              } else {
+                Navigator.of(dialogContext).pop();
+              }
+            },
+            onMultiStepSelected: (optionId) {
+              if (chosenDirection == null) {
+                final dir = SemanticDirection.values.firstWhere(
+                  (d) => d.name == optionId,
+                  orElse: () => SemanticDirection.right,
+                );
+                setDialogState(() => chosenDirection = dir);
+                return;
+              }
+              final anchor = targets.where((t) => t.id == optionId).firstOrNull;
+              Navigator.of(dialogContext).pop();
+              if (anchor == null) return;
+              final nextPos = SemanticPositioningEngine.positionRelativeTo(
+                moving: moving,
+                anchor: anchor,
+                direction: chosenDirection!,
+              );
+              final movedNode = moving.copyWith(x: nextPos.dx, y: nextPos.dy);
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .executeCommand(
+                    AlignNodesCommand(
+                      previousNodes: [moving],
+                      alignedNodes: [movedNode],
+                    ),
+                  );
+            },
+          );
+        },
+      ),
+    );
   }
 
   void _clusterSelectionLocally(ClusterStrategy strategy) {
@@ -13662,6 +13904,42 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
 
     if (activeTool == CanvasTool.select) {
+      if (!_collaborationReadOnly) {
+        final selectedIds = ref.read(selectionProvider);
+        if (selectedIds.length == 1) {
+          final nodes = ref.read(documentNodesProvider);
+          final selectedNode = nodes
+              .where((node) => node.id == selectedIds.first)
+              .firstOrNull;
+          if (selectedNode != null &&
+              selectedNode.visible &&
+              !selectedNode.locked &&
+              ConnectorQuickCreateEngine.supportsQuickCreate(selectedNode)) {
+            final zoom = ref.read(viewportProvider).zoom;
+            final safeZoom = zoom.isFinite && zoom > 0 ? zoom : 1.0;
+            final hitAnchor = ConnectorQuickCreateEngine.hitTestHandle(
+              selectedNode,
+              worldPos,
+              offset: 28.0 / safeZoom,
+              hitRadius: 14.0 / safeZoom,
+            );
+            if (hitAnchor != null) {
+              final nextZ = nodes.isEmpty
+                  ? 0
+                  : nodes.map((n) => n.zIndex).reduce(math.max) + 1;
+              final created = ConnectorQuickCreateEngine.buildConnectedNode(
+                source: selectedNode,
+                direction: hitAnchor,
+                nextZIndex: nextZ,
+              );
+              ref.read(documentNodesProvider.notifier).addNode(created.node);
+              ref.read(documentEdgesProvider.notifier).addEdge(created.edge);
+              ref.read(selectionProvider.notifier).select(created.node.id);
+              return;
+            }
+          }
+        }
+      }
       final extendSelection = _isControlPressed;
       final hit = _hitTestForSelection(worldPos);
       if (hit != null) {
@@ -16388,6 +16666,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 details.delta.dy / zoom,
               );
         }
+        final nextDropZone = AutoLayoutEngine.resolveDropZone(
+          dragWorldCenter: worldPos,
+          allNodes: ref.read(documentNodesProvider),
+          draggingNodeIds: selectedIds.toSet(),
+        );
+        if (nextDropZone != _activeDropZone) {
+          setState(() {
+            _activeDropZone = nextDropZone;
+          });
+        }
       } else if (_dragStart != null) {
         final worldStart = ref
             .read(viewportProvider.notifier)
@@ -16566,6 +16854,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       _fixedLineAnchor = null;
       _activeSnapGuides = [];
       _activeMeasurements = [];
+      _activeDropZone = null;
       _dragOriginBounds = null;
       _dragAccum = Offset.zero;
       _pointerDownSelectionNodeId = null;

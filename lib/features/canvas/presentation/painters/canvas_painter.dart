@@ -16,7 +16,9 @@ import 'package:varian/domain/models/viewport.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
 import 'package:varian/features/canvas/domain/canvas_precision.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/features/canvas/utils/auto_layout_engine.dart';
 import 'package:varian/features/canvas/utils/brush_path_smoother.dart';
+import 'package:varian/features/canvas/utils/connector_quick_create.dart';
 import 'package:varian/features/canvas/utils/hit_tester.dart';
 import 'package:varian/features/canvas/utils/snap_engine.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
@@ -63,6 +65,8 @@ class CanvasPainter extends CustomPainter {
   final bool renderForeground;
   final bool showRotationHandle;
   final bool showObjectDimensions;
+  final AutoLayoutDropZone? activeDropZone;
+  final bool showQuickCreateHandles;
   final CanvasImageCache? imageCache;
 
   const CanvasPainter({
@@ -99,6 +103,8 @@ class CanvasPainter extends CustomPainter {
     this.renderForeground = true,
     this.showRotationHandle = false,
     this.showObjectDimensions = false,
+    this.activeDropZone,
+    this.showQuickCreateHandles = false,
     this.imageCache,
   });
 
@@ -255,6 +261,8 @@ class CanvasPainter extends CustomPainter {
       _paintBrushCursor(canvas);
 
       _paintSelectionHighlights(canvas);
+      _paintQuickCreateHandles(canvas, palette);
+      _paintAutoLayoutDropZone(canvas, palette);
       _paintSelectionDimensionsBadge(canvas);
       _paintSnapGuides(canvas, worldViewportRect);
       _paintMeasurements(canvas);
@@ -1574,6 +1582,92 @@ class CanvasPainter extends CustomPainter {
     }
   }
 
+  void _paintAutoLayoutDropZone(Canvas canvas, CanvasRenderTokens palette) {
+    final dropZone = activeDropZone;
+    if (dropZone == null) return;
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+
+    final linePaint = Paint()
+      ..color = palette.selection
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5 / safeZoom
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(dropZone.lineStart, dropZone.lineEnd, linePaint);
+
+    final dotRadius = 4.0 / safeZoom;
+    final dotFill = Paint()
+      ..color = palette.selection
+      ..style = PaintingStyle.fill;
+    final dotStroke = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 / safeZoom;
+
+    for (final endpoint in [dropZone.lineStart, dropZone.lineEnd]) {
+      canvas.drawCircle(endpoint, dotRadius, dotFill);
+      canvas.drawCircle(endpoint, dotRadius, dotStroke);
+    }
+  }
+
+  void _paintQuickCreateHandles(Canvas canvas, CanvasRenderTokens palette) {
+    if (!showQuickCreateHandles || selectedNodeIds.length != 1) return;
+    final selectedId = selectedNodeIds.first;
+    CanvasNode? selectedNode;
+    for (final node in nodes) {
+      if (node.id == selectedId) {
+        selectedNode = node;
+        break;
+      }
+    }
+    if (selectedNode == null ||
+        !selectedNode.visible ||
+        selectedNode.locked ||
+        !ConnectorQuickCreateEngine.supportsQuickCreate(selectedNode)) {
+      return;
+    }
+
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+    final handles = ConnectorQuickCreateEngine.handlesForNode(
+      selectedNode,
+      offset: 28.0 / safeZoom,
+    );
+    final circleRadius = 8.5 / safeZoom;
+    final plusHalf = 3.5 / safeZoom;
+
+    final fillPaint = Paint()
+      ..color = palette.selection.withValues(alpha: 0.14)
+      ..style = PaintingStyle.fill;
+    final strokePaint = Paint()
+      ..color = palette.selection
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4 / safeZoom;
+    final plusPaint = Paint()
+      ..color = palette.selection
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6 / safeZoom
+      ..strokeCap = StrokeCap.round;
+
+    for (final handle in handles) {
+      final center = handle.worldCenter;
+      canvas.drawCircle(center, circleRadius, fillPaint);
+      canvas.drawCircle(center, circleRadius, strokePaint);
+      canvas.drawLine(
+        Offset(center.dx - plusHalf, center.dy),
+        Offset(center.dx + plusHalf, center.dy),
+        plusPaint,
+      );
+      canvas.drawLine(
+        Offset(center.dx, center.dy - plusHalf),
+        Offset(center.dx, center.dy + plusHalf),
+        plusPaint,
+      );
+    }
+  }
+
   @override
   bool shouldRepaint(covariant CanvasPainter oldDelegate) {
     return oldDelegate.nodes != nodes ||
@@ -1606,6 +1700,8 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.renderNodes != renderNodes ||
         oldDelegate.renderForeground != renderForeground ||
         oldDelegate.showRotationHandle != showRotationHandle ||
-        oldDelegate.showObjectDimensions != showObjectDimensions;
+        oldDelegate.showObjectDimensions != showObjectDimensions ||
+        oldDelegate.activeDropZone != activeDropZone ||
+        oldDelegate.showQuickCreateHandles != showQuickCreateHandles;
   }
 }
