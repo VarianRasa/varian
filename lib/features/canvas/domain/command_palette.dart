@@ -169,6 +169,26 @@ class CanvasCommandCatalog {
         keywords: ['layout', 'spacing', 'distribute'],
       ),
       CanvasCommandDescriptor(
+        id: 'selection.cluster_keywords',
+        title: 'Cluster selection by keywords',
+        description:
+            'Group selected notes and cards into keyword cluster frames.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['cluster', 'group', 'sticky', 'keywords', 'ai', 'organize'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'selection.cluster_sentiment',
+        title: 'Cluster selection by sentiment',
+        description:
+            'Group selected notes and cards by positive, neutral, or attention sentiment.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['cluster', 'sentiment', 'sticky', 'feedback', 'retro', 'ai'],
+      ),
+      CanvasCommandDescriptor(
         id: 'navigation.new_page',
         title: 'Create canvas page',
         description: 'Create an isolated page for the current project.',

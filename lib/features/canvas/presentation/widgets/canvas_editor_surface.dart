@@ -42,6 +42,7 @@ import 'package:varian/domain/models/viewport.dart' as canvas_model;
 import 'package:varian/domain/models/workspace_governance.dart';
 import 'package:varian/features/ai/data/ai_service.dart';
 import 'package:varian/features/ai/data/ai_smart_clustering.dart';
+import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
 import 'package:varian/features/ai/data/video_artifact_store.dart';
@@ -11330,7 +11331,87 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       case 'selection.align':
         _openSelectionArrangeMenu();
         return;
+      case 'selection.cluster_keywords':
+        _clusterSelectionLocally(ClusterStrategy.keywords);
+        return;
+      case 'selection.cluster_sentiment':
+        _clusterSelectionLocally(ClusterStrategy.sentiment);
+        return;
     }
+  }
+
+  void _clusterSelectionLocally(ClusterStrategy strategy) {
+    if (_collaborationReadOnly) return;
+    final selectedIds = ref.read(selectionProvider);
+    final allNodes = ref.read(documentNodesProvider);
+    final pageId = _navigationState.activePageId;
+    final scopedNodes = pageId == null
+        ? allNodes
+        : CanvasNavigationMath.nodesForPage(allNodes, pageId);
+    final selectedNodes = scopedNodes
+        .where((node) => selectedIds.contains(node.id))
+        .toList(growable: false);
+
+    if (selectedNodes.length < 2) {
+      showUiToast(
+        context,
+        'Select at least 2 nodes to cluster.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final startZIndex = allNodes.isEmpty
+        ? 0
+        : allNodes.map((n) => n.zIndex).reduce(math.max) + 1;
+
+    final plan = StickyClusteringEngine.buildLayoutPlan(
+      selectedNodes: selectedNodes,
+      strategy: strategy,
+      startZIndex: startZIndex,
+      pageId: pageId,
+    );
+
+    if (plan.framesToCreate.isEmpty || plan.nodeMoves.isEmpty) {
+      showUiToast(
+        context,
+        'No clusterable nodes found in selection.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final originalPositions =
+        <String, ({double x, double y, String? parentId})>{
+          for (final node in selectedNodes)
+            if (plan.nodeMoves.containsKey(node.id))
+              node.id: (x: node.x, y: node.y, parentId: node.parentId),
+        };
+    final targetPositions = <String, ({double x, double y, String? parentId})>{
+      for (final entry in plan.nodeMoves.entries)
+        entry.key: (
+          x: entry.value.position.dx,
+          y: entry.value.position.dy,
+          parentId: entry.value.parentId,
+        ),
+    };
+
+    final command = ClusterNodesCommand(
+      framesToCreate: plan.framesToCreate,
+      originalPositions: originalPositions,
+      targetPositions: targetPositions,
+    );
+    ref.read(documentNodesProvider.notifier).executeCommand(command);
+    ref
+        .read(selectionProvider.notifier)
+        .selectAll(
+          plan.framesToCreate.map((frame) => frame.id).toList(growable: false),
+        );
+    showUiToast(
+      context,
+      'Clustered ${plan.nodeMoves.length} nodes into ${plan.framesToCreate.length} groups',
+      variant: UiToastVariant.success,
+    );
   }
 
   void _openCanvasCommandPalette() {
