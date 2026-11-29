@@ -1,9 +1,11 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
 import 'package:uuid/uuid.dart';
+import 'package:varian/app/localization/app_localizations.dart';
+import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 
@@ -42,17 +44,243 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
   String _filter = 'all'; // 'all', 'active', 'done'
   late TextEditingController _wipLimitController;
   final FocusNode _inputFocus = FocusNode();
+  final ScrollController _headerColorScrollController = ScrollController();
+  final ScrollController _filterScrollController = ScrollController();
 
-  static const List<Color> _palette = [
-    Color(0xFF3B82F6), // Blue
-    Color(0xFFF97316), // Orange
-    Color(0xFF10B981), // Green
-    Color(0xFFEF4444), // Red
-    Color(0xFF8B5CF6), // Purple
-    Color(0xFFEC4899), // Pink
-    Color(0xFF06B6D4), // Cyan
-    Color(0xFF6B7280), // Gray
+  static const List<(String, Color)> _palette = [
+    ('Blue', Color(0xFF3B82F6)),
+    ('Orange', Color(0xFFF97316)),
+    ('Green', Color(0xFF10B981)),
+    ('Red', Color(0xFFEF4444)),
+    ('Purple', Color(0xFF8B5CF6)),
+    ('Pink', Color(0xFFEC4899)),
+    ('Cyan', Color(0xFF06B6D4)),
+    ('Gray', Color(0xFF6B7280)),
   ];
+
+  Widget _buildPaletteSwatch({
+    required String label,
+    required Color color,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final tokens = context.appTokens;
+    return Semantics(
+      label: label,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: SizedBox(
+          width: AppControlSize.minimumHitTarget,
+          height: AppControlSize.minimumHitTarget,
+          child: Center(
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: selected
+                    ? Border.all(color: tokens.handle, width: AppBorder.focus)
+                    : null,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNoCardAccentSwatch({
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final tokens = context.appTokens;
+    return Semantics(
+      label: 'Card accent color: None',
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: SizedBox(
+          width: AppControlSize.minimumHitTarget,
+          height: AppControlSize.minimumHitTarget,
+          child: Icon(
+            Icons.block,
+            color: selected ? tokens.accent : tokens.textMuted,
+            size: 22,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeaderColorSwatch((String, Color) entry) {
+    final (name, color) = entry;
+    return _buildPaletteSwatch(
+      label: 'Column header color: $name',
+      color: color,
+      selected: _payload.headerColor.toARGB32() == color.toARGB32(),
+      onTap: () {
+        setState(() {
+          _payload = _payload.copyWith(headerColor: color);
+        });
+        _syncChanges();
+      },
+    );
+  }
+
+  Widget _buildCardAccentField(
+    AppTokens tokens,
+    Color? selectedColor,
+    ValueChanged<Color?> onSelected,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'CARD ACCENT COLOR',
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(
+            color: tokens.textMuted,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+        Wrap(
+          spacing: AppSpacing.xxs,
+          runSpacing: AppSpacing.xxs,
+          children: [
+            _buildNoCardAccentSwatch(
+              selected: selectedColor == null,
+              onTap: () => onSelected(null),
+            ),
+            ..._palette.map((entry) {
+              final (name, color) = entry;
+              return _buildPaletteSwatch(
+                label: 'Card accent color: $name',
+                color: color,
+                selected: selectedColor?.toARGB32() == color.toARGB32(),
+                onTap: () => onSelected(color),
+              );
+            }),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPriorityField(
+    AppTokens tokens,
+    ColumnCardPriority priority,
+    ValueChanged<ColumnCardPriority> onChanged,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'PRIORITY',
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(
+            color: tokens.textMuted,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        UiSelect<ColumnCardPriority>(
+          items: const {
+            'None': ColumnCardPriority.none,
+            'Low': ColumnCardPriority.low,
+            'Medium': ColumnCardPriority.medium,
+            'High': ColumnCardPriority.high,
+          },
+          value: priority,
+          label: 'PRIORITY',
+          onChanged: (value) {
+            if (value != null) onChanged(value);
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTShirtSizeField(
+    AppTokens tokens,
+    TShirtSize? tshirtSize,
+    ValueChanged<TShirtSize?> onChanged,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'T-SHIRT SIZE',
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(
+            color: tokens.textMuted,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        UiSelect<String>(
+          items: const {
+            'None': '',
+            'XS': 'xs',
+            'S': 's',
+            'M': 'm',
+            'L': 'l',
+            'XL': 'xl',
+          },
+          value: tshirtSize?.name ?? '',
+          label: 'T-SHIRT SIZE',
+          onChanged: (value) {
+            onChanged(TShirtSize.tryParse(value));
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDueDateField(
+    AppTokens tokens,
+    BuildContext context,
+    String? dueDate,
+    ValueChanged<String> onChanged,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'DUE DATE',
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(
+            color: tokens.textMuted,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        UiButton(
+          onPressed: () async {
+            final initial = dueDate == null
+                ? DateTime.now()
+                : DateTime.tryParse(dueDate) ?? DateTime.now();
+            final picked = await showUiDatePicker(
+              context: context,
+              initialDate: initial,
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+            );
+            if (picked != null) {
+              onChanged(
+                '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}',
+              );
+            }
+          },
+          variant: UiButtonVariant.outline,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(dueDate ?? 'Pick due date...'),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   void initState() {
@@ -74,6 +302,8 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
     _newCardTitleController.dispose();
     _wipLimitController.dispose();
     _inputFocus.dispose();
+    _headerColorScrollController.dispose();
+    _filterScrollController.dispose();
     super.dispose();
   }
 
@@ -131,7 +361,12 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
     final descCtrl = TextEditingController(text: card.description);
     final tagCtrl = TextEditingController();
     final assigneeCtrl = TextEditingController(text: card.assignee ?? '');
+    final storyPointsCtrl = TextEditingController(
+      text: card.storyPoints?.toString() ?? '',
+    );
+    final statusTagCtrl = TextEditingController(text: card.statusTag ?? '');
     ColumnCardPriority priority = card.priority;
+    TShirtSize? tshirtSize = card.tshirtSize;
     List<String> tags = List<String>.from(card.tags);
     String? dueDate = card.dueDate;
     Color? cardColor = card.cardColor;
@@ -139,7 +374,7 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
     showUiDialog<void>(
       context: context,
       builder: (dialogContext) {
-        final tokens = dialogContext.theme.appTokens;
+        final tokens = dialogContext.appTokens;
         void addTag(StateSetter setDialogState) {
           final trimmed = tagCtrl.text.trim();
           if (trimmed.isNotEmpty && !tags.contains(trimmed)) {
@@ -151,274 +386,306 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
         }
 
         return StatefulBuilder(
-          builder: (context, setDialogState) => FDialog(
-            builder: (context, style) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.dashboard_customize_outlined,
-                      size: 20,
-                      color: tokens.accent,
-                    ),
-                    const SizedBox(width: 8),
-                    Text('Card Properties', style: style.titleTextStyle),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: 480,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        UiTextField(
-                          controller: titleCtrl,
-                          label: 'Card Title *',
-                        ),
-                        const SizedBox(height: 12),
-                        UiTextField(
-                          controller: descCtrl,
-                          label: 'Description / Notes',
-                          minLines: 3,
-                          maxLines: 3,
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+          builder: (context, setDialogState) => UiDialog(
+            constraints: AppResponsive.dialogConstraints(
+              context,
+              maxWidth: 560,
+              maxHeight: 640,
+            ),
+            builder: (context, style) => Padding(
+              padding: AppResponsive.dialogPadding(context),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.dashboard_customize_outlined,
+                        size: 20,
+                        color: tokens.accent,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Text('Card Properties', style: style.titleTextStyle),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final compact = constraints.maxWidth < 480;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              UiTextField(
+                                controller: titleCtrl,
+                                label: 'Card Title *',
+                              ),
+                              const SizedBox(height: AppSpacing.md),
+                              UiTextField(
+                                controller: descCtrl,
+                                label: 'Description / Notes',
+                                minLines: 3,
+                                maxLines: 3,
+                              ),
+                              const SizedBox(
+                                height: AppSpacing.lg - AppSpacing.xxs,
+                              ),
+                              if (compact) ...[
+                                _buildPriorityField(
+                                  tokens,
+                                  priority,
+                                  (value) =>
+                                      setDialogState(() => priority = value),
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                                UiTextField(
+                                  controller: assigneeCtrl,
+                                  label: 'ASSIGNEE',
+                                  hint: '@username',
+                                ),
+                              ] else
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: _buildPriorityField(
+                                        tokens,
+                                        priority,
+                                        (value) => setDialogState(
+                                          () => priority = value,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSpacing.md),
+                                    Expanded(
+                                      child: UiTextField(
+                                        controller: assigneeCtrl,
+                                        label: 'ASSIGNEE',
+                                        hint: '@username',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              const SizedBox(
+                                height: AppSpacing.lg - AppSpacing.xxs,
+                              ),
+                              if (compact) ...[
+                                UiTextField(
+                                  controller: storyPointsCtrl,
+                                  label: 'STORY POINTS',
+                                  hint: 'e.g. 3',
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                                _buildTShirtSizeField(
+                                  tokens,
+                                  tshirtSize,
+                                  (value) =>
+                                      setDialogState(() => tshirtSize = value),
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                                UiTextField(
+                                  controller: statusTagCtrl,
+                                  label: 'STATUS TAG',
+                                  hint: 'e.g. Ready, Blocked, QA',
+                                ),
+                              ] else ...[
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: UiTextField(
+                                        controller: storyPointsCtrl,
+                                        label: 'STORY POINTS',
+                                        hint: 'e.g. 3',
+                                        keyboardType: TextInputType.number,
+                                        inputFormatters: [
+                                          FilteringTextInputFormatter
+                                              .digitsOnly,
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSpacing.md),
+                                    Expanded(
+                                      child: _buildTShirtSizeField(
+                                        tokens,
+                                        tshirtSize,
+                                        (value) => setDialogState(
+                                          () => tshirtSize = value,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                                UiTextField(
+                                  controller: statusTagCtrl,
+                                  label: 'STATUS TAG',
+                                  hint: 'e.g. Ready, Blocked, QA',
+                                ),
+                              ],
+                              const SizedBox(
+                                height: AppSpacing.lg - AppSpacing.xxs,
+                              ),
+                              if (compact) ...[
+                                _buildDueDateField(
+                                  tokens,
+                                  context,
+                                  dueDate,
+                                  (value) =>
+                                      setDialogState(() => dueDate = value),
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                                _buildCardAccentField(
+                                  tokens,
+                                  cardColor,
+                                  (value) =>
+                                      setDialogState(() => cardColor = value),
+                                ),
+                              ] else
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: _buildDueDateField(
+                                        tokens,
+                                        context,
+                                        dueDate,
+                                        (value) => setDialogState(
+                                          () => dueDate = value,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSpacing.md),
+                                    Expanded(
+                                      child: _buildCardAccentField(
+                                        tokens,
+                                        cardColor,
+                                        (value) => setDialogState(
+                                          () => cardColor = value,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              const SizedBox(
+                                height: AppSpacing.lg - AppSpacing.xxs,
+                              ),
+                              Text(
+                                'TAGS & LABELS',
+                                style: TextStyle(
+                                  color: tokens.textMuted,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(
+                                height: AppSpacing.xs + AppSpacing.xxs,
+                              ),
+                              Wrap(
+                                spacing: AppSpacing.sm,
+                                runSpacing: AppSpacing.sm,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
-                                  Text(
-                                    'PRIORITY',
-                                    style: TextStyle(
-                                      color: tokens.textMuted,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
+                                  SizedBox(
+                                    width: compact
+                                        ? constraints.maxWidth
+                                        : math.max(
+                                            180.0,
+                                            constraints.maxWidth - 120,
+                                          ),
+                                    child: UiTextField(
+                                      controller: tagCtrl,
+                                      hint: 'Add tag (e.g. Design, Bug, UI)...',
+                                      onSubmitted: (_) =>
+                                          addTag(setDialogState),
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
-                                  UiSelect<ColumnCardPriority>(
-                                    items: const {
-                                      '⚪ None': ColumnCardPriority.none,
-                                      '🔵 Low': ColumnCardPriority.low,
-                                      '🟡 Medium': ColumnCardPriority.medium,
-                                      '🔴 High': ColumnCardPriority.high,
-                                    },
-                                    value: priority,
-                                    label: 'PRIORITY',
-                                    onChanged: (value) {
-                                      if (value != null) {
-                                        setDialogState(() => priority = value);
-                                      }
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: UiTextField(
-                                controller: assigneeCtrl,
-                                label: 'ASSIGNEE',
-                                hint: '@username',
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'DUE DATE',
-                                    style: TextStyle(
-                                      color: tokens.textMuted,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
                                   UiButton(
-                                    onPressed: () async {
-                                      final initial = dueDate == null
-                                          ? DateTime.now()
-                                          : DateTime.tryParse(dueDate!) ??
-                                                DateTime.now();
-                                      final picked = await showUiDatePicker(
-                                        context: context,
-                                        initialDate: initial,
-                                        firstDate: DateTime(2000),
-                                        lastDate: DateTime(2100),
-                                      );
-                                      if (picked != null) {
-                                        setDialogState(() {
-                                          dueDate =
-                                              '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
-                                        });
-                                      }
-                                    },
-                                    variant: FButtonVariant.outline,
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(
-                                        dueDate ?? 'Pick due date...',
-                                      ),
-                                    ),
+                                    onPressed: () => addTag(setDialogState),
+                                    variant: UiButtonVariant.outline,
+                                    prefix: const Icon(Icons.add, size: 14),
+                                    child: const Text('Add Tag'),
                                   ),
                                 ],
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'CARD ACCENT COLOR',
-                                    style: TextStyle(
-                                      color: tokens.textMuted,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Wrap(
-                                    spacing: 6,
-                                    children: [
-                                      GestureDetector(
-                                        onTap: () => setDialogState(
-                                          () => cardColor = null,
+                              if (tags.isNotEmpty) ...[
+                                const SizedBox(height: AppSpacing.sm),
+                                Wrap(
+                                  spacing: AppSpacing.xs + AppSpacing.xxs,
+                                  runSpacing: AppSpacing.xs,
+                                  children: tags
+                                      .map(
+                                        (tag) => UiBadge(
+                                          tag,
+                                          variant: UiBadgeVariant.secondary,
                                         ),
-                                        child: Icon(
-                                          Icons.block,
-                                          color: cardColor == null
-                                              ? tokens.accent
-                                              : tokens.textMuted,
-                                          size: 22,
-                                        ),
-                                      ),
-                                      ..._palette.map((color) {
-                                        final selected =
-                                            cardColor?.toARGB32() ==
-                                            color.toARGB32();
-                                        return GestureDetector(
-                                          onTap: () => setDialogState(
-                                            () => cardColor = color,
-                                          ),
-                                          child: Container(
-                                            width: 22,
-                                            height: 22,
-                                            decoration: BoxDecoration(
-                                              color: color,
-                                              shape: BoxShape.circle,
-                                              border: selected
-                                                  ? Border.all(
-                                                      color: tokens.handle,
-                                                      width: 2,
-                                                    )
-                                                  : null,
-                                            ),
-                                          ),
-                                        );
-                                      }),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Text(
-                          'TAGS & LABELS',
-                          style: TextStyle(
-                            color: tokens.textMuted,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: UiTextField(
-                                controller: tagCtrl,
-                                hint: 'Add tag (e.g. Design, Bug, UI)...',
-                                onSubmitted: (_) => addTag(setDialogState),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            UiButton(
-                              onPressed: () => addTag(setDialogState),
-                              variant: FButtonVariant.outline,
-                              prefix: const Icon(Icons.add, size: 14),
-                              child: const Text('Add Tag'),
-                            ),
-                          ],
-                        ),
-                        if (tags.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: tags
-                                .map(
-                                  (tag) => UiBadge(
-                                    tag,
-                                    variant: FBadgeVariant.secondary,
-                                  ),
-                                )
-                                .toList(),
-                          ),
-                        ],
-                      ],
+                                      )
+                                      .toList(),
+                                ),
+                              ],
+                            ],
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    UiButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      variant: FButtonVariant.ghost,
-                      child: const Text('Cancel'),
-                    ),
-                    const SizedBox(width: 8),
-                    UiButton(
-                      onPressed: () {
-                        final newTitle = titleCtrl.text.trim();
-                        if (newTitle.isEmpty) return;
-                        setState(() {
-                          _cards[index] = _cards[index].copyWith(
-                            title: newTitle,
-                            description: descCtrl.text.trim(),
-                            priority: priority,
-                            assignee: assigneeCtrl.text.trim().isEmpty
-                                ? null
-                                : assigneeCtrl.text.trim(),
-                            dueDate: dueDate,
-                            cardColor: cardColor,
-                            tags: tags,
+                  const SizedBox(height: AppSpacing.md),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    children: [
+                      UiButton(
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                        variant: UiButtonVariant.ghost,
+                        child: const Text('Cancel'),
+                      ),
+                      UiButton(
+                        onPressed: () {
+                          final newTitle = titleCtrl.text.trim();
+                          if (newTitle.isEmpty) return;
+                          final trimmedAssignee = assigneeCtrl.text.trim();
+                          final parsedPoints = int.tryParse(
+                            storyPointsCtrl.text.trim(),
                           );
-                        });
-                        _syncChanges();
-                        Navigator.of(dialogContext).pop();
-                      },
-                      variant: FButtonVariant.primary,
-                      child: const Text('Save Card'),
-                    ),
-                  ],
-                ),
-              ],
+                          final trimmedStatusTag = statusTagCtrl.text.trim();
+                          setState(() {
+                            _cards[index] = _cards[index].copyWith(
+                              title: newTitle,
+                              description: descCtrl.text.trim(),
+                              priority: priority,
+                              assignee: trimmedAssignee.isEmpty
+                                  ? null
+                                  : trimmedAssignee,
+                              clearAssignee: trimmedAssignee.isEmpty,
+                              dueDate: dueDate,
+                              cardColor: cardColor,
+                              clearCardColor: cardColor == null,
+                              tags: tags,
+                              storyPoints: parsedPoints,
+                              clearStoryPoints: parsedPoints == null,
+                              tshirtSize: tshirtSize,
+                              clearTshirtSize: tshirtSize == null,
+                              statusTag: trimmedStatusTag.isEmpty
+                                  ? null
+                                  : trimmedStatusTag,
+                              clearStatusTag: trimmedStatusTag.isEmpty,
+                            );
+                          });
+                          _syncChanges();
+                          Navigator.of(dialogContext).pop();
+                        },
+                        variant: UiButtonVariant.primary,
+                        child: const Text('Save Card'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -427,68 +694,25 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
   }
 
   void _showBatchImportDialog() {
-    final batchController = TextEditingController();
     showUiDialog<void>(
       context: context,
-      builder: (dialogContext) {
-        final tokens = dialogContext.theme.appTokens;
-        return FDialog(
-          builder: (context, style) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Batch Add Cards', style: style.titleTextStyle),
-              const SizedBox(height: 8),
-              Text(
-                'Paste multiple lines. Each line creates a new card in this column.',
-                style: TextStyle(color: tokens.textMuted, fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              UiTextField(
-                controller: batchController,
-                hint:
-                    'Design Homepage Mockup\nIntegrate Auth APIs\nSetup Cloudflare Worker\nQA Regression Test',
-                minLines: 8,
-                maxLines: 8,
-              ),
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  UiButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    variant: FButtonVariant.ghost,
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 8),
-                  UiButton(
-                    onPressed: () {
-                      final lines = batchController.text
-                          .split('\n')
-                          .map((e) => e.trim())
-                          .where((e) => e.isNotEmpty)
-                          .toList();
-                      for (final line in lines) {
-                        _addNewCard(line);
-                      }
-                      if (lines.isNotEmpty) _syncChanges();
-                      Navigator.of(dialogContext).pop();
-                    },
-                    variant: FButtonVariant.primary,
-                    child: const Text('Add All Cards'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
+      builder: (context) => _BatchAddCardsDialog(
+        onAdd: (lines) {
+          for (final line in lines) {
+            _addNewCard(line);
+          }
+          if (lines.isNotEmpty) _syncChanges();
+        },
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
+    final shortCompactViewport =
+        AppResponsive.isCompact(context) &&
+        MediaQuery.sizeOf(context).height < 560;
     final filteredIndices = <int>[];
     for (int i = 0; i < _cards.length; i++) {
       if (_filter == 'active' && _cards[i].isDone) continue;
@@ -498,18 +722,72 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
 
     final totalCards = _cards.length;
     final doneCards = _cards.where((c) => c.isDone).length;
+    final totalStoryPoints = _cards.fold<int>(
+      0,
+      (sum, c) => sum + (c.storyPoints ?? 0),
+    );
     final isWipExceeded = _wipLimit > 0 && totalCards > _wipLimit;
+    final filterButtons = [
+      _buildFilterButton('all', 'All ($totalCards)'),
+      _buildFilterButton('active', 'Active (${totalCards - doneCards})'),
+      _buildFilterButton('done', 'Done ($doneCards)'),
+      UiButton(
+        onPressed: _showBatchImportDialog,
+        variant: UiButtonVariant.outline,
+        size: UiButtonSize.sm,
+        prefix: const Icon(Icons.playlist_add, size: 14),
+        child: const Text('Batch Add'),
+      ),
+    ];
+    final filterActions = shortCompactViewport
+        ? SizedBox(
+            height: AppControlSize.minimumHitTarget,
+            child: Scrollbar(
+              controller: _filterScrollController,
+              thumbVisibility: true,
+              child: SingleChildScrollView(
+                controller: _filterScrollController,
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (
+                      var index = 0;
+                      index < filterButtons.length;
+                      index++
+                    ) ...[
+                      if (index > 0)
+                        const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
+                      filterButtons[index],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          )
+        : Wrap(
+            spacing: AppSpacing.xs + AppSpacing.xxs,
+            runSpacing: AppSpacing.xs + AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: filterButtons,
+          );
 
-    return FDialog(
+    return UiDialog(
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 720,
+        maxHeight: 660,
+      ),
       builder: (context, style) {
-        final screenSize = MediaQuery.sizeOf(context);
-        final dialogWidth = (screenSize.width - 24).clamp(280.0, 720.0);
-        final dialogHeight = (screenSize.height - 24).clamp(360.0, 660.0);
+        final dialogWidth = AppResponsive.dialogWidth(context, preferred: 720);
+        final dialogHeight = AppResponsive.dialogHeight(
+          context,
+          preferred: 660,
+        );
         return SizedBox(
           width: dialogWidth,
           height: dialogHeight,
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: AppResponsive.dialogPadding(context),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -521,7 +799,11 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                       color: _payload.headerColor,
                       size: 22,
                     ),
-                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: shortCompactViewport
+                          ? AppSpacing.xs + AppSpacing.xxs
+                          : AppSpacing.md,
+                    ),
                     Expanded(
                       child: UiTextField(
                         controller: _titleController,
@@ -532,55 +814,63 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                     UiIconButton(
                       icon: Icons.close,
                       tooltip: 'Close Modal',
-                      size: FButtonSizeVariant.sm,
+                      size: UiButtonSize.sm,
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  children: _palette.map((color) {
-                    final isSelected =
-                        _payload.headerColor.toARGB32() == color.toARGB32();
-                    return GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          _payload = _payload.copyWith(headerColor: color);
-                        });
-                        _syncChanges();
-                      },
-                      child: Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: color,
-                          shape: BoxShape.circle,
-                          border: isSelected
-                              ? Border.all(color: tokens.handle, width: 2)
-                              : null,
+                SizedBox(
+                  height: shortCompactViewport ? AppSpacing.xs : AppSpacing.sm,
+                ),
+                if (AppResponsive.isCompact(context))
+                  SizedBox(
+                    height: AppControlSize.minimumHitTarget,
+                    child: Scrollbar(
+                      controller: _headerColorScrollController,
+                      thumbVisibility: true,
+                      child: SingleChildScrollView(
+                        controller: _headerColorScrollController,
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final entry in _palette) ...[
+                              if (entry != _palette.first)
+                                const SizedBox(width: AppSpacing.xxs),
+                              _buildHeaderColorSwatch(entry),
+                            ],
+                          ],
                         ),
                       ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 8),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: AppSpacing.xxs,
+                    runSpacing: AppSpacing.xxs,
+                    children: [
+                      for (final entry in _palette)
+                        _buildHeaderColorSwatch(entry),
+                    ],
+                  ),
+                const SizedBox(height: AppSpacing.sm),
                 const Divider(),
-                const SizedBox(height: 14),
+                const SizedBox(
+                  height: AppSpacing.sm + AppSpacing.xs + AppSpacing.xxs,
+                ),
 
                 // WIP Limit & Progress Row
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: shortCompactViewport
+                        ? AppSpacing.xs
+                        : AppSpacing.sm,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1E222B),
-                    borderRadius: BorderRadius.circular(6),
+                    color: tokens.panelElevated,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
                     border: Border.all(
-                      color: isWipExceeded
-                          ? const Color(0xFFEF4444)
-                          : const Color(0xFF2E323E),
+                      color: isWipExceeded ? tokens.danger : tokens.panelBorder,
                     ),
                   ),
                   child: LayoutBuilder(
@@ -593,23 +883,22 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                                 : Icons.checklist_rtl_rounded,
                             size: 16,
                             color: isWipExceeded
-                                ? const Color(0xFFEF4444)
-                                : const Color(0xFF10B981),
+                                ? tokens.danger
+                                : tokens.success,
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: AppSpacing.sm),
                           Expanded(
                             child: Text(
-                              'Cards: $totalCards${_wipLimit > 0 ? ' / WIP Limit $_wipLimit' : ''} • Completed: $doneCards',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: isWipExceeded
-                                    ? const Color(0xFFEF4444)
-                                    : const Color(0xFFD1D5DB),
-                                fontSize: 12,
-                                fontWeight: isWipExceeded
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
-                              ),
+                              'Cards: $totalCards${_wipLimit > 0 ? ' / WIP Limit $_wipLimit' : ''} • Completed: $doneCards${totalStoryPoints > 0 ? ' • $totalStoryPoints pts' : ''}',
+                              style: Theme.of(context).textTheme.bodySmall!
+                                  .copyWith(
+                                    color: isWipExceeded
+                                        ? tokens.danger
+                                        : tokens.text,
+                                    fontWeight: isWipExceeded
+                                        ? FontWeight.bold
+                                        : FontWeight.normal,
+                                  ),
                             ),
                           ),
                         ],
@@ -617,12 +906,10 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                       final limit = Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text(
+                          Text(
                             'WIP Limit: ',
-                            style: TextStyle(
-                              color: Color(0xFF9CA3AF),
-                              fontSize: 11,
-                            ),
+                            style: Theme.of(context).textTheme.labelSmall!
+                                .copyWith(color: tokens.textMuted),
                           ),
                           SizedBox(
                             width: 60,
@@ -643,52 +930,50 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                           ),
                         ],
                       );
+                      if (shortCompactViewport) {
+                        return Row(
+                          children: [
+                            Expanded(child: summary),
+                            const SizedBox(
+                              width: AppSpacing.xs + AppSpacing.xxs,
+                            ),
+                            limit,
+                          ],
+                        );
+                      }
                       if (constraints.maxWidth < 520) {
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [summary, const SizedBox(height: 6), limit],
+                          children: [
+                            summary,
+                            const SizedBox(
+                              height: AppSpacing.xs + AppSpacing.xxs,
+                            ),
+                            limit,
+                          ],
                         );
                       }
                       return Row(
                         children: [
                           Expanded(child: summary),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: AppSpacing.sm),
                           limit,
                         ],
                       );
                     },
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.md),
 
                 // Filter Tabs & Batch Add Action
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _buildFilterButton('all', 'All ($totalCards)'),
-                    _buildFilterButton(
-                      'active',
-                      'Active (${totalCards - doneCards})',
-                    ),
-                    _buildFilterButton('done', 'Done ($doneCards)'),
-                    UiButton(
-                      onPressed: _showBatchImportDialog,
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.sm,
-                      prefix: const Icon(Icons.playlist_add, size: 14),
-                      child: const Text('Batch Add'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
+                filterActions,
+                const SizedBox(height: AppSpacing.md),
 
                 // Add new card input bar
                 UiSurface(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.xs,
                   ),
                   color: tokens.panelElevated,
                   child: LayoutBuilder(
@@ -700,11 +985,11 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                       );
                       final addButton = UiButton(
                         onPressed: _addNewCard,
-                        variant: FButtonVariant.primary,
-                        size: FButtonSizeVariant.sm,
+                        variant: UiButtonVariant.primary,
+                        size: UiButtonSize.sm,
                         child: const Text('Add Card'),
                       );
-                      if (constraints.maxWidth < 420) {
+                      if (constraints.maxWidth < 420 && !shortCompactViewport) {
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -715,11 +1000,13 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                                   color: tokens.textMuted,
                                   size: 18,
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: AppSpacing.sm),
                                 Expanded(child: input),
                               ],
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(
+                              height: AppSpacing.xs + AppSpacing.xxs,
+                            ),
                             Align(
                               alignment: Alignment.centerRight,
                               child: addButton,
@@ -734,39 +1021,66 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                             color: tokens.textMuted,
                             size: 18,
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: AppSpacing.sm),
                           Expanded(child: input),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: AppSpacing.sm),
                           addButton,
                         ],
                       );
                     },
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.md),
 
                 // Reorderable Card List
                 Expanded(
                   child: filteredIndices.isEmpty
                       ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.inbox_outlined,
-                                size: 42,
-                                color: Colors.white.withValues(alpha: 0.2),
-                              ),
-                              const SizedBox(height: 8),
-                              const Text(
-                                'No cards found for current filter',
-                                style: TextStyle(
-                                  color: Color(0xFF9CA3AF),
-                                  fontSize: 12,
+                          child: shortCompactViewport
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.inbox_outlined,
+                                      size: AppControlSize.compact,
+                                      color: tokens.textMuted.withValues(
+                                        alpha: 0.2,
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSpacing.sm),
+                                    Flexible(
+                                      child: Text(
+                                        'No cards found for current filter',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: tokens.textMuted,
+                                          fontSize: AppTypography.labelSize,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.inbox_outlined,
+                                      size: 42,
+                                      color: tokens.textMuted.withValues(
+                                        alpha: 0.2,
+                                      ),
+                                    ),
+                                    const SizedBox(height: AppSpacing.sm),
+                                    Text(
+                                      'No cards found for current filter',
+                                      style: TextStyle(
+                                        color: tokens.textMuted,
+                                        fontSize: AppTypography.labelSize,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
                         )
                       : ReorderableListView.builder(
                           itemCount: filteredIndices.length,
@@ -783,19 +1097,19 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                             final actualIndex = filteredIndices[index];
                             final card = _cards[actualIndex];
 
-                            Color priorityColor = const Color(0xFF9CA3AF);
+                            Color priorityColor = tokens.textMuted;
                             String priorityLabel = '';
                             switch (card.priority) {
                               case ColumnCardPriority.high:
-                                priorityColor = const Color(0xFFEF4444);
+                                priorityColor = tokens.danger;
                                 priorityLabel = 'HIGH';
                                 break;
                               case ColumnCardPriority.medium:
-                                priorityColor = const Color(0xFFF59E0B);
+                                priorityColor = tokens.warning;
                                 priorityLabel = 'MED';
                                 break;
                               case ColumnCardPriority.low:
-                                priorityColor = const Color(0xFF3B82F6);
+                                priorityColor = tokens.accent;
                                 priorityLabel = 'LOW';
                                 break;
                               case ColumnCardPriority.none:
@@ -804,35 +1118,44 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
 
                             return Container(
                               key: ValueKey(card.id),
-                              margin: const EdgeInsets.only(bottom: 8),
-                              padding: const EdgeInsets.all(10),
+                              margin: const EdgeInsets.only(
+                                bottom: AppSpacing.sm,
+                              ),
+                              padding: const EdgeInsets.all(
+                                AppSpacing.sm + AppSpacing.xxs,
+                              ),
                               decoration: BoxDecoration(
                                 color:
                                     card.cardColor?.withValues(alpha: 0.15) ??
-                                    const Color(0xFF20232C),
-                                borderRadius: BorderRadius.circular(6),
+                                    tokens.panelElevated,
+                                borderRadius: BorderRadius.circular(
+                                  tokens.controlRadius,
+                                ),
                                 border: Border.all(
-                                  color:
-                                      card.cardColor ?? const Color(0xFF323642),
-                                  width: card.cardColor != null ? 1.4 : 1.0,
+                                  color: card.cardColor ?? tokens.panelBorder,
+                                  width: card.cardColor != null
+                                      ? 1.4
+                                      : AppBorder.thin,
                                 ),
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(
+                                  Icon(
                                     Icons.drag_indicator,
-                                    color: Color(0xFF6B7280),
+                                    color: tokens.textMuted,
                                     size: 18,
                                   ),
-                                  const SizedBox(width: 6),
+                                  const SizedBox(
+                                    width: AppSpacing.xs + AppSpacing.xxs,
+                                  ),
                                   // Checkbox
-                                  FCheckbox(
+                                  UiCheckbox(
                                     value: card.isDone,
                                     semanticsLabel:
                                         'Mark ${card.title} as done',
                                     onChange: (_) => _toggleDone(actualIndex),
                                   ),
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: AppSpacing.xs),
                                   // Card Content & Badges
                                   Expanded(
                                     child: GestureDetector(
@@ -847,34 +1170,41 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                                               if (card.priority !=
                                                   ColumnCardPriority.none)
                                                 Container(
+                                                  key: ValueKey(
+                                                    'column-card-priority-${card.id}',
+                                                  ),
                                                   padding:
                                                       const EdgeInsets.symmetric(
-                                                        horizontal: 5,
-                                                        vertical: 1.5,
+                                                        horizontal:
+                                                            AppSpacing.xs,
+                                                        vertical:
+                                                            AppSpacing.xxs,
                                                       ),
                                                   margin: const EdgeInsets.only(
-                                                    right: 6,
+                                                    right: AppSpacing.sm,
                                                   ),
                                                   decoration: BoxDecoration(
                                                     color: priorityColor
                                                         .withValues(alpha: 0.2),
                                                     borderRadius:
                                                         BorderRadius.circular(
-                                                          4,
+                                                          AppRadius.control,
                                                         ),
                                                     border: Border.all(
                                                       color: priorityColor,
-                                                      width: 0.8,
+                                                      width: AppBorder.thin,
                                                     ),
                                                   ),
                                                   child: Text(
                                                     priorityLabel,
-                                                    style: TextStyle(
-                                                      color: priorityColor,
-                                                      fontSize: 9,
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                    ),
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .labelSmall!
+                                                        .copyWith(
+                                                          color: priorityColor,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                        ),
                                                   ),
                                                 ),
                                               Expanded(
@@ -882,11 +1212,10 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                                                   card.title,
                                                   style: TextStyle(
                                                     color: card.isDone
-                                                        ? const Color(
-                                                            0xFF9CA3AF,
-                                                          )
-                                                        : Colors.white,
-                                                    fontSize: 13,
+                                                        ? tokens.textMuted
+                                                        : tokens.text,
+                                                    fontSize:
+                                                        AppTypography.bodySize,
                                                     fontWeight: FontWeight.w600,
                                                     decoration: card.isDone
                                                         ? TextDecoration
@@ -898,112 +1227,193 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                                             ],
                                           ),
                                           if (card.description.isNotEmpty) ...[
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              card.description,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                color: Color(0xFF9CA3AF),
-                                                fontSize: 11,
+                                            const SizedBox(
+                                              height: AppSpacing.xxs,
+                                            ),
+                                            Tooltip(
+                                              message: card.description,
+                                              child: Text(
+                                                card.description,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall!
+                                                    .copyWith(
+                                                      color: tokens.textMuted,
+                                                    ),
                                               ),
                                             ),
                                           ],
-                                          if (card.tags.isNotEmpty ||
+                                          if (card.storyPoints != null ||
+                                              card.tshirtSize != null ||
+                                              (card.statusTag != null &&
+                                                  card.statusTag!.isNotEmpty) ||
+                                              card.tags.isNotEmpty ||
                                               card.dueDate != null ||
                                               card.assignee != null) ...[
-                                            const SizedBox(height: 6),
+                                            const SizedBox(
+                                              height:
+                                                  AppSpacing.xs +
+                                                  AppSpacing.xxs,
+                                            ),
                                             Wrap(
-                                              spacing: 8,
-                                              runSpacing: 4,
+                                              spacing: AppSpacing.sm,
+                                              runSpacing: AppSpacing.xs,
                                               children: [
+                                                if (card.storyPoints != null)
+                                                  UiBadge(
+                                                    '${card.storyPoints} pts',
+                                                    variant: UiBadgeVariant
+                                                        .secondary,
+                                                  ),
+                                                if (card.tshirtSize != null)
+                                                  UiBadge(
+                                                    card.tshirtSize!.label,
+                                                    variant:
+                                                        UiBadgeVariant.outline,
+                                                  ),
+                                                if (card.statusTag != null &&
+                                                    card.statusTag!.isNotEmpty)
+                                                  UiBadge(
+                                                    card.statusTag!,
+                                                    variant: UiBadgeVariant
+                                                        .secondary,
+                                                  ),
                                                 if (card.dueDate != null)
-                                                  Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      const Icon(
-                                                        Icons.schedule,
-                                                        size: 11,
-                                                        color: Color(
-                                                          0xFFF59E0B,
+                                                  Semantics(
+                                                    container: true,
+                                                    label:
+                                                        CreativeStudioLocalizations.of(
+                                                          context,
+                                                        ).columnCardDueDateSemantics(
+                                                          card.dueDate!,
                                                         ),
-                                                      ),
-                                                      const SizedBox(width: 3),
-                                                      Text(
-                                                        card.dueDate!,
-                                                        style: const TextStyle(
-                                                          color: Color(
-                                                            0xFFF59E0B,
+                                                    child: ExcludeSemantics(
+                                                      child: Row(
+                                                        mainAxisSize:
+                                                            MainAxisSize.min,
+                                                        children: [
+                                                          Icon(
+                                                            Icons.schedule,
+                                                            size: AppIconSize
+                                                                .small,
+                                                            color:
+                                                                tokens.warning,
                                                           ),
-                                                          fontSize: 10,
-                                                        ),
+                                                          const SizedBox(
+                                                            width:
+                                                                AppSpacing.xs,
+                                                          ),
+                                                          Text(
+                                                            card.dueDate!,
+                                                            style: Theme.of(context)
+                                                                .textTheme
+                                                                .bodySmall!
+                                                                .copyWith(
+                                                                  color: tokens
+                                                                      .warning,
+                                                                ),
+                                                          ),
+                                                        ],
                                                       ),
-                                                    ],
+                                                    ),
                                                   ),
                                                 if (card.assignee != null)
-                                                  Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      const Icon(
-                                                        Icons.person_outline,
-                                                        size: 11,
-                                                        color: Color(
-                                                          0xFF60A5FA,
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 3),
-                                                      ConstrainedBox(
-                                                        constraints:
-                                                            const BoxConstraints(
-                                                              maxWidth: 140,
-                                                            ),
-                                                        child: Text(
+                                                  Semantics(
+                                                    container: true,
+                                                    label:
+                                                        CreativeStudioLocalizations.of(
+                                                          context,
+                                                        ).columnCardAssigneeSemantics(
                                                           card.assignee!,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style:
-                                                              const TextStyle(
-                                                                color: Color(
-                                                                  0xFF60A5FA,
-                                                                ),
-                                                                fontSize: 10,
-                                                              ),
                                                         ),
+                                                    child: ExcludeSemantics(
+                                                      child: Row(
+                                                        mainAxisSize:
+                                                            MainAxisSize.min,
+                                                        children: [
+                                                          Icon(
+                                                            Icons
+                                                                .person_outline,
+                                                            size: AppIconSize
+                                                                .small,
+                                                            color:
+                                                                tokens.accent,
+                                                          ),
+                                                          const SizedBox(
+                                                            width:
+                                                                AppSpacing.xs,
+                                                          ),
+                                                          Flexible(
+                                                            child: ConstrainedBox(
+                                                              constraints:
+                                                                  const BoxConstraints(
+                                                                    maxWidth:
+                                                                        140,
+                                                                  ),
+                                                              child: Text(
+                                                                card.assignee!,
+                                                                style: Theme.of(context)
+                                                                    .textTheme
+                                                                    .bodySmall!
+                                                                    .copyWith(
+                                                                      color: tokens
+                                                                          .accent,
+                                                                    ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
                                                       ),
-                                                    ],
+                                                    ),
                                                   ),
                                                 ...card.tags.map(
-                                                  (t) => ConstrainedBox(
-                                                    constraints:
-                                                        const BoxConstraints(
-                                                          maxWidth: 120,
+                                                  (tag) => Semantics(
+                                                    container: true,
+                                                    label:
+                                                        CreativeStudioLocalizations.of(
+                                                          context,
+                                                        ).columnCardTagSemantics(
+                                                          tag,
                                                         ),
-                                                    child: Container(
-                                                      padding:
-                                                          const EdgeInsets.symmetric(
-                                                            horizontal: 4,
-                                                            vertical: 1,
-                                                          ),
-                                                      decoration: BoxDecoration(
-                                                        color: const Color(
-                                                          0xFF282B34,
-                                                        ),
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              3,
+                                                    child: ExcludeSemantics(
+                                                      child: ConstrainedBox(
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                              maxWidth: 120,
                                                             ),
-                                                      ),
-                                                      child: Text(
-                                                        t,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        style: const TextStyle(
-                                                          color: Color(
-                                                            0xFFD1D5DB,
+                                                        child: Container(
+                                                          padding:
+                                                              const EdgeInsets.symmetric(
+                                                                horizontal:
+                                                                    AppSpacing
+                                                                        .xs,
+                                                                vertical:
+                                                                    AppSpacing
+                                                                        .xxs,
+                                                              ),
+                                                          decoration: BoxDecoration(
+                                                            color: tokens.panel,
+                                                            borderRadius:
+                                                                BorderRadius.circular(
+                                                                  AppRadius
+                                                                      .control,
+                                                                ),
                                                           ),
-                                                          fontSize: 9,
+                                                          child: Text(
+                                                            tag,
+                                                            style:
+                                                                Theme.of(
+                                                                      context,
+                                                                    )
+                                                                    .textTheme
+                                                                    .labelSmall!
+                                                                    .copyWith(
+                                                                      color: tokens
+                                                                          .text,
+                                                                    ),
+                                                          ),
                                                         ),
                                                       ),
                                                     ),
@@ -1026,7 +1436,7 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                                   UiIconButton(
                                     icon: Icons.delete_outline,
                                     tooltip: 'Delete Card',
-                                    variant: FButtonVariant.destructive,
+                                    variant: UiButtonVariant.destructive,
                                     onPressed: () => _deleteCard(actualIndex),
                                   ),
                                 ],
@@ -1050,9 +1460,102 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
         setState(() => _filter = key);
         _syncChanges();
       },
-      variant: isSelected ? FButtonVariant.primary : FButtonVariant.outline,
-      size: FButtonSizeVariant.sm,
+      variant: isSelected ? UiButtonVariant.primary : UiButtonVariant.outline,
+      size: UiButtonSize.sm,
       child: Text(label),
+    );
+  }
+}
+
+class _BatchAddCardsDialog extends StatefulWidget {
+  const _BatchAddCardsDialog({required this.onAdd});
+
+  final ValueChanged<List<String>> onAdd;
+
+  @override
+  State<_BatchAddCardsDialog> createState() => _BatchAddCardsDialogState();
+}
+
+class _BatchAddCardsDialogState extends State<_BatchAddCardsDialog> {
+  late final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return UiDialog(
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 520,
+        maxHeight: 560,
+      ),
+      builder: (context, style) => SizedBox(
+        width: AppResponsive.dialogWidth(context, preferred: 520),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: AppResponsive.dialogHeight(context, preferred: 560),
+          ),
+          child: Padding(
+            padding: AppResponsive.dialogPadding(context),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Batch Add Cards', style: style.titleTextStyle),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    'Paste multiple lines. Each line creates a new card in this column.',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  UiTextField(
+                    controller: _controller,
+                    hint:
+                        'Design Homepage Mockup\nIntegrate Auth APIs\nSetup Cloudflare Worker\nQA Regression Test',
+                    minLines: AppResponsive.isCompact(context) ? 3 : 6,
+                    maxLines: 8,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    children: [
+                      UiButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        variant: UiButtonVariant.ghost,
+                        child: const Text('Cancel'),
+                      ),
+                      UiButton(
+                        onPressed: () {
+                          widget.onAdd(
+                            _controller.text
+                                .split('\n')
+                                .map((line) => line.trim())
+                                .where((line) => line.isNotEmpty)
+                                .toList(),
+                          );
+                          Navigator.of(context).pop();
+                        },
+                        variant: UiButtonVariant.primary,
+                        child: const Text('Add All Cards'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

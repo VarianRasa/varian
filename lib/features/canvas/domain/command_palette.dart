@@ -259,6 +259,16 @@ class CanvasCommandCatalog {
         ],
       ),
       CanvasCommandDescriptor(
+        id: 'arrange.toggle_kanban_table_view',
+        title: 'Convert Kanban <-> Table view',
+        description:
+            'Convert selected Kanban columns into a table, or a selected table back into Kanban columns.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['kanban', 'table', 'view', 'convert', 'columns', 'matrix'],
+      ),
+      CanvasCommandDescriptor(
         id: 'navigation.new_page',
         title: 'Create canvas page',
         description: 'Create an isolated page for the current project.',

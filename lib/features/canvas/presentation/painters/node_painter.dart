@@ -5555,6 +5555,29 @@ class NodePainter {
       Paint()..color = payload.headerColor,
     );
 
+    final totalPoints = payload.totalStoryPoints;
+    TextPainter? pointsBadgePainter;
+    double pointsBadgeWidth = 0;
+    if (totalPoints > 0) {
+      pointsBadgePainter = TextPainter(
+        text: TextSpan(
+          text: '$totalPoints pts',
+          style: TextStyle(
+            color: payload.headerColor,
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      pointsBadgeWidth = pointsBadgePainter.width + 12;
+    }
+
+    final rightReserved =
+        (isWipExceeded ? 26.0 : 8.0) +
+        (pointsBadgeWidth > 0 ? pointsBadgeWidth + 8.0 : 0.0);
+
     final wipText = payload.wipLimit > 0 ? '/${payload.wipLimit}' : '';
     final headerSpan = TextSpan(
       text: '${payload.headerTitle.toUpperCase()} ($totalCards$wipText)',
@@ -5568,8 +5591,34 @@ class NodePainter {
     final headerPainter = TextPainter(
       text: headerSpan,
       textDirection: TextDirection.ltr,
-    )..layout(maxWidth: max(10, node.width - (isWipExceeded ? 46 : 24)));
+      maxLines: 1,
+      ellipsis: '...',
+    )..layout(maxWidth: max(10, node.width - 18 - rightReserved));
     headerPainter.paint(canvas, const Offset(16, 12));
+
+    if (pointsBadgePainter != null) {
+      final badgeRight = node.width - (isWipExceeded ? 28.0 : 10.0);
+      final badgeLeft = max(16.0, badgeRight - pointsBadgeWidth);
+      final badgeRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(badgeLeft, 10, badgeRight - badgeLeft, 18),
+        const Radius.circular(9),
+      );
+      canvas.drawRRect(
+        badgeRect,
+        Paint()..color = payload.headerColor.withValues(alpha: 0.16),
+      );
+      canvas.drawRRect(
+        badgeRect,
+        Paint()
+          ..color = payload.headerColor.withValues(alpha: 0.42)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8,
+      );
+      pointsBadgePainter.paint(
+        canvas,
+        Offset(badgeLeft + 6, 10 + (18 - pointsBadgePainter.height) / 2),
+      );
+    }
 
     if (isWipExceeded) {
       const warnSpan = TextSpan(text: '⚠️', style: TextStyle(fontSize: 11));
@@ -5608,9 +5657,12 @@ class NodePainter {
     for (int i = 0; i < visibleCards.length; i++) {
       final card = visibleCards[i];
       final hasMetadata =
+          card.storyPoints != null ||
+          card.tshirtSize != null ||
+          (card.statusTag != null && card.statusTag!.isNotEmpty) ||
           card.tags.isNotEmpty ||
           card.dueDate != null ||
-          card.assignee != null ||
+          (card.assignee != null && card.assignee!.isNotEmpty) ||
           card.description.isNotEmpty;
       final cardHeight = hasMetadata ? 48.0 : 34.0;
 
@@ -5738,33 +5790,90 @@ class NodePainter {
       )..layout(maxWidth: max(10, node.width - 50));
       titlePainter.paint(canvas, Offset(36, curY + 8));
 
-      // Metadata line (Tags / Assignee / Due date / Desc preview)
+      // Metadata chips (Story Points / T-Shirt / Assignee / Status Tag / Tags / Due Date)
       if (hasMetadata) {
-        String metaText = '';
-        if (card.assignee != null && card.assignee!.isNotEmpty) {
-          metaText += '@${card.assignee!}  ';
+        final chips = <(String, Color)>[];
+        if (card.storyPoints != null) {
+          chips.add(('${card.storyPoints} pts', payload.headerColor));
         }
-        if (card.dueDate != null && card.dueDate!.isNotEmpty) {
-          metaText += '📅 ${card.dueDate!}  ';
+        if (card.tshirtSize != null) {
+          chips.add((card.tshirtSize!.label, const Color(0xFFA78BFA)));
         }
-        if (card.tags.isNotEmpty) {
-          metaText += '#${card.tags.first}  ';
+        if (card.assignee != null && card.assignee!.trim().isNotEmpty) {
+          final handle = card.assignee!.trim().replaceFirst(RegExp(r'^@'), '');
+          chips.add(('@$handle', const Color(0xFF38BDF8)));
         }
-        if (metaText.isEmpty && card.description.isNotEmpty) {
-          metaText = card.description;
+        if (card.statusTag != null && card.statusTag!.trim().isNotEmpty) {
+          chips.add((card.statusTag!.trim(), const Color(0xFF34D399)));
+        } else if (card.tags.isNotEmpty) {
+          chips.add(('#${card.tags.first}', const Color(0xFF9CA3AF)));
+        }
+        if (card.dueDate != null && card.dueDate!.trim().isNotEmpty) {
+          chips.add((card.dueDate!.trim(), const Color(0xFFFBBF24)));
         }
 
-        final metaSpan = TextSpan(
-          text: metaText.trim(),
-          style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 9.5),
-        );
-        final metaPainter = TextPainter(
-          text: metaSpan,
-          textDirection: TextDirection.ltr,
-          maxLines: 1,
-          ellipsis: '...',
-        )..layout(maxWidth: max(10, node.width - 50));
-        metaPainter.paint(canvas, Offset(36, curY + 26));
+        if (chips.isNotEmpty) {
+          double chipX = 36.0;
+          final maxRight = node.width - 14.0;
+          const chipHeight = 15.0;
+          final chipY = curY + 26.0;
+
+          for (final (label, chipColor) in chips) {
+            final remaining = maxRight - chipX;
+            if (remaining < 18.0) break;
+
+            final chipPainter = TextPainter(
+              text: TextSpan(
+                text: label,
+                style: TextStyle(
+                  color: chipColor,
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+              ellipsis: '…',
+            )..layout(maxWidth: max(8.0, remaining - 8.0));
+
+            final chipWidth = min(remaining, chipPainter.width + 8.0);
+            final chipRRect = RRect.fromRectAndRadius(
+              Rect.fromLTWH(chipX, chipY, chipWidth, chipHeight),
+              const Radius.circular(4),
+            );
+            canvas.drawRRect(
+              chipRRect,
+              Paint()..color = chipColor.withValues(alpha: 0.16),
+            );
+            canvas.drawRRect(
+              chipRRect,
+              Paint()
+                ..color = chipColor.withValues(alpha: 0.4)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 0.7,
+            );
+            chipPainter.paint(
+              canvas,
+              Offset(
+                chipX + 4.0,
+                chipY + (chipHeight - chipPainter.height) / 2,
+              ),
+            );
+            chipX += chipWidth + 4.0;
+          }
+        } else if (card.description.isNotEmpty) {
+          final metaSpan = TextSpan(
+            text: card.description.trim(),
+            style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 9.5),
+          );
+          final metaPainter = TextPainter(
+            text: metaSpan,
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+            ellipsis: '...',
+          )..layout(maxWidth: max(10, node.width - 50));
+          metaPainter.paint(canvas, Offset(36, curY + 26));
+        }
       }
 
       curY += cardHeight + 6.0;

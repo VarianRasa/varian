@@ -42,6 +42,7 @@ import 'package:varian/domain/models/viewport.dart' as canvas_model;
 import 'package:varian/domain/models/workspace_governance.dart';
 import 'package:varian/features/ai/data/ai_service.dart';
 import 'package:varian/features/ai/data/ai_smart_clustering.dart';
+import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
@@ -11463,7 +11464,148 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       case 'arrange.semantic_move':
         unawaited(_openSemanticMovePalette());
         return;
+      case 'arrange.toggle_kanban_table_view':
+        _toggleKanbanTableView();
+        return;
     }
+  }
+
+  void _toggleKanbanTableView() {
+    if (_collaborationReadOnly) return;
+    final selectedIds = ref.read(selectionProvider);
+    final allNodes = ref.read(documentNodesProvider);
+    final selectedNodes = allNodes
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) && node.visible && !node.locked,
+        )
+        .toList(growable: false);
+
+    if (selectedNodes.isEmpty) {
+      showUiToast(
+        context,
+        'Select Kanban column(s) or a single table to convert views.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final allColumns = selectedNodes.every(
+      (node) =>
+          node.type == NodeType.columnContainer &&
+          node.payload is ColumnPayload,
+    );
+
+    if (allColumns) {
+      final orderedColumns = List<CanvasNode>.from(selectedNodes)
+        ..sort((a, b) => a.x.compareTo(b.x));
+      final tablePayload = KanbanTableViewConverter.columnsToTable(
+        orderedColumns,
+      );
+      final anchorX = orderedColumns.map((n) => n.x).reduce(math.min);
+      final anchorY = orderedColumns.map((n) => n.y).reduce(math.min);
+      final tableWidth = math.max(580.0, tablePayload.columns.length * 105.0);
+      final tableHeight = math.max(
+        160.0,
+        52.0 + tablePayload.rows.length * 36.0,
+      );
+      final tableNode = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.tableGrid,
+        x: anchorX,
+        y: anchorY,
+        width: tableWidth,
+        height: tableHeight,
+        parentId: orderedColumns.first.parentId,
+        payload: tablePayload,
+      );
+
+      ref
+          .read(documentNodesProvider.notifier)
+          .executeCommand(
+            CompositeEditorCommand(
+              label: 'Convert Kanban to Table',
+              commands: [
+                DeleteNodeCommand(orderedColumns),
+                CreateNodesCommand(nodes: [tableNode]),
+              ],
+            ),
+          );
+      ref.read(selectionProvider.notifier).select(tableNode.id);
+      showUiToast(
+        context,
+        'Converted ${orderedColumns.length} Kanban column(s) into table view.',
+        variant: UiToastVariant.success,
+      );
+      return;
+    }
+
+    if (selectedNodes.length == 1 &&
+        selectedNodes.first.type == NodeType.tableGrid &&
+        selectedNodes.first.payload is TablePayload) {
+      final sourceTable = selectedNodes.first;
+      final columnPayloads = KanbanTableViewConverter.tableToColumns(
+        sourceTable.payload as TablePayload,
+      );
+      if (columnPayloads.isEmpty) {
+        showUiToast(
+          context,
+          'Table has no card rows to convert into Kanban columns.',
+          variant: UiToastVariant.info,
+        );
+        return;
+      }
+
+      const columnWidth = 250.0;
+      const columnGap = 24.0;
+      final columnNodes = <CanvasNode>[];
+      for (var i = 0; i < columnPayloads.length; i++) {
+        final colPayload = columnPayloads[i];
+        final colHeight = math.max(
+          240.0,
+          64.0 + colPayload.cards.length * 56.0,
+        );
+        columnNodes.add(
+          CanvasNode(
+            id: const Uuid().v4(),
+            type: NodeType.columnContainer,
+            x: sourceTable.x + i * (columnWidth + columnGap),
+            y: sourceTable.y,
+            width: columnWidth,
+            height: colHeight,
+            parentId: sourceTable.parentId,
+            payload: colPayload,
+          ),
+        );
+      }
+
+      ref
+          .read(documentNodesProvider.notifier)
+          .executeCommand(
+            CompositeEditorCommand(
+              label: 'Convert Table to Kanban',
+              commands: [
+                DeleteNodeCommand([sourceTable]),
+                CreateNodesCommand(nodes: columnNodes),
+              ],
+            ),
+          );
+      ref
+          .read(selectionProvider.notifier)
+          .selectAll(columnNodes.map((n) => n.id).toList(growable: false));
+      showUiToast(
+        context,
+        'Converted table into ${columnNodes.length} Kanban column(s).',
+        variant: UiToastVariant.success,
+      );
+      return;
+    }
+
+    showUiToast(
+      context,
+      'Select Kanban column(s) or a single table to convert views.',
+      variant: UiToastVariant.info,
+    );
   }
 
   void _runDiagramAutoLayout() {

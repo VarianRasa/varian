@@ -3035,6 +3035,27 @@ class AnnotatedImagePayload extends NodePayload {
 
 enum ColumnCardPriority { none, low, medium, high }
 
+enum TShirtSize {
+  xs,
+  s,
+  m,
+  l,
+  xl;
+
+  String get label => name.toUpperCase();
+
+  static TShirtSize? tryParse(Object? raw) {
+    if (raw == null) return null;
+    if (raw is TShirtSize) return raw;
+    final normalized = raw.toString().trim().toLowerCase();
+    if (normalized.isEmpty) return null;
+    for (final value in TShirtSize.values) {
+      if (value.name == normalized) return value;
+    }
+    return null;
+  }
+}
+
 class ColumnCardItem {
   final String id;
   final String title;
@@ -3045,6 +3066,9 @@ class ColumnCardItem {
   final String? dueDate;
   final String? assignee;
   final Color? cardColor;
+  final int? storyPoints;
+  final TShirtSize? tshirtSize;
+  final String? statusTag;
 
   const ColumnCardItem({
     required this.id,
@@ -3056,6 +3080,9 @@ class ColumnCardItem {
     this.dueDate,
     this.assignee,
     this.cardColor,
+    this.storyPoints,
+    this.tshirtSize,
+    this.statusTag,
   });
 
   factory ColumnCardItem.fromJson(Map<String, dynamic> json) => ColumnCardItem(
@@ -3075,6 +3102,9 @@ class ColumnCardItem {
     cardColor: json['cardColor'] != null
         ? Color((json['cardColor'] as num).toInt())
         : null,
+    storyPoints: (json['storyPoints'] as num?)?.toInt(),
+    tshirtSize: TShirtSize.tryParse(json['tshirtSize']),
+    statusTag: json['statusTag'] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -3087,6 +3117,9 @@ class ColumnCardItem {
     'dueDate': dueDate,
     'assignee': assignee,
     'cardColor': cardColor?.toARGB32(),
+    if (storyPoints != null) 'storyPoints': storyPoints,
+    if (tshirtSize != null) 'tshirtSize': tshirtSize!.name,
+    if (statusTag != null) 'statusTag': statusTag,
   };
 
   ColumnCardItem copyWith({
@@ -3098,7 +3131,15 @@ class ColumnCardItem {
     List<String>? tags,
     String? dueDate,
     String? assignee,
+    bool clearAssignee = false,
     Color? cardColor,
+    bool clearCardColor = false,
+    int? storyPoints,
+    bool clearStoryPoints = false,
+    TShirtSize? tshirtSize,
+    bool clearTshirtSize = false,
+    String? statusTag,
+    bool clearStatusTag = false,
   }) {
     return ColumnCardItem(
       id: id ?? this.id,
@@ -3108,8 +3149,11 @@ class ColumnCardItem {
       priority: priority ?? this.priority,
       tags: tags ?? this.tags,
       dueDate: dueDate ?? this.dueDate,
-      assignee: assignee ?? this.assignee,
-      cardColor: cardColor ?? this.cardColor,
+      assignee: clearAssignee ? null : (assignee ?? this.assignee),
+      cardColor: clearCardColor ? null : (cardColor ?? this.cardColor),
+      storyPoints: clearStoryPoints ? null : (storyPoints ?? this.storyPoints),
+      tshirtSize: clearTshirtSize ? null : (tshirtSize ?? this.tshirtSize),
+      statusTag: clearStatusTag ? null : (statusTag ?? this.statusTag),
     );
   }
 }
@@ -3130,6 +3174,10 @@ class ColumnPayload extends NodePayload {
 
   // Compatibility getter for legacy callers
   List<String> get itemTitles => cards.map((c) => c.title).toList();
+
+  /// Total story points across all cards in this column.
+  int get totalStoryPoints =>
+      cards.fold(0, (sum, card) => sum + (card.storyPoints ?? 0));
 
   ColumnPayload({
     this.headerTitle = 'In Progress',
