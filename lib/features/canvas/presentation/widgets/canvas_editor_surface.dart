@@ -48,6 +48,7 @@ import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/ai_flow_node_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
+import 'package:varian/features/canvas/presentation/widgets/sprint34_node_editors.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
 import 'package:varian/features/ai/data/video_artifact_store.dart';
@@ -10288,6 +10289,46 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
+    if (hit.type == NodeType.codeBlock &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is CodeBlockPayload) {
+      unawaited(_openCodeBlockEditorDialog(hit));
+      return;
+    }
+
+    if (hit.type == NodeType.poll &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is PollPayload) {
+      unawaited(_openPollInteractionDialog(hit));
+      return;
+    }
+
+    if (hit.type == NodeType.alignmentScale &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is AlignmentScalePayload) {
+      unawaited(_openAlignmentScaleInteractionDialog(hit));
+      return;
+    }
+
+    if (hit.type == NodeType.matrix2x2 &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is Matrix2x2Payload) {
+      unawaited(_openMatrix2x2EditorDialog(hit));
+      return;
+    }
+
+    if (hit.type == NodeType.timeline &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is TimelinePayload) {
+      unawaited(_openTimelineEditorDialog(hit));
+      return;
+    }
+
     if (hit.type == NodeType.text ||
         hit.type == NodeType.mindMap ||
         hit.type == NodeType.mindMapNode) {
@@ -11623,6 +11664,119 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (result.shouldRunNow) {
       await _runAiFlowNode(updatedNode);
     }
+  }
+
+  String get _activeInteractiveUserId {
+    final client = ref.read(supabaseClientProvider);
+    final candidate =
+        client?.auth.currentUser?.id ??
+        client?.auth.currentSession?.user.id ??
+        _localUserId;
+    return candidate.trim().isEmpty ? 'local-user' : candidate;
+  }
+
+  void _commitInteractiveNodePayload(
+    CanvasNode originalNode,
+    NodePayload updatedPayload,
+  ) {
+    if (!mounted || _collaborationReadOnly) return;
+    final currentNodes = ref.read(documentNodesProvider);
+    final currentNode =
+        currentNodes.where((node) => node.id == originalNode.id).firstOrNull ??
+        originalNode;
+    if (currentNode.locked) return;
+    final updatedNode = currentNode.copyWith(payload: updatedPayload);
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(
+          UpdateNodeCommand(oldNode: currentNode, newNode: updatedNode),
+        );
+  }
+
+  Future<void> _openCodeBlockEditorDialog(CanvasNode node) async {
+    if (!mounted ||
+        node.locked ||
+        _collaborationReadOnly ||
+        node.payload is! CodeBlockPayload) {
+      return;
+    }
+    final result = await showUiDialog<CodeBlockPayload>(
+      context: context,
+      builder: (_) => CodeBlockEditorDialog(
+        initialPayload: node.payload as CodeBlockPayload,
+      ),
+    );
+    if (result == null) return;
+    _commitInteractiveNodePayload(node, result);
+  }
+
+  Future<void> _openPollInteractionDialog(CanvasNode node) async {
+    if (!mounted ||
+        node.locked ||
+        _collaborationReadOnly ||
+        node.payload is! PollPayload) {
+      return;
+    }
+    final result = await showUiDialog<PollPayload>(
+      context: context,
+      builder: (_) => PollInteractionDialog(
+        initialPayload: node.payload as PollPayload,
+        currentUserId: _activeInteractiveUserId,
+      ),
+    );
+    if (result == null) return;
+    _commitInteractiveNodePayload(node, result);
+  }
+
+  Future<void> _openAlignmentScaleInteractionDialog(CanvasNode node) async {
+    if (!mounted ||
+        node.locked ||
+        _collaborationReadOnly ||
+        node.payload is! AlignmentScalePayload) {
+      return;
+    }
+    final result = await showUiDialog<AlignmentScalePayload>(
+      context: context,
+      builder: (_) => AlignmentScaleInteractionDialog(
+        initialPayload: node.payload as AlignmentScalePayload,
+        currentUserId: _activeInteractiveUserId,
+      ),
+    );
+    if (result == null) return;
+    _commitInteractiveNodePayload(node, result);
+  }
+
+  Future<void> _openMatrix2x2EditorDialog(CanvasNode node) async {
+    if (!mounted ||
+        node.locked ||
+        _collaborationReadOnly ||
+        node.payload is! Matrix2x2Payload) {
+      return;
+    }
+    final result = await showUiDialog<Matrix2x2Payload>(
+      context: context,
+      builder: (_) => Matrix2x2EditorDialog(
+        initialPayload: node.payload as Matrix2x2Payload,
+      ),
+    );
+    if (result == null) return;
+    _commitInteractiveNodePayload(node, result);
+  }
+
+  Future<void> _openTimelineEditorDialog(CanvasNode node) async {
+    if (!mounted ||
+        node.locked ||
+        _collaborationReadOnly ||
+        node.payload is! TimelinePayload) {
+      return;
+    }
+    final result = await showUiDialog<TimelinePayload>(
+      context: context,
+      builder: (_) =>
+          TimelineEditorDialog(initialPayload: node.payload as TimelinePayload),
+    );
+    if (result == null) return;
+    _commitInteractiveNodePayload(node, result);
   }
 
   Future<void> _runSelectedAiFlowNode() async {
