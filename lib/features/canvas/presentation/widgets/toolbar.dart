@@ -295,6 +295,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           Icons.sticky_note_2_outlined,
           'Sticky Note (N)',
         ),
+        ToolItem(
+          CanvasTool.stickyStack,
+          Icons.sticky_note_2,
+          'Sticky Stack',
+        ),
         ToolItem(CanvasTool.document, Icons.description_outlined, 'Document'),
         ToolItem(
           CanvasTool.colorSwatch,

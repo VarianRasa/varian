@@ -12,6 +12,7 @@ import 'vector_path_payload.dart';
 enum NodeType {
   text,
   stickyNote,
+  stickyStack,
   rectangle,
   ellipse,
   line,
@@ -62,6 +63,8 @@ abstract class NodePayload {
         return TextPayload.fromJson(json);
       case NodeType.stickyNote:
         return StickyNotePayload.fromJson(json);
+      case NodeType.stickyStack:
+        return StickyStackPayload.fromJson(json);
       case NodeType.rectangle:
       case NodeType.ellipse:
       case NodeType.line:
@@ -3178,4 +3181,125 @@ class MindMapPayload extends NodePayload {
     order: order,
     hotspotTargetFrameId: hotspotTargetFrameId,
   );
+}
+
+/// Ordered sticky-note contents for a stack that can be drawn out one at a time.
+class StickyStackItem {
+  const StickyStackItem({
+    required this.id,
+    required this.text,
+    this.backgroundColor = const Color(0xFFFEF08A),
+    this.textColor = const Color(0xFF1E293B),
+  });
+
+  final String id;
+  final String text;
+  final Color backgroundColor;
+  final Color textColor;
+
+  static StickyStackItem? tryFromJson(Object? value) {
+    if (value is! Map) return null;
+    final id = value['id'];
+    if (id is! String || id.trim().isEmpty) return null;
+    final text = value['text'];
+    final background = value['backgroundColor'];
+    final foreground = value['textColor'];
+    return StickyStackItem(
+      id: id,
+      text: text is String ? text : '',
+      backgroundColor: background is num && background.isFinite
+          ? Color(background.toInt())
+          : const Color(0xFFFEF08A),
+      textColor: foreground is num && foreground.isFinite
+          ? Color(foreground.toInt())
+          : const Color(0xFF1E293B),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'text': text,
+    'backgroundColor': backgroundColor.toARGB32(),
+    'textColor': textColor.toARGB32(),
+  };
+
+  StickyStackItem copyWith({
+    String? text,
+    Color? backgroundColor,
+    Color? textColor,
+  }) => StickyStackItem(
+    id: id,
+    text: text ?? this.text,
+    backgroundColor: backgroundColor ?? this.backgroundColor,
+    textColor: textColor ?? this.textColor,
+  );
+}
+
+class StickyStackPayload extends NodePayload {
+  static const int maxItems = 64;
+
+  StickyStackPayload({
+    List<StickyStackItem> items = const [],
+    super.hotspotTargetFrameId,
+  }) : items = _boundedItems(items);
+
+  final List<StickyStackItem> items;
+
+  bool get isEmpty => items.isEmpty;
+  bool get isFull => items.length >= maxItems;
+  StickyStackItem? get nextItem => isEmpty ? null : items.first;
+
+  factory StickyStackPayload.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    final items = <StickyStackItem>[];
+    if (rawItems is Iterable) {
+      var inspected = 0;
+      for (final rawItem in rawItems) {
+        if (inspected++ >= maxItems) break;
+        final item = StickyStackItem.tryFromJson(rawItem);
+        if (item != null) items.add(item);
+      }
+    }
+    final hotspotTargetFrameId = json['hotspotTargetFrameId'];
+    return StickyStackPayload(
+      items: items,
+      hotspotTargetFrameId: hotspotTargetFrameId is String
+          ? hotspotTargetFrameId
+          : null,
+    );
+  }
+
+  StickyStackPayload consumeNext() =>
+      isEmpty ? this : copyWith(items: items.skip(1).toList(growable: false));
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(growable: false),
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  StickyStackPayload clone() => StickyStackPayload(
+    items: items,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  StickyStackPayload copyWith({
+    List<StickyStackItem>? items,
+    String? hotspotTargetFrameId,
+  }) => StickyStackPayload(
+    items: items ?? this.items,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+
+  static List<StickyStackItem> _boundedItems(List<StickyStackItem> source) {
+    final ids = <String>{};
+    final bounded = <StickyStackItem>[];
+    for (final item in source.take(maxItems)) {
+      if (item.id.trim().isEmpty || !ids.add(item.id)) continue;
+      bounded.add(item);
+    }
+    return List<StickyStackItem>.unmodifiable(bounded);
+  }
 }

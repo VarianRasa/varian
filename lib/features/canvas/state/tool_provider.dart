@@ -7,6 +7,7 @@ enum CanvasTool {
   hand,
   text,
   stickyNote,
+  stickyStack,
   rectangle,
   ellipse,
   line,

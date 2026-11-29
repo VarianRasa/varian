@@ -275,7 +275,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   CollaborationSessionController? _collaborationSession;
   final String _localUserId = const Uuid().v4();
   Offset? _dragStart;
+  String? _stickyStackDragNodeId;
+  Offset? _stickyStackDragStartWorld;
+  Offset? _stickyStackDragWorldPosition;
   Offset? _pointerDownLocalPosition;
+  Offset? _lastCanvasPointerLocalPosition;
   Offset _lastTapLocalPosition = Offset.zero;
   Offset? _lastSelectionWorldPosition;
   int _selectionCycleIndex = 0;
@@ -1420,6 +1424,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
   void _handleCanvasPointerDown(PointerDownEvent event) {
     _pointerDownLocalPosition = event.localPosition;
+    _lastCanvasPointerLocalPosition = null;
     _suppressNextSecondaryTapUp = false;
     final precision = ref.read(canvasPrecisionProvider(widget.projectId));
     if (precision.switchToolByInputType && !_collaborationReadOnly) {
@@ -1470,6 +1475,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   void _handleCanvasPointerMove(PointerMoveEvent event) {
+    _lastCanvasPointerLocalPosition = event.localPosition;
+    if (_stickyStackDragNodeId != null) {
+      _stickyStackDragWorldPosition = ref
+          .read(viewportProvider.notifier)
+          .toWorld(event.localPosition);
+    }
     if (_mousePanPointer != event.pointer) return;
     if ((event.buttons & _mousePanButton) == 0) {
       _endMousePan();
@@ -1497,6 +1508,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   void _handleCanvasPointerUp(PointerUpEvent event) {
+    _lastCanvasPointerLocalPosition = event.localPosition;
     if (event.pointer == _mousePanPointer) {
       _endMousePan();
     }
@@ -6745,6 +6757,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                             onPointerUp: _handleCanvasPointerUp,
                                             onPointerCancel: (_) {
                                               _pointerDownLocalPosition = null;
+                                              _lastCanvasPointerLocalPosition =
+                                                  null;
                                               _endMousePan();
                                             },
                                             onPointerPanZoomStart: (_) {
@@ -6818,10 +6832,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                                   );
                                                   _pointerDownLocalPosition =
                                                       null;
+                                                  _lastCanvasPointerLocalPosition =
+                                                      null;
                                                 },
                                                 onPanCancel: () {
                                                   _pointerDownLocalPosition =
                                                       null;
+                                                  _lastCanvasPointerLocalPosition =
+                                                      null;
+                                                  _clearStickyStackDrag();
                                                   ref
                                                       .read(
                                                         documentNodesProvider
@@ -14176,6 +14195,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     return point == null ? null : point + Offset(offset, offset);
   }
 
+  StickyStackPayload _newStickyStackPayload() => StickyStackPayload(
+    items: List.generate(
+      5,
+      (_) => StickyStackItem(id: const Uuid().v4(), text: ''),
+    ),
+  );
+
   Future<void> _spawnNodeAt(CanvasTool tool, Offset pos) async {
     final id = const Uuid().v4();
     CanvasNode? newNode;
@@ -14356,6 +14382,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             backgroundColor: CanvasBlueprintDefaults.stickyNoteBackground,
             textColor: CanvasBlueprintDefaults.stickyNoteText,
           ),
+        );
+        break;
+      case CanvasTool.stickyStack:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.stickyStack,
+          x: pos.dx - 90,
+          y: pos.dy - 60,
+          width: 180,
+          height: 120,
+          payload: _newStickyStackPayload(),
         );
         break;
       case CanvasTool.text:
@@ -14948,6 +14985,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         tool == CanvasTool.line ||
         tool == CanvasTool.arrow ||
         tool == CanvasTool.stickyNote ||
+        tool == CanvasTool.stickyStack ||
         tool == CanvasTool.text ||
         tool == CanvasTool.frame ||
         tool == CanvasTool.component ||
@@ -15246,6 +15284,34 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       }
     }
 
+    if (activeTool == CanvasTool.select && !_collaborationReadOnly) {
+      final nodes = ref.read(documentNodesProvider);
+      final hit = _pointerDownSelectionNodeId == null
+          ? CanvasHitTester.hitTest(
+              nodes,
+              worldPos,
+              zoom: ref.read(viewportProvider).zoom,
+            )
+          : nodes
+                .where((node) => node.id == _pointerDownSelectionNodeId)
+                .firstOrNull;
+      if (hit != null &&
+          !hit.locked &&
+          hit.type == NodeType.stickyStack &&
+          hit.payload is StickyStackPayload &&
+          !(hit.payload as StickyStackPayload).isEmpty) {
+        final pointerPosition = _lastCanvasPointerLocalPosition;
+        _stickyStackDragNodeId = hit.id;
+        _stickyStackDragStartWorld = worldPos;
+        _stickyStackDragWorldPosition = pointerPosition == null
+            ? worldPos
+            : ref.read(viewportProvider.notifier).toWorld(pointerPosition);
+        _isDraggingNodes = false;
+        ref.read(selectionProvider.notifier).select(hit.id);
+        return;
+      }
+    }
+
     if (activeTool == CanvasTool.brush) {
       final brushConfig = ref.read(activeBrushConfigProvider);
       if (brushConfig.brushType == BrushType.eraser) {
@@ -15478,6 +15544,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       activeNodeId: _editingNodeId,
       editing: _editingNodeId != null,
     );
+
+    if (_stickyStackDragNodeId != null) {
+      _stickyStackDragWorldPosition = worldPos;
+      return;
+    }
 
     if (activeTool == CanvasTool.sketchCard && _drawingOnSketchCardId != null) {
       final nodes = ref.read(documentNodesProvider);
@@ -16143,6 +16214,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
   void _handlePanEnd(DragEndDetails details, CanvasTool activeTool) {
     ref.read(documentNodesProvider.notifier).commitTransaction();
+    if (_stickyStackDragNodeId != null) {
+      _completeStickyStackDrag();
+      _clearStickyStackDrag();
+      return;
+    }
     if (_connectorEditEdgeId != null) {
       _commitConnectorEdit();
       return;
@@ -16306,6 +16382,56 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     });
   }
 
+  void _completeStickyStackDrag() {
+    if (_collaborationReadOnly) return;
+    final nodeId = _stickyStackDragNodeId;
+    final start = _stickyStackDragStartWorld;
+    final destination = _stickyStackDragWorldPosition;
+    if (nodeId == null || start == null || destination == null) return;
+    final zoom = ref.read(viewportProvider).zoom;
+    if ((destination - start).distance < 12 / zoom) return;
+
+    final stack = ref
+        .read(documentNodesProvider)
+        .where((node) => node.id == nodeId)
+        .firstOrNull;
+    if (stack == null ||
+        stack.locked ||
+        stack.type != NodeType.stickyStack ||
+        stack.payload is! StickyStackPayload) {
+      return;
+    }
+    final payload = stack.payload as StickyStackPayload;
+    final item = payload.nextItem;
+    if (item == null) return;
+
+    final note = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.stickyNote,
+      x: destination.dx - 70,
+      y: destination.dy - 70,
+      width: 140,
+      height: 140,
+      payload: StickyNotePayload(
+        text: item.text,
+        backgroundColor: item.backgroundColor,
+        textColor: item.textColor,
+      ),
+    );
+    final nodes = ref.read(documentNodesProvider.notifier);
+    nodes.beginTransaction(name: 'Draw note from stack');
+    nodes.updateNode(stack.copyWith(payload: payload.consumeNext()));
+    nodes.addNode(note);
+    nodes.commitTransaction();
+    ref.read(selectionProvider.notifier).select(note.id);
+  }
+
+  void _clearStickyStackDrag() {
+    _stickyStackDragNodeId = null;
+    _stickyStackDragStartWorld = null;
+    _stickyStackDragWorldPosition = null;
+  }
+
   void _createNodeFromRect(CanvasTool tool, Rect rect) {
     final id = const Uuid().v4();
     CanvasNode? newNode;
@@ -16460,6 +16586,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             backgroundColor: CanvasBlueprintDefaults.stickyNoteBackground,
             textColor: CanvasBlueprintDefaults.stickyNoteText,
           ),
+        );
+        break;
+      case CanvasTool.stickyStack:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.stickyStack,
+          x: minX,
+          y: minY,
+          width: width.clamp(140.0, 360.0),
+          height: height.clamp(90.0, 260.0),
+          payload: _newStickyStackPayload(),
         );
         break;
       case CanvasTool.text:

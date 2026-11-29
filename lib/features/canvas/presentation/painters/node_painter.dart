@@ -73,6 +73,9 @@ class NodePainter {
       case NodeType.stickyNote:
         _paintStickyNote(canvas, node);
         break;
+      case NodeType.stickyStack:
+        _paintStickyStack(canvas, node);
+        break;
       case NodeType.text:
         _paintText(canvas, node);
         break;
@@ -1262,6 +1265,90 @@ class NodePainter {
       textPainter.layout(maxWidth: max(10.0, node.width - 16.0));
       textPainter.paint(canvas, const Offset(8, 8));
     }
+  }
+
+  static void _paintStickyStack(Canvas canvas, CanvasNode node) {
+    final payload = node.payload as StickyStackPayload;
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        rect.shift(const Offset(3, 5)),
+        const Radius.circular(8),
+      ),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.22)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+    final cardCount = payload.items.isEmpty ? 1 : min(3, payload.items.length);
+    for (var card = cardCount - 1; card >= 0; card--) {
+      final inset = card * 4.0;
+      final cardRect = Rect.fromLTWH(
+        inset,
+        inset,
+        node.width - inset * 2,
+        node.height - inset * 2,
+      );
+      final color = payload.items.isEmpty
+          ? const Color(0xFFE2E8F0)
+          : payload.items[card].backgroundColor;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(cardRect, const Radius.circular(8)),
+        Paint()..color = color,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(cardRect, const Radius.circular(8)),
+        Paint()
+          ..color = const Color(0xFF1E293B).withValues(alpha: 0.18)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
+    }
+
+    final nextItem = payload.nextItem;
+    final label = nextItem == null || nextItem.text.trim().isEmpty
+        ? 'Drag to create a note'
+        : nextItem.text;
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: nextItem?.textColor ?? const Color(0xFF475569),
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 2,
+      ellipsis: '…',
+    )..layout(maxWidth: max(12, node.width - 24));
+    textPainter.paint(
+      canvas,
+      Offset(12, max(10, (node.height - textPainter.height) / 2)),
+    );
+
+    final countText = '${payload.items.length}';
+    final countPainter = TextPainter(
+      text: TextSpan(
+        text: countText,
+        style: const TextStyle(
+          color: Color(0xFF1E293B),
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final badgeRect = Rect.fromLTWH(
+      node.width - countPainter.width - 18,
+      8,
+      countPainter.width + 10,
+      20,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(badgeRect, const Radius.circular(10)),
+      Paint()..color = const Color(0xFFFFFFFF).withValues(alpha: 0.78),
+    );
+    countPainter.paint(canvas, Offset(badgeRect.left + 5, badgeRect.top + 3));
   }
 
   static TextStyle _resolveTextStyle({
