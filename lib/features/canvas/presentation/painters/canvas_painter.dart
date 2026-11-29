@@ -22,6 +22,7 @@ import 'package:varian/features/canvas/utils/connector_quick_create.dart';
 import 'package:varian/features/canvas/utils/hit_tester.dart';
 import 'package:varian/features/canvas/utils/snap_engine.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
+import 'package:varian/features/collaboration/domain/facilitation_session.dart';
 import 'package:varian/features/collaboration/presentation/painters/cursor_painter.dart';
 import 'edge_painter.dart';
 import 'node_painter.dart';
@@ -68,6 +69,9 @@ class CanvasPainter extends CustomPainter {
   final AutoLayoutDropZone? activeDropZone;
   final bool showQuickCreateHandles;
   final CanvasImageCache? imageCache;
+  final List<CursorChatBubble> cursorChats;
+  final List<CanvasEmojiReaction> emojiReactions;
+  final bool privateModeMaskStickies;
 
   const CanvasPainter({
     required this.nodes,
@@ -106,6 +110,9 @@ class CanvasPainter extends CustomPainter {
     this.activeDropZone,
     this.showQuickCreateHandles = false,
     this.imageCache,
+    this.cursorChats = const [],
+    this.emojiReactions = const [],
+    this.privateModeMaskStickies = false,
   });
 
   @override
@@ -213,6 +220,10 @@ class CanvasPainter extends CustomPainter {
                 designTokens: designTokens,
                 imageCache: imageCache,
               );
+              if (privateModeMaskStickies &&
+                  nodeToPaint.type == NodeType.stickyNote) {
+                _paintPrivateModeStickyMask(canvas, nodeToPaint, palette);
+              }
               canvas.restore();
               if (hasVectorMask) {
                 _paintVectorMask(
@@ -237,6 +248,10 @@ class CanvasPainter extends CustomPainter {
           designTokens: designTokens,
           imageCache: imageCache,
         );
+        if (privateModeMaskStickies &&
+            nodeToPaint.type == NodeType.stickyNote) {
+          _paintPrivateModeStickyMask(canvas, nodeToPaint, palette);
+        }
         if (hasVectorMask) {
           _paintVectorMask(
             canvas,
@@ -271,6 +286,9 @@ class CanvasPainter extends CustomPainter {
       for (final cursor in cursors) {
         CursorPainter.paint(canvas, cursor, viewport.zoom);
       }
+
+      _paintCursorChatBubbles(canvas, palette);
+      _paintEmojiReactions(canvas, palette);
 
       if (selectionMarquee != null) {
         final marqueeFill = Paint()
@@ -1668,6 +1686,151 @@ class CanvasPainter extends CustomPainter {
     }
   }
 
+  void _paintPrivateModeStickyMask(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens palette,
+  ) {
+    final bounds = node.bounds;
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+    final radius = Radius.circular(6.0 / safeZoom);
+    final rrect = RRect.fromRectAndRadius(bounds, radius);
+
+    final maskFill = Paint()
+      ..color = palette.panelElevated.withValues(alpha: 0.94)
+      ..style = PaintingStyle.fill;
+    final maskBorder = Paint()
+      ..color = palette.panelBorder
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0 / safeZoom;
+
+    canvas.drawRRect(rrect, maskFill);
+    canvas.drawRRect(rrect, maskBorder);
+
+    final tp = TextPainter(
+      text: TextSpan(
+        text: 'Private',
+        style: TextStyle(
+          color: palette.textMuted,
+          fontSize: 11.0 / safeZoom,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    );
+    try {
+      tp.layout(maxWidth: math.max(0.0, bounds.width - 12.0 / safeZoom));
+      final offset = Offset(
+        bounds.center.dx - tp.width / 2,
+        bounds.center.dy - tp.height / 2,
+      );
+      tp.paint(canvas, offset);
+    } finally {
+      tp.dispose();
+    }
+  }
+
+  void _paintCursorChatBubbles(Canvas canvas, CanvasRenderTokens palette) {
+    if (cursorChats.isEmpty) return;
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+
+    final bgPaint = Paint()
+      ..color = palette.panelElevated
+      ..style = PaintingStyle.fill;
+    final borderPaint = Paint()
+      ..color = palette.accent
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2 / safeZoom;
+
+    for (final bubble in cursorChats) {
+      final label = bubble.displayName.isEmpty
+          ? bubble.text
+          : '${bubble.displayName}: ${bubble.text}';
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            color: palette.text,
+            fontSize: 11.0 / safeZoom,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 2,
+        ellipsis: '…',
+      );
+      try {
+        tp.layout(maxWidth: 220.0 / safeZoom);
+        final padH = 8.0 / safeZoom;
+        final padV = 5.0 / safeZoom;
+        final origin = Offset(
+          bubble.worldPosition.dx + 14.0 / safeZoom,
+          bubble.worldPosition.dy - tp.height - padV * 2 - 6.0 / safeZoom,
+        );
+        final rect = Rect.fromLTWH(
+          origin.dx,
+          origin.dy,
+          tp.width + padH * 2,
+          tp.height + padV * 2,
+        );
+        final rrect = RRect.fromRectAndRadius(
+          rect,
+          Radius.circular(10.0 / safeZoom),
+        );
+        canvas.drawRRect(rrect, bgPaint);
+        canvas.drawRRect(rrect, borderPaint);
+        tp.paint(canvas, Offset(origin.dx + padH, origin.dy + padV));
+      } finally {
+        tp.dispose();
+      }
+    }
+  }
+
+  void _paintEmojiReactions(Canvas canvas, CanvasRenderTokens palette) {
+    if (emojiReactions.isEmpty) return;
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+
+    final pillPaint = Paint()
+      ..color = palette.panelElevated.withValues(alpha: 0.92)
+      ..style = PaintingStyle.fill;
+    final borderPaint = Paint()
+      ..color = palette.panelBorder
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0 / safeZoom;
+
+    for (final reaction in emojiReactions) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: reaction.emoji,
+          style: TextStyle(fontSize: 18.0 / safeZoom),
+        ),
+        textDirection: TextDirection.ltr,
+      );
+      try {
+        tp.layout();
+        final radius = math.max(tp.width, tp.height) * 0.72;
+        final center = Offset(
+          reaction.worldPosition.dx,
+          reaction.worldPosition.dy - 18.0 / safeZoom,
+        );
+        canvas.drawCircle(center, radius, pillPaint);
+        canvas.drawCircle(center, radius, borderPaint);
+        tp.paint(
+          canvas,
+          Offset(center.dx - tp.width / 2, center.dy - tp.height / 2),
+        );
+      } finally {
+        tp.dispose();
+      }
+    }
+  }
+
   @override
   bool shouldRepaint(covariant CanvasPainter oldDelegate) {
     return oldDelegate.nodes != nodes ||
@@ -1702,6 +1865,9 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.showRotationHandle != showRotationHandle ||
         oldDelegate.showObjectDimensions != showObjectDimensions ||
         oldDelegate.activeDropZone != activeDropZone ||
-        oldDelegate.showQuickCreateHandles != showQuickCreateHandles;
+        oldDelegate.showQuickCreateHandles != showQuickCreateHandles ||
+        oldDelegate.cursorChats != cursorChats ||
+        oldDelegate.emojiReactions != emojiReactions ||
+        oldDelegate.privateModeMaskStickies != privateModeMaskStickies;
   }
 }
