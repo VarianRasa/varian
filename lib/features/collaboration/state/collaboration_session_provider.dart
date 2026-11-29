@@ -3,10 +3,13 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../data/remote/supabase_storage_path_resolver.dart';
 import '../../../data/local/account_scoped_local_storage.dart';
 import '../../../data/local/durable/project_session.dart';
 import '../../../data/local/local_storage_service.dart';
 import '../../../data/remote/supabase_service.dart';
+import '../../../data/remote/supabase_sync_provider.dart';
 import '../../../domain/models/collaboration.dart';
 import '../../../domain/models/connector_edge.dart';
 import '../../../domain/models/document.dart';
@@ -16,6 +19,7 @@ import '../../../domain/models/drawing_paper_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../canvas/state/document_edges_provider.dart';
+import '../../drawing_paper/domain/models/raster_edit_operation.dart';
 import '../../canvas/state/document_assets_provider.dart';
 import '../../canvas/state/document_nodes_provider.dart';
 import '../../canvas/state/design_token_provider.dart';
@@ -59,7 +63,7 @@ List<CrdtOperation> coalescePendingNodeOperations(
 }
 
 Map<String, dynamic> _recoveryOperationJson(CrdtOperation operation) {
-  final json = operation.toJson();
+  final json = operation.toPersistenceJson();
   return {...json, 'value': _redactRecoveryValue(json['value'])};
 }
 
@@ -82,6 +86,10 @@ bool _isSensitiveRecoveryKey(String key) => RegExp(
   r'(token|secret|password|authorization|api[_-]?key|access[_-]?token|signed[_-]?url)',
   caseSensitive: false,
 ).hasMatch(key);
+
+@visibleForTesting
+final collaborationVerifiedRoleForTestingProvider =
+    Provider<CollaborationRole?>((ref) => null);
 
 final collaborationSessionProvider = StateNotifierProvider.autoDispose
     .family<CollaborationSessionController, CollaborationSessionState, String>(
@@ -139,7 +147,7 @@ class CollaborationSessionState {
   const CollaborationSessionState({
     required this.projectId,
     this.connection = CollaborationConnectionState.disconnected,
-    this.role = CollaborationRole.owner,
+    this.role = CollaborationRole.viewer,
     this.pendingOperations = 0,
     this.syncStatus = CollaborationSyncStatus.synced,
     this.conflicts = const [],
@@ -278,12 +286,17 @@ class CollaborationSessionController
   _onMeetingTermination;
   final Future<void> Function(String identity)? _onMeetingParticipantRemoved;
   late final SupabaseCollaborationTransport _transport;
+  late final SupabaseSyncService _syncService = _ref.read(
+    supabaseSyncServiceProvider,
+  );
   final LocalStorageService _localStorage = LocalStorageService();
   late final ProjectSession _projectSession = _ref.read(
     projectSessionProvider(projectId),
   );
   final List<CrdtOperation> _pending = [];
   final Map<String, Future<void>> _assetUploadInFlight = {};
+  final Map<String, String> _assetUploadFingerprints = {};
+  Future<void>? _leaveFuture;
   Timer? _presenceTimer;
   Timer? _presenceExpiryTimer;
   Timer? _memberHeartbeatTimer;
@@ -293,13 +306,15 @@ class CollaborationSessionController
   final Map<String, DateTime> _remotePresenceSeenAt = {};
   bool _presenceSending = false;
   bool _started = false;
+  bool _leaving = false;
   bool _disposed = false;
   bool _discardCloudStateOnDispose = false;
   int _accountQueueGeneration = 0;
   int _lifecycleGeneration = 0;
   bool _readOnly = false;
   bool _membershipRevoked = false;
-  CollaborationRole _role = CollaborationRole.owner;
+  CollaborationRole _role = CollaborationRole.viewer;
+  bool _hasVerifiedMembership = false;
   bool _remoteApply = false;
   bool _suppressStateUpdates = false;
   Future<void>? _flushFuture;
@@ -407,10 +422,22 @@ class CollaborationSessionController
         projectId,
         expectedAccountId: _localAccountId,
       );
-      await _queuePersistenceBarrier();
-      await _projectSession.store.clearCollaborationQueue(projectId);
     } catch (_) {
-      // Account cleanup continues even if local queue storage is unavailable.
+      // Durable cleanup still runs when compatibility storage fails.
+    }
+    try {
+      await _queuePersistenceBarrier();
+    } catch (_) {
+      // A failed queued write must not prevent scoped durable cleanup.
+    }
+    try {
+      await _projectSession.store.clearCollaborationQueue(
+        projectId,
+        accountId: _localAccountId,
+        generation: _accountQueueGeneration,
+      );
+    } catch (_) {
+      // Account cleanup continues even if durable queue storage is unavailable.
     }
     try {
       await _room.leave(updateState: false);
@@ -425,16 +452,26 @@ class CollaborationSessionController
     required String userName,
     required Color userColor,
     Iterable<CanvasComment> initialComments = const [],
-    CollaborationRole role = CollaborationRole.owner,
+    CollaborationRole role = CollaborationRole.viewer,
     bool readOnly = false,
+    bool requireExistingRoom = false,
   }) async {
+    final activeLeave = _leaveFuture;
+    if (_leaving && activeLeave != null) await activeLeave;
+    if (_disposed || _discardCloudStateOnDispose) return _session?.document;
     if (_started) return _session?.document;
+    initialDocument.assets.validateIdentity();
     final operationGeneration = ++_lifecycleGeneration;
+    _leaving = false;
     _started = true;
     _readOnly = readOnly;
     _membershipRevoked = false;
-    _role = role;
-    state = state.copyWith(role: role);
+    final testVerifiedRole = !_transport.isConfigured
+        ? _ref.read(collaborationVerifiedRoleForTestingProvider)
+        : null;
+    _hasVerifiedMembership = testVerifiedRole != null;
+    _role = testVerifiedRole ?? role;
+    state = state.copyWith(role: _role);
     _localUserId = userId;
     final client = _ref.read(supabaseClientProvider);
     _localAccountId =
@@ -453,7 +490,11 @@ class CollaborationSessionController
       _accountQueueGeneration = await _localStorage
           .accountScopedCollaborationGeneration(accountId: _localAccountId);
       final durableQueue = _decodeDurableQueue(
-        await _projectSession.store.readCollaborationQueue(projectId),
+        await _projectSession.store.readCollaborationQueue(
+          projectId,
+          accountId: _localAccountId,
+          generation: _accountQueueGeneration,
+        ),
       );
       final persistedQueue = durableQueue.isNotEmpty
           ? durableQueue
@@ -489,6 +530,10 @@ class CollaborationSessionController
       return _session?.document;
     }
     if (!_transport.isConfigured) {
+      if (requireExistingRoom && !_hasVerifiedMembership) {
+        _started = false;
+        return _session!.document;
+      }
       _applyPendingLocally();
       _setConnection(
         CollaborationConnectionState.disconnected,
@@ -504,17 +549,14 @@ class CollaborationSessionController
       if (!_cloudOperationIsCurrent(operationGeneration)) {
         return _session?.document;
       }
-      if (permissions.isHost && restoredRoom == null) {
-        try {
-          await SupabaseSyncService(
-            client,
-          ).claimProjectOwnership(projectId, expectedUserId: _localAccountId);
-        } catch (error) {
-          debugPrint(
-            '[CollaborationSession] Project ownership recovery skipped: $error',
-          );
+      if (restoredRoom == null) {
+        _hasVerifiedMembership = false;
+        if (requireExistingRoom) {
+          _started = false;
         }
+        return _session?.document;
       }
+      _hasVerifiedMembership = true;
       if (!_cloudOperationIsCurrent(operationGeneration)) {
         return _session?.document;
       }
@@ -598,9 +640,26 @@ class CollaborationSessionController
 
   SupabaseCollaborationTransport get _room => _transport;
 
+  Stream<Map<String, dynamic>> get facilitationEvents =>
+      _transport.facilitationEvents;
+
+  Future<void> broadcastFacilitationEvent(Map<String, dynamic> payload) =>
+      _transport.broadcastFacilitationEvent(payload);
+
   Future<void> _seedInitialCrdtSnapshot() async {
+    final generation = _lifecycleGeneration;
+    if (!_canEditCanvas ||
+        !_accountIsCurrent ||
+        _leaving ||
+        !_cloudOperationIsCurrent(generation)) {
+      return;
+    }
+    if (!await _prepareSessionAssetsForSnapshot(generation: generation)) {
+      return;
+    }
+    if (!_cloudOperationIsCurrent(generation) || _leaving) return;
     final session = _session;
-    if (session == null || !_canEditCanvas || !_accountIsCurrent) return;
+    if (session == null) return;
     final encoded = jsonDecode(session.encodeState());
     if (encoded is! Map) return;
 
@@ -660,9 +719,15 @@ class CollaborationSessionController
   });
 
   bool get _canEditCanvas =>
-      !_readOnly && !_membershipRevoked && permissions.canEditCanvas;
+      !_readOnly &&
+      !_membershipRevoked &&
+      _hasVerifiedMembership &&
+      permissions.canEditCanvas;
   bool get _canComment =>
-      !_readOnly && !_membershipRevoked && permissions.canComment;
+      !_readOnly &&
+      !_membershipRevoked &&
+      _hasVerifiedMembership &&
+      permissions.canComment;
   String? get _memberUserId => _localAccountId ?? _localUserId;
 
   bool get _accountIsCurrent {
@@ -726,12 +791,11 @@ class CollaborationSessionController
     }
 
     try {
-      final joinedRoom = await SupabaseSyncService(client)
-          .joinCollaborationRoom(
-            roomCode: cachedRoom.roomCode,
-            displayName: _localUserName ?? 'Collaborator',
-            expectedUserId: _localAccountId,
-          );
+      final joinedRoom = await _syncService.joinCollaborationRoom(
+        roomCode: cachedRoom.roomCode,
+        displayName: _localUserName ?? 'Collaborator',
+        expectedUserId: _localAccountId,
+      );
       if (joinedRoom.projectId != projectId) {
         debugPrint(
           '[CollaborationSession] Ignoring room for another project: '
@@ -741,6 +805,7 @@ class CollaborationSessionController
       }
       if (!_cloudOperationIsCurrent(operationGeneration)) return null;
       _role = CollaborationRole.fromWire(joinedRoom.role);
+      _hasVerifiedMembership = true;
       state = state.copyWith(role: _role);
       try {
         await CollaborationRoomCache.write(
@@ -781,14 +846,11 @@ class CollaborationSessionController
         stableId: memberUserId,
         preferredName: existing?.displayName ?? userName,
       );
-      final member =
-          await SupabaseSyncService(
-            _ref.read(supabaseClientProvider),
-          ).upsertWorkspaceMemberProfile(
-            projectId: projectId,
-            displayName: displayName,
-            expectedUserId: _localAccountId,
-          );
+      final member = await _syncService.upsertWorkspaceMemberProfile(
+        projectId: projectId,
+        displayName: displayName,
+        expectedUserId: _localAccountId,
+      );
       if (_localAccountId != null && !_accountIsCurrent) return;
       _localUserName = member.displayName;
       state = state.copyWith(
@@ -814,9 +876,10 @@ class CollaborationSessionController
       _memberHeartbeatInFlight = true;
       unawaited(() async {
         try {
-          final member = await SupabaseSyncService(
-            _ref.read(supabaseClientProvider),
-          ).touchWorkspaceMember(projectId, expectedUserId: _localAccountId);
+          final member = await _syncService.touchWorkspaceMember(
+            projectId,
+            expectedUserId: _localAccountId,
+          );
           if (!_disposed &&
               !_discardCloudStateOnDispose &&
               _started &&
@@ -861,9 +924,10 @@ class CollaborationSessionController
     try {
       if (_localAccountId != null && !_accountIsCurrent) return;
       final memberUserId = _memberUserId;
-      final members = await SupabaseSyncService(
-        _ref.read(supabaseClientProvider),
-      ).listProjectMembers(projectId, expectedUserId: _localAccountId);
+      final members = await _syncService.listProjectMembers(
+        projectId,
+        expectedUserId: _localAccountId,
+      );
       final now = DateTime.now();
       final memberMap = {
         for (final member in members)
@@ -921,12 +985,11 @@ class CollaborationSessionController
     if (expectedUserId == null || !_accountIsCurrent) {
       throw const SyncException('Collaboration session is no longer active.');
     }
-    final member = await SupabaseSyncService(_ref.read(supabaseClientProvider))
-        .upsertWorkspaceMemberProfile(
-          projectId: projectId,
-          displayName: displayName,
-          expectedUserId: expectedUserId,
-        );
+    final member = await _syncService.upsertWorkspaceMemberProfile(
+      projectId: projectId,
+      displayName: displayName,
+      expectedUserId: expectedUserId,
+    );
     if (!_accountIsCurrent) {
       throw const SyncException('Collaboration session is no longer active.');
     }
@@ -982,13 +1045,12 @@ class CollaborationSessionController
     if (expectedUserId == null || !_accountIsCurrent) {
       throw const SyncException('Collaboration session is no longer active.');
     }
-    final member = await SupabaseSyncService(_ref.read(supabaseClientProvider))
-        .setProjectMemberRole(
-          projectId: projectId,
-          userId: userId,
-          role: role.wireName,
-          expectedUserId: expectedUserId,
-        );
+    final member = await _syncService.setProjectMemberRole(
+      projectId: projectId,
+      userId: userId,
+      role: role.wireName,
+      expectedUserId: expectedUserId,
+    );
     if (!_accountIsCurrent) {
       throw const SyncException('Collaboration session is no longer active.');
     }
@@ -1025,9 +1087,7 @@ class CollaborationSessionController
     if (!_accountIsCurrent) {
       throw const SyncException('Collaboration session is no longer active.');
     }
-    await SupabaseSyncService(
-      _ref.read(supabaseClientProvider),
-    ).removeProjectMember(
+    await _syncService.removeProjectMember(
       projectId: projectId,
       userId: userId,
       expectedUserId: expectedUserId,
@@ -1397,7 +1457,8 @@ class CollaborationSessionController
         _tryUpsertNode(session, entry.value);
         continue;
       }
-      if (oldNode.toJson().toString() == entry.value.toJson().toString()) {
+      if (oldNode.toPersistenceJson().toString() ==
+          entry.value.toPersistenceJson().toString()) {
         continue;
       }
       if (_recordDrawingTransition(session, oldNode, entry.value)) {
@@ -1441,26 +1502,62 @@ class CollaborationSessionController
         afterPayload is! DrawingPaperPayload) {
       return false;
     }
-    if (jsonEncode(before.copyWith(payload: afterPayload).toJson()) !=
-        jsonEncode(after.toJson())) {
+    if (jsonEncode(
+          before.copyWith(payload: afterPayload).toPersistenceJson(),
+        ) !=
+        jsonEncode(after.toPersistenceJson())) {
       return false;
     }
-    if (_strokeFreePayload(beforePayload).toJson().toString() !=
-        _strokeFreePayload(afterPayload).toJson().toString()) {
-      return false;
-    }
+    final requiresNodeUpsert =
+        _strokeFreePayload(beforePayload).toJson().toString() !=
+        _strokeFreePayload(afterPayload).toJson().toString();
 
     final upserts = <({String pageId, String layerId, DrawingStroke stroke})>[];
     final deletes = <({String pageId, String layerId, String strokeId})>[];
+    final rasterUpserts = <({String pageId, RasterEditOperation operation})>[];
+    final rasterResets = <String>[];
 
-    void collectPage(
+    void collectRasterOperations(
       String pageId,
       DrawingPaperPayload oldPage,
       DrawingPaperPayload newPage,
     ) {
+      final oldOperations = {
+        for (final operation in oldPage.rasterOperations)
+          operation.id: operation,
+      };
+      final newOperationIds = newPage.rasterOperations
+          .map((operation) => operation.id)
+          .toSet();
+      final requiresReset = oldOperations.keys.any(
+        (id) => !newOperationIds.contains(id),
+      );
+      if (requiresReset) rasterResets.add(pageId);
+      for (final operation in newPage.rasterOperations) {
+        final oldOperation = oldOperations[operation.id];
+        if (requiresReset ||
+            oldOperation == null ||
+            jsonEncode(oldOperation.toJson()) !=
+                jsonEncode(operation.toJson())) {
+          rasterUpserts.add((pageId: pageId, operation: operation));
+        }
+      }
+    }
+
+    bool collectPage(
+      String pageId,
+      DrawingPaperPayload oldPage,
+      DrawingPaperPayload newPage,
+    ) {
+      collectRasterOperations(pageId, oldPage, newPage);
       final oldLayerIds = oldPage.layers.map((layer) => layer.id).toList();
       final newLayerIds = newPage.layers.map((layer) => layer.id).toList();
-      if (oldLayerIds.toString() != newLayerIds.toString()) return;
+      if (oldLayerIds.toSet().length != oldLayerIds.length ||
+          newLayerIds.toSet().length != newLayerIds.length ||
+          oldLayerIds.toSet().difference(newLayerIds.toSet()).isNotEmpty ||
+          newLayerIds.toSet().difference(oldLayerIds.toSet()).isNotEmpty) {
+        return false;
+      }
       final oldLayers = {for (final layer in oldPage.layers) layer.id: layer};
       final newLayers = {for (final layer in newPage.layers) layer.id: layer};
       for (final layerId in oldLayerIds) {
@@ -1492,42 +1589,77 @@ class CollaborationSessionController
           }
         }
       }
+
+      final oldPages = {for (final page in oldPage.studioPages) page.id: page};
+      final newPages = {for (final page in newPage.studioPages) page.id: page};
+      final oldPageIds = oldPage.studioPages.map((page) => page.id).toList();
+      final newPageIds = newPage.studioPages.map((page) => page.id).toList();
+      if (oldPageIds.toSet().length != oldPageIds.length ||
+          newPageIds.toSet().length != newPageIds.length ||
+          oldPageIds.toSet().difference(newPageIds.toSet()).isNotEmpty ||
+          newPageIds.toSet().difference(oldPageIds.toSet()).isNotEmpty) {
+        return false;
+      }
+      for (final nestedPageId in oldPageIds) {
+        final oldNestedPage = oldPages[nestedPageId]!;
+        final newNestedPage = newPages[nestedPageId]!;
+        if (!collectPage(
+          nestedPageId,
+          oldNestedPage.payload,
+          newNestedPage.payload,
+        )) {
+          return false;
+        }
+      }
+      return true;
     }
 
-    collectPage('root-page', beforePayload, afterPayload);
-    final oldPages = {
-      for (final page in beforePayload.studioPages) page.id: page,
-    };
-    final newPages = {
-      for (final page in afterPayload.studioPages) page.id: page,
-    };
-    final oldPageIds = beforePayload.studioPages
-        .map((page) => page.id)
-        .toList();
-    final newPageIds = afterPayload.studioPages.map((page) => page.id).toList();
-    if (oldPageIds.toString() != newPageIds.toString()) return false;
-    for (final pageId in oldPageIds) {
-      final oldPage = oldPages[pageId]!;
-      final newPage = newPages[pageId]!;
-      if (oldPage.position != newPage.position) return false;
-      collectPage(pageId, oldPage.payload, newPage.payload);
+    if (!collectPage('root-page', beforePayload, afterPayload)) {
+      return false;
     }
 
-    for (final delete in deletes) {
-      session.deleteStroke(
-        nodeId: after.id,
-        pageId: delete.pageId,
-        layerId: delete.layerId,
-        strokeId: delete.strokeId,
+    try {
+      if (requiresNodeUpsert && !_tryUpsertNode(session, after)) {
+        return true;
+      }
+      for (final delete in deletes) {
+        session.deleteStroke(
+          nodeId: after.id,
+          pageId: delete.pageId,
+          layerId: delete.layerId,
+          strokeId: delete.strokeId,
+        );
+      }
+      for (final upsert in upserts) {
+        session.upsertStroke(
+          nodeId: after.id,
+          pageId: upsert.pageId,
+          layerId: upsert.layerId,
+          stroke: upsert.stroke,
+        );
+      }
+      for (final pageId in rasterResets) {
+        session.resetRasterOperations(nodeId: after.id, pageId: pageId);
+      }
+      for (final raster in rasterUpserts) {
+        session.addRasterOperation(
+          nodeId: after.id,
+          pageId: raster.pageId,
+          operation: raster.operation.toJson(),
+        );
+      }
+    } on FormatException catch (error) {
+      debugPrint(
+        '[CollaborationSession] Drawing Paper update skipped because it is '
+        'too large: $error',
       );
-    }
-    for (final upsert in upserts) {
-      session.upsertStroke(
-        nodeId: after.id,
-        pageId: upsert.pageId,
-        layerId: upsert.layerId,
-        stroke: upsert.stroke,
-      );
+      if (!_disposed && !_suppressStateUpdates) {
+        state = state.copyWith(
+          syncStatus: CollaborationSyncStatus.failed,
+          errorMessage:
+              'Asset is too large to sync. Upload it or choose a smaller file.',
+        );
+      }
     }
     return true;
   }
@@ -1536,6 +1668,7 @@ class CollaborationSessionController
     return payload.copyWith(
       rasterRevision: 0,
       compositePreviewRef: null,
+      rasterOperations: const [],
       layers: payload.layers
           .map((layer) => layer.copyWith(strokes: const []))
           .toList(),
@@ -1633,10 +1766,27 @@ class CollaborationSessionController
   ) {
     final session = _session;
     if (_discardCloudStateOnDispose ||
+        _leaving ||
         !_started ||
         !_canEditCanvas ||
         _remoteApply ||
         session == null) {
+      return;
+    }
+    try {
+      previous.validateIdentity();
+      next.validateIdentity();
+    } on FormatException catch (error) {
+      debugPrint(
+        '[CollaborationSession] Asset update skipped because its manifest '
+        'identity is invalid: $error',
+      );
+      if (!_disposed && !_suppressStateUpdates) {
+        state = state.copyWith(
+          syncStatus: CollaborationSyncStatus.failed,
+          errorMessage: error.message,
+        );
+      }
       return;
     }
     for (final assetId in previous.entries.keys) {
@@ -1656,37 +1806,82 @@ class CollaborationSessionController
     _queueSessionOperations();
   }
 
+  @visibleForTesting
+  bool requiresCollaborativeAssetDeliveryForTesting(DocumentAsset asset) =>
+      _requiresCollaborativeAssetDelivery(asset);
+
   bool _requiresCollaborativeAssetDelivery(DocumentAsset asset) {
     final remoteUrl = asset.remoteUrl?.trim() ?? '';
-    if (remoteUrl.contains('/storage/v1/object/public/assets/')) return false;
-    final source = (asset.durableReference ?? remoteUrl).trim();
+    final durableReference = asset.durableReference?.trim() ?? '';
+    if (remoteUrl.contains('/storage/v1/object/public/assets/') &&
+        durableReference.isNotEmpty) {
+      return false;
+    }
+    final source = (durableReference.isNotEmpty ? durableReference : remoteUrl)
+        .trim();
+    if (source.isEmpty) return asset.localPath?.trim().isNotEmpty == true;
+    final storageReference = StorageAssetReference.tryParse(
+      bucket: 'assets',
+      path: source,
+      projectId: projectId,
+    );
+    if (storageReference != null) return false;
+    if (source.contains('/') &&
+        !source.startsWith('data:') &&
+        !source.startsWith('http://') &&
+        !source.startsWith('https://') &&
+        Uri.tryParse(source)?.scheme == null) {
+      return true;
+    }
+    final scheme = Uri.tryParse(source)?.scheme.toLowerCase();
+    if (const {
+      'varian-image',
+      'varian-file',
+      'varian-media',
+      'varian-video',
+      'varian-model3d',
+    }.contains(scheme)) {
+      return true;
+    }
     return source.startsWith('data:') ||
         source.startsWith('http://') ||
         source.startsWith('https://');
   }
 
   void _stageCollaborativeAsset(DocumentAsset asset) {
-    if (_disposed || _discardCloudStateOnDispose) return;
-    if (_assetUploadInFlight.containsKey(asset.id)) return;
+    if (_disposed || _discardCloudStateOnDispose || _leaving) return;
+    final fingerprint = jsonEncode(asset.toJson());
+    final inFlight = _assetUploadInFlight[asset.id];
+    if (inFlight != null && _assetUploadFingerprints[asset.id] == fingerprint) {
+      return;
+    }
     final generation = _lifecycleGeneration;
     final expectedUserId = _localAccountId;
     final future =
         () async {
-          final prepared =
-              await SupabaseSyncService(
-                _ref.read(supabaseClientProvider),
-              ).prepareCollaborativeAsset(
-                projectId: projectId,
-                asset: asset,
-                expectedUserId: expectedUserId,
-              );
+          final prepared = await _syncService.prepareCollaborativeAsset(
+            projectId: projectId,
+            asset: asset,
+            expectedUserId: expectedUserId,
+          );
           if (!_cloudOperationIsCurrent(generation) ||
               !_started ||
+              _leaving ||
               _session == null) {
             return;
           }
-          final nextAsset = prepared ?? asset;
-          _session!.upsertAsset(nextAsset);
+          if (prepared == null) {
+            debugPrint(
+              '[CollaborationSession] Refusing to publish asset without portable delivery: ${asset.id}',
+            );
+            return;
+          }
+          final currentAsset = _session!.document.assets.entries[asset.id];
+          if (currentAsset == null ||
+              jsonEncode(currentAsset.toJson()) != fingerprint) {
+            return;
+          }
+          _session!.upsertAsset(prepared);
           final previousRemoteApply = _remoteApply;
           _remoteApply = true;
           try {
@@ -1699,10 +1894,12 @@ class CollaborationSessionController
           debugPrint('[CollaborationSession] Asset delivery failed: $error');
         });
     _assetUploadInFlight[asset.id] = future;
+    _assetUploadFingerprints[asset.id] = fingerprint;
     unawaited(
       future.whenComplete(() {
         if (identical(_assetUploadInFlight[asset.id], future)) {
           _assetUploadInFlight.remove(asset.id);
+          _assetUploadFingerprints.remove(asset.id);
         }
       }),
     );
@@ -1738,7 +1935,9 @@ class CollaborationSessionController
 
   void _queueSessionOperations() {
     final session = _session;
-    if (session == null || (_localAccountId != null && !_accountIsCurrent)) {
+    if (_leaving ||
+        session == null ||
+        (_localAccountId != null && !_accountIsCurrent)) {
       return;
     }
     final operations = session.drainOutbound();
@@ -1766,24 +1965,28 @@ class CollaborationSessionController
     final save = (previous ?? Future<void>.value()).then((_) async {
       final generation = _lifecycleGeneration;
       final accountId = _localAccountId;
+      final accountQueueGeneration = _accountQueueGeneration;
+      final operations = List<CrdtOperation>.of(_pending);
       if (!_queuePersistenceIsCurrent(generation, accountId)) return;
       final queueJson = jsonEncode(
-        _pending.map((operation) => operation.toJson()).toList(),
+        operations.map((operation) => operation.toPersistenceJson()).toList(),
       );
       try {
-        // Durable storage is authoritative. The legacy queue is written only
-        // after it succeeds, so a compatibility write cannot race ahead of a
-        // project-scoped SQLite write during route teardown.
+        // Durable storage is authoritative. Scope the primary queue by the
+        // account generation so a late write cannot replace another account's
+        // queue for the same project.
         await _projectSession.store.writeCollaborationQueue(
           projectId: projectId,
           queueJson: queueJson,
+          accountId: accountId,
+          generation: accountQueueGeneration,
         );
         if (!_queuePersistenceIsCurrent(generation, accountId)) return;
         await _localStorage.saveAccountScopedCollaborationQueue(
           projectId,
-          _pending,
-          generation: _accountQueueGeneration,
-          accountId: _localAccountId,
+          operations,
+          generation: accountQueueGeneration,
+          accountId: accountId,
         );
       } catch (error) {
         final message = error.toString().toLowerCase();
@@ -1814,14 +2017,20 @@ class CollaborationSessionController
   }
 
   Future<void> _clearPersistedPendingQueue() async {
+    final generation = _lifecycleGeneration;
+    final accountId = _localAccountId;
+    final accountQueueGeneration = _accountQueueGeneration;
     await _queuePersistenceBarrier();
+    if (!_queuePersistenceIsCurrent(generation, accountId)) return;
     try {
-      await _projectSession.store.clearCollaborationQueue(projectId);
+      await _projectSession.store.clearCollaborationQueue(
+        projectId,
+        accountId: accountId,
+        generation: accountQueueGeneration,
+      );
     } catch (error) {
       if (!_disposed) {
-        debugPrint(
-          '[CollaborationSession] Pending queue clear failed: $error',
-        );
+        debugPrint('[CollaborationSession] Pending queue clear failed: $error');
       }
     }
   }
@@ -2045,9 +2254,10 @@ class CollaborationSessionController
     }
   }
 
-  Future<void> _flushPending() {
+  Future<void> _flushPending({bool allowLeaving = false}) {
     if (_disposed ||
         _discardCloudStateOnDispose ||
+        (!allowLeaving && _leaving) ||
         _pending.isEmpty ||
         !state.isLive ||
         !_room.isConnected) {
@@ -2057,18 +2267,19 @@ class CollaborationSessionController
     final activeFlush = _flushFuture;
     if (activeFlush != null) return activeFlush;
 
-    final flush = _flushPendingInternal();
+    final flush = _flushPendingInternal(allowLeaving: allowLeaving);
     _flushFuture = flush;
     return flush.whenComplete(() {
       if (identical(_flushFuture, flush)) _flushFuture = null;
     });
   }
 
-  Future<void> _flushPendingInternal() async {
+  Future<void> _flushPendingInternal({bool allowLeaving = false}) async {
     try {
       while (_pending.isNotEmpty) {
         if (_disposed ||
             _discardCloudStateOnDispose ||
+            (!allowLeaving && _leaving) ||
             (_localAccountId != null && !_accountIsCurrent)) {
           return;
         }
@@ -2083,6 +2294,7 @@ class CollaborationSessionController
         }
         if (_disposed ||
             _discardCloudStateOnDispose ||
+            _leaving ||
             (_localAccountId != null && !_accountIsCurrent)) {
           return;
         }
@@ -2313,11 +2525,23 @@ class CollaborationSessionController
   }
 
   Future<void> _updateCheckpointSafely(CrdtVersionVector version) async {
-    if (_disposed || _discardCloudStateOnDispose) return;
+    if (_disposed || _discardCloudStateOnDispose || !_started || _leaving) {
+      return;
+    }
+    final generation = _lifecycleGeneration;
+    final accountId = _localAccountId;
     try {
       await _room.updateCheckpoint(projectId: projectId, version: version);
+      if (!_cloudOperationIsCurrent(generation) ||
+          !_started ||
+          _leaving ||
+          _localAccountId != accountId) {
+        return;
+      }
     } catch (error) {
-      if (!_disposed && !_discardCloudStateOnDispose) {
+      if (!_disposed &&
+          !_discardCloudStateOnDispose &&
+          _cloudOperationIsCurrent(generation)) {
         debugPrint('[CollaborationSession] Checkpoint update failed: $error');
       }
     }
@@ -2732,22 +2956,233 @@ class CollaborationSessionController
   }
 
   bool get isStarted => _started;
+  bool get hasVerifiedMembership => _hasVerifiedMembership;
+  bool get isMembershipRevoked => _membershipRevoked;
 
   String? get lastErrorMessage => state.errorMessage;
 
   String? get localUserName => _localUserName;
 
-  Future<bool> persistSnapshot() async {
-    final generation = _lifecycleGeneration;
+  Future<bool> _prepareSessionAssetsForSnapshot({
+    required int generation,
+    bool allowLeaving = false,
+  }) async {
     final session = _session;
-    if (!_cloudOperationIsCurrent(generation) || !_started || session == null) {
+    if (session == null || !_cloudOperationIsCurrent(generation)) return false;
+    final document = session.document;
+    final prepared = await _syncService.prepareCollaborativeDocument(
+      document,
+      expectedUserId: _localAccountId,
+    );
+    if (prepared == null ||
+        !_cloudOperationIsCurrent(generation) ||
+        (!allowLeaving && _leaving) ||
+        prepared.projectId != projectId) {
+      return false;
+    }
+    if (jsonEncode(prepared.assets.toPersistenceJson()) ==
+        jsonEncode(document.assets.toPersistenceJson())) {
+      return true;
+    }
+    _session = CrdtDocumentSession.fromDocument(
+      prepared,
+      actorId: _localUserId ?? 'collaboration-host',
+    )..seedComments(session.comments);
+    _applyMaterializedState();
+    return true;
+  }
+
+  @visibleForTesting
+  bool applyPreparedDocumentForTesting(CanvasDocument preparedDocument) =>
+      _applyPreparedDocumentToSession(
+        preparedDocument: preparedDocument,
+        generation: _lifecycleGeneration,
+      );
+
+  bool _applyPreparedDocumentToSession({
+    required CanvasDocument preparedDocument,
+    required int generation,
+    bool allowLeaving = false,
+  }) {
+    try {
+      preparedDocument.assets.validateIdentity();
+    } on FormatException catch (error) {
+      debugPrint(
+        '[CollaborationSession] Prepared document rejected because its asset '
+        'manifest identity is invalid: $error',
+      );
+      if (!_disposed && !_suppressStateUpdates) {
+        state = state.copyWith(
+          syncStatus: CollaborationSyncStatus.failed,
+          errorMessage: error.message,
+        );
+      }
+      return false;
+    }
+    final session = _session;
+    if (session == null ||
+        !_cloudOperationIsCurrent(generation) ||
+        (!allowLeaving && _leaving) ||
+        preparedDocument.projectId != projectId) {
+      return false;
+    }
+
+    final currentDocument = session.document;
+    final currentNodes = {
+      for (final node in currentDocument.nodes) node.id: node,
+    };
+    final preparedNodes = {
+      for (final node in preparedDocument.nodes) node.id: node,
+    };
+    final currentEdges = {
+      for (final edge in currentDocument.edges) edge.id: edge,
+    };
+    final preparedEdges = {
+      for (final edge in preparedDocument.edges) edge.id: edge,
+    };
+    final currentAssets = currentDocument.assets.entries;
+    final preparedAssets = preparedDocument.assets.entries;
+    final currentTokens = currentDocument.tokens.entries;
+    final preparedTokens = preparedDocument.tokens.entries;
+
+    final previousRemoteApply = _remoteApply;
+    _remoteApply = true;
+    try {
+      for (final id in currentNodes.keys) {
+        if (!preparedNodes.containsKey(id)) session.deleteNode(id);
+      }
+      for (final entry in preparedNodes.entries) {
+        final current = currentNodes[entry.key];
+        if (current == null ||
+            jsonEncode(current.toPersistenceJson()) !=
+                jsonEncode(entry.value.toPersistenceJson())) {
+          session.upsertNode(entry.value);
+        }
+      }
+
+      for (final id in currentEdges.keys) {
+        if (!preparedEdges.containsKey(id)) session.deleteEdge(id);
+      }
+      for (final entry in preparedEdges.entries) {
+        final current = currentEdges[entry.key];
+        if (current == null ||
+            jsonEncode(current.toPersistenceJson()) !=
+                jsonEncode(entry.value.toPersistenceJson())) {
+          session.upsertEdge(entry.value);
+        }
+      }
+
+      for (final id in currentAssets.keys) {
+        if (!preparedAssets.containsKey(id)) session.deleteAsset(id);
+      }
+      for (final entry in preparedAssets.entries) {
+        final current = currentAssets[entry.key];
+        if (current == null ||
+            jsonEncode(current.toPersistenceJson()) !=
+                jsonEncode(entry.value.toPersistenceJson())) {
+          session.upsertAsset(entry.value);
+        }
+      }
+
+      for (final id in currentTokens.keys) {
+        if (!preparedTokens.containsKey(id)) session.deleteToken(id);
+      }
+      for (final entry in preparedTokens.entries) {
+        final current = currentTokens[entry.key];
+        if (current == null ||
+            jsonEncode(current.toJson()) != jsonEncode(entry.value.toJson()) ||
+            currentDocument.tokens.version != preparedDocument.tokens.version ||
+            currentDocument.tokens.modes.toString() !=
+                preparedDocument.tokens.modes.toString()) {
+          session.upsertToken(
+            entry.value,
+            modes: preparedDocument.tokens.modes,
+            version: preparedDocument.tokens.version,
+          );
+        }
+      }
+    } catch (error) {
+      debugPrint(
+        '[CollaborationSession] Prepared document merge failed: $error',
+      );
+      return false;
+    } finally {
+      _remoteApply = previousRemoteApply;
+    }
+
+    if (!_cloudOperationIsCurrent(generation) || (!allowLeaving && _leaving)) {
+      return false;
+    }
+    _applyMaterializedState();
+    _queueSessionOperations();
+    return true;
+  }
+
+  Future<bool> _awaitCollaborativeAssetStaging({
+    required int generation,
+    bool allowLeaving = false,
+  }) async {
+    while (_assetUploadInFlight.isNotEmpty) {
+      final pending = List<Future<void>>.of(_assetUploadInFlight.values);
+      await Future.wait(pending);
+      if (!_cloudOperationIsCurrent(generation) ||
+          (!allowLeaving && _leaving)) {
+        return false;
+      }
+    }
+    final session = _session;
+    if (session == null || !_cloudOperationIsCurrent(generation)) return false;
+    final unresolved = session.document.assets.items.any(
+      _requiresCollaborativeAssetDelivery,
+    );
+    return !unresolved;
+  }
+
+  Future<bool> persistSnapshot({
+    bool allowLeaving = false,
+    CanvasDocument? preparedDocument,
+  }) async {
+    final generation = _lifecycleGeneration;
+    var session = _session;
+    if (!_cloudOperationIsCurrent(generation) ||
+        (!allowLeaving && _leaving) ||
+        !_started ||
+        session == null) {
       return false;
     }
     if (!_canEditCanvas) return true;
-    await _flushPending();
-    if (!_cloudOperationIsCurrent(generation) || _pending.isNotEmpty) {
+    if (preparedDocument != null &&
+        !_applyPreparedDocumentToSession(
+          preparedDocument: preparedDocument,
+          generation: generation,
+          allowLeaving: allowLeaving,
+        )) {
       return false;
     }
+    if (!await _awaitCollaborativeAssetStaging(
+      generation: generation,
+      allowLeaving: allowLeaving,
+    )) {
+      return false;
+    }
+    if (!_cloudOperationIsCurrent(generation)) return false;
+    await _flushPending(allowLeaving: allowLeaving);
+    if (!await _awaitCollaborativeAssetStaging(
+      generation: generation,
+      allowLeaving: allowLeaving,
+    )) {
+      return false;
+    }
+    if (!_cloudOperationIsCurrent(generation) ||
+        (!allowLeaving && _leaving) ||
+        _pending.isNotEmpty) {
+      return false;
+    }
+    // Asset preparation and remote reconciliation can replace the CRDT
+    // session while the asynchronous staging barrier is open. Encode and
+    // checkpoint the current session, never the instance captured at entry.
+    session = _session;
+    if (session == null) return false;
     final encoded = jsonDecode(session.encodeState());
     if (encoded is! Map || !_cloudOperationIsCurrent(generation)) {
       return false;
@@ -2772,7 +3207,11 @@ class CollaborationSessionController
   }
 
   Future<void> reconnect() async {
-    if (_disposed || _discardCloudStateOnDispose) return;
+    if (_disposed || _discardCloudStateOnDispose || !_started || _leaving) {
+      return;
+    }
+    final generation = _lifecycleGeneration;
+    final accountId = _localAccountId;
     final session = _session;
     final userId = _localUserId;
     final userName = _localUserName;
@@ -2787,11 +3226,16 @@ class CollaborationSessionController
       projectId: projectId,
       userId: userId,
       memberId: _memberUserId,
-      accountId: _localAccountId,
+      accountId: accountId,
       userName: userName,
       userColor: userColor,
     );
-    if (_disposed || _discardCloudStateOnDispose || !_accountIsCurrent) return;
+    if (!_cloudOperationIsCurrent(generation) ||
+        !_started ||
+        _leaving ||
+        _localAccountId != accountId) {
+      return;
+    }
     await _catchUpAfterReconnect();
   }
 
@@ -2804,7 +3248,20 @@ class CollaborationSessionController
     await leave();
   }
 
-  Future<void> leave({bool updateState = true}) async {
+  Future<void> leave({bool updateState = true}) {
+    final activeLeave = _leaveFuture;
+    if (activeLeave != null) return activeLeave;
+    final leave = _leaveInternal(updateState: updateState);
+    _leaveFuture = leave;
+    return leave.whenComplete(() {
+      if (identical(_leaveFuture, leave)) _leaveFuture = null;
+    });
+  }
+
+  Future<void> _leaveInternal({required bool updateState}) async {
+    if (_leaving) return;
+    _leaving = true;
+    _lifecycleGeneration++;
     final previousSuppressStateUpdates = _suppressStateUpdates;
     if (!updateState) _suppressStateUpdates = true;
     _presenceTimer?.cancel();
@@ -2819,28 +3276,47 @@ class CollaborationSessionController
       _clearRemotePresence();
       _clearProjectCursors();
     }
+    var snapshotPersisted = false;
     try {
       if (_started &&
           _session != null &&
           _room.isConfigured &&
           _canEditCanvas) {
         try {
-          await persistSnapshot();
+          if (await _prepareSessionAssetsForSnapshot(
+            generation: _lifecycleGeneration,
+            allowLeaving: true,
+          )) {
+            snapshotPersisted = await persistSnapshot(allowLeaving: true);
+          }
         } catch (error) {
           debugPrint('[CollaborationSession] Leave snapshot failed: $error');
         }
       }
       _started = false;
-      _pending.clear();
       _inFlightOperation = null;
+      if (snapshotPersisted || _pending.isEmpty) {
+        _pending.clear();
+      }
       await _persistPendingQueue();
       await _stopScreenTrackingLocally();
       await _room.leave();
     } finally {
       _suppressStateUpdates = previousSuppressStateUpdates;
+      _session = null;
+      _leaving = false;
+      if (!_disposed && updateState) {
+        _clearProjectCursors();
+        _clearProjectComments();
+        state = state.copyWith(
+          connection: CollaborationConnectionState.disconnected,
+          pendingOperations: 0,
+          collaborators: const {},
+          clearError: true,
+        );
+      }
     }
     if (_disposed || !updateState) return;
-    _session = null;
     _clearProjectCursors();
     _clearProjectComments();
     state = state.copyWith(
@@ -2876,6 +3352,7 @@ class CollaborationSessionController
       _inFlightOperation = null;
       _assetUploadInFlight.clear();
       await _room.leave();
+      await _room.dispose();
       if (_activeCollaborationControllers.isEmpty) {
         try {
           _clearProjectCursors();

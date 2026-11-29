@@ -308,6 +308,29 @@ class CanvasCommandCatalog {
         category: CanvasCommandCategory.review,
         keywords: ['a11y', 'accessibility', 'wcag', 'contrast', 'audit', 'alt'],
       ),
+      const CanvasCommandDescriptor(
+        id: 'collab.facilitation_bar',
+        title: 'Toggle facilitation bar',
+        description:
+            'Show or hide the workshop facilitation toolbar (timer, voting, private mode, reactions).',
+        category: CanvasCommandCategory.view,
+        keywords: [
+          'facilitation',
+          'timer',
+          'voting',
+          'private',
+          'reactions',
+          'workshop',
+        ],
+      ),
+      const CanvasCommandDescriptor(
+        id: 'collab.cursor_chat',
+        title: 'Post cursor chat',
+        description:
+            'Post an ephemeral cursor chat bubble at the current viewport center.',
+        category: CanvasCommandCategory.review,
+        keywords: ['cursor', 'chat', 'message', 'workshop'],
+      ),
     ];
   }
 }

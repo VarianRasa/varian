@@ -118,6 +118,9 @@ import 'package:varian/features/collaboration/presentation/widgets/collaborators
 import 'package:varian/features/collaboration/presentation/widgets/comment_ui.dart';
 import 'package:varian/features/collaboration/presentation/widgets/comment_notifications_ui.dart';
 import 'package:varian/features/collaboration/domain/comment_notifications.dart';
+import 'package:varian/features/collaboration/domain/facilitation_session.dart';
+import 'package:varian/features/collaboration/presentation/facilitation_bar.dart';
+import 'package:varian/features/collaboration/state/facilitation_provider.dart';
 import 'package:varian/features/collaboration/state/collaboration_provider.dart';
 import 'package:varian/features/collaboration/state/collaboration_session_provider.dart';
 import 'package:varian/features/capture/data/capture_canvas_materializer.dart';
@@ -344,6 +347,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   );
   final FocusNode _aiPromptFocusNode = FocusNode();
   bool _showAiComposer = false;
+  bool _showFacilitationBar = false;
+  StreamSubscription<Map<String, dynamic>>? _facilitationEventsSub;
+  FacilitationNotifier? _facilitationNotifier;
   bool _clustering = false;
   String _documentTitle = '';
   bool _editingDocumentTitle = false;
@@ -610,6 +616,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (widget.services.enableCollaboration) {
       _collaborationSession = ref.read(
         collaborationSessionProvider(widget.projectId).notifier,
+      );
+      _facilitationNotifier = ref.read(
+        facilitationProvider(widget.projectId).notifier,
+      );
+      _facilitationNotifier?.setSyncBroadcaster((nextState) {
+        final session = _collaborationSession;
+        if (session == null) return;
+        unawaited(session.broadcastFacilitationEvent(nextState.toJson()));
+      });
+      _facilitationEventsSub = _collaborationSession?.facilitationEvents.listen(
+        (payload) {
+          if (!mounted) return;
+          _facilitationNotifier?.applyRemoteState(payload);
+        },
       );
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -4733,6 +4753,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       }
     }
     if (widget.services.trackVideoObjectUrls) _disposeVideoObjectUrls();
+    _facilitationEventsSub?.cancel();
+    _facilitationEventsSub = null;
+    _facilitationNotifier?.setSyncBroadcaster(null);
     _chartTapTimer?.cancel();
     _semanticIndexSyncTimer?.cancel();
     _imageCache.removeListener(_onImageCacheUpdate);
@@ -6721,6 +6744,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                         AppResponsive.pagePadding(context);
                                     final compactCanvas =
                                         canvasSize.width < 760;
+                                    final facilitationState = ref.watch(
+                                      facilitationProvider(widget.projectId),
+                                    );
                                     CanvasPainter buildCanvasPainter({
                                       required bool renderEdges,
                                       required bool renderNodes,
@@ -6783,6 +6809,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                           !_collaborationReadOnly &&
                                           activeTool == CanvasTool.select,
                                       imageCache: _imageCache,
+                                      cursorChats:
+                                          facilitationState.cursorChats,
+                                      emojiReactions:
+                                          facilitationState.reactions,
+                                      privateModeMaskStickies:
+                                          facilitationState
+                                              .privateMode
+                                              .enabled &&
+                                          !facilitationState
+                                              .privateMode
+                                              .revealed,
                                     );
                                     return Stack(
                                       clipBehavior: Clip.none,
@@ -7604,6 +7641,35 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                           ),
                                         if (!_collaborationReadOnly)
                                           Positioned.fill(child: canvasToolbar),
+                                        if (_showFacilitationBar)
+                                          Positioned(
+                                            top: AppSpacing.md,
+                                            left: AppSpacing.md,
+                                            right: AppSpacing.md,
+                                            child: Align(
+                                              alignment: Alignment.topCenter,
+                                              child: FacilitationBar(
+                                                projectId: widget.projectId,
+                                                currentUserId:
+                                                    ref
+                                                        .read(authUserProvider)
+                                                        .asData
+                                                        ?.value
+                                                        ?.id ??
+                                                    'local-user',
+                                                reactionOriginResolver: () {
+                                                  final center = canvasSize
+                                                      .center(Offset.zero);
+                                                  return ref
+                                                      .read(
+                                                        viewportProvider
+                                                            .notifier,
+                                                      )
+                                                      .toWorld(center);
+                                                },
+                                              ),
+                                            ),
+                                          ),
                                         if (focusMode)
                                           Positioned(
                                             top: AppSpacing.md,
@@ -11492,7 +11558,84 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       case 'review.a11y_checker':
         unawaited(_openBoardA11yChecker());
         return;
+      case 'collab.facilitation_bar':
+        setState(() => _showFacilitationBar = !_showFacilitationBar);
+        return;
+      case 'collab.cursor_chat':
+        unawaited(_openCursorChatDialog());
+        return;
     }
+  }
+
+  Future<void> _openCursorChatDialog() async {
+    if (!mounted) return;
+    final controller = TextEditingController();
+    final message = await showUiDialog<String>(
+      context: context,
+      builder: (dialogContext) => UiDialog(
+        semanticsLabel: 'Post cursor chat',
+        builder: (context, style) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.md + AppSpacing.sm),
+          child: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Post cursor chat', style: style.titleTextStyle),
+                const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
+                UiTextField(
+                  controller: controller,
+                  autofocus: true,
+                  hint: 'Share a quick note at your cursor...',
+                  onSubmitted: (value) =>
+                      Navigator.of(dialogContext).pop(value.trim()),
+                ),
+                const SizedBox(height: AppSpacing.lg + AppSpacing.xxs),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    UiButton(
+                      variant: UiButtonVariant.ghost,
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    UiButton(
+                      variant: UiButtonVariant.primary,
+                      onPressed: () => Navigator.of(
+                        dialogContext,
+                      ).pop(controller.text.trim()),
+                      child: const Text('Post'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    controller.dispose();
+    if (!mounted || message == null || message.isEmpty) return;
+    final screenSize = MediaQuery.sizeOf(context);
+    final worldCenter = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(screenSize.width / 2, screenSize.height / 2));
+    final currentUserId =
+        ref.read(authUserProvider).asData?.value?.id ?? 'local-user';
+    final displayName = _effectiveCollaborationDisplayName();
+    ref
+        .read(facilitationProvider(widget.projectId).notifier)
+        .postCursorChat(
+          CursorChatBubble(
+            userId: currentUserId,
+            displayName: displayName,
+            text: message,
+            worldPosition: worldCenter,
+            expiresAt: DateTime.now().add(const Duration(seconds: 6)),
+          ),
+        );
   }
 
   Future<void> _openBoardA11yChecker() async {

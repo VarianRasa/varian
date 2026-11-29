@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/viewport.dart';
+import 'package:varian/features/canvas/domain/command_palette.dart';
 import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
+import 'package:varian/features/collaboration/data/supabase_collaboration_transport.dart';
 import 'package:varian/features/collaboration/domain/facilitation_session.dart';
 import 'package:varian/features/collaboration/presentation/facilitation_bar.dart';
 import 'package:varian/features/collaboration/state/facilitation_provider.dart';
@@ -474,5 +476,155 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  });
+
+  group('Facilitation Realtime Sync & Command Palette', () {
+    test(
+      'applyRemoteState merges remote state without triggering sync echo',
+      () {
+        final broadcasts = <FacilitationSessionState>[];
+        final notifier = FacilitationNotifier(
+          onLocalStateChanged: broadcasts.add,
+        );
+        addTearDown(notifier.dispose);
+
+        final remoteNow = DateTime.utc(2026, 11, 29, 13, 0, 0);
+        final remoteState = FacilitationSessionState(
+          timer: const FacilitationTimerState(
+            durationSeconds: 180,
+            remainingSeconds: 120,
+            isRunning: true,
+            startedByUserId: 'remote-host',
+          ),
+          voting: const DotVotingSession(
+            id: 'vote-remote',
+            title: 'Remote Retro',
+            isActive: true,
+            votesPerParticipant: 3,
+            votesByNodeId: {
+              'n1': ['remote-host'],
+            },
+          ),
+          privateMode: const PrivateModeState(
+            enabled: true,
+            revealed: false,
+            startedByUserId: 'remote-host',
+          ),
+          cursorChats: [
+            CursorChatBubble(
+              userId: 'remote-host',
+              displayName: 'Host',
+              text: 'Remote note',
+              worldPosition: const Offset(30, 40),
+              expiresAt: remoteNow.add(const Duration(seconds: 6)),
+            ),
+          ],
+          reactions: [
+            CanvasEmojiReaction(
+              id: 'rx-remote',
+              userId: 'remote-host',
+              emoji: '💡',
+              worldPosition: const Offset(50, 60),
+              createdAt: remoteNow,
+            ),
+          ],
+        );
+
+        notifier.applyRemoteState(remoteState.toJson());
+        expect(notifier.state, remoteState);
+        // Remote apply must never echo back to the local broadcaster.
+        expect(broadcasts, isEmpty);
+
+        // Pausing remotely stops the local countdown cleanly without echo.
+        notifier.applyRemoteState(
+          remoteState
+              .copyWith(timer: remoteState.timer.copyWith(isRunning: false))
+              .toJson(),
+        );
+        expect(notifier.state.timer.isRunning, isFalse);
+        expect(broadcasts, isEmpty);
+      },
+    );
+
+    test('local mutations invoke sync broadcaster via setSyncBroadcaster', () {
+      final now = DateTime.utc(2026, 11, 29, 13, 0, 0);
+      final broadcasts = <FacilitationSessionState>[];
+      final notifier = FacilitationNotifier(clock: () => now);
+      addTearDown(notifier.dispose);
+      notifier.setSyncBroadcaster(broadcasts.add);
+
+      notifier.startTimer(60, userId: 'u1');
+      notifier.pauseTimer();
+      notifier.resetTimer();
+      notifier.startVoting(title: 'Sync Vote');
+      notifier.castVote('node-1', 'u1');
+      notifier.endVoting();
+      notifier.setPrivateMode(true, userId: 'u1');
+      notifier.revealPrivateMode();
+      notifier.postCursorChat(
+        CursorChatBubble(
+          userId: 'u1',
+          displayName: 'Ada',
+          text: 'Hello',
+          worldPosition: const Offset(10, 20),
+          expiresAt: now.add(const Duration(seconds: 5)),
+        ),
+      );
+      notifier.triggerReaction(
+        CanvasEmojiReaction(
+          id: 'rx-1',
+          userId: 'u1',
+          emoji: '🔥',
+          worldPosition: const Offset(20, 30),
+          createdAt: now,
+        ),
+      );
+
+      expect(broadcasts.length, 10);
+      expect(broadcasts.last.reactions.single.emoji, '🔥');
+      expect(broadcasts.last.cursorChats.single.text, 'Hello');
+      expect(broadcasts.last.privateMode.revealed, isTrue);
+    });
+
+    test(
+      'extractCollaborationFacilitationPayload unwraps nested envelopes',
+      () {
+        final wrapped = {
+          'event': 'facilitation',
+          'payload': {
+            'senderId': 'remote-1',
+            'timer': {'durationSeconds': 60, 'remainingSeconds': 45},
+          },
+        };
+        final extracted = extractCollaborationFacilitationPayload(wrapped);
+        expect(extracted, isNotNull);
+        expect(extracted!['senderId'], 'remote-1');
+        expect(extracted['timer'], isA<Map>());
+
+        expect(
+          extractCollaborationFacilitationPayload({'unrelated': true}),
+          isNull,
+        );
+      },
+    );
+
+    test('CanvasCommandCatalog exposes facilitation bar and cursor chat', () {
+      final commands = CanvasCommandCatalog.core();
+      final byId = {for (final cmd in commands) cmd.id: cmd};
+
+      final facilitationBar = byId['collab.facilitation_bar'];
+      expect(facilitationBar, isNotNull);
+      expect(facilitationBar!.title, 'Toggle facilitation bar');
+      expect(facilitationBar.category, CanvasCommandCategory.view);
+      expect(facilitationBar.matches('timer'), isTrue);
+      expect(facilitationBar.matches('workshop'), isTrue);
+
+      final cursorChat = byId['collab.cursor_chat'];
+      expect(cursorChat, isNotNull);
+      expect(cursorChat!.title, 'Post cursor chat');
+      expect(cursorChat.category, CanvasCommandCategory.review);
+      expect(cursorChat.matches('cursor'), isTrue);
+      expect(cursorChat.matches('chat'), isTrue);
+    });
   });
 }

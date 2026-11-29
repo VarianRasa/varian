@@ -17,13 +17,51 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
   final Duration reactionLifetime;
   final DateTime Function() _clock;
   Timer? _countdownTimer;
+  void Function(FacilitationSessionState state)? onLocalStateChanged;
 
   FacilitationNotifier({
     FacilitationSessionState initialState = const FacilitationSessionState(),
     this.reactionLifetime = const Duration(seconds: 4),
     DateTime Function()? clock,
+    this.onLocalStateChanged,
   }) : _clock = clock ?? DateTime.now,
        super(initialState);
+
+  void setSyncBroadcaster(
+    void Function(FacilitationSessionState state)? broadcaster,
+  ) {
+    onLocalStateChanged = broadcaster;
+  }
+
+  void _notifyLocalStateChanged() {
+    onLocalStateChanged?.call(state);
+  }
+
+  void _ensureCountdownTicker() {
+    if (_countdownTimer != null) return;
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        _cancelTimer();
+        return;
+      }
+      tickTimer();
+    });
+  }
+
+  void applyRemoteState(Map<String, dynamic> raw) {
+    if (!mounted) return;
+    try {
+      final remote = FacilitationSessionState.fromJson(raw);
+      state = remote;
+      if (remote.timer.isRunning && remote.timer.remainingSeconds > 0) {
+        _ensureCountdownTicker();
+      } else {
+        _cancelTimer();
+      }
+    } catch (_) {
+      // Ignore malformed remote facilitation payloads.
+    }
+  }
 
   void startTimer(int seconds, {String? userId}) {
     if (!mounted) return;
@@ -39,14 +77,9 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
       ),
     );
     if (shouldRun) {
-      _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!mounted) {
-          _cancelTimer();
-          return;
-        }
-        tickTimer();
-      });
+      _ensureCountdownTicker();
     }
+    _notifyLocalStateChanged();
   }
 
   void pauseTimer() {
@@ -54,6 +87,7 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
     if (!mounted) return;
     if (!state.timer.isRunning) return;
     state = state.copyWith(timer: state.timer.copyWith(isRunning: false));
+    _notifyLocalStateChanged();
   }
 
   void resetTimer() {
@@ -65,6 +99,7 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
         isRunning: false,
       ),
     );
+    _notifyLocalStateChanged();
   }
 
   void tickTimer() {
@@ -101,6 +136,7 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
         votesByNodeId: const {},
       ),
     );
+    _notifyLocalStateChanged();
   }
 
   void castVote(String nodeId, String userId) {
@@ -108,6 +144,7 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
     final updated = state.voting.castVote(nodeId, userId);
     if (updated == state.voting) return;
     state = state.copyWith(voting: updated);
+    _notifyLocalStateChanged();
   }
 
   void removeVote(String nodeId, String userId) {
@@ -115,12 +152,14 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
     final updated = state.voting.removeVote(nodeId, userId);
     if (updated == state.voting) return;
     state = state.copyWith(voting: updated);
+    _notifyLocalStateChanged();
   }
 
   void endVoting() {
     if (!mounted) return;
     if (!state.voting.isActive) return;
     state = state.copyWith(voting: state.voting.copyWith(isActive: false));
+    _notifyLocalStateChanged();
   }
 
   void setPrivateMode(bool enabled, {String? userId}) {
@@ -134,6 +173,7 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
             : null,
       ),
     );
+    _notifyLocalStateChanged();
   }
 
   void revealPrivateMode() {
@@ -142,6 +182,7 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
     state = state.copyWith(
       privateMode: state.privateMode.copyWith(revealed: true),
     );
+    _notifyLocalStateChanged();
   }
 
   void postCursorChat(CursorChatBubble bubble) {
@@ -155,6 +196,7 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
     state = state.copyWith(
       cursorChats: List<CursorChatBubble>.unmodifiable(remaining),
     );
+    _notifyLocalStateChanged();
   }
 
   void triggerReaction(CanvasEmojiReaction reaction) {
@@ -167,6 +209,7 @@ class FacilitationNotifier extends StateNotifier<FacilitationSessionState> {
     state = state.copyWith(
       reactions: List<CanvasEmojiReaction>.unmodifiable(trimmed),
     );
+    _notifyLocalStateChanged();
   }
 
   void pruneExpired(DateTime now) {
