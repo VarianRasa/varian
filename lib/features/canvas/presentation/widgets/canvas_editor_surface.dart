@@ -11349,7 +11349,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         ? allNodes
         : CanvasNavigationMath.nodesForPage(allNodes, pageId);
     final selectedNodes = scopedNodes
-        .where((node) => selectedIds.contains(node.id))
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) && node.visible && !node.locked,
+        )
         .toList(growable: false);
 
     if (selectedNodes.length < 2) {
@@ -11361,9 +11364,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
-    final startZIndex = allNodes.isEmpty
-        ? 0
-        : allNodes.map((n) => n.zIndex).reduce(math.max) + 1;
+    final minSelectedZ = selectedNodes.map((n) => n.zIndex).reduce(math.min);
+    final startZIndex = minSelectedZ - selectedNodes.length;
 
     final plan = StickyClusteringEngine.buildLayoutPlan(
       selectedNodes: selectedNodes,
