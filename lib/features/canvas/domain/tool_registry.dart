@@ -150,6 +150,15 @@ abstract final class CanvasToolRegistry {
 
     // Diagrams
     CanvasToolDescriptor(
+      tool: CanvasTool.mindMap,
+      categoryId: 'diagrams',
+      categoryTitle: 'Diagrams',
+      icon: Icons.account_tree,
+      label: 'Mind Map',
+      description: 'Create branching mind maps with keyboard Tab/Enter flow.',
+      keywords: ['mindmap', 'brainstorm', 'tree', 'branch', 'ideas', 'topic'],
+    ),
+    CanvasToolDescriptor(
       tool: CanvasTool.diagramShape,
       categoryId: 'diagrams',
       categoryTitle: 'Diagrams',
@@ -251,6 +260,16 @@ abstract final class CanvasToolRegistry {
       shortcut: 'N',
       keywords: ['postit', 'post-it', 'note', 'brainstorm', 'idea'],
       defaultPinned: true,
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.stickyStack,
+      categoryId: 'text',
+      categoryTitle: 'Text & Notes',
+      icon: Icons.sticky_note_2,
+      label: 'Sticky Stack',
+      description:
+          'Place a reusable stack of sticky notes to pull off rapidly.',
+      keywords: ['stack', 'deck', 'pile', 'postit', 'sticky', 'brainstorm'],
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.document,

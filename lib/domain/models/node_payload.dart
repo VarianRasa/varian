@@ -3,11 +3,18 @@ import 'component_payload.dart';
 import 'connector_edge.dart';
 import 'drawing_paper_payload.dart';
 import 'drawing_payload.dart';
+import 'image_editing.dart';
 import 'model3d_payload.dart';
+import 'media_timeline.dart';
+import 'mermaid_payload.dart';
 import 'node.dart';
 import 'pdf_annotation.dart';
 import 'rich_text.dart';
 import 'vector_path_payload.dart';
+import 'durable_asset_reference.dart';
+
+export 'mermaid_payload.dart';
+export 'image_editing.dart';
 
 enum NodeType {
   text,
@@ -38,7 +45,9 @@ enum NodeType {
   colorSwatch,
   document,
   embed,
+  mermaid,
   mindMap,
+  mindMapNode,
   // Infinite Board - Creative
   sketchCard,
   annotatedImage,
@@ -47,6 +56,7 @@ enum NodeType {
   nestedBoard,
   tableGrid,
   todoList,
+  chart,
 }
 
 abstract class NodePayload {
@@ -55,6 +65,12 @@ abstract class NodePayload {
   NodePayload({this.hotspotTargetFrameId});
 
   Map<String, dynamic> toJson();
+
+  /// Serializes only values safe to retain in durable documents, cloud
+  /// snapshots, collaboration state, history, and exports. Runtime payloads
+  /// may override this when [toJson] includes transient delivery state.
+  Map<String, dynamic> toPersistenceJson() => toJson();
+
   NodePayload clone();
 
   static NodePayload fromJson(NodeType type, Map<String, dynamic> json) {
@@ -105,8 +121,12 @@ abstract class NodePayload {
         return DocumentPayload.fromJson(json);
       case NodeType.embed:
         return EmbedPayload.fromJson(json);
+      case NodeType.mermaid:
+        return MermaidPayload.fromJson(json);
       case NodeType.mindMap:
         return MindMapPayload.fromJson(json);
+      case NodeType.mindMapNode:
+        return MindMapNodePayload.fromJson(json);
       case NodeType.sketchCard:
         return SketchCardPayload.fromJson(json);
       case NodeType.annotatedImage:
@@ -119,6 +139,8 @@ abstract class NodePayload {
         return TablePayload.fromJson(json);
       case NodeType.todoList:
         return TodoListPayload.fromJson(json);
+      case NodeType.chart:
+        return ChartPayload.fromJson(json);
     }
   }
 }
@@ -130,6 +152,10 @@ enum TextVerticalAlign { top, middle, bottom }
 enum TextSizeMode { autoWidth, autoHeight, fixed }
 
 enum TextRenderMode { plain, rich, markdown }
+
+enum TextWrapMode { wrap, clip, ellipsis }
+
+enum TextPathAlignment { start, center, end }
 
 class TextPayload extends NodePayload {
   final String text;
@@ -151,6 +177,14 @@ class TextPayload extends NodePayload {
   final TextVerticalAlign verticalAlign;
   final TextSizeMode sizeMode;
   final TextRenderMode renderMode;
+  final TextWrapMode wrapMode;
+  final Map<String, double> fontAxes;
+  final String? localeTag;
+  final bool spellCheckEnabled;
+  final String? textPathNodeId;
+  final double textPathOffset;
+  final bool textPathReversed;
+  final TextPathAlignment textPathAlignment;
 
   // Outline / Stroke
   final Color? strokeColor;
@@ -183,6 +217,14 @@ class TextPayload extends NodePayload {
     this.verticalAlign = TextVerticalAlign.top,
     this.sizeMode = TextSizeMode.fixed,
     this.renderMode = TextRenderMode.plain,
+    this.wrapMode = TextWrapMode.wrap,
+    this.fontAxes = const {},
+    this.localeTag,
+    this.spellCheckEnabled = true,
+    this.textPathNodeId,
+    this.textPathOffset = 0.0,
+    this.textPathReversed = false,
+    this.textPathAlignment = TextPathAlignment.start,
     this.strokeColor,
     this.strokeWidth = 0.0,
     this.shadowColor,
@@ -240,6 +282,20 @@ class TextPayload extends NodePayload {
         (e) => e.name == json['renderMode'],
         orElse: () => TextRenderMode.plain,
       ),
+      wrapMode: TextWrapMode.values.firstWhere(
+        (e) => e.name == json['wrapMode'],
+        orElse: () => TextWrapMode.wrap,
+      ),
+      fontAxes: _readFontAxes(json['fontAxes']),
+      localeTag: json['localeTag'] as String?,
+      spellCheckEnabled: json['spellCheckEnabled'] as bool? ?? true,
+      textPathNodeId: json['textPathNodeId'] as String?,
+      textPathOffset: (json['textPathOffset'] as num?)?.toDouble() ?? 0.0,
+      textPathReversed: json['textPathReversed'] as bool? ?? false,
+      textPathAlignment: TextPathAlignment.values.firstWhere(
+        (e) => e.name == json['textPathAlignment'],
+        orElse: () => TextPathAlignment.start,
+      ),
       strokeColor: json['strokeColor'] != null
           ? Color((json['strokeColor'] as num).toInt())
           : null,
@@ -263,6 +319,23 @@ class TextPayload extends NodePayload {
     );
   }
 
+  static Map<String, double> _readFontAxes(Object? value) {
+    if (value is! Map) return const {};
+    final axes = <String, double>{};
+    for (final entry in value.entries) {
+      final axis = entry.key.toString().trim();
+      final number = entry.value;
+      if (axis.isEmpty ||
+          axis.length > 4 ||
+          number is! num ||
+          !number.isFinite) {
+        continue;
+      }
+      axes[axis] = number.toDouble().clamp(-1000.0, 1000.0).toDouble();
+    }
+    return axes;
+  }
+
   @override
   Map<String, dynamic> toJson() => {
     'text': text,
@@ -281,6 +354,14 @@ class TextPayload extends NodePayload {
     'verticalAlign': verticalAlign.name,
     'sizeMode': sizeMode.name,
     'renderMode': renderMode.name,
+    'wrapMode': wrapMode.name,
+    'fontAxes': fontAxes,
+    'localeTag': localeTag,
+    'spellCheckEnabled': spellCheckEnabled,
+    'textPathNodeId': textPathNodeId,
+    'textPathOffset': textPathOffset,
+    'textPathReversed': textPathReversed,
+    'textPathAlignment': textPathAlignment.name,
     'strokeColor': strokeColor?.toARGB32(),
     'strokeWidth': strokeWidth,
     'shadowColor': shadowColor?.toARGB32(),
@@ -299,7 +380,15 @@ class TextPayload extends NodePayload {
     fontWeight: fontWeight,
     textAlign: textAlign,
     color: color,
-    blocks: blocks == null ? null : List<RichTextBlock>.from(blocks!),
+    blocks: blocks
+        ?.map(
+          (block) => block.copyWith(
+            spans: block.spans
+                .map((span) => span.copyWith())
+                .toList(growable: false),
+          ),
+        )
+        .toList(growable: false),
     fontFamily: fontFamily,
     lineHeight: lineHeight,
     letterSpacing: letterSpacing,
@@ -310,6 +399,14 @@ class TextPayload extends NodePayload {
     verticalAlign: verticalAlign,
     sizeMode: sizeMode,
     renderMode: renderMode,
+    wrapMode: wrapMode,
+    fontAxes: Map<String, double>.from(fontAxes),
+    localeTag: localeTag,
+    spellCheckEnabled: spellCheckEnabled,
+    textPathNodeId: textPathNodeId,
+    textPathOffset: textPathOffset,
+    textPathReversed: textPathReversed,
+    textPathAlignment: textPathAlignment,
     strokeColor: strokeColor,
     strokeWidth: strokeWidth,
     shadowColor: shadowColor,
@@ -337,6 +434,14 @@ class TextPayload extends NodePayload {
     TextVerticalAlign? verticalAlign,
     TextSizeMode? sizeMode,
     TextRenderMode? renderMode,
+    TextWrapMode? wrapMode,
+    Map<String, double>? fontAxes,
+    Object? localeTag = _unset,
+    bool? spellCheckEnabled,
+    Object? textPathNodeId = _unset,
+    double? textPathOffset,
+    bool? textPathReversed,
+    TextPathAlignment? textPathAlignment,
     Color? strokeColor,
     bool clearStrokeColor = false,
     double? strokeWidth,
@@ -366,6 +471,16 @@ class TextPayload extends NodePayload {
       verticalAlign: verticalAlign ?? this.verticalAlign,
       sizeMode: sizeMode ?? this.sizeMode,
       renderMode: renderMode ?? this.renderMode,
+      wrapMode: wrapMode ?? this.wrapMode,
+      fontAxes: fontAxes ?? this.fontAxes,
+      localeTag: localeTag == _unset ? this.localeTag : localeTag as String?,
+      spellCheckEnabled: spellCheckEnabled ?? this.spellCheckEnabled,
+      textPathNodeId: textPathNodeId == _unset
+          ? this.textPathNodeId
+          : textPathNodeId as String?,
+      textPathOffset: textPathOffset ?? this.textPathOffset,
+      textPathReversed: textPathReversed ?? this.textPathReversed,
+      textPathAlignment: textPathAlignment ?? this.textPathAlignment,
       strokeColor: clearStrokeColor ? null : (strokeColor ?? this.strokeColor),
       strokeWidth: strokeWidth ?? this.strokeWidth,
       shadowColor: clearShadowColor ? null : (shadowColor ?? this.shadowColor),
@@ -378,6 +493,8 @@ class TextPayload extends NodePayload {
       backgroundPadding: backgroundPadding ?? this.backgroundPadding,
     );
   }
+
+  static const Object _unset = Object();
 }
 
 class StickyNotePayload extends NodePayload {
@@ -513,6 +630,13 @@ class ShapePayload extends NodePayload {
   final LineRouting lineRouting;
   final double curveDepth;
 
+  /// Stable shape key used by the native diagram catalog.
+  final String? diagramShapeId;
+
+  /// Original draw.io style/cell data for XML round-tripping.
+  final String? rawDrawioStyle;
+  final String? rawDrawioCellXml;
+
   ShapePayload({
     this.fill = const Color(0xFF2563EB), // Retro Slate Cobalt
     this.fillGradientEnd,
@@ -556,6 +680,9 @@ class ShapePayload extends NodePayload {
     this.endMarker = LineMarker.none,
     this.lineRouting = LineRouting.straight,
     this.curveDepth = 0.25,
+    this.diagramShapeId,
+    this.rawDrawioStyle,
+    this.rawDrawioCellXml,
   }) : topLeftRadius = topLeftRadius ?? cornerRadius,
        topRightRadius = topRightRadius ?? cornerRadius,
        bottomRightRadius = bottomRightRadius ?? cornerRadius,
@@ -629,6 +756,9 @@ class ShapePayload extends NodePayload {
         orElse: () => LineRouting.straight,
       ),
       curveDepth: (json['curveDepth'] as num?)?.toDouble() ?? 0.25,
+      diagramShapeId: json['diagramShapeId'] as String?,
+      rawDrawioStyle: json['rawDrawioStyle'] as String?,
+      rawDrawioCellXml: json['rawDrawioCellXml'] as String?,
     );
   }
 
@@ -676,6 +806,9 @@ class ShapePayload extends NodePayload {
     'endMarker': endMarker.name,
     'lineRouting': lineRouting.name,
     'curveDepth': curveDepth,
+    if (diagramShapeId != null) 'diagramShapeId': diagramShapeId,
+    if (rawDrawioStyle != null) 'rawDrawioStyle': rawDrawioStyle,
+    if (rawDrawioCellXml != null) 'rawDrawioCellXml': rawDrawioCellXml,
   };
 
   @override
@@ -722,6 +855,9 @@ class ShapePayload extends NodePayload {
     endMarker: endMarker,
     lineRouting: lineRouting,
     curveDepth: curveDepth,
+    diagramShapeId: diagramShapeId,
+    rawDrawioStyle: rawDrawioStyle,
+    rawDrawioCellXml: rawDrawioCellXml,
   );
 
   ShapePayload copyWith({
@@ -767,6 +903,9 @@ class ShapePayload extends NodePayload {
     LineMarker? endMarker,
     LineRouting? lineRouting,
     double? curveDepth,
+    String? diagramShapeId,
+    String? rawDrawioStyle,
+    String? rawDrawioCellXml,
   }) {
     final nextCornerRadius = cornerRadius ?? this.cornerRadius;
     return ShapePayload(
@@ -820,12 +959,27 @@ class ShapePayload extends NodePayload {
       endMarker: endMarker ?? this.endMarker,
       lineRouting: lineRouting ?? this.lineRouting,
       curveDepth: curveDepth ?? this.curveDepth,
+      diagramShapeId: diagramShapeId ?? this.diagramShapeId,
+      rawDrawioStyle: rawDrawioStyle ?? this.rawDrawioStyle,
+      rawDrawioCellXml: rawDrawioCellXml ?? this.rawDrawioCellXml,
     );
   }
 }
 
 class ImagePayload extends NodePayload {
   final String? assetId;
+
+  /// Opaque owned artifact reference. Runtime delivery stays in [localPath] or
+  /// [url] after the document hydration boundary.
+  final String? imageArtifactReference;
+
+  /// Stable project-scoped Storage metadata. Runtime delivery stays in [url].
+  final String? storagePath;
+
+  /// Safe generated-source metadata. Image bytes and delivery handles remain
+  /// outside the durable payload.
+  final String? mimeType;
+  final int? byteLength;
   final String? localPath;
   final String? url;
   final String fit; // 'contain', 'cover', 'fill', 'fitWidth', 'fitHeight'
@@ -867,9 +1021,17 @@ class ImagePayload extends NodePayload {
   final bool flipHorizontal;
   final bool flipVertical;
   final bool aspectRatioLocked;
+  final double focalPointX;
+  final double focalPointY;
+  final List<ImageAdjustment> adjustments;
+  final ImageMask? backgroundMask;
 
   ImagePayload({
     this.assetId,
+    this.imageArtifactReference,
+    this.storagePath,
+    this.mimeType,
+    this.byteLength,
     this.localPath,
     this.url,
     this.fit = 'cover',
@@ -901,6 +1063,10 @@ class ImagePayload extends NodePayload {
     this.flipHorizontal = false,
     this.flipVertical = false,
     this.aspectRatioLocked = false,
+    this.focalPointX = 0.5,
+    this.focalPointY = 0.5,
+    this.adjustments = const [],
+    this.backgroundMask,
   }) : topLeftRadius = topLeftRadius ?? cornerRadius,
        topRightRadius = topRightRadius ?? cornerRadius,
        bottomRightRadius = bottomRightRadius ?? cornerRadius,
@@ -912,8 +1078,17 @@ class ImagePayload extends NodePayload {
 
     return ImagePayload(
       assetId: json['assetId'] as String?,
-      localPath: json['localPath'] as String?,
-      url: json['url'] as String?,
+      imageArtifactReference: validImageArtifactReference(
+        json['imageArtifactReference'] as String?,
+      ),
+      storagePath: durableAssetReference(json['storagePath'] as String?),
+      mimeType: _imageMimeType(json['mimeType'] as String?),
+      byteLength: (json['byteLength'] as num?)?.toInt(),
+      // Local paths and runtime delivery URLs are never restored from the
+      // durable document envelope. Legacy public URLs are intentionally
+      // dropped so provider output cannot become durable document state.
+      localPath: null,
+      url: null,
       fit: json['fit'] as String? ?? 'cover',
       caption: json['caption'] as String?,
       cropX: (json['cropX'] as num?)?.toDouble() ?? 0.0,
@@ -952,14 +1127,32 @@ class ImagePayload extends NodePayload {
       flipHorizontal: json['flipHorizontal'] as bool? ?? false,
       flipVertical: json['flipVertical'] as bool? ?? false,
       aspectRatioLocked: json['aspectRatioLocked'] as bool? ?? false,
+      focalPointX: (json['focalPointX'] as num?)?.toDouble() ?? 0.5,
+      focalPointY: (json['focalPointY'] as num?)?.toDouble() ?? 0.5,
+      adjustments: (json['adjustments'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map(
+            (entry) =>
+                ImageAdjustment.fromJson(Map<String, dynamic>.from(entry)),
+          )
+          .toList(growable: false),
+      backgroundMask: json['backgroundMask'] is Map
+          ? ImageMask.fromJson(
+              Map<String, dynamic>.from(json['backgroundMask'] as Map),
+            )
+          : null,
     );
   }
 
   @override
   Map<String, dynamic> toJson() => {
-    'assetId': assetId,
-    'localPath': localPath,
-    'url': url,
+    if (assetId != null) 'assetId': assetId,
+    'imageArtifactReference': ?validImageArtifactReference(
+      imageArtifactReference,
+    ),
+    'storagePath': ?durableAssetReference(storagePath),
+    'mimeType': ?_imageMimeType(mimeType),
+    if (byteLength case final value? when value > 0) 'byteLength': value,
     'fit': fit,
     'caption': caption,
     'cropX': cropX,
@@ -989,11 +1182,21 @@ class ImagePayload extends NodePayload {
     'flipHorizontal': flipHorizontal,
     'flipVertical': flipVertical,
     'aspectRatioLocked': aspectRatioLocked,
+    'focalPointX': focalPointX,
+    'focalPointY': focalPointY,
+    'adjustments': adjustments
+        .map((adjustment) => adjustment.toJson())
+        .toList(),
+    'backgroundMask': backgroundMask?.toJson(),
   };
 
   @override
   ImagePayload clone() => ImagePayload(
     assetId: assetId,
+    imageArtifactReference: imageArtifactReference,
+    storagePath: storagePath,
+    mimeType: mimeType,
+    byteLength: byteLength,
     localPath: localPath,
     url: url,
     fit: fit,
@@ -1025,10 +1228,20 @@ class ImagePayload extends NodePayload {
     flipHorizontal: flipHorizontal,
     flipVertical: flipVertical,
     aspectRatioLocked: aspectRatioLocked,
+    focalPointX: focalPointX,
+    focalPointY: focalPointY,
+    adjustments: adjustments
+        .map((adjustment) => adjustment.copyWith())
+        .toList(growable: false),
+    backgroundMask: backgroundMask?.copyWith(),
   );
 
   ImagePayload copyWith({
     String? assetId,
+    String? imageArtifactReference,
+    String? storagePath,
+    String? mimeType,
+    int? byteLength,
     String? localPath,
     String? url,
     String? fit,
@@ -1061,12 +1274,27 @@ class ImagePayload extends NodePayload {
     bool? flipHorizontal,
     bool? flipVertical,
     bool? aspectRatioLocked,
+    double? focalPointX,
+    double? focalPointY,
+    List<ImageAdjustment>? adjustments,
+    ImageMask? backgroundMask,
+    bool clearImageArtifactReference = false,
+    bool clearStoragePath = false,
+    bool clearLocalPath = false,
+    bool clearUrl = false,
+    bool clearBackgroundMask = false,
   }) {
     final nextCornerRadius = cornerRadius ?? this.cornerRadius;
     return ImagePayload(
       assetId: assetId ?? this.assetId,
-      localPath: localPath ?? this.localPath,
-      url: url ?? this.url,
+      imageArtifactReference: clearImageArtifactReference
+          ? null
+          : (imageArtifactReference ?? this.imageArtifactReference),
+      storagePath: clearStoragePath ? null : (storagePath ?? this.storagePath),
+      mimeType: _imageMimeType(mimeType ?? this.mimeType),
+      byteLength: byteLength ?? this.byteLength,
+      localPath: clearLocalPath ? null : (localPath ?? this.localPath),
+      url: clearUrl ? null : (url ?? this.url),
       fit: fit ?? this.fit,
       caption: caption ?? this.caption,
       cropX: cropX ?? this.cropX,
@@ -1104,7 +1332,20 @@ class ImagePayload extends NodePayload {
       flipHorizontal: flipHorizontal ?? this.flipHorizontal,
       flipVertical: flipVertical ?? this.flipVertical,
       aspectRatioLocked: aspectRatioLocked ?? this.aspectRatioLocked,
+      focalPointX: focalPointX ?? this.focalPointX,
+      focalPointY: focalPointY ?? this.focalPointY,
+      adjustments: adjustments ?? this.adjustments,
+      backgroundMask: clearBackgroundMask
+          ? null
+          : (backgroundMask ?? this.backgroundMask),
     );
+  }
+
+  static String? _imageMimeType(String? value) {
+    final normalized = value?.trim().toLowerCase();
+    return normalized != null && normalized.startsWith('image/')
+        ? normalized
+        : null;
   }
 }
 
@@ -1137,6 +1378,8 @@ class FramePayload extends NodePayload {
   // Preset & Orientation metadata
   final String? presetId;
   final bool isLandscape;
+  final String? rawDrawioStyle;
+  final String? rawDrawioCellXml;
 
   FramePayload({
     this.name = 'Frame',
@@ -1159,6 +1402,8 @@ class FramePayload extends NodePayload {
     this.layoutAlign = AutoLayoutAlign.start,
     this.presetId,
     this.isLandscape = false,
+    this.rawDrawioStyle,
+    this.rawDrawioCellXml,
   });
 
   String get title => name;
@@ -1193,6 +1438,8 @@ class FramePayload extends NodePayload {
       ),
       presetId: json['presetId'] as String?,
       isLandscape: json['isLandscape'] as bool? ?? false,
+      rawDrawioStyle: json['rawDrawioStyle'] as String?,
+      rawDrawioCellXml: json['rawDrawioCellXml'] as String?,
     );
   }
 
@@ -1219,6 +1466,8 @@ class FramePayload extends NodePayload {
     'layoutAlign': layoutAlign.name,
     if (presetId != null) 'presetId': presetId,
     'isLandscape': isLandscape,
+    if (rawDrawioStyle != null) 'rawDrawioStyle': rawDrawioStyle,
+    if (rawDrawioCellXml != null) 'rawDrawioCellXml': rawDrawioCellXml,
   };
 
   @override
@@ -1243,6 +1492,8 @@ class FramePayload extends NodePayload {
     layoutAlign: layoutAlign,
     presetId: presetId,
     isLandscape: isLandscape,
+    rawDrawioStyle: rawDrawioStyle,
+    rawDrawioCellXml: rawDrawioCellXml,
   );
 
   FramePayload copyWith({
@@ -1267,6 +1518,8 @@ class FramePayload extends NodePayload {
     AutoLayoutAlign? layoutAlign,
     String? presetId,
     bool? isLandscape,
+    String? rawDrawioStyle,
+    String? rawDrawioCellXml,
   }) {
     return FramePayload(
       name: name ?? this.name,
@@ -1291,6 +1544,8 @@ class FramePayload extends NodePayload {
       layoutAlign: layoutAlign ?? this.layoutAlign,
       presetId: presetId ?? this.presetId,
       isLandscape: isLandscape ?? this.isLandscape,
+      rawDrawioStyle: rawDrawioStyle ?? this.rawDrawioStyle,
+      rawDrawioCellXml: rawDrawioCellXml ?? this.rawDrawioCellXml,
     );
   }
 }
@@ -1298,8 +1553,15 @@ class FramePayload extends NodePayload {
 class GroupPayload extends NodePayload {
   final String name;
   final List<String> childNodeIds;
+  final String? rawDrawioStyle;
+  final String? rawDrawioCellXml;
 
-  GroupPayload({this.name = 'Group', this.childNodeIds = const []});
+  GroupPayload({
+    this.name = 'Group',
+    this.childNodeIds = const [],
+    this.rawDrawioStyle,
+    this.rawDrawioCellXml,
+  });
 
   factory GroupPayload.fromJson(Map<String, dynamic> json) {
     return GroupPayload(
@@ -1309,20 +1571,38 @@ class GroupPayload extends NodePayload {
               ?.map((e) => e.toString())
               .toList() ??
           const [],
+      rawDrawioStyle: json['rawDrawioStyle'] as String?,
+      rawDrawioCellXml: json['rawDrawioCellXml'] as String?,
     );
   }
 
   @override
-  Map<String, dynamic> toJson() => {'name': name, 'childNodeIds': childNodeIds};
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'childNodeIds': childNodeIds,
+    if (rawDrawioStyle != null) 'rawDrawioStyle': rawDrawioStyle,
+    if (rawDrawioCellXml != null) 'rawDrawioCellXml': rawDrawioCellXml,
+  };
 
   @override
-  GroupPayload clone() =>
-      GroupPayload(name: name, childNodeIds: List<String>.from(childNodeIds));
+  GroupPayload clone() => GroupPayload(
+    name: name,
+    childNodeIds: List<String>.from(childNodeIds),
+    rawDrawioStyle: rawDrawioStyle,
+    rawDrawioCellXml: rawDrawioCellXml,
+  );
 
-  GroupPayload copyWith({String? name, List<String>? childNodeIds}) {
+  GroupPayload copyWith({
+    String? name,
+    List<String>? childNodeIds,
+    String? rawDrawioStyle,
+    String? rawDrawioCellXml,
+  }) {
     return GroupPayload(
       name: name ?? this.name,
       childNodeIds: childNodeIds ?? this.childNodeIds,
+      rawDrawioStyle: rawDrawioStyle ?? this.rawDrawioStyle,
+      rawDrawioCellXml: rawDrawioCellXml ?? this.rawDrawioCellXml,
     );
   }
 }
@@ -1335,6 +1615,14 @@ class FilePayload extends NodePayload {
   final String fileName;
   final String fileExtension;
   final String fileSizeText;
+
+  /// Stable manifest identity for the attached file artifact.
+  final String? assetId;
+
+  /// Opaque owned file/PDF artifact reference. Runtime paths, bytes, and URLs
+  /// are kept only on live render payloads and are excluded from persistence.
+  final String? artifactReference;
+  final String? storagePath;
   final String? localPath;
   final String? base64Data;
   final String? remoteUrl;
@@ -1353,6 +1641,9 @@ class FilePayload extends NodePayload {
     this.fileName = 'Document.pdf',
     this.fileExtension = 'PDF',
     this.fileSizeText = '2.4 MB',
+    this.assetId,
+    this.artifactReference,
+    this.storagePath,
     this.localPath,
     this.base64Data,
     this.remoteUrl,
@@ -1372,9 +1663,16 @@ class FilePayload extends NodePayload {
     fileName: json['fileName'] as String? ?? 'Document.pdf',
     fileExtension: json['fileExtension'] as String? ?? 'PDF',
     fileSizeText: json['fileSizeText'] as String? ?? '2.4 MB',
-    localPath: json['localPath'] as String?,
-    base64Data: json['base64Data'] as String?,
-    remoteUrl: json['remoteUrl'] as String?,
+    assetId: json['assetId'] as String?,
+    artifactReference: validFileArtifactReference(
+      json['artifactReference'] as String?,
+    ),
+    storagePath: durableAssetReference(json['storagePath'] as String?),
+    // Local paths, inline bytes, and delivery URLs are runtime-only. Stable
+    // Storage references remain available for transient hydration.
+    localPath: null,
+    base64Data: null,
+    remoteUrl: null,
     description: json['description'] as String?,
     customBadgeColor: json['customBadgeColor'] != null
         ? Color(json['customBadgeColor'] as int)
@@ -1402,9 +1700,10 @@ class FilePayload extends NodePayload {
     'fileName': fileName,
     'fileExtension': fileExtension,
     'fileSizeText': fileSizeText,
-    'localPath': localPath,
-    'base64Data': base64Data,
-    'remoteUrl': remoteUrl,
+    if (assetId != null) 'assetId': assetId,
+    'artifactReference': ?validFileArtifactReference(artifactReference),
+    'storagePath': ?durableAssetReference(storagePath),
+    // Local paths, inline bytes, and runtime delivery URLs are omitted.
     'description': description,
     'customBadgeColor': customBadgeColor?.toARGB32(),
     'backgroundColor': backgroundColor.toARGB32(),
@@ -1422,6 +1721,9 @@ class FilePayload extends NodePayload {
     fileName: fileName,
     fileExtension: fileExtension,
     fileSizeText: fileSizeText,
+    assetId: assetId,
+    artifactReference: artifactReference,
+    storagePath: storagePath,
     localPath: localPath,
     base64Data: base64Data,
     remoteUrl: remoteUrl,
@@ -1441,6 +1743,9 @@ class FilePayload extends NodePayload {
     String? fileName,
     String? fileExtension,
     String? fileSizeText,
+    String? assetId,
+    String? artifactReference,
+    String? storagePath,
     String? localPath,
     String? base64Data,
     String? remoteUrl,
@@ -1456,14 +1761,26 @@ class FilePayload extends NodePayload {
     double? shadowBlur,
     PdfAnnotationData? pdfAnnotations,
     bool clearPdfAnnotations = false,
+    bool clearArtifactReference = false,
+    bool clearStoragePath = false,
+    bool clearLocalPath = false,
+    bool clearBase64Data = false,
+    bool clearRemoteUrl = false,
   }) {
     return FilePayload(
       fileName: fileName ?? this.fileName,
       fileExtension: fileExtension ?? this.fileExtension,
       fileSizeText: fileSizeText ?? this.fileSizeText,
-      localPath: localPath ?? this.localPath,
-      base64Data: base64Data ?? this.base64Data,
-      remoteUrl: remoteUrl ?? this.remoteUrl,
+      assetId: assetId ?? this.assetId,
+      artifactReference: clearArtifactReference
+          ? null
+          : validFileArtifactReference(
+              artifactReference ?? this.artifactReference,
+            ),
+      storagePath: clearStoragePath ? null : storagePath ?? this.storagePath,
+      localPath: clearLocalPath ? null : localPath ?? this.localPath,
+      base64Data: clearBase64Data ? null : base64Data ?? this.base64Data,
+      remoteUrl: clearRemoteUrl ? null : remoteUrl ?? this.remoteUrl,
       description: description ?? this.description,
       customBadgeColor: clearBadgeColor
           ? null
@@ -1684,6 +2001,207 @@ class EmbedPayload extends NodePayload {
 
 enum LinkPreviewStatus { idle, loading, ready, error }
 
+class MermaidPayload extends NodePayload {
+  final String source;
+  final String diagramType;
+  final MermaidTheme theme;
+  final MermaidDirection? direction;
+  final Map<String, dynamic> config;
+  final MermaidRenderMode renderMode;
+  final int sourceRevision;
+  final MermaidConversionStatus conversionStatus;
+  final List<String> nativeNodeIds;
+  final List<String> nativeEdgeIds;
+  final String? cachedSvg;
+  final int? cachedSvgRevision;
+  final String? cachedSvgConfigKey;
+  final String? rendererVersion;
+  final MermaidDiagnostic? lastError;
+
+  MermaidPayload({
+    this.source = 'flowchart TD\n  A[Start] --> B[End]',
+    this.diagramType = 'unknown',
+    this.theme = MermaidTheme.defaultTheme,
+    this.direction,
+    this.config = const {},
+    this.renderMode = MermaidRenderMode.sourcePreview,
+    this.sourceRevision = 0,
+    this.conversionStatus = MermaidConversionStatus.notConverted,
+    this.nativeNodeIds = const [],
+    this.nativeEdgeIds = const [],
+    this.cachedSvg,
+    this.cachedSvgRevision,
+    this.cachedSvgConfigKey,
+    this.rendererVersion,
+    this.lastError,
+    super.hotspotTargetFrameId,
+  });
+
+  factory MermaidPayload.fromJson(Map<String, dynamic> json) {
+    final rawConfig = json['config'];
+    final cachedSvg = MermaidPayloadData.boundedSvg(
+      json['cachedSvg'] as String?,
+    );
+    return MermaidPayload(
+      source: json['source'] as String? ?? '',
+      diagramType: json['diagramType'] as String? ?? 'unknown',
+      theme: MermaidTheme.fromValue(json['theme']),
+      direction: MermaidDirection.fromValue(json['direction']),
+      config: rawConfig is Map
+          ? MermaidRenderConfig.fromJson({'overrides': rawConfig}).overrides
+          : const <String, dynamic>{},
+      renderMode: MermaidRenderMode.values.firstWhere(
+        (value) => value.name == json['renderMode'],
+        orElse: () => MermaidRenderMode.sourcePreview,
+      ),
+      sourceRevision: (json['sourceRevision'] as num?)?.toInt() ?? 0,
+      conversionStatus: MermaidConversionStatus.values.firstWhere(
+        (value) => value.name == json['conversionStatus'],
+        orElse: () => MermaidConversionStatus.notConverted,
+      ),
+      nativeNodeIds: _stringList(json['nativeNodeIds']),
+      nativeEdgeIds: _stringList(json['nativeEdgeIds']),
+      cachedSvg: cachedSvg,
+      cachedSvgRevision: (json['cachedSvgRevision'] as num?)?.toInt(),
+      cachedSvgConfigKey: MermaidPayloadData.boundedCacheKey(
+        json['cachedSvgConfigKey'],
+      ),
+      rendererVersion: MermaidPayloadData.boundedRendererVersion(
+        json['rendererVersion'],
+      ),
+      lastError: json['lastError'] is Map
+          ? MermaidDiagnostic.fromJson(
+              (json['lastError'] as Map).cast<String, dynamic>(),
+            )
+          : null,
+      hotspotTargetFrameId: json['hotspotTargetFrameId'] as String?,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'source': source,
+    'diagramType': diagramType,
+    'theme': theme.value,
+    'direction': direction?.value,
+    'config': MermaidRenderConfig(
+      theme: theme,
+      direction: direction,
+      overrides: config,
+    ).toJson()['overrides'],
+    'renderMode': renderMode.name,
+    'sourceRevision': sourceRevision,
+    'conversionStatus': conversionStatus.name,
+    'nativeNodeIds': nativeNodeIds,
+    'nativeEdgeIds': nativeEdgeIds,
+    'cachedSvg': MermaidPayloadData.boundedSvg(cachedSvg),
+    'cachedSvgRevision': cachedSvgRevision,
+    'cachedSvgConfigKey': MermaidPayloadData.boundedCacheKey(
+      cachedSvgConfigKey,
+    ),
+    'rendererVersion': MermaidPayloadData.boundedRendererVersion(
+      rendererVersion,
+    ),
+    'lastError': lastError?.toJson(),
+    'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  MermaidPayload clone() => MermaidPayload(
+    source: source,
+    diagramType: diagramType,
+    theme: theme,
+    direction: direction,
+    config: MermaidRenderConfig.fromJson({'overrides': config}).overrides,
+    renderMode: renderMode,
+    sourceRevision: sourceRevision,
+    conversionStatus: conversionStatus,
+    nativeNodeIds: List<String>.from(nativeNodeIds),
+    nativeEdgeIds: List<String>.from(nativeEdgeIds),
+    cachedSvg: cachedSvg,
+    cachedSvgRevision: cachedSvgRevision,
+    cachedSvgConfigKey: cachedSvgConfigKey,
+    rendererVersion: rendererVersion,
+    lastError: lastError,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  MermaidPayload copyWith({
+    String? source,
+    String? diagramType,
+    MermaidTheme? theme,
+    Object? direction = _sentinel,
+    Map<String, dynamic>? config,
+    MermaidRenderMode? renderMode,
+    int? sourceRevision,
+    MermaidConversionStatus? conversionStatus,
+    List<String>? nativeNodeIds,
+    List<String>? nativeEdgeIds,
+    Object? cachedSvg = _sentinel,
+    Object? cachedSvgRevision = _sentinel,
+    Object? cachedSvgConfigKey = _sentinel,
+    Object? rendererVersion = _sentinel,
+    Object? lastError = _sentinel,
+    Object? hotspotTargetFrameId = _sentinel,
+  }) {
+    return MermaidPayload(
+      source: source ?? this.source,
+      diagramType: diagramType ?? this.diagramType,
+      theme: theme ?? this.theme,
+      direction: direction == _sentinel
+          ? this.direction
+          : direction as MermaidDirection?,
+      config: config ?? this.config,
+      renderMode: renderMode ?? this.renderMode,
+      sourceRevision: sourceRevision ?? this.sourceRevision,
+      conversionStatus: conversionStatus ?? this.conversionStatus,
+      nativeNodeIds: nativeNodeIds ?? this.nativeNodeIds,
+      nativeEdgeIds: nativeEdgeIds ?? this.nativeEdgeIds,
+      cachedSvg: cachedSvg == _sentinel ? this.cachedSvg : cachedSvg as String?,
+      cachedSvgRevision: cachedSvgRevision == _sentinel
+          ? this.cachedSvgRevision
+          : cachedSvgRevision as int?,
+      cachedSvgConfigKey: cachedSvgConfigKey == _sentinel
+          ? this.cachedSvgConfigKey
+          : cachedSvgConfigKey as String?,
+      rendererVersion: rendererVersion == _sentinel
+          ? this.rendererVersion
+          : rendererVersion as String?,
+      lastError: lastError == _sentinel
+          ? this.lastError
+          : lastError as MermaidDiagnostic?,
+      hotspotTargetFrameId: hotspotTargetFrameId == _sentinel
+          ? this.hotspotTargetFrameId
+          : hotspotTargetFrameId as String?,
+    );
+  }
+
+  MermaidPayload updateSource(String nextSource) => copyWith(
+    source: nextSource,
+    diagramType: 'unknown',
+    renderMode: MermaidRenderMode.sourcePreview,
+    sourceRevision: sourceRevision + 1,
+    conversionStatus: MermaidConversionStatus.notConverted,
+    nativeNodeIds: const [],
+    nativeEdgeIds: const [],
+    cachedSvg: null,
+    cachedSvgRevision: null,
+    cachedSvgConfigKey: null,
+    rendererVersion: null,
+    lastError: null,
+  );
+
+  static const Object _sentinel = Object();
+
+  static List<String> _stringList(Object? value) {
+    if (value is! List) return const [];
+    return value
+        .whereType<String>()
+        .take(MermaidSourceLimits.maxGeneratedObjects)
+        .toList();
+  }
+}
+
 class LinkPayload extends NodePayload {
   final String title;
   final String url;
@@ -1794,6 +2312,18 @@ class LinkPayload extends NodePayload {
 class VideoPayload extends NodePayload {
   final String title;
   final String durationText;
+
+  /// Stable manifest identity for the attached video artifact.
+  final String? assetId;
+
+  /// Stable project-scoped Storage metadata for the video source.
+  final String? storagePath;
+
+  /// Stable project-scoped Storage metadata for an optional poster image.
+  final String? posterStoragePath;
+
+  /// Opaque owned image artifact reference for an optional poster image.
+  final String? posterArtifactReference;
   final String? videoUrl;
   final String? videoPath;
   final String? videoArtifactReference;
@@ -1806,10 +2336,15 @@ class VideoPayload extends NodePayload {
   final String? posterPath;
   final String? sourceError;
   final bool isTemporary;
+  final MediaTimeline? mediaTimeline;
 
   VideoPayload({
     this.title = 'Video Showcase',
     this.durationText = '03:45',
+    this.assetId,
+    this.storagePath,
+    this.posterStoragePath,
+    this.posterArtifactReference,
     this.videoUrl,
     this.videoPath,
     this.videoArtifactReference,
@@ -1822,53 +2357,70 @@ class VideoPayload extends NodePayload {
     this.posterPath,
     this.sourceError,
     this.isTemporary = false,
+    this.mediaTimeline,
   });
 
   factory VideoPayload.fromJson(Map<String, dynamic> json) => VideoPayload(
     title: json['title'] as String? ?? 'Video Showcase',
     durationText: json['durationText'] as String? ?? '03:45',
-    videoUrl: json['videoUrl'] as String?,
-    videoPath: json['videoPath'] as String?,
-    videoArtifactReference: json['videoArtifactReference'] as String?,
+    assetId: json['assetId'] as String?,
+    storagePath: durableAssetReference(json['storagePath'] as String?),
+    posterStoragePath: durableAssetReference(
+      json['posterStoragePath'] as String?,
+    ),
+    posterArtifactReference: validImageArtifactReference(
+      json['posterArtifactReference'] as String?,
+    ),
+    // Delivery URLs and local paths are runtime-only. A validated opaque
+    // artifact reference remains the durable local fallback.
+    videoUrl: null,
+    videoPath: null,
+    videoArtifactReference: validVideoArtifactReference(
+      json['videoArtifactReference'] as String?,
+    ),
     caption: json['caption'] as String?,
-    isPlaying: json['isPlaying'] as bool? ?? false,
+    isPlaying: false,
     durationMs: (json['durationMs'] as num?)?.toInt(),
     videoWidth: (json['videoWidth'] as num?)?.toInt(),
     videoHeight: (json['videoHeight'] as num?)?.toInt(),
-    posterUrl: json['posterUrl'] as String?,
-    posterPath: json['posterPath'] as String?,
-    sourceError: json['sourceError'] as String?,
-    isTemporary: json['isTemporary'] as bool? ?? false,
+    posterUrl: null,
+    posterPath: null,
+    sourceError: null,
+    isTemporary: false,
+    mediaTimeline: json['mediaTimeline'] is Map
+        ? MediaTimeline.fromJson(
+            Map<String, dynamic>.from(json['mediaTimeline'] as Map),
+          )
+        : null,
   );
 
   @override
   Map<String, dynamic> toJson() => {
     'title': title,
     'durationText': durationText,
-    'videoUrl': isTemporary || videoUrl?.trim().startsWith('blob:') == true
-        ? null
-        : videoUrl,
-    'videoPath': isTemporary ? null : videoPath,
-    // References point to external durable storage and never contain MP4 bytes.
-    'videoArtifactReference':
-        videoArtifactReference?.trim().startsWith('memory://') == true
-        ? null
-        : videoArtifactReference,
+    if (assetId != null) 'assetId': assetId,
+    'storagePath': ?durableAssetReference(storagePath),
+    'posterStoragePath': ?durableAssetReference(posterStoragePath),
+    'posterArtifactReference': ?validImageArtifactReference(
+      posterArtifactReference,
+    ),
+    'videoArtifactReference': ?validVideoArtifactReference(
+      videoArtifactReference,
+    ),
     'caption': caption,
-    'isPlaying': isPlaying,
-    'durationMs': durationMs,
+    // Playback state, delivery URLs, local paths, and temporary flags are runtime-only.
+    if (durationMs != null) 'durationMs': durationMs,
     'videoWidth': videoWidth,
     'videoHeight': videoHeight,
-    'posterUrl': posterUrl,
-    'posterPath': posterPath,
-    'sourceError': sourceError,
-    'isTemporary': isTemporary,
+    'mediaTimeline': mediaTimeline?.toPersistenceJson(),
   };
 
   @override
   VideoPayload clone() => VideoPayload(
     title: title,
     durationText: durationText,
+    assetId: assetId,
+    storagePath: storagePath,
     videoUrl: videoUrl,
     videoPath: videoPath,
     videoArtifactReference: videoArtifactReference,
@@ -1877,15 +2429,20 @@ class VideoPayload extends NodePayload {
     durationMs: durationMs,
     videoWidth: videoWidth,
     videoHeight: videoHeight,
+    posterStoragePath: posterStoragePath,
+    posterArtifactReference: posterArtifactReference,
     posterUrl: posterUrl,
     posterPath: posterPath,
     sourceError: sourceError,
     isTemporary: isTemporary,
+    mediaTimeline: mediaTimeline,
   );
 
   VideoPayload copyWith({
     String? title,
     String? durationText,
+    String? assetId,
+    Object? storagePath = _sentinel,
     Object? videoUrl = _sentinel,
     Object? videoPath = _sentinel,
     Object? videoArtifactReference = _sentinel,
@@ -1894,14 +2451,23 @@ class VideoPayload extends NodePayload {
     int? durationMs,
     int? videoWidth,
     int? videoHeight,
-    String? posterUrl,
+    Object? posterStoragePath = _sentinel,
+    Object? posterArtifactReference = _sentinel,
+    Object? posterUrl = _sentinel,
     String? posterPath,
+    bool clearPosterPath = false,
+    bool clearPosterUrl = false,
     String? sourceError,
     bool? isTemporary,
+    Object? mediaTimeline = _sentinel,
   }) {
     return VideoPayload(
       title: title ?? this.title,
       durationText: durationText ?? this.durationText,
+      assetId: assetId ?? this.assetId,
+      storagePath: storagePath == _sentinel
+          ? this.storagePath
+          : durableAssetReference(storagePath as String?),
       videoUrl: videoUrl == _sentinel ? this.videoUrl : videoUrl as String?,
       videoPath: videoPath == _sentinel ? this.videoPath : videoPath as String?,
       videoArtifactReference: videoArtifactReference == _sentinel
@@ -1912,10 +2478,21 @@ class VideoPayload extends NodePayload {
       durationMs: durationMs ?? this.durationMs,
       videoWidth: videoWidth ?? this.videoWidth,
       videoHeight: videoHeight ?? this.videoHeight,
-      posterUrl: posterUrl ?? this.posterUrl,
-      posterPath: posterPath ?? this.posterPath,
+      posterStoragePath: posterStoragePath == _sentinel
+          ? this.posterStoragePath
+          : durableAssetReference(posterStoragePath as String?),
+      posterArtifactReference: posterArtifactReference == _sentinel
+          ? this.posterArtifactReference
+          : validImageArtifactReference(posterArtifactReference as String?),
+      posterUrl: clearPosterUrl
+          ? null
+          : (posterUrl == _sentinel ? this.posterUrl : posterUrl as String?),
+      posterPath: clearPosterPath ? null : (posterPath ?? this.posterPath),
       sourceError: sourceError ?? this.sourceError,
       isTemporary: isTemporary ?? this.isTemporary,
+      mediaTimeline: mediaTimeline == _sentinel
+          ? this.mediaTimeline
+          : mediaTimeline as MediaTimeline?,
     );
   }
 
@@ -1928,11 +2505,22 @@ class AudioPayload extends NodePayload {
   final String description;
   final String durationText;
   final int? durationSeconds;
+
+  /// Stable manifest identity for the attached audio artifact.
+  final String? assetId;
+
+  /// Stable project-scoped Storage metadata for the audio source.
+  final String? storagePath;
+
+  /// Durable owned media artifact reference. Runtime paths and URLs remain
+  /// transient and are populated only by the media resolver.
+  final String? audioArtifactReference;
   final String? audioPath;
   final String? audioUrl;
   final bool isPlaying;
   final bool isLooping;
   final double playbackSpeed;
+  final MediaTimeline? mediaTimeline;
 
   AudioPayload({
     this.trackName = 'Audio Voiceover / BGM',
@@ -1940,11 +2528,15 @@ class AudioPayload extends NodePayload {
     this.description = '',
     this.durationText = '01:20',
     this.durationSeconds,
+    this.assetId,
+    this.storagePath,
+    this.audioArtifactReference,
     this.audioPath,
     this.audioUrl,
     this.isPlaying = false,
     this.isLooping = false,
     this.playbackSpeed = 1.0,
+    this.mediaTimeline,
   });
 
   static bool isRemoteSource(String source) {
@@ -1961,11 +2553,23 @@ class AudioPayload extends NodePayload {
     description: json['description'] as String? ?? '',
     durationText: json['durationText'] as String? ?? '01:20',
     durationSeconds: (json['durationSeconds'] as num?)?.toInt(),
-    audioPath: json['audioPath'] as String?,
-    audioUrl: json['audioUrl'] as String?,
-    isPlaying: json['isPlaying'] as bool? ?? false,
-    isLooping: json['isLooping'] as bool? ?? false,
-    playbackSpeed: (json['playbackSpeed'] as num?)?.toDouble() ?? 1.0,
+    assetId: json['assetId'] as String?,
+    storagePath: durableAssetReference(json['storagePath'] as String?),
+    audioArtifactReference: validMediaArtifactReference(
+      json['audioArtifactReference'] as String?,
+    ),
+    // Native paths and delivery URLs are runtime-only. They are rehydrated
+    // from the stable Storage reference or local artifact manifest.
+    audioPath: null,
+    audioUrl: null,
+    isPlaying: false,
+    isLooping: false,
+    playbackSpeed: 1.0,
+    mediaTimeline: json['mediaTimeline'] is Map
+        ? MediaTimeline.fromJson(
+            Map<String, dynamic>.from(json['mediaTimeline'] as Map),
+          )
+        : null,
   );
 
   @override
@@ -1975,11 +2579,13 @@ class AudioPayload extends NodePayload {
     'description': description,
     'durationText': durationText,
     'durationSeconds': durationSeconds,
-    'audioPath': audioPath,
-    'audioUrl': audioUrl,
-    'isPlaying': isPlaying,
-    'isLooping': isLooping,
-    'playbackSpeed': playbackSpeed,
+    if (assetId != null) 'assetId': assetId,
+    'storagePath': ?durableAssetReference(storagePath),
+    'audioArtifactReference': ?validMediaArtifactReference(
+      audioArtifactReference,
+    ),
+    // Audio paths, playback state, and signed/runtime URLs are transient.
+    'mediaTimeline': mediaTimeline?.toPersistenceJson(),
   };
 
   @override
@@ -1989,11 +2595,15 @@ class AudioPayload extends NodePayload {
     description: description,
     durationText: durationText,
     durationSeconds: durationSeconds,
+    assetId: assetId,
+    storagePath: storagePath,
+    audioArtifactReference: audioArtifactReference,
     audioPath: audioPath,
     audioUrl: audioUrl,
     isPlaying: isPlaying,
     isLooping: isLooping,
     playbackSpeed: playbackSpeed,
+    mediaTimeline: mediaTimeline,
   );
 
   AudioPayload copyWith({
@@ -2002,11 +2612,15 @@ class AudioPayload extends NodePayload {
     String? description,
     String? durationText,
     int? durationSeconds,
-    String? audioPath,
-    String? audioUrl,
+    String? assetId,
+    Object? storagePath = _sentinel,
+    Object? audioArtifactReference = _sentinel,
+    Object? audioPath = _sentinel,
+    Object? audioUrl = _sentinel,
     bool? isPlaying,
     bool? isLooping,
     double? playbackSpeed,
+    Object? mediaTimeline = _sentinel,
   }) {
     return AudioPayload(
       trackName: trackName ?? this.trackName,
@@ -2014,13 +2628,25 @@ class AudioPayload extends NodePayload {
       artist: artist ?? this.artist,
       description: description ?? this.description,
       durationSeconds: durationSeconds ?? this.durationSeconds,
-      audioPath: audioPath ?? this.audioPath,
-      audioUrl: audioUrl ?? this.audioUrl,
+      assetId: assetId ?? this.assetId,
+      storagePath: storagePath == _sentinel
+          ? this.storagePath
+          : durableAssetReference(storagePath as String?),
+      audioArtifactReference: audioArtifactReference == _sentinel
+          ? this.audioArtifactReference
+          : validMediaArtifactReference(audioArtifactReference as String?),
+      audioPath: audioPath == _sentinel ? this.audioPath : audioPath as String?,
+      audioUrl: audioUrl == _sentinel ? this.audioUrl : audioUrl as String?,
       isPlaying: isPlaying ?? this.isPlaying,
       isLooping: isLooping ?? this.isLooping,
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
+      mediaTimeline: mediaTimeline == _sentinel
+          ? this.mediaTimeline
+          : mediaTimeline as MediaTimeline?,
     );
   }
+
+  static const Object _sentinel = Object();
 }
 
 class MapPayload extends NodePayload {
@@ -2296,12 +2922,19 @@ class ImageAnnotationPin {
 }
 
 class AnnotatedImagePayload extends NodePayload {
+  /// Stable manifest identity for the attached image artifact.
+  final String? assetId;
+
+  /// Stable opaque image artifact identity. Runtime paths stay transient.
+  final String? imageArtifactReference;
   final String? imagePath;
   final List<ImageAnnotationPin> pins;
   final bool showCornerBadge;
   final bool showLeaderLines;
 
   AnnotatedImagePayload({
+    this.assetId,
+    this.imageArtifactReference,
     this.imagePath,
     this.pins = const [],
     this.showCornerBadge = true,
@@ -2309,12 +2942,17 @@ class AnnotatedImagePayload extends NodePayload {
   });
 
   AnnotatedImagePayload copyWith({
+    String? assetId,
+    String? imageArtifactReference,
     String? imagePath,
     List<ImageAnnotationPin>? pins,
     bool? showCornerBadge,
     bool? showLeaderLines,
   }) {
     return AnnotatedImagePayload(
+      assetId: assetId ?? this.assetId,
+      imageArtifactReference:
+          imageArtifactReference ?? this.imageArtifactReference,
       imagePath: imagePath ?? this.imagePath,
       pins: pins ?? this.pins,
       showCornerBadge: showCornerBadge ?? this.showCornerBadge,
@@ -2324,6 +2962,12 @@ class AnnotatedImagePayload extends NodePayload {
 
   factory AnnotatedImagePayload.fromJson(Map<String, dynamic> json) =>
       AnnotatedImagePayload(
+        assetId: json['assetId'] as String?,
+        imageArtifactReference: validImageArtifactReference(
+          json['imageArtifactReference'] as String?,
+        ),
+        // Compatibility JSON may carry the legacy runtime path. The durable
+        // projection below intentionally excludes it.
         imagePath: json['imagePath'] as String?,
         pins:
             (json['pins'] as List<dynamic>?)
@@ -2338,6 +2982,10 @@ class AnnotatedImagePayload extends NodePayload {
 
   @override
   Map<String, dynamic> toJson() => {
+    if (assetId != null) 'assetId': assetId,
+    'imageArtifactReference': ?validImageArtifactReference(
+      imageArtifactReference,
+    ),
     'imagePath': imagePath,
     'pins': pins.map((p) => p.toJson()).toList(),
     'showCornerBadge': showCornerBadge,
@@ -2345,7 +2993,20 @@ class AnnotatedImagePayload extends NodePayload {
   };
 
   @override
+  Map<String, dynamic> toPersistenceJson() => {
+    if (assetId != null) 'assetId': assetId,
+    'imageArtifactReference': ?validImageArtifactReference(
+      imageArtifactReference,
+    ),
+    'pins': pins.map((p) => p.toJson()).toList(),
+    'showCornerBadge': showCornerBadge,
+    'showLeaderLines': showLeaderLines,
+  };
+
+  @override
   AnnotatedImagePayload clone() => AnnotatedImagePayload(
+    assetId: assetId,
+    imageArtifactReference: imageArtifactReference,
     imagePath: imagePath,
     pins: List<ImageAnnotationPin>.from(pins),
     showCornerBadge: showCornerBadge,
@@ -2707,6 +3368,27 @@ class NestedBoardPayload extends NodePayload {
   };
 
   @override
+  Map<String, dynamic> toPersistenceJson() => {
+    'boardName': boardName,
+    'description': description,
+    'subCanvasId': subCanvasId,
+    'childNodeCount': subNodes.isNotEmpty ? subNodes.length : childNodeCount,
+    'subNodes': subNodes
+        .map((node) => node.toPersistenceJson())
+        .toList(growable: false),
+    'subEdges': subEdges.map((edge) => edge.toJson()).toList(growable: false),
+    'tags': tags,
+    'backgroundColor': backgroundColor.toARGB32(),
+    'borderColor': borderColor.toARGB32(),
+    'accentColor': accentColor.toARGB32(),
+    'borderWidth': borderWidth,
+    'cornerRadius': cornerRadius,
+    'hasShadow': hasShadow,
+    'showGridPreview': showGridPreview,
+    'iconEmoji': iconEmoji,
+  };
+
+  @override
   NestedBoardPayload clone() => NestedBoardPayload(
     boardName: boardName,
     description: description,
@@ -2766,6 +3448,596 @@ class NestedBoardPayload extends NodePayload {
     );
   }
 }
+
+const _maxChartSeries = 12;
+const _maxChartValues = 100;
+const _maxChartPoints = 200;
+const _maxChartLabelLength = 120;
+
+enum ChartType { line, bar, pie, doughnut, scatter, radar }
+
+enum ChartBarOrientation { vertical, horizontal }
+
+class ChartPoint {
+  final double x;
+  final double y;
+  final String? label;
+
+  ChartPoint({required double x, required double y, String? label})
+    : x = _finiteChartNumber(x),
+      y = _finiteChartNumber(y),
+      label = _optionalChartText(label, maxLength: _maxChartLabelLength);
+
+  factory ChartPoint.fromJson(Map<String, dynamic> json) => ChartPoint(
+    x: _finiteChartNumber(json['x']),
+    y: _finiteChartNumber(json['y']),
+    label: json['label'] as String?,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'x': x,
+    'y': y,
+    if (label != null) 'label': label,
+  };
+
+  ChartPoint clone() => ChartPoint(x: x, y: y, label: label);
+}
+
+class ChartSeries {
+  final String name;
+  final List<double> values;
+  final List<ChartPoint> points;
+  final Color color;
+
+  ChartSeries({
+    String name = 'Series',
+    List<double> values = const [],
+    List<ChartPoint> points = const [],
+    this.color = const Color(0xFFF97316),
+  }) : name = _chartText(name, maxLength: 80, fallback: 'Series'),
+       values = _boundedChartValues(values),
+       points = _boundedChartPoints(points);
+
+  factory ChartSeries.fromJson(Map<String, dynamic> json) {
+    final rawValues = json['values'];
+    final values = rawValues is List
+        ? rawValues.map<double>(_finiteChartNumber).toList()
+        : const <double>[];
+    final rawPoints = json['points'];
+    final points = rawPoints is List
+        ? rawPoints
+              .whereType<Map>()
+              .map(
+                (point) =>
+                    ChartPoint.fromJson(Map<String, dynamic>.from(point)),
+              )
+              .toList()
+        : const <ChartPoint>[];
+    return ChartSeries(
+      name: json['name'] as String? ?? 'Series',
+      values: values,
+      points: points,
+      color: _chartColor(json['color'], const Color(0xFFF97316)),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'values': values,
+    'points': points.map((point) => point.toJson()).toList(),
+    'color': color.toARGB32(),
+  };
+
+  ChartSeries clone() => ChartSeries(
+    name: name,
+    values: List<double>.from(values),
+    points: points.map((point) => point.clone()).toList(),
+    color: color,
+  );
+
+  ChartSeries copyWith({
+    String? name,
+    List<double>? values,
+    List<ChartPoint>? points,
+    Color? color,
+  }) => ChartSeries(
+    name: name ?? this.name,
+    values: values ?? this.values,
+    points: points ?? this.points,
+    color: color ?? this.color,
+  );
+}
+
+class ChartPayload extends NodePayload {
+  final String title;
+  final ChartType chartType;
+  final List<String> categories;
+  final List<ChartSeries> series;
+  final List<Color> colors;
+  final ChartBarOrientation barOrientation;
+  final bool showLegend;
+  final bool showGrid;
+  final bool showAxes;
+  final bool showValues;
+  final bool lineCurved;
+  final bool showDots;
+  final bool showTooltips;
+  final double doughnutHoleRatio;
+  final double? minY;
+  final double? maxY;
+  final String categoryFilter;
+  final String? tableSourceNodeId;
+  final int tableCategoryColumn;
+  final List<int> tableValueColumns;
+  final String? dataSourceUrl;
+  final String? databaseTableName;
+  final String databaseCategoryColumn;
+  final List<String> databaseValueColumns;
+  final int databaseRowLimit;
+  final int dataRefreshRevision;
+
+  ChartPayload({
+    String title = 'Chart',
+    this.chartType = ChartType.line,
+    List<String> categories = const ['A', 'B', 'C', 'D'],
+    List<ChartSeries>? series,
+    List<Color> colors = const [
+      Color(0xFFF97316),
+      Color(0xFF38BDF8),
+      Color(0xFF10B981),
+      Color(0xFFA78BFA),
+      Color(0xFFF43F5E),
+      Color(0xFFEAB308),
+    ],
+    this.barOrientation = ChartBarOrientation.vertical,
+    this.showLegend = true,
+    this.showGrid = true,
+    this.showAxes = true,
+    this.showValues = false,
+    this.lineCurved = true,
+    this.showDots = true,
+    this.showTooltips = true,
+    double doughnutHoleRatio = 0.58,
+    double? minY,
+    double? maxY,
+    String categoryFilter = '',
+    String? tableSourceNodeId,
+    int tableCategoryColumn = 0,
+    List<int> tableValueColumns = const [],
+    String? dataSourceUrl,
+    String? databaseTableName,
+    String databaseCategoryColumn = 'category',
+    List<String> databaseValueColumns = const [],
+    int databaseRowLimit = 100,
+    int dataRefreshRevision = 0,
+  }) : title = _chartText(title, maxLength: 160, fallback: 'Chart'),
+       categoryFilter =
+           _optionalChartText(
+             categoryFilter,
+             maxLength: _maxChartLabelLength,
+           ) ??
+           '',
+       tableSourceNodeId = _optionalChartText(
+         tableSourceNodeId,
+         maxLength: 200,
+       ),
+       tableCategoryColumn = tableCategoryColumn < 0 ? 0 : tableCategoryColumn,
+       tableValueColumns = _boundedTableColumnIndexes(tableValueColumns),
+       dataSourceUrl = _optionalChartText(dataSourceUrl, maxLength: 2048),
+       databaseTableName = _optionalChartIdentifier(databaseTableName),
+       databaseCategoryColumn = _chartIdentifier(
+         databaseCategoryColumn,
+         fallback: 'category',
+       ),
+       databaseValueColumns = _boundedChartIdentifiers(databaseValueColumns),
+       databaseRowLimit = databaseRowLimit.clamp(1, _maxChartValues).toInt(),
+       dataRefreshRevision = dataRefreshRevision < 0 ? 0 : dataRefreshRevision,
+       categories = _boundedChartLabels(categories),
+       series = _boundedChartSeries(
+         series ??
+             [
+               ChartSeries(name: 'Series', values: [4, 7, 5, 9]),
+             ],
+       ),
+       colors = _boundedChartColors(colors),
+       doughnutHoleRatio = doughnutHoleRatio.clamp(0.0, 0.9),
+       minY = _optionalFiniteChartNumber(minY),
+       maxY = _optionalFiniteChartNumber(maxY);
+
+  factory ChartPayload.fromJson(Map<String, dynamic> json) {
+    final rawSeries = json['series'];
+    final series = rawSeries is List
+        ? rawSeries
+              .whereType<Map>()
+              .map(
+                (item) => ChartSeries.fromJson(Map<String, dynamic>.from(item)),
+              )
+              .toList()
+        : null;
+    final rawColors = json['colors'];
+    final colors = rawColors is List
+        ? rawColors
+              .map((color) => _chartColor(color, const Color(0xFFF97316)))
+              .toList()
+        : const <Color>[];
+
+    return ChartPayload(
+      title: json['title'] as String? ?? 'Chart',
+      chartType: ChartType.values.firstWhere(
+        (type) => type.name == json['chartType'],
+        orElse: () => ChartType.line,
+      ),
+      categories: _jsonChartLabels(json['categories']),
+      series: series,
+      colors: colors.isEmpty
+          ? const [
+              Color(0xFFF97316),
+              Color(0xFF38BDF8),
+              Color(0xFF10B981),
+              Color(0xFFA78BFA),
+              Color(0xFFF43F5E),
+              Color(0xFFEAB308),
+            ]
+          : colors,
+      barOrientation: ChartBarOrientation.values.firstWhere(
+        (orientation) => orientation.name == json['barOrientation'],
+        orElse: () => ChartBarOrientation.vertical,
+      ),
+      showLegend: json['showLegend'] as bool? ?? true,
+      showGrid: json['showGrid'] as bool? ?? true,
+      showAxes: json['showAxes'] as bool? ?? true,
+      showValues: json['showValues'] as bool? ?? false,
+      lineCurved: json['lineCurved'] as bool? ?? true,
+      showDots: json['showDots'] as bool? ?? true,
+      showTooltips: json['showTooltips'] as bool? ?? true,
+      doughnutHoleRatio: _finiteChartNumber(
+        json['doughnutHoleRatio'],
+        fallback: 0.58,
+      ),
+      minY: _optionalFiniteChartNumber(json['minY']),
+      maxY: _optionalFiniteChartNumber(json['maxY']),
+      categoryFilter: json['categoryFilter'] as String? ?? '',
+      tableSourceNodeId: _optionalChartText(
+        json['tableSourceNodeId'] is String
+            ? json['tableSourceNodeId'] as String
+            : null,
+        maxLength: 200,
+      ),
+      tableCategoryColumn: (json['tableCategoryColumn'] as num?)?.toInt() ?? 0,
+      tableValueColumns:
+          (json['tableValueColumns'] as List<dynamic>?)
+              ?.whereType<num>()
+              .map((value) => value.toInt())
+              .toList() ??
+          const [],
+      dataSourceUrl: _optionalChartText(
+        json['dataSourceUrl'] is String
+            ? json['dataSourceUrl'] as String
+            : null,
+        maxLength: 2048,
+      ),
+      databaseTableName: _optionalChartIdentifier(
+        json['databaseTableName'] is String
+            ? json['databaseTableName'] as String
+            : null,
+      ),
+      databaseCategoryColumn:
+          json['databaseCategoryColumn'] as String? ?? 'category',
+      databaseValueColumns:
+          (json['databaseValueColumns'] as List<dynamic>?)
+              ?.whereType<String>()
+              .toList() ??
+          const [],
+      databaseRowLimit: (json['databaseRowLimit'] as num?)?.toInt() ?? 100,
+      dataRefreshRevision: (json['dataRefreshRevision'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'chartType': chartType.name,
+    'categories': categories,
+    'series': series.map((item) => item.toJson()).toList(),
+    'colors': colors.map((color) => color.toARGB32()).toList(),
+    'barOrientation': barOrientation.name,
+    'showLegend': showLegend,
+    'showGrid': showGrid,
+    'showAxes': showAxes,
+    'showValues': showValues,
+    'lineCurved': lineCurved,
+    'showDots': showDots,
+    'showTooltips': showTooltips,
+    'doughnutHoleRatio': doughnutHoleRatio,
+    'minY': minY,
+    'maxY': maxY,
+    'categoryFilter': categoryFilter,
+    if (tableSourceNodeId != null) 'tableSourceNodeId': tableSourceNodeId,
+    'tableCategoryColumn': tableCategoryColumn,
+    'tableValueColumns': tableValueColumns,
+    if (dataSourceUrl != null) 'dataSourceUrl': dataSourceUrl,
+    if (databaseTableName != null) 'databaseTableName': databaseTableName,
+    'databaseCategoryColumn': databaseCategoryColumn,
+    'databaseValueColumns': databaseValueColumns,
+    'databaseRowLimit': databaseRowLimit,
+    'dataRefreshRevision': dataRefreshRevision,
+  };
+
+  ChartPayload resolvedFromTable(TablePayload table) {
+    final categoryIndex = tableCategoryColumn < table.columns.length
+        ? tableCategoryColumn
+        : 0;
+    final candidateColumns = tableValueColumns.isEmpty
+        ? [
+            for (var index = 0; index < table.columns.length; index++)
+              if (index != categoryIndex) index,
+          ]
+        : tableValueColumns.where(
+            (index) => index < table.columns.length && index != categoryIndex,
+          );
+    final valueColumns = [
+      for (final index in candidateColumns)
+        if (table.rows.any(
+          (row) => _tableNumericValue(table, row, index) != null,
+        ))
+          index,
+    ];
+    if (valueColumns.isEmpty || table.rows.isEmpty) return this;
+
+    final categories = [
+      for (var rowIndex = 0; rowIndex < table.rows.length; rowIndex++)
+        rowIndex < table.rows.length &&
+                categoryIndex < table.rows[rowIndex].length
+            ? table.rows[rowIndex][categoryIndex]
+            : 'Category ${rowIndex + 1}',
+    ];
+    final nextSeries = [
+      for (final columnIndex in valueColumns)
+        ChartSeries(
+          name: columnIndex < table.columns.length
+              ? table.columns[columnIndex]
+              : 'Series ${columnIndex + 1}',
+          values: [
+            for (final row in table.rows)
+              _tableNumericValue(table, row, columnIndex) ?? 0,
+          ],
+          color: colors[columnIndex % colors.length],
+        ),
+    ];
+    return copyWith(categories: categories, series: nextSeries);
+  }
+
+  ChartPayload filteredByCategory() {
+    final query = categoryFilter.trim().toLowerCase();
+    if (query.isEmpty) return this;
+
+    final matchingIndexes = [
+      for (var index = 0; index < categories.length; index++)
+        if (categories[index].toLowerCase().contains(query)) index,
+    ];
+    final filteredCategories = [
+      for (final index in matchingIndexes) categories[index],
+    ];
+    final filteredSeries = [
+      for (final currentSeries in series)
+        currentSeries.copyWith(
+          values: [
+            for (final index in matchingIndexes)
+              index < currentSeries.values.length
+                  ? currentSeries.values[index]
+                  : 0,
+          ],
+          points: [
+            for (
+              var filteredIndex = 0;
+              filteredIndex < matchingIndexes.length;
+              filteredIndex++
+            )
+              for (final point in currentSeries.points)
+                if (point.x.round() == matchingIndexes[filteredIndex])
+                  ChartPoint(
+                    x: filteredIndex.toDouble(),
+                    y: point.y,
+                    label: point.label,
+                  ),
+          ],
+        ),
+    ];
+    return copyWith(categories: filteredCategories, series: filteredSeries);
+  }
+
+  @override
+  ChartPayload clone() => ChartPayload(
+    title: title,
+    chartType: chartType,
+    categories: List<String>.from(categories),
+    series: series.map((item) => item.clone()).toList(),
+    colors: List<Color>.from(colors),
+    barOrientation: barOrientation,
+    showLegend: showLegend,
+    showGrid: showGrid,
+    showAxes: showAxes,
+    showValues: showValues,
+    lineCurved: lineCurved,
+    showDots: showDots,
+    showTooltips: showTooltips,
+    doughnutHoleRatio: doughnutHoleRatio,
+    minY: minY,
+    maxY: maxY,
+    categoryFilter: categoryFilter,
+    tableSourceNodeId: tableSourceNodeId,
+    tableCategoryColumn: tableCategoryColumn,
+    tableValueColumns: List<int>.from(tableValueColumns),
+    dataSourceUrl: dataSourceUrl,
+    databaseTableName: databaseTableName,
+    databaseCategoryColumn: databaseCategoryColumn,
+    databaseValueColumns: List<String>.from(databaseValueColumns),
+    databaseRowLimit: databaseRowLimit,
+    dataRefreshRevision: dataRefreshRevision,
+  );
+
+  ChartPayload copyWith({
+    String? title,
+    ChartType? chartType,
+    List<String>? categories,
+    List<ChartSeries>? series,
+    List<Color>? colors,
+    ChartBarOrientation? barOrientation,
+    bool? showLegend,
+    bool? showGrid,
+    bool? showAxes,
+    bool? showValues,
+    bool? lineCurved,
+    bool? showDots,
+    bool? showTooltips,
+    double? doughnutHoleRatio,
+    double? minY,
+    bool clearMinY = false,
+    double? maxY,
+    bool clearMaxY = false,
+    String? categoryFilter,
+    String? tableSourceNodeId,
+    bool clearTableSource = false,
+    int? tableCategoryColumn,
+    List<int>? tableValueColumns,
+    String? dataSourceUrl,
+    bool clearDataSourceUrl = false,
+    String? databaseTableName,
+    bool clearDatabaseTable = false,
+    String? databaseCategoryColumn,
+    List<String>? databaseValueColumns,
+    int? databaseRowLimit,
+    int? dataRefreshRevision,
+  }) => ChartPayload(
+    title: title ?? this.title,
+    chartType: chartType ?? this.chartType,
+    categories: categories ?? this.categories,
+    series: series ?? this.series,
+    colors: colors ?? this.colors,
+    barOrientation: barOrientation ?? this.barOrientation,
+    showLegend: showLegend ?? this.showLegend,
+    showGrid: showGrid ?? this.showGrid,
+    showAxes: showAxes ?? this.showAxes,
+    showValues: showValues ?? this.showValues,
+    lineCurved: lineCurved ?? this.lineCurved,
+    showDots: showDots ?? this.showDots,
+    showTooltips: showTooltips ?? this.showTooltips,
+    doughnutHoleRatio: doughnutHoleRatio ?? this.doughnutHoleRatio,
+    minY: clearMinY ? null : (minY ?? this.minY),
+    maxY: clearMaxY ? null : (maxY ?? this.maxY),
+    categoryFilter: categoryFilter ?? this.categoryFilter,
+    tableSourceNodeId: clearTableSource
+        ? null
+        : (tableSourceNodeId ?? this.tableSourceNodeId),
+    tableCategoryColumn: tableCategoryColumn ?? this.tableCategoryColumn,
+    tableValueColumns: tableValueColumns ?? this.tableValueColumns,
+    dataSourceUrl: clearDataSourceUrl
+        ? null
+        : (dataSourceUrl ?? this.dataSourceUrl),
+    databaseTableName: clearDatabaseTable
+        ? null
+        : (databaseTableName ?? this.databaseTableName),
+    databaseCategoryColumn:
+        databaseCategoryColumn ?? this.databaseCategoryColumn,
+    databaseValueColumns: databaseValueColumns ?? this.databaseValueColumns,
+    databaseRowLimit: databaseRowLimit ?? this.databaseRowLimit,
+    dataRefreshRevision: dataRefreshRevision ?? this.dataRefreshRevision,
+  );
+}
+
+List<String> _jsonChartLabels(Object? raw) {
+  if (raw is! List) return const ['A', 'B', 'C', 'D'];
+  return raw.map((value) => value.toString()).toList();
+}
+
+List<String> _boundedChartLabels(Iterable<String> labels) => labels
+    .take(_maxChartValues)
+    .map((label) => _chartText(label, maxLength: _maxChartLabelLength))
+    .toList();
+
+List<double> _boundedChartValues(Iterable<double> values) =>
+    values.take(_maxChartValues).map(_finiteChartNumber).toList();
+
+List<ChartPoint> _boundedChartPoints(Iterable<ChartPoint> points) =>
+    points.take(_maxChartPoints).map((point) => point.clone()).toList();
+
+List<ChartSeries> _boundedChartSeries(Iterable<ChartSeries> series) =>
+    series.take(_maxChartSeries).map((item) => item.clone()).toList();
+
+List<Color> _boundedChartColors(Iterable<Color> colors) {
+  final bounded = colors.take(_maxChartSeries).toList();
+  return bounded.isEmpty ? [const Color(0xFFF97316)] : bounded;
+}
+
+List<int> _boundedTableColumnIndexes(Iterable<int> indexes) =>
+    indexes.where((index) => index >= 0).toSet().take(_maxChartSeries).toList();
+
+final _chartIdentifierPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,62}$');
+
+String? _optionalChartIdentifier(String? value) {
+  final trimmed = value?.trim();
+  if (trimmed == null || !_chartIdentifierPattern.hasMatch(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+String _chartIdentifier(String value, {required String fallback}) =>
+    _optionalChartIdentifier(value) ?? fallback;
+
+List<String> _boundedChartIdentifiers(Iterable<String> values) => [
+  for (final value in values) ?_optionalChartIdentifier(value),
+].take(_maxChartSeries).toList();
+
+double? _tableNumericValue(TablePayload table, List<String> row, int index) {
+  if (index < 0 || index >= row.length) return null;
+  var raw = row[index].trim();
+  final type = table.typeForColumn(index);
+  if (type == TableCellType.currency) {
+    raw = raw.replaceAll(RegExp(r'[\$,Rp\s]'), '');
+  } else if (type == TableCellType.percentage) {
+    raw = raw.replaceAll(RegExp(r'[%\s]'), '');
+  } else if (type == TableCellType.checkbox) {
+    return raw.toLowerCase() == 'true' || raw == '1' ? 1 : 0;
+  }
+  final value = double.tryParse(raw);
+  return value != null && value.isFinite ? value : null;
+}
+
+String _chartText(
+  String value, {
+  required int maxLength,
+  String fallback = '',
+}) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return fallback;
+  return trimmed.length <= maxLength
+      ? trimmed
+      : trimmed.substring(0, maxLength);
+}
+
+String? _optionalChartText(String? value, {required int maxLength}) {
+  if (value == null) return null;
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return null;
+  return trimmed.length <= maxLength
+      ? trimmed
+      : trimmed.substring(0, maxLength);
+}
+
+double _finiteChartNumber(Object? value, {double fallback = 0.0}) {
+  final number = value is num ? value.toDouble() : fallback;
+  return number.isFinite ? number : fallback;
+}
+
+double? _optionalFiniteChartNumber(Object? value) {
+  if (value == null) return null;
+  final number = _finiteChartNumber(value, fallback: double.nan);
+  return number.isFinite ? number : null;
+}
+
+Color _chartColor(Object? value, Color fallback) =>
+    value is num ? Color(value.toInt()) : fallback;
 
 enum TableCellType {
   text,
@@ -3183,6 +4455,112 @@ class MindMapPayload extends NodePayload {
   );
 }
 
+enum MindMapSide { root, left, right }
+
+/// Rich native mind-map node payload supporting balanced left/right trees,
+/// branch colors, depth tracking, and collapsible subtrees.
+class MindMapNodePayload extends NodePayload {
+  static const Object _unset = Object();
+
+  final String text;
+  final Color branchColor;
+  final int depth;
+  final MindMapSide side;
+  final bool collapsed;
+  final String? parentMindMapNodeId;
+  final String? rootMindMapNodeId;
+
+  MindMapNodePayload({
+    this.text = 'Central Topic',
+    this.branchColor = const Color(0xFF3B82F6),
+    this.depth = 0,
+    this.side = MindMapSide.root,
+    this.collapsed = false,
+    this.parentMindMapNodeId,
+    this.rootMindMapNodeId,
+    super.hotspotTargetFrameId,
+  });
+
+  factory MindMapNodePayload.fromJson(Map<String, dynamic> json) {
+    final text = json['text'];
+    final branchColor = json['branchColor'];
+    final depth = json['depth'];
+    final sideName = json['side'];
+    final collapsed = json['collapsed'];
+    final parentId = json['parentMindMapNodeId'];
+    final rootId = json['rootMindMapNodeId'];
+    final hotspotTargetFrameId = json['hotspotTargetFrameId'];
+    return MindMapNodePayload(
+      text: text is String ? text : 'Central Topic',
+      branchColor: branchColor is num && branchColor.isFinite
+          ? Color(branchColor.toInt())
+          : const Color(0xFF3B82F6),
+      depth: depth is num && depth.isFinite ? depth.toInt().clamp(0, 100) : 0,
+      side: MindMapSide.values.firstWhere(
+        (e) => e.name == sideName,
+        orElse: () => MindMapSide.root,
+      ),
+      collapsed: collapsed is bool ? collapsed : false,
+      parentMindMapNodeId: parentId is String ? parentId : null,
+      rootMindMapNodeId: rootId is String ? rootId : null,
+      hotspotTargetFrameId: hotspotTargetFrameId is String
+          ? hotspotTargetFrameId
+          : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'text': text,
+    'branchColor': branchColor.toARGB32(),
+    'depth': depth,
+    'side': side.name,
+    'collapsed': collapsed,
+    if (parentMindMapNodeId != null) 'parentMindMapNodeId': parentMindMapNodeId,
+    if (rootMindMapNodeId != null) 'rootMindMapNodeId': rootMindMapNodeId,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  MindMapNodePayload clone() => MindMapNodePayload(
+    text: text,
+    branchColor: branchColor,
+    depth: depth,
+    side: side,
+    collapsed: collapsed,
+    parentMindMapNodeId: parentMindMapNodeId,
+    rootMindMapNodeId: rootMindMapNodeId,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  MindMapNodePayload copyWith({
+    String? text,
+    Color? branchColor,
+    int? depth,
+    MindMapSide? side,
+    bool? collapsed,
+    Object? parentMindMapNodeId = _unset,
+    Object? rootMindMapNodeId = _unset,
+    Object? hotspotTargetFrameId = _unset,
+  }) => MindMapNodePayload(
+    text: text ?? this.text,
+    branchColor: branchColor ?? this.branchColor,
+    depth: depth ?? this.depth,
+    side: side ?? this.side,
+    collapsed: collapsed ?? this.collapsed,
+    parentMindMapNodeId: parentMindMapNodeId == _unset
+        ? this.parentMindMapNodeId
+        : parentMindMapNodeId as String?,
+    rootMindMapNodeId: rootMindMapNodeId == _unset
+        ? this.rootMindMapNodeId
+        : rootMindMapNodeId as String?,
+    hotspotTargetFrameId: hotspotTargetFrameId == _unset
+        ? this.hotspotTargetFrameId
+        : hotspotTargetFrameId as String?,
+  );
+}
+
 /// Ordered sticky-note contents for a stack that can be drawn out one at a time.
 class StickyStackItem {
   const StickyStackItem({
@@ -3240,10 +4618,16 @@ class StickyStackPayload extends NodePayload {
 
   StickyStackPayload({
     List<StickyStackItem> items = const [],
+    this.color = const Color(0xFFFEF08A),
+    this.label = 'Sticky Stack',
+    this.spawnCount = 0,
     super.hotspotTargetFrameId,
   }) : items = _boundedItems(items);
 
   final List<StickyStackItem> items;
+  final Color color;
+  final String label;
+  final int spawnCount;
 
   bool get isEmpty => items.isEmpty;
   bool get isFull => items.length >= maxItems;
@@ -3260,9 +4644,19 @@ class StickyStackPayload extends NodePayload {
         if (item != null) items.add(item);
       }
     }
+    final rawColor = json['color'];
+    final rawLabel = json['label'];
+    final rawSpawnCount = json['spawnCount'];
     final hotspotTargetFrameId = json['hotspotTargetFrameId'];
     return StickyStackPayload(
       items: items,
+      color: rawColor is num && rawColor.isFinite
+          ? Color(rawColor.toInt())
+          : const Color(0xFFFEF08A),
+      label: rawLabel is String ? rawLabel : 'Sticky Stack',
+      spawnCount: rawSpawnCount is num && rawSpawnCount.isFinite
+          ? rawSpawnCount.toInt().clamp(0, 1000000)
+          : 0,
       hotspotTargetFrameId: hotspotTargetFrameId is String
           ? hotspotTargetFrameId
           : null,
@@ -3275,6 +4669,9 @@ class StickyStackPayload extends NodePayload {
   @override
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(growable: false),
+    'color': color.toARGB32(),
+    'label': label,
+    'spawnCount': spawnCount,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
   };
@@ -3282,14 +4679,23 @@ class StickyStackPayload extends NodePayload {
   @override
   StickyStackPayload clone() => StickyStackPayload(
     items: items,
+    color: color,
+    label: label,
+    spawnCount: spawnCount,
     hotspotTargetFrameId: hotspotTargetFrameId,
   );
 
   StickyStackPayload copyWith({
     List<StickyStackItem>? items,
+    Color? color,
+    String? label,
+    int? spawnCount,
     String? hotspotTargetFrameId,
   }) => StickyStackPayload(
     items: items ?? this.items,
+    color: color ?? this.color,
+    label: label ?? this.label,
+    spawnCount: spawnCount ?? this.spawnCount,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
   );
 

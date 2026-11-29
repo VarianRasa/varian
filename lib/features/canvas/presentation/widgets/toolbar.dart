@@ -245,12 +245,12 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       title: 'Diagrams',
       defaultIcon: Icons.account_tree_outlined,
       items: [
-        ToolItem(CanvasTool.mindMap, Icons.account_tree, 'Mind map'),
         ToolItem(
           CanvasTool.diagramShape,
           Icons.category_outlined,
           'Native diagram shapes',
         ),
+        ToolItem(CanvasTool.mindMap, Icons.account_tree, 'Mind map'),
         ToolItem(
           CanvasTool.mermaid,
           Icons.account_tree_outlined,
@@ -295,11 +295,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           Icons.sticky_note_2_outlined,
           'Sticky Note (N)',
         ),
-        ToolItem(
-          CanvasTool.stickyStack,
-          Icons.sticky_note_2,
-          'Sticky Stack',
-        ),
+        ToolItem(CanvasTool.stickyStack, Icons.sticky_note_2, 'Sticky Stack'),
         ToolItem(CanvasTool.document, Icons.description_outlined, 'Document'),
         ToolItem(
           CanvasTool.colorSwatch,
@@ -1122,6 +1118,19 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                           ),
                                         itemRow,
                                         if (flyoutCategory.id == 'diagrams' &&
+                                            item.tool ==
+                                                CanvasTool.diagramShape) ...[
+                                          const SizedBox(height: AppSpacing.xs),
+                                          DiagramShapePalette(
+                                            maxHeight: diagramPaletteHeight,
+                                            showHeader: false,
+                                            onClose: () => setState(
+                                              () => _expandedCategoryId = null,
+                                            ),
+                                          ),
+                                          const SizedBox(height: AppSpacing.xs),
+                                        ] else if (flyoutCategory.id ==
+                                                'diagrams' &&
                                             index <
                                                 flyoutCategory.items.length - 1)
                                           const SizedBox(
@@ -1129,16 +1138,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                           ),
                                       ];
                                     }),
-                                    if (flyoutCategory.id == 'diagrams') ...[
-                                      const SizedBox(height: AppSpacing.xs),
-                                      DiagramShapePalette(
-                                        maxHeight: diagramPaletteHeight,
-                                        showHeader: false,
-                                        onClose: () => setState(
-                                          () => _expandedCategoryId = null,
-                                        ),
-                                      ),
-                                    ],
                                     if (flyoutCategory.id == 'charts') ...[
                                       const SizedBox(height: AppSpacing.sm),
                                       ChartPalette(
