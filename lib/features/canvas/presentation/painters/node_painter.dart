@@ -151,6 +151,9 @@ class NodePainter {
       case NodeType.embed:
         _paintEmbed(canvas, node);
         break;
+      case NodeType.mindMap:
+        _paintMindMap(canvas, node, renderTokens);
+        break;
     }
 
     // Paint universal node pins if present (on any node type)
@@ -615,6 +618,39 @@ class NodePainter {
       )..layout();
       hintPainter.paint(canvas, Offset(10, max(20.0, node.height - 16)));
     }
+  }
+
+  static void _paintMindMap(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens renderTokens,
+  ) {
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final paint = Paint()
+      ..color = renderTokens.panelElevated
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+      paint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+      Paint()
+        ..color = renderTokens.selection
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    final payload = node.payload as MindMapPayload;
+    final text = TextPainter(
+      text: TextSpan(
+        text: payload.text,
+        style: TextStyle(color: renderTokens.text, fontSize: 14),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 2,
+      ellipsis: '\u2026',
+    )..layout(maxWidth: (node.width - 24).clamp(0, double.infinity));
+    text.paint(canvas, Offset(12, (node.height - text.height) / 2));
   }
 
   static void _paintChildShape(Canvas canvas, CanvasNode node) {

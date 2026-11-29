@@ -37,6 +37,7 @@ enum CanvasTool {
   drawingPaper,
   document,
   embed,
+  mindMap,
 }
 
 class BrushConfig {

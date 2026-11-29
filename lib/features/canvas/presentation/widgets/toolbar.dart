@@ -245,6 +245,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       title: 'Diagrams',
       defaultIcon: Icons.account_tree_outlined,
       items: [
+        ToolItem(CanvasTool.mindMap, Icons.account_tree, 'Mind map'),
         ToolItem(
           CanvasTool.diagramShape,
           Icons.category_outlined,

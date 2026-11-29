@@ -95,6 +95,7 @@ import 'package:varian/features/canvas/state/design_token_provider.dart';
 import 'package:varian/features/canvas/utils/canvas_spatial_index.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/features/canvas/utils/mind_map_layout_engine.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/utils/brush_eraser_engine.dart';
 import 'package:varian/features/canvas/utils/brush_path_smoother.dart';
@@ -3366,6 +3367,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
     if (_hasEditableFocus()) return false;
 
+    if (!primaryModifier &&
+        !alt &&
+        !shift &&
+        (key == LogicalKeyboardKey.tab || key == LogicalKeyboardKey.enter) &&
+        _handleMindMapKey(key)) {
+      return true;
+    }
+
     if (!primaryModifier && !alt && !shift && key == LogicalKeyboardKey.f2) {
       _openCanvasCommandPalette();
       return true;
@@ -3549,6 +3558,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         if (edgeIds.isNotEmpty) {
           ref.read(documentNodesProvider.notifier).deleteEdges(edgeIds);
         }
+        if (nodeIds.isNotEmpty) _reflowMindMap();
         ref.read(selectionProvider.notifier).clear();
       }
       return true;
@@ -3613,6 +3623,126 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return true;
     }
     return false;
+  }
+
+  bool _handleMindMapKey(LogicalKeyboardKey key) {
+    if (_collaborationReadOnly) return false;
+    final action = mindMapKeyAction(key);
+    if (action == null) return false;
+    final selected = ref.read(selectionProvider);
+    if (selected.length != 1) return false;
+    final nodes = ref.read(documentNodesProvider);
+    final current = nodes
+        .where((node) => node.id == selected.single)
+        .firstOrNull;
+    if (current == null ||
+        current.type != NodeType.mindMap ||
+        current.locked ||
+        current.payload is! MindMapPayload) {
+      return false;
+    }
+    final currentPayload = current.payload as MindMapPayload;
+    final isChild = action == MindMapKeyAction.addChild;
+    final parentId = isChild ? current.id : currentPayload.parentNodeId;
+    final isRootSibling = !isChild && parentId == null;
+    final siblings = nodes.where(
+      (node) =>
+          node.type == NodeType.mindMap &&
+          node.payload is MindMapPayload &&
+          (node.payload as MindMapPayload).parentNodeId == parentId,
+    );
+    final order = siblings.fold<int>(
+      -1,
+      (maxOrder, node) =>
+          math.max(maxOrder, (node.payload as MindMapPayload).order),
+    );
+    final id = const Uuid().v4();
+    final created = CanvasNode(
+      id: id,
+      type: NodeType.mindMap,
+      x: current.x,
+      y: isRootSibling
+          ? current.y + current.height + const MindMapLayoutEngine().verticalGap
+          : current.y,
+      width: current.width,
+      height: current.height,
+      payload: MindMapPayload(
+        text: '',
+        parentNodeId: parentId,
+        order: order + 1,
+      ),
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(
+      name: isChild ? 'Add mind map child' : 'Add mind map sibling',
+    );
+    nodesNotifier.addNode(created);
+    final addedEdges = _reflowMindMap();
+    if (addedEdges.isNotEmpty) {
+      nodesNotifier.executeCommand(CreateNodesCommand(edges: addedEdges));
+    }
+    nodesNotifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(id);
+    _canvasKeyboardFocusNode.requestFocus();
+    return true;
+  }
+
+  List<CanvasEdge> _reflowMindMap() {
+    final allNodes = ref.read(documentNodesProvider);
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(allNodes, pageId);
+    final layout = const MindMapLayoutEngine().layout(pageNodes);
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(
+          allNodes.where((node) => layout.containsKey(node.id)).map((node) {
+            final position = layout[node.id]!;
+            return node.copyWith(x: position.dx, y: position.dy);
+          }),
+          historyName: 'Reflow mind map',
+        );
+    final latestNodes = ref.read(documentNodesProvider);
+    final latestPageNodes = CanvasNavigationMath.nodesForPage(
+      latestNodes,
+      pageId,
+    );
+    final edges = ref.read(documentEdgesProvider);
+    final mindMapEdges = const MindMapLayoutEngine().connectors(
+      latestPageNodes,
+    );
+    final nodesById = {for (final node in latestNodes) node.id: node};
+    bool belongsToActivePage(CanvasEdge edge) {
+      if (pageId == null) return true;
+      final endpointIds = [
+        edge.sourceNodeId,
+        edge.targetNodeId,
+      ].whereType<String>().toList(growable: false);
+      final endpointNodes = endpointIds
+          .map((id) => nodesById[id])
+          .whereType<CanvasNode>()
+          .toList(growable: false);
+      if (endpointNodes.isEmpty) return false;
+      final scopedPageIds = endpointNodes
+          .map((node) => node.pageId)
+          .whereType<String>()
+          .toSet();
+      return scopedPageIds.isEmpty || scopedPageIds.every((id) => id == pageId);
+    }
+    final replacedPageEdges = edges
+        .where(
+          (edge) => edge.id.startsWith('mindmap:') && belongsToActivePage(edge),
+        )
+        .map((edge) => edge.id)
+        .toSet();
+    final previousEdgeIds = edges.map((edge) => edge.id).toSet();
+    final addedEdges = mindMapEdges
+        .where((edge) => !previousEdgeIds.contains(edge.id))
+        .toList(growable: false);
+    ref.read(documentEdgesProvider.notifier).setEdges([
+      ...edges.where((edge) => !replacedPageEdges.contains(edge.id)),
+      ...mindMapEdges,
+    ]);
+    return addedEdges;
   }
 
   bool _handleInlineTextFormatShortcut(LogicalKeyboardKey key) {
@@ -9927,7 +10057,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
-    if (hit.type == NodeType.text) {
+    if (hit.type == NodeType.text || hit.type == NodeType.mindMap) {
       _startInlineEdit(hit, frameLabel: false);
       return;
     }
@@ -10032,7 +10162,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
-    if (hit.type == NodeType.text || hit.type == NodeType.stickyNote) {
+    if (hit.type == NodeType.text ||
+        hit.type == NodeType.mindMap ||
+        hit.type == NodeType.stickyNote) {
       _startInlineEdit(hit, frameLabel: false);
       return;
     }
@@ -12969,6 +13101,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       initialText = (node.payload as TextPayload).text;
     } else if (node.payload is StickyNotePayload) {
       initialText = (node.payload as StickyNotePayload).text;
+    } else if (node.payload is MindMapPayload) {
+      initialText = (node.payload as MindMapPayload).text;
     }
     _editController.text = initialText;
     _inlineEditOriginalNode = node;
@@ -13003,6 +13137,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       updated = node.copyWith(payload: payload.copyWith(text: text));
     } else if (node.payload is TextPayload) {
       final payload = node.payload as TextPayload;
+      updated = node.copyWith(payload: payload.copyWith(text: text));
+    } else if (node.payload is MindMapPayload) {
+      final payload = node.payload as MindMapPayload;
       updated = node.copyWith(payload: payload.copyWith(text: text));
     }
 
@@ -13040,6 +13177,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
               node.copyWith(payload: payload.copyWith(text: text)),
               historyFrom: _inlineEditOriginalNode,
             );
+      } else if (node.payload is MindMapPayload) {
+        final payload = node.payload as MindMapPayload;
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(
+              node.copyWith(payload: payload.copyWith(text: text)),
+              historyFrom: _inlineEditOriginalNode,
+            );
+        _reflowMindMap();
       } else if (node.payload is TextPayload) {
         if (text.trim().isEmpty) {
           ref.read(documentNodesProvider.notifier).deleteNodes([node.id]);
@@ -14082,6 +14228,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           ),
         );
         break;
+      case CanvasTool.mindMap:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.mindMap,
+          x: pos.dx - 80,
+          y: pos.dy - 28,
+          width: 160,
+          height: 56,
+          payload: MindMapPayload(text: 'Main idea'),
+        );
+        break;
       case CanvasTool.rectangle:
         newNode = CanvasNode(
           id: id,
@@ -14794,7 +14951,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         tool == CanvasTool.text ||
         tool == CanvasTool.frame ||
         tool == CanvasTool.component ||
-        tool == CanvasTool.diagramShape;
+        tool == CanvasTool.diagramShape ||
+        tool == CanvasTool.mindMap;
   }
 
   bool _startConnectorControlDrag(Offset worldPos, double zoom) {
@@ -16202,6 +16360,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             chartType: chartType,
             colors: CanvasBlueprintDefaults.chartPalette,
           ),
+        );
+        break;
+      case CanvasTool.mindMap:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.mindMap,
+          x: minX,
+          y: minY,
+          width: width.clamp(120.0, 220.0),
+          height: height.clamp(44.0, 72.0),
+          payload: MindMapPayload(text: 'Main idea'),
         );
         break;
       case CanvasTool.rectangle:

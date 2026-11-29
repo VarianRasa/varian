@@ -37,6 +37,7 @@ enum NodeType {
   colorSwatch,
   document,
   embed,
+  mindMap,
   // Infinite Board - Creative
   sketchCard,
   annotatedImage,
@@ -101,6 +102,8 @@ abstract class NodePayload {
         return DocumentPayload.fromJson(json);
       case NodeType.embed:
         return EmbedPayload.fromJson(json);
+      case NodeType.mindMap:
+        return MindMapPayload.fromJson(json);
       case NodeType.sketchCard:
         return SketchCardPayload.fromJson(json);
       case NodeType.annotatedImage:
@@ -3122,4 +3125,57 @@ class TodoListPayload extends NodePayload {
       showProgressBar: showProgressBar ?? this.showProgressBar,
     );
   }
+}
+
+/// Persisted content and tree position for a native mind-map node.
+class MindMapPayload extends NodePayload {
+  final String text;
+  final String? parentNodeId;
+  final int order;
+
+  MindMapPayload({
+    required this.text,
+    this.parentNodeId,
+    this.order = 0,
+    super.hotspotTargetFrameId,
+  });
+
+  factory MindMapPayload.fromJson(Map<String, dynamic> json) {
+    final text = json['text'];
+    final parentNodeId = json['parentNodeId'];
+    final order = json['order'];
+    final hotspotTargetFrameId = json['hotspotTargetFrameId'];
+    return MindMapPayload(
+      text: text is String ? text : '',
+      parentNodeId: parentNodeId is String ? parentNodeId : null,
+      order: order is num && order.isFinite ? order.toInt() : 0,
+      hotspotTargetFrameId: hotspotTargetFrameId is String
+          ? hotspotTargetFrameId
+          : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'text': text,
+    'parentNodeId': parentNodeId,
+    'order': order,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  MindMapPayload clone() => MindMapPayload(
+    text: text,
+    parentNodeId: parentNodeId,
+    order: order,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  MindMapPayload copyWith({String? text}) => MindMapPayload(
+    text: text ?? this.text,
+    parentNodeId: parentNodeId,
+    order: order,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
 }
