@@ -21,94 +21,109 @@ class _ReadyConfig extends BackendConfigNotifier {
 }
 
 class _InvalidClassifier extends AIService {
-  int requests = 0;
+  final prompts = <String>[];
 
   @override
   Future<AIJob> executeJob(AIJob job, List<CanvasNode> currentNodes) async {
-    requests++;
+    prompts.add(job.prompt);
     return job.copyWith(status: AIJobStatus.completed, resultText: '{}');
   }
 }
 
 void main() {
-  testWidgets(
-    'multi-selection menu exposes all modes and reports invalid output',
-    (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final classifier = _InvalidClassifier();
-      final container = ProviderContainer(
-        overrides: [
-          backendConfigProvider.overrideWith((_) => _ReadyConfig()),
-          aiServiceProvider.overrideWithValue(classifier),
-        ],
-      );
-      addTearDown(container.dispose);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            theme: AppTheme.darkTheme,
-            home: const Scaffold(
-              body: CanvasEditorSurface(
-                projectId: 'clustering-test',
-                services: CanvasEditorServices(
-                  showProjectHeader: false,
-                  showLayersByDefault: false,
-                  enableAutosave: false,
-                  enableCloudSync: false,
-                  enableCollaboration: false,
-                  enableAiStudio: true,
-                  trackVideoObjectUrls: false,
+  for (final count in [2, 33]) {
+    testWidgets(
+      'multi-selection menu reports recovery for $count eligible notes',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final classifier = _InvalidClassifier();
+        final container = ProviderContainer(
+          overrides: [
+            backendConfigProvider.overrideWith((_) => _ReadyConfig()),
+            aiServiceProvider.overrideWithValue(classifier),
+          ],
+        );
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.darkTheme,
+              home: const Scaffold(
+                body: CanvasEditorSurface(
+                  projectId: 'clustering-test',
+                  services: CanvasEditorServices(
+                    showProjectHeader: false,
+                    showLayersByDefault: false,
+                    enableAutosave: false,
+                    enableCollaboration: false,
+                    enableAiStudio: true,
+                    trackVideoObjectUrls: false,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final pointer = tester.getRect(
-        find.byKey(const ValueKey('canvas-pointer-surface')),
-      );
-      final origin = container
-          .read(viewportProvider.notifier)
-          .toWorld(pointer.center - pointer.topLeft);
-      final nodes = [
-        for (var i = 0; i < 2; i++)
-          CanvasNode(
-            id: 'note-$i',
-            type: NodeType.stickyNote,
-            x: origin.dx + i * 150,
-            y: origin.dy,
-            width: 120,
-            height: 100,
-            payload: StickyNotePayload(text: 'Idea $i'),
-          ),
-      ];
-      container.read(documentNodesProvider.notifier).setNodes(nodes);
-      container
-          .read(selectionProvider.notifier)
-          .selectAll(nodes.map((n) => n.id).toList());
-      await tester.pumpAndSettle();
-      final click = await tester.startGesture(
-        pointer.center + const Offset(20, 20),
-        kind: PointerDeviceKind.mouse,
-        buttons: kSecondaryMouseButton,
-      );
-      await click.up();
-      await tester.pumpAndSettle();
-      expect(find.text('Edit with AI'), findsOneWidget);
-      for (final mode in ['Keywords', 'Theme', 'Sentiment']) {
-        expect(find.text('Cluster by $mode'), findsOneWidget);
-      }
-      await tester.tap(find.text('Cluster by Theme'));
-      await tester.pumpAndSettle();
-      expect(classifier.requests, 1);
-      expect(find.textContaining('invalid clusters'), findsOneWidget);
-      expect(container.read(documentNodesProvider), nodes);
-      expect(container.read(selectionProvider), {'note-0', 'note-1'});
-    },
-  );
+        );
+        await tester.pumpAndSettle();
+        final pointer = tester.getRect(
+          find.byKey(const ValueKey('canvas-pointer-surface')),
+        );
+        final origin = container
+            .read(viewportProvider.notifier)
+            .toWorld(pointer.center - pointer.topLeft);
+        final nodes = [
+          for (var i = 0; i <= count; i++)
+            CanvasNode(
+              id: 'note-$i',
+              type: NodeType.stickyNote,
+              pageId: i == count ? 'other-page' : 'page-1',
+              x: origin.dx + i * 150,
+              y: origin.dy,
+              width: 120,
+              height: 100,
+              payload: StickyNotePayload(text: 'Idea $i'),
+            ),
+        ];
+        container.read(documentNodesProvider.notifier).setNodes(nodes);
+        container
+            .read(selectionProvider.notifier)
+            .selectAll(nodes.map((n) => n.id).toList());
+        await tester.pumpAndSettle();
+        final click = await tester.startGesture(
+          pointer.center + const Offset(20, 20),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await click.up();
+        await tester.pumpAndSettle();
+        expect(find.text('Edit with AI'), findsOneWidget);
+        for (final mode in ['Keywords', 'Theme', 'Sentiment']) {
+          expect(find.text('Cluster by $mode'), findsOneWidget);
+        }
+        await tester.tap(find.text('Cluster by Theme'));
+        await tester.pumpAndSettle();
+        if (count == 2) {
+          expect(classifier.prompts.single, contains('Idea 1'));
+          expect(classifier.prompts.single, isNot(contains('Idea 2')));
+          expect(find.textContaining('invalid clusters'), findsOneWidget);
+          expect(find.textContaining('fewer notes or cards'), findsOneWidget);
+        } else {
+          expect(classifier.prompts, isEmpty);
+          expect(
+            find.textContaining('32 or fewer notes or cards'),
+            findsOneWidget,
+          );
+        }
+        expect(container.read(documentNodesProvider), nodes);
+        expect(
+          container.read(selectionProvider),
+          nodes.map((n) => n.id).toSet(),
+        );
+      },
+    );
+  }
 }

@@ -9127,13 +9127,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   ) {
     final selectedIds = ref.read(selectionProvider).toList();
     final isMulti = selectedIds.length > 1;
+    final pageId = _navigationState.activePageId;
     final canCluster =
         isMulti &&
+        pageId != null &&
         selectedIds.contains(node.id) &&
         !_collaborationReadOnly &&
         widget.services.enableAiStudio &&
         SmartClustering.eligibleNodes(
-              ref.read(documentNodesProvider),
+              CanvasNavigationMath.nodesForPage(
+                ref.read(documentNodesProvider),
+                pageId,
+              ),
               selectedIds.toSet(),
             ).length >=
             2;
@@ -9280,8 +9285,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       final ids = ref.read(selectionProvider).toList();
       for (final mode in ClusterMode.values) {
         if (choice == 'cluster_${mode.name}') {
-          if (setEquals(ids.toSet(), selectedIds.toSet())) {
-            unawaited(_clusterSelection(selectedIds.toSet(), mode));
+          if (pageId != null && setEquals(ids.toSet(), selectedIds.toSet())) {
+            unawaited(_clusterSelection(selectedIds.toSet(), mode, pageId));
           }
           return;
         }
@@ -9517,6 +9522,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   Future<void> _clusterSelection(
     Set<String> selection,
     ClusterMode mode,
+    String pageId,
   ) async {
     if (_clustering ||
         _collaborationReadOnly ||
@@ -9528,6 +9534,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     bool canApply() =>
         mounted &&
         widget.projectId == projectId &&
+        _navigationState.activePageId == pageId &&
         !_collaborationReadOnly &&
         widget.services.enableAiStudio &&
         setEquals(ref.read(selectionProvider), selection);
@@ -9537,6 +9544,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       final plan = await SmartClustering.classify(
         service: ref.read(aiServiceProvider),
         projectId: projectId,
+        pageId: pageId,
         nodes: ref.read(documentNodesProvider),
         selectedIds: selection,
         mode: mode,

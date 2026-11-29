@@ -14,6 +14,7 @@ class CanvasNode {
   final bool visible;
   final bool locked;
   final String? parentId;
+  final String? pageId;
   final String? variantOfNodeId;
   final String? name;
   final List<ImageAnnotationPin> pins;
@@ -32,6 +33,7 @@ class CanvasNode {
     this.visible = true,
     this.locked = false,
     this.parentId,
+    this.pageId,
     this.variantOfNodeId,
     this.name,
     this.pins = const [],
@@ -53,6 +55,7 @@ class CanvasNode {
     bool? visible,
     bool? locked,
     Object? parentId = _sentinel,
+    Object? pageId = _sentinel,
     Object? variantOfNodeId = _sentinel,
     Object? name = _sentinel,
     List<ImageAnnotationPin>? pins,
@@ -71,6 +74,7 @@ class CanvasNode {
       visible: visible ?? this.visible,
       locked: locked ?? this.locked,
       parentId: parentId == _sentinel ? this.parentId : parentId as String?,
+      pageId: pageId == _sentinel ? this.pageId : pageId as String?,
       variantOfNodeId: variantOfNodeId == _sentinel
           ? this.variantOfNodeId
           : variantOfNodeId as String?,
@@ -95,6 +99,7 @@ class CanvasNode {
     'visible': visible,
     'locked': locked,
     'parentId': parentId,
+    'pageId': pageId,
     'variantOfNodeId': variantOfNodeId,
     'name': name,
     'pins': pins.map((p) => p.toJson()).toList(),
@@ -120,6 +125,7 @@ class CanvasNode {
       visible: json['visible'] as bool? ?? true,
       locked: json['locked'] as bool? ?? false,
       parentId: json['parentId'] as String?,
+      pageId: json['pageId'] as String?,
       variantOfNodeId: json['variantOfNodeId'] as String?,
       name: json['name'] as String?,
       pins:

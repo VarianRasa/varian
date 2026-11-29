@@ -81,6 +81,7 @@ void main() {
         final plan = await SmartClustering.classify(
           service: service,
           projectId: 'board',
+          pageId: 'page-1',
           nodes: inputs,
           selectedIds: allIds,
           mode: mode,
@@ -110,6 +111,7 @@ void main() {
         for (final original in inputs.take(3)) {
           final child = byId[original.id]!;
           final frame = byId[child.parentId]!;
+          expect(child.pageId, 'page-1');
           expect(child.payload, same(original.payload));
           expect(frame.zIndex, lessThan(child.zIndex));
           expect(frame.bounds.contains(child.bounds.topLeft), isTrue);
@@ -136,6 +138,7 @@ void main() {
         SmartClustering.classify(
           service: service,
           projectId: 'board',
+          pageId: 'page-1',
           nodes: inputs,
           selectedIds: selection,
           mode: ClusterMode.theme,
@@ -145,6 +148,149 @@ void main() {
     }
     expect(service.jobs, isEmpty);
   });
+
+  test(
+    'requests fit the chat response budget and oversized selections explain how to retry',
+    () async {
+      const limit = 32;
+      final notes = List.generate(
+        limit + 1,
+        (i) => inputs.first.copyWith(id: 'note-$i'),
+      );
+      final service = _Classifier(
+        jsonEncode({
+          'groups': [
+            for (var group = 0; group < 8; group++)
+              {
+                'label': 'abcdefghijklmnop',
+                'members': List.generate(4, (i) => group * 4 + i),
+              },
+          ],
+        }),
+      );
+      Future<ClusterPlan> request(List<CanvasNode> selection) =>
+          SmartClustering.classify(
+            service: service,
+            projectId: 'board',
+            pageId: 'page-1',
+            nodes: notes,
+            selectedIds: selection.map((n) => n.id).toSet(),
+            mode: ClusterMode.keywords,
+          );
+      await request(notes.take(limit).toList());
+      expect(utf8.encode(service.output).length, lessThan(500));
+      await expectLater(
+        request(notes),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'recovery',
+            contains('32 or fewer'),
+          ),
+        ),
+      );
+      expect(service.jobs.length, 1);
+    },
+  );
+
+  test(
+    'rejects too many groups and labels over the UTF-8 byte budget',
+    () async {
+      final notes = List.generate(
+        9,
+        (i) => inputs.first.copyWith(id: 'note-$i'),
+      );
+      for (final groups in [
+        [
+          for (var i = 0; i < 9; i++)
+            {
+              'label': 'Ideas',
+              'members': [i],
+            },
+        ],
+        [
+          {'label': 'abcdefghijklmnopq', 'members': List.generate(9, (i) => i)},
+        ],
+        [
+          {'label': '"' * 9, 'members': List.generate(9, (i) => i)},
+        ],
+        [
+          {'label': '\u{1F680}' * 5, 'members': List.generate(9, (i) => i)},
+        ],
+      ]) {
+        await expectLater(
+          SmartClustering.classify(
+            service: _Classifier(jsonEncode({'groups': groups})),
+            projectId: 'board',
+            pageId: 'page-1',
+            nodes: notes,
+            selectedIds: notes.map((n) => n.id).toSet(),
+            mode: ClusterMode.theme,
+          ),
+          throwsA(isA<FormatException>()),
+        );
+      }
+    },
+  );
+
+  test('node page IDs survive JSON and copies, and can be cleared', () {
+    final legacy = inputs.first.toJson()..remove('pageId');
+    expect(CanvasNode.fromJson(legacy).pageId, isNull);
+    final assigned = CanvasNode.fromJson(legacy).copyWith(pageId: 'page-a');
+    expect(assigned.toJson()['pageId'], 'page-a');
+    final restored = CanvasNode.fromJson(assigned.toJson());
+    expect(restored.copyWith(x: 10).pageId, 'page-a');
+    expect(restored.copyWith(pageId: null).pageId, isNull);
+  });
+
+  test(
+    'only the active page supplies cluster inputs, obstacles and new frame membership',
+    () async {
+      CanvasNode onPage(CanvasNode n, String page) => n.copyWith(pageId: page);
+      final visible = [for (final n in inputs.take(3)) onPage(n, 'page-a')];
+      final other = onPage(
+        inputs.first.copyWith(
+          id: 'other',
+          width: 500,
+          height: 900,
+          payload: StickyNotePayload(text: 'Hidden idea'),
+        ),
+        'page-b',
+      );
+      final all = [...visible, other];
+      final service = _Classifier(valid);
+      final plan = await SmartClustering.classify(
+        service: service,
+        projectId: 'board',
+        nodes: all,
+        selectedIds: all.map((node) => node.id).toSet(),
+        mode: ClusterMode.theme,
+        pageId: 'page-a',
+      );
+      expect(service.jobs.single.prompt, isNot(contains('Hidden idea')));
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(documentNodesProvider.notifier)
+        ..setNodes(all);
+      plan.applyTo(notifier);
+      final frames = notifier.nodes
+          .where((n) => n.type == NodeType.frame)
+          .toList();
+      expect(frames.map((n) => n.pageId), ['page-a', 'page-a']);
+      expect(frames.first.y, 0);
+      final frameIds = frames.map((n) => n.id).toSet();
+      final grouped = notifier.nodes.where(
+        (n) => frameIds.contains(n.parentId),
+      );
+      expect(grouped.map((n) => n.id), unorderedEquals(['a', 'b', 'c']));
+      for (final node in [...frames, ...grouped]) {
+        expect(CanvasNode.fromJson(node.toJson()).pageId, 'page-a');
+      }
+      expect(notifier.nodes.firstWhere((n) => n.id == 'other'), same(other));
+      notifier.undo();
+      expect(notifier.nodes, all);
+    },
+  );
 
   test(
     'rejects malformed, incomplete, duplicated and unknown assignments',
@@ -171,6 +317,7 @@ void main() {
           SmartClustering.classify(
             service: _Classifier(output),
             projectId: 'board',
+            pageId: 'page-1',
             nodes: inputs,
             selectedIds: allIds,
             mode: ClusterMode.theme,
@@ -188,6 +335,7 @@ void main() {
     final plan = await SmartClustering.classify(
       service: _Classifier(valid),
       projectId: 'board',
+      pageId: 'page-1',
       nodes: inputs,
       selectedIds: allIds,
       mode: ClusterMode.theme,
