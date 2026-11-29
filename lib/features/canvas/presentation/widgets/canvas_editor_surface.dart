@@ -40,6 +40,8 @@ import 'package:varian/domain/models/rich_text.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
 import 'package:varian/domain/models/viewport.dart' as canvas_model;
 import 'package:varian/domain/models/workspace_governance.dart';
+import 'package:varian/features/ai/data/ai_service.dart';
+import 'package:varian/features/ai/data/ai_smart_clustering.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
 import 'package:varian/features/ai/data/video_artifact_store.dart';
@@ -326,6 +328,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   );
   final FocusNode _aiPromptFocusNode = FocusNode();
   bool _showAiComposer = false;
+  bool _clustering = false;
   String _documentTitle = '';
   bool _editingDocumentTitle = false;
   final TextEditingController _documentTitleController =
@@ -9124,6 +9127,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   ) {
     final selectedIds = ref.read(selectionProvider).toList();
     final isMulti = selectedIds.length > 1;
+    final canCluster =
+        isMulti &&
+        selectedIds.contains(node.id) &&
+        !_collaborationReadOnly &&
+        widget.services.enableAiStudio &&
+        SmartClustering.eligibleNodes(
+              ref.read(documentNodesProvider),
+              selectedIds.toSet(),
+            ).length >=
+            2;
     final hasVariants =
         !isMulti &&
         (node.variantOfNodeId != null ||
@@ -9149,6 +9162,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           label: 'Edit with AI',
           icon: Icons.auto_awesome,
         ),
+        if (canCluster)
+          for (final mode in ClusterMode.values)
+            UiMenuAction<String>(
+              value: 'cluster_${mode.name}',
+              label: 'Cluster by ${mode.label}',
+              icon: Icons.workspaces_outline,
+              enabled: !_clustering,
+            ),
         if (hasVariants)
           const UiMenuAction<String>(
             value: 'browse_variants',
@@ -9255,8 +9276,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         ),
       ],
     ).then((choice) {
-      if (choice == null) return;
+      if (!mounted || choice == null) return;
       final ids = ref.read(selectionProvider).toList();
+      for (final mode in ClusterMode.values) {
+        if (choice == 'cluster_${mode.name}') {
+          if (setEquals(ids.toSet(), selectedIds.toSet())) {
+            unawaited(_clusterSelection(selectedIds.toSet(), mode));
+          }
+          return;
+        }
+      }
 
       switch (choice) {
         case 'ai_generate':
@@ -9483,6 +9512,51 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     );
     ref.read(documentNodesProvider.notifier).addNode(node);
     ref.read(selectionProvider.notifier).select(node.id);
+  }
+
+  Future<void> _clusterSelection(
+    Set<String> selection,
+    ClusterMode mode,
+  ) async {
+    if (_clustering ||
+        _collaborationReadOnly ||
+        !widget.services.enableAiStudio) {
+      return;
+    }
+    _clustering = true;
+    final projectId = widget.projectId;
+    bool canApply() =>
+        mounted &&
+        widget.projectId == projectId &&
+        !_collaborationReadOnly &&
+        widget.services.enableAiStudio &&
+        setEquals(ref.read(selectionProvider), selection);
+    try {
+      await ref.read(backendConfigProvider.notifier).waitUntilReady();
+      if (!canApply()) return;
+      final plan = await SmartClustering.classify(
+        service: ref.read(aiServiceProvider),
+        projectId: projectId,
+        nodes: ref.read(documentNodesProvider),
+        selectedIds: selection,
+        mode: mode,
+      );
+      if (canApply()) plan.applyTo(ref.read(documentNodesProvider.notifier));
+    } on FormatException catch (error) {
+      if (mounted && widget.projectId == projectId) {
+        showUiToast(context, error.message, variant: UiToastVariant.error);
+      }
+    } catch (_) {
+      if (mounted && widget.projectId == projectId) {
+        showUiToast(
+          context,
+          'Clustering failed. Try again.',
+          variant: UiToastVariant.error,
+        );
+      }
+    } finally {
+      _clustering = false;
+    }
   }
 
   void _showEmptyCanvasContextMenu(Offset screenPos, Offset worldPos) {

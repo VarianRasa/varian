@@ -1,0 +1,114 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/data/remote/backend_config.dart';
+import 'package:varian/domain/models/ai_job.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/ai/data/ai_service.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
+import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/selection_provider.dart';
+import 'package:varian/features/canvas/state/viewport_provider.dart';
+
+class _ReadyConfig extends BackendConfigNotifier {
+  @override
+  Future<void> loadConfig() async {}
+}
+
+class _InvalidClassifier extends AIService {
+  int requests = 0;
+
+  @override
+  Future<AIJob> executeJob(AIJob job, List<CanvasNode> currentNodes) async {
+    requests++;
+    return job.copyWith(status: AIJobStatus.completed, resultText: '{}');
+  }
+}
+
+void main() {
+  testWidgets(
+    'multi-selection menu exposes all modes and reports invalid output',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final classifier = _InvalidClassifier();
+      final container = ProviderContainer(
+        overrides: [
+          backendConfigProvider.overrideWith((_) => _ReadyConfig()),
+          aiServiceProvider.overrideWithValue(classifier),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              body: CanvasEditorSurface(
+                projectId: 'clustering-test',
+                services: CanvasEditorServices(
+                  showProjectHeader: false,
+                  showLayersByDefault: false,
+                  enableAutosave: false,
+                  enableCloudSync: false,
+                  enableCollaboration: false,
+                  enableAiStudio: true,
+                  trackVideoObjectUrls: false,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final pointer = tester.getRect(
+        find.byKey(const ValueKey('canvas-pointer-surface')),
+      );
+      final origin = container
+          .read(viewportProvider.notifier)
+          .toWorld(pointer.center - pointer.topLeft);
+      final nodes = [
+        for (var i = 0; i < 2; i++)
+          CanvasNode(
+            id: 'note-$i',
+            type: NodeType.stickyNote,
+            x: origin.dx + i * 150,
+            y: origin.dy,
+            width: 120,
+            height: 100,
+            payload: StickyNotePayload(text: 'Idea $i'),
+          ),
+      ];
+      container.read(documentNodesProvider.notifier).setNodes(nodes);
+      container
+          .read(selectionProvider.notifier)
+          .selectAll(nodes.map((n) => n.id).toList());
+      await tester.pumpAndSettle();
+      final click = await tester.startGesture(
+        pointer.center + const Offset(20, 20),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await click.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Edit with AI'), findsOneWidget);
+      for (final mode in ['Keywords', 'Theme', 'Sentiment']) {
+        expect(find.text('Cluster by $mode'), findsOneWidget);
+      }
+      await tester.tap(find.text('Cluster by Theme'));
+      await tester.pumpAndSettle();
+      expect(classifier.requests, 1);
+      expect(find.textContaining('invalid clusters'), findsOneWidget);
+      expect(container.read(documentNodesProvider), nodes);
+      expect(container.read(selectionProvider), {'note-0', 'note-1'});
+    },
+  );
+}
