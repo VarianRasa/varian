@@ -57,6 +57,9 @@ enum NodeType {
   tableGrid,
   todoList,
   chart,
+  codeBlock,
+  flipCard,
+  actionButton,
 }
 
 abstract class NodePayload {
@@ -141,6 +144,12 @@ abstract class NodePayload {
         return TodoListPayload.fromJson(json);
       case NodeType.chart:
         return ChartPayload.fromJson(json);
+      case NodeType.codeBlock:
+        return CodeBlockPayload.fromJson(json);
+      case NodeType.flipCard:
+        return FlipCardPayload.fromJson(json);
+      case NodeType.actionButton:
+        return ActionButtonPayload.fromJson(json);
     }
   }
 }
@@ -4708,4 +4717,218 @@ class StickyStackPayload extends NodePayload {
     }
     return List<StickyStackItem>.unmodifiable(bounded);
   }
+}
+
+class CodeBlockPayload extends NodePayload {
+  final String code;
+  final String language;
+  final String title;
+  final bool showLineNumbers;
+
+  CodeBlockPayload({
+    this.code = '',
+    this.language = 'dart',
+    this.title = 'Code Block',
+    this.showLineNumbers = true,
+    super.hotspotTargetFrameId,
+  });
+
+  factory CodeBlockPayload.fromJson(Map<String, dynamic> json) {
+    final rawCode = json['code'];
+    final rawLanguage = json['language'];
+    final rawTitle = json['title'];
+    final rawShowLineNumbers = json['showLineNumbers'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+    return CodeBlockPayload(
+      code: rawCode is String ? rawCode : '',
+      language: rawLanguage is String && rawLanguage.trim().isNotEmpty
+          ? rawLanguage
+          : 'dart',
+      title: rawTitle is String ? rawTitle : 'Code Block',
+      showLineNumbers: rawShowLineNumbers is bool ? rawShowLineNumbers : true,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'code': code,
+    'language': language,
+    'title': title,
+    'showLineNumbers': showLineNumbers,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  CodeBlockPayload clone() => CodeBlockPayload(
+    code: code,
+    language: language,
+    title: title,
+    showLineNumbers: showLineNumbers,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  CodeBlockPayload copyWith({
+    String? code,
+    String? language,
+    String? title,
+    bool? showLineNumbers,
+    String? hotspotTargetFrameId,
+  }) => CodeBlockPayload(
+    code: code ?? this.code,
+    language: language ?? this.language,
+    title: title ?? this.title,
+    showLineNumbers: showLineNumbers ?? this.showLineNumbers,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class FlipCardPayload extends NodePayload {
+  final String frontText;
+  final String backText;
+  final bool isFlipped;
+  final Color frontColor;
+  final Color backColor;
+
+  FlipCardPayload({
+    this.frontText = 'Front',
+    this.backText = 'Back',
+    this.isFlipped = false,
+    this.frontColor = const Color(0xFFFEF08A),
+    this.backColor = const Color(0xFFDBEAFE),
+    super.hotspotTargetFrameId,
+  });
+
+  factory FlipCardPayload.fromJson(Map<String, dynamic> json) {
+    final rawFrontText = json['frontText'];
+    final rawBackText = json['backText'];
+    final rawIsFlipped = json['isFlipped'];
+    final rawFrontColor = json['frontColor'];
+    final rawBackColor = json['backColor'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+    return FlipCardPayload(
+      frontText: rawFrontText is String ? rawFrontText : 'Front',
+      backText: rawBackText is String ? rawBackText : 'Back',
+      isFlipped: rawIsFlipped is bool ? rawIsFlipped : false,
+      frontColor: rawFrontColor is num && rawFrontColor.isFinite
+          ? Color(rawFrontColor.toInt())
+          : const Color(0xFFFEF08A),
+      backColor: rawBackColor is num && rawBackColor.isFinite
+          ? Color(rawBackColor.toInt())
+          : const Color(0xFFDBEAFE),
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'frontText': frontText,
+    'backText': backText,
+    'isFlipped': isFlipped,
+    'frontColor': frontColor.toARGB32(),
+    'backColor': backColor.toARGB32(),
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  FlipCardPayload clone() => FlipCardPayload(
+    frontText: frontText,
+    backText: backText,
+    isFlipped: isFlipped,
+    frontColor: frontColor,
+    backColor: backColor,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  FlipCardPayload copyWith({
+    String? frontText,
+    String? backText,
+    bool? isFlipped,
+    Color? frontColor,
+    Color? backColor,
+    String? hotspotTargetFrameId,
+  }) => FlipCardPayload(
+    frontText: frontText ?? this.frontText,
+    backText: backText ?? this.backText,
+    isFlipped: isFlipped ?? this.isFlipped,
+    frontColor: frontColor ?? this.frontColor,
+    backColor: backColor ?? this.backColor,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+enum CanvasActionButtonType { jumpToFrame, jumpToBookmark, runCommand, openUrl }
+
+class ActionButtonPayload extends NodePayload {
+  final String label;
+  final CanvasActionButtonType actionType;
+  final String? targetId;
+  final Color accentColor;
+
+  static const Object _unset = Object();
+
+  ActionButtonPayload({
+    this.label = 'Run Action',
+    this.actionType = CanvasActionButtonType.jumpToFrame,
+    this.targetId,
+    this.accentColor = const Color(0xFF2563EB),
+    super.hotspotTargetFrameId,
+  });
+
+  factory ActionButtonPayload.fromJson(Map<String, dynamic> json) {
+    final rawLabel = json['label'];
+    final rawActionType = json['actionType'];
+    final rawTargetId = json['targetId'];
+    final rawAccentColor = json['accentColor'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+    final parsedActionType = CanvasActionButtonType.values.firstWhere(
+      (value) =>
+          value.name == rawActionType || value.toString() == rawActionType,
+      orElse: () => CanvasActionButtonType.jumpToFrame,
+    );
+    return ActionButtonPayload(
+      label: rawLabel is String ? rawLabel : 'Run Action',
+      actionType: parsedActionType,
+      targetId: rawTargetId is String ? rawTargetId : null,
+      accentColor: rawAccentColor is num && rawAccentColor.isFinite
+          ? Color(rawAccentColor.toInt())
+          : const Color(0xFF2563EB),
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'actionType': actionType.name,
+    if (targetId != null) 'targetId': targetId,
+    'accentColor': accentColor.toARGB32(),
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  ActionButtonPayload clone() => ActionButtonPayload(
+    label: label,
+    actionType: actionType,
+    targetId: targetId,
+    accentColor: accentColor,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  ActionButtonPayload copyWith({
+    String? label,
+    CanvasActionButtonType? actionType,
+    Object? targetId = _unset,
+    Color? accentColor,
+    String? hotspotTargetFrameId,
+  }) => ActionButtonPayload(
+    label: label ?? this.label,
+    actionType: actionType ?? this.actionType,
+    targetId: targetId == _unset ? this.targetId : targetId as String?,
+    accentColor: accentColor ?? this.accentColor,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
 }

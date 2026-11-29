@@ -10170,6 +10170,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
+    if (hit.type == NodeType.flipCard &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is FlipCardPayload) {
+      final payload = hit.payload as FlipCardPayload;
+      final updatedNode = hit.copyWith(
+        payload: payload.copyWith(isFlipped: !payload.isFlipped),
+      );
+      ref
+          .read(documentNodesProvider.notifier)
+          .executeCommand(
+            UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
+          );
+      return;
+    }
+
+    if (hit.type == NodeType.actionButton &&
+        hit.payload is ActionButtonPayload) {
+      _executeActionButton(hit.payload as ActionButtonPayload);
+      return;
+    }
+
     if (hit.type == NodeType.text ||
         hit.type == NodeType.mindMap ||
         hit.type == NodeType.mindMapNode) {
@@ -13224,6 +13246,66 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
   }
 
+  void _executeActionButton(ActionButtonPayload payload) {
+    final targetId = payload.targetId?.trim();
+    switch (payload.actionType) {
+      case CanvasActionButtonType.jumpToFrame:
+        if (targetId == null || targetId.isEmpty) return;
+        final nodes = ref.read(documentNodesProvider);
+        final target = nodes.where((node) => node.id == targetId).firstOrNull;
+        if (target == null) return;
+        final canvasSize =
+            _canvasKey.currentContext?.size ?? MediaQuery.sizeOf(context);
+        if (!canvasSize.width.isFinite ||
+            !canvasSize.height.isFinite ||
+            canvasSize.width <= 0 ||
+            canvasSize.height <= 0) {
+          return;
+        }
+        ref
+            .read(viewportProvider.notifier)
+            .zoomToNode(target.bounds, canvasSize);
+        return;
+      case CanvasActionButtonType.jumpToBookmark:
+        if (targetId == null || targetId.isEmpty) return;
+        final bookmark = _navigationState.bookmarks
+            .where((item) => item.id == targetId)
+            .firstOrNull;
+        if (bookmark == null) return;
+        _applyViewportBookmark(bookmark);
+        return;
+      case CanvasActionButtonType.runCommand:
+        if (targetId == null || targetId.isEmpty) return;
+        _handleCanvasCommand(targetId);
+        return;
+      case CanvasActionButtonType.openUrl:
+        if (targetId == null || targetId.isEmpty) return;
+        unawaited(_openActionButtonUrl(targetId));
+        return;
+    }
+  }
+
+  Future<void> _openActionButtonUrl(String rawUrl) async {
+    try {
+      final uri = normalizeLinkUrl(rawUrl);
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        showUiToast(
+          context,
+          'Could not open URL.',
+          variant: UiToastVariant.error,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        final message = error is LinkUrlValidationException
+            ? error.message
+            : 'Could not open URL.';
+        showUiToast(context, message, variant: UiToastVariant.error);
+      }
+    }
+  }
+
   void _openEmbed(CanvasNode node) {
     final payload = node.payload as EmbedPayload;
     Navigator.push(
@@ -14863,6 +14945,41 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           payload: _newStickyStackPayload(),
         );
         break;
+      case CanvasTool.codeBlock:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.codeBlock,
+          x: pos.dx - 180,
+          y: pos.dy - 110,
+          width: 360,
+          height: 220,
+          payload: CodeBlockPayload(
+            code: "void main() {\n  print('Hello Varian');\n}",
+          ),
+        );
+        break;
+      case CanvasTool.flipCard:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.flipCard,
+          x: pos.dx - 110,
+          y: pos.dy - 80,
+          width: 220,
+          height: 160,
+          payload: FlipCardPayload(),
+        );
+        break;
+      case CanvasTool.actionButton:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.actionButton,
+          x: pos.dx - 90,
+          y: pos.dy - 24,
+          width: 180,
+          height: 48,
+          payload: ActionButtonPayload(),
+        );
+        break;
       case CanvasTool.text:
         newNode = CanvasNode(
           id: id,
@@ -15454,6 +15571,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         tool == CanvasTool.arrow ||
         tool == CanvasTool.stickyNote ||
         tool == CanvasTool.stickyStack ||
+        tool == CanvasTool.codeBlock ||
+        tool == CanvasTool.flipCard ||
+        tool == CanvasTool.actionButton ||
         tool == CanvasTool.text ||
         tool == CanvasTool.frame ||
         tool == CanvasTool.component ||
@@ -17080,6 +17200,41 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: width.clamp(140.0, 360.0),
           height: height.clamp(90.0, 260.0),
           payload: _newStickyStackPayload(),
+        );
+        break;
+      case CanvasTool.codeBlock:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.codeBlock,
+          x: minX,
+          y: minY,
+          width: width.clamp(220.0, 800.0),
+          height: height.clamp(120.0, 640.0),
+          payload: CodeBlockPayload(
+            code: "void main() {\n  print('Hello Varian');\n}",
+          ),
+        );
+        break;
+      case CanvasTool.flipCard:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.flipCard,
+          x: minX,
+          y: minY,
+          width: width.clamp(140.0, 480.0),
+          height: height.clamp(100.0, 360.0),
+          payload: FlipCardPayload(),
+        );
+        break;
+      case CanvasTool.actionButton:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.actionButton,
+          x: minX,
+          y: minY,
+          width: width.clamp(120.0, 360.0),
+          height: height.clamp(38.0, 84.0),
+          payload: ActionButtonPayload(),
         );
         break;
       case CanvasTool.text:

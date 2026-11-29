@@ -289,6 +289,24 @@ abstract final class CanvasToolRegistry {
       description: 'Display a color token swatch with hex value.',
       keywords: ['palette', 'hex', 'brand', 'token', 'color'],
     ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.codeBlock,
+      categoryId: 'text',
+      categoryTitle: 'Text & Notes',
+      icon: Icons.code,
+      label: 'Code Block',
+      description: 'Add a syntax-highlighted code snippet card.',
+      keywords: ['snippet', 'syntax', 'programming', 'dart', 'json', 'sql'],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.flipCard,
+      categoryId: 'text',
+      categoryTitle: 'Text & Notes',
+      icon: Icons.flip,
+      label: 'Flip Card',
+      description: 'Create a two-sided card that flips on double-click.',
+      keywords: ['flashcard', 'card', 'front', 'back', 'study', 'reveal'],
+    ),
 
     // Structure
     CanvasToolDescriptor(
@@ -339,6 +357,15 @@ abstract final class CanvasToolRegistry {
       description: 'Create or instantiate reusable design components.',
       shortcut: 'K',
       keywords: ['symbol', 'reusable', 'widget', 'variant', 'instance'],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.actionButton,
+      categoryId: 'org',
+      categoryTitle: 'Structure',
+      icon: Icons.smart_button_outlined,
+      label: 'Action Button',
+      description: 'Place an interactive shortcut button on the canvas.',
+      keywords: ['shortcut', 'trigger', 'jump', 'command', 'button', 'link'],
     ),
 
     // Media & Cards

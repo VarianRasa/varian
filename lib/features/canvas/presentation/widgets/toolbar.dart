@@ -302,6 +302,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           Icons.palette_outlined,
           'Color Swatch',
         ),
+        ToolItem(CanvasTool.codeBlock, Icons.code, 'Code Block'),
+        ToolItem(CanvasTool.flipCard, Icons.flip, 'Flip Card'),
       ],
     ),
     ToolCategory(
@@ -330,6 +332,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           'Nested Board',
         ),
         ToolItem(CanvasTool.component, Icons.widgets_outlined, 'Component (K)'),
+        ToolItem(
+          CanvasTool.actionButton,
+          Icons.smart_button_outlined,
+          'Action Button',
+        ),
       ],
     ),
     ToolCategory(

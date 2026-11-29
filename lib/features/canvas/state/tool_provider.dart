@@ -49,6 +49,9 @@ enum CanvasTool {
   mindMap,
   chart,
   diagramShape,
+  codeBlock,
+  flipCard,
+  actionButton,
 }
 
 const double minBrushWidth = 1.0;

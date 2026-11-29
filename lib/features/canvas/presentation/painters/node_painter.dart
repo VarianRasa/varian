@@ -15,6 +15,7 @@ import 'package:varian/domain/models/table_formula.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
 import 'package:varian/features/charts/presentation/chart_canvas_painter.dart';
+import 'package:varian/features/canvas/domain/code_block_highlighter.dart';
 import 'package:varian/features/canvas/domain/text_on_path.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -191,6 +192,15 @@ class NodePainter {
         break;
       case NodeType.mindMap:
         _paintMindMap(canvas, node, renderTokens);
+        break;
+      case NodeType.codeBlock:
+        _paintCodeBlock(canvas, node);
+        break;
+      case NodeType.flipCard:
+        _paintFlipCard(canvas, node);
+        break;
+      case NodeType.actionButton:
+        _paintActionButton(canvas, node);
         break;
       case NodeType.mindMapNode:
         _paintMindMapNode(canvas, node, renderTokens);
@@ -7015,5 +7025,426 @@ class NodePainter {
     final tp = TextPainter(text: infoSpan, textDirection: TextDirection.ltr)
       ..layout(maxWidth: 170);
     tp.paint(canvas, const Offset(6, -18));
+  }
+
+  static Color _codeTokenColor(CodeTokenKind kind) {
+    return switch (kind) {
+      CodeTokenKind.keyword => const Color(0xFFC084FC),
+      CodeTokenKind.string => const Color(0xFF86EFAC),
+      CodeTokenKind.comment => const Color(0xFF64748B),
+      CodeTokenKind.number => const Color(0xFFFCA5A5),
+      CodeTokenKind.plain => const Color(0xFFE2E8F0),
+    };
+  }
+
+  static void _paintCodeBlock(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is CodeBlockPayload
+        ? node.payload as CodeBlockPayload
+        : CodeBlockPayload();
+
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(10));
+
+    // Soft elevation shadow
+    canvas.drawRRect(
+      rrect.shift(const Offset(0, 4)),
+      Paint()
+        ..color = const Color(0x38020617)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+
+    // Dark editor card surface
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFF0F172A));
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    const headerHeight = 34.0;
+    final headerRect = Rect.fromLTWH(0, 0, node.width, headerHeight);
+    canvas.drawRect(headerRect, Paint()..color = const Color(0xFF1E293B));
+
+    // Language pill on right of header
+    final langLabel =
+        (payload.language.trim().isEmpty ? 'TEXT' : payload.language.trim())
+            .toUpperCase();
+    final langTp = TextPainter(
+      text: TextSpan(
+        text: langLabel,
+        style: const TextStyle(
+          color: Color(0xFF93C5FD),
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.6,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(24.0, node.width * 0.35));
+
+    final pillWidth = langTp.width + 14;
+    final pillHeight = 20.0;
+    final pillRect = Rect.fromLTWH(
+      max(10.0, node.width - pillWidth - 10),
+      (headerHeight - pillHeight) / 2,
+      pillWidth,
+      pillHeight,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(pillRect, const Radius.circular(6)),
+      Paint()..color = const Color(0xFF0F172A),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(pillRect, const Radius.circular(6)),
+      Paint()
+        ..color = const Color(0xFF334155)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+    langTp.paint(
+      canvas,
+      Offset(
+        pillRect.left + 7,
+        pillRect.top + (pillHeight - langTp.height) / 2,
+      ),
+    );
+
+    // Title on left of header
+    final titleText = payload.title.trim().isEmpty
+        ? 'Code Block'
+        : payload.title.trim();
+    final titleMaxWidth = max(24.0, pillRect.left - 20);
+    final titleTp = TextPainter(
+      text: TextSpan(
+        text: titleText,
+        style: const TextStyle(
+          color: Color(0xFFF1F5F9),
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: titleMaxWidth);
+    titleTp.paint(canvas, Offset(12, (headerHeight - titleTp.height) / 2));
+
+    // Header divider
+    canvas.drawLine(
+      Offset(0, headerHeight),
+      Offset(node.width, headerHeight),
+      Paint()
+        ..color = const Color(0xFF334155)
+        ..strokeWidth = 1,
+    );
+
+    // Code area
+    final bodyTop = headerHeight + 10;
+    final bodyBottom = node.height - 10;
+    final gutterWidth = payload.showLineNumbers ? 36.0 : 0.0;
+    if (payload.showLineNumbers) {
+      canvas.drawRect(
+        Rect.fromLTWH(
+          0,
+          headerHeight,
+          gutterWidth,
+          max(0.0, node.height - headerHeight),
+        ),
+        Paint()..color = const Color(0xFF0B1220),
+      );
+      canvas.drawLine(
+        Offset(gutterWidth, headerHeight),
+        Offset(gutterWidth, node.height),
+        Paint()
+          ..color = const Color(0xFF1E293B)
+          ..strokeWidth = 1,
+      );
+    }
+
+    final codeLeft = gutterWidth + 12;
+    final codeMaxWidth = max(20.0, node.width - codeLeft - 12);
+    const lineHeight = 18.0;
+    final rawLines = payload.code.isEmpty
+        ? const ['// Empty code block']
+        : payload.code.split('\n');
+
+    var y = bodyTop;
+    for (var i = 0; i < rawLines.length; i++) {
+      if (y + lineHeight > bodyBottom + 4) break;
+      final line = rawLines[i];
+
+      if (payload.showLineNumbers) {
+        final numTp = TextPainter(
+          text: TextSpan(
+            text: '${i + 1}',
+            style: const TextStyle(
+              color: Color(0xFF64748B),
+              fontSize: 11,
+              fontFamily: 'monospace',
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout();
+        numTp.paint(
+          canvas,
+          Offset(
+            gutterWidth - numTp.width - 8,
+            y + (lineHeight - numTp.height) / 2,
+          ),
+        );
+      }
+
+      final tokens = CodeBlockHighlighter.tokenizeLine(line, payload.language);
+      final spans = tokens.isEmpty
+          ? const [
+              TextSpan(
+                text: ' ',
+                style: TextStyle(
+                  color: Color(0xFFE2E8F0),
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ]
+          : [
+              for (final token in tokens)
+                TextSpan(
+                  text: token.text,
+                  style: TextStyle(
+                    color: _codeTokenColor(token.kind),
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                    fontStyle: token.kind == CodeTokenKind.comment
+                        ? FontStyle.italic
+                        : FontStyle.normal,
+                    fontWeight: token.kind == CodeTokenKind.keyword
+                        ? FontWeight.w600
+                        : FontWeight.normal,
+                  ),
+                ),
+            ];
+
+      final lineTp = TextPainter(
+        text: TextSpan(children: spans),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: codeMaxWidth);
+      lineTp.paint(
+        canvas,
+        Offset(codeLeft, y + (lineHeight - lineTp.height) / 2),
+      );
+
+      y += lineHeight;
+    }
+
+    canvas.restore();
+
+    // Outer border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = const Color(0xFF334155)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+  }
+
+  static void _paintFlipCard(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is FlipCardPayload
+        ? node.payload as FlipCardPayload
+        : FlipCardPayload();
+
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+    final fillColor = payload.isFlipped
+        ? payload.backColor
+        : payload.frontColor;
+    final textColor = fillColor.computeLuminance() > 0.5
+        ? const Color(0xFF0F172A)
+        : const Color(0xFFF8FAFC);
+
+    // Subtle elevation shadow
+    canvas.drawRRect(
+      rrect.shift(const Offset(0, 4)),
+      Paint()
+        ..color = const Color(0x260F172A)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+
+    // Card surface
+    canvas.drawRRect(rrect, Paint()..color = fillColor);
+
+    // Border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = textColor.withValues(alpha: 0.16)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    // Subtle corner flip indicator pill (FRONT / BACK)
+    final badgeText = payload.isFlipped ? 'BACK' : 'FRONT';
+    final badgeTp = TextPainter(
+      text: TextSpan(
+        text: badgeText,
+        style: TextStyle(
+          color: textColor.withValues(alpha: 0.72),
+          fontSize: 9.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.8,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+
+    final badgeWidth = badgeTp.width + 14;
+    final badgeHeight = 18.0;
+    final badgeRect = Rect.fromLTWH(
+      max(8.0, node.width - badgeWidth - 10),
+      10,
+      badgeWidth,
+      badgeHeight,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(badgeRect, const Radius.circular(9)),
+      Paint()..color = textColor.withValues(alpha: 0.08),
+    );
+    badgeTp.paint(
+      canvas,
+      Offset(
+        badgeRect.left + 7,
+        badgeRect.top + (badgeHeight - badgeTp.height) / 2,
+      ),
+    );
+
+    // Card face text
+    final displayText = payload.isFlipped
+        ? payload.backText
+        : payload.frontText;
+    final contentWidth = max(24.0, node.width - 32);
+    final contentMaxHeight = max(20.0, node.height - 48);
+    final textTp = TextPainter(
+      text: TextSpan(
+        text: displayText,
+        style: TextStyle(
+          color: textColor,
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          height: 1.35,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      maxLines: max(1, (contentMaxHeight / 20).floor()),
+      ellipsis: '…',
+    )..layout(maxWidth: contentWidth);
+
+    textTp.paint(
+      canvas,
+      Offset(
+        (node.width - textTp.width) / 2,
+        max(34.0, (node.height - textTp.height) / 2),
+      ),
+    );
+
+    canvas.restore();
+  }
+
+  static IconData _actionButtonIcon(CanvasActionButtonType type) {
+    return switch (type) {
+      CanvasActionButtonType.jumpToFrame => Icons.crop_free,
+      CanvasActionButtonType.jumpToBookmark => Icons.bookmark_outline,
+      CanvasActionButtonType.runCommand => Icons.bolt,
+      CanvasActionButtonType.openUrl => Icons.open_in_new,
+    };
+  }
+
+  static void _paintActionButton(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is ActionButtonPayload
+        ? node.payload as ActionButtonPayload
+        : ActionButtonPayload();
+
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final radius = min(node.height / 2, 16.0);
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    final fgColor = payload.accentColor.computeLuminance() > 0.55
+        ? const Color(0xFF0F172A)
+        : Colors.white;
+
+    // Elevated drop shadow
+    canvas.drawRRect(
+      rrect.shift(const Offset(0, 4)),
+      Paint()
+        ..color = payload.accentColor.withValues(alpha: 0.32)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+
+    // Filled button body
+    canvas.drawRRect(rrect, Paint()..color = payload.accentColor);
+
+    // Subtle crisp inner highlight border
+    canvas.drawRRect(
+      rrect.deflate(0.5),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.18)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    final iconData = _actionButtonIcon(payload.actionType);
+    final iconSize = min(18.0, max(12.0, node.height * 0.42));
+    final iconTp = TextPainter(
+      text: TextSpan(
+        text: String.fromCharCode(iconData.codePoint),
+        style: TextStyle(
+          color: fgColor,
+          fontSize: iconSize,
+          fontFamily: iconData.fontFamily,
+          package: iconData.fontPackage,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final labelText = payload.label.trim().isEmpty
+        ? 'Run Action'
+        : payload.label.trim();
+    const gap = 8.0;
+    final maxLabelWidth = max(20.0, node.width - iconTp.width - gap - 28);
+    final labelTp = TextPainter(
+      text: TextSpan(
+        text: labelText,
+        style: TextStyle(
+          color: fgColor,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.1,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: maxLabelWidth);
+
+    final totalWidth = iconTp.width + gap + labelTp.width;
+    final startX = max(12.0, (node.width - totalWidth) / 2);
+
+    iconTp.paint(canvas, Offset(startX, (node.height - iconTp.height) / 2));
+    labelTp.paint(
+      canvas,
+      Offset(startX + iconTp.width + gap, (node.height - labelTp.height) / 2),
+    );
+
+    canvas.restore();
   }
 }
