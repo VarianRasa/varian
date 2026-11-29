@@ -52,6 +52,8 @@ enum CanvasTool {
   codeBlock,
   flipCard,
   actionButton,
+  matrix2x2,
+  timeline,
 }
 
 const double minBrushWidth = 1.0;

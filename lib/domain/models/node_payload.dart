@@ -60,6 +60,8 @@ enum NodeType {
   codeBlock,
   flipCard,
   actionButton,
+  matrix2x2,
+  timeline,
 }
 
 abstract class NodePayload {
@@ -150,6 +152,10 @@ abstract class NodePayload {
         return FlipCardPayload.fromJson(json);
       case NodeType.actionButton:
         return ActionButtonPayload.fromJson(json);
+      case NodeType.matrix2x2:
+        return Matrix2x2Payload.fromJson(json);
+      case NodeType.timeline:
+        return TimelinePayload.fromJson(json);
     }
   }
 }
@@ -4929,6 +4935,363 @@ class ActionButtonPayload extends NodePayload {
     actionType: actionType ?? this.actionType,
     targetId: targetId == _unset ? this.targetId : targetId as String?,
     accentColor: accentColor ?? this.accentColor,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class Matrix2x2Payload extends NodePayload {
+  static const List<String> defaultQuadrantLabels = [
+    'Quick Wins',
+    'Major Projects',
+    'Fill-Ins',
+    'Thankless Tasks',
+  ];
+
+  static const List<Color> defaultQuadrantColors = [
+    Color(0xFFDCFCE7),
+    Color(0xFFDBEAFE),
+    Color(0xFFFEF9C3),
+    Color(0xFFFEE2E2),
+  ];
+
+  final String title;
+  final String xAxisLabel;
+  final String yAxisLabel;
+  final List<String> quadrantLabels;
+  final List<Color> quadrantColors;
+
+  Matrix2x2Payload({
+    this.title = 'Prioritization Matrix',
+    this.xAxisLabel = 'Effort',
+    this.yAxisLabel = 'Impact',
+    List<String>? quadrantLabels,
+    List<Color>? quadrantColors,
+    super.hotspotTargetFrameId,
+  }) : quadrantLabels = List<String>.unmodifiable(
+         _normalizeQuadrantLabels(quadrantLabels),
+       ),
+       quadrantColors = List<Color>.unmodifiable(
+         _normalizeQuadrantColors(quadrantColors),
+       );
+
+  static List<String> _normalizeQuadrantLabels(List<String>? raw) {
+    return List<String>.generate(4, (index) {
+      if (raw != null && index < raw.length) {
+        return raw[index];
+      }
+      return defaultQuadrantLabels[index];
+    });
+  }
+
+  static List<Color> _normalizeQuadrantColors(List<Color>? raw) {
+    return List<Color>.generate(4, (index) {
+      if (raw != null && index < raw.length) {
+        return raw[index];
+      }
+      return defaultQuadrantColors[index];
+    });
+  }
+
+  /// Pure spatial helper returning `0..3` for the quadrant containing
+  /// [worldPoint] relative to [nodeBounds]:
+  /// `0` = top-left, `1` = top-right, `2` = bottom-left, `3` = bottom-right.
+  static int quadrantIndexForPoint(Rect nodeBounds, Offset worldPoint) {
+    final center = nodeBounds.center;
+    final isRight = worldPoint.dx >= center.dx;
+    final isBottom = worldPoint.dy >= center.dy;
+    if (!isBottom && !isRight) return 0;
+    if (!isBottom && isRight) return 1;
+    if (isBottom && !isRight) return 2;
+    return 3;
+  }
+
+  factory Matrix2x2Payload.fromJson(Map<String, dynamic> json) {
+    final rawTitle = json['title'];
+    final rawXAxis = json['xAxisLabel'];
+    final rawYAxis = json['yAxisLabel'];
+    final rawLabels = json['quadrantLabels'];
+    final rawColors = json['quadrantColors'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedLabels = List<String>.generate(4, (index) {
+      if (rawLabels is List && index < rawLabels.length) {
+        final item = rawLabels[index];
+        if (item is String) return item;
+      }
+      return defaultQuadrantLabels[index];
+    });
+
+    final parsedColors = List<Color>.generate(4, (index) {
+      if (rawColors is List && index < rawColors.length) {
+        final item = rawColors[index];
+        if (item is num && item.isFinite) {
+          return Color(item.toInt());
+        }
+      }
+      return defaultQuadrantColors[index];
+    });
+
+    return Matrix2x2Payload(
+      title: rawTitle is String ? rawTitle : 'Prioritization Matrix',
+      xAxisLabel: rawXAxis is String ? rawXAxis : 'Effort',
+      yAxisLabel: rawYAxis is String ? rawYAxis : 'Impact',
+      quadrantLabels: parsedLabels,
+      quadrantColors: parsedColors,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'xAxisLabel': xAxisLabel,
+    'yAxisLabel': yAxisLabel,
+    'quadrantLabels': List<String>.from(quadrantLabels),
+    'quadrantColors': [for (final color in quadrantColors) color.toARGB32()],
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  Matrix2x2Payload clone() => Matrix2x2Payload(
+    title: title,
+    xAxisLabel: xAxisLabel,
+    yAxisLabel: yAxisLabel,
+    quadrantLabels: List<String>.from(quadrantLabels),
+    quadrantColors: List<Color>.from(quadrantColors),
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  Matrix2x2Payload copyWith({
+    String? title,
+    String? xAxisLabel,
+    String? yAxisLabel,
+    List<String>? quadrantLabels,
+    List<Color>? quadrantColors,
+    String? hotspotTargetFrameId,
+  }) => Matrix2x2Payload(
+    title: title ?? this.title,
+    xAxisLabel: xAxisLabel ?? this.xAxisLabel,
+    yAxisLabel: yAxisLabel ?? this.yAxisLabel,
+    quadrantLabels: quadrantLabels ?? List<String>.from(this.quadrantLabels),
+    quadrantColors: quadrantColors ?? List<Color>.from(this.quadrantColors),
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class TimelineItem {
+  final String id;
+  final String title;
+  final double startFraction;
+  final double endFraction;
+  final int lane;
+  final Color color;
+  final bool isMilestone;
+  final List<String> dependsOnIds;
+
+  TimelineItem({
+    required this.id,
+    required this.title,
+    required double startFraction,
+    required double endFraction,
+    int lane = 0,
+    this.color = const Color(0xFF2563EB),
+    this.isMilestone = false,
+    List<String> dependsOnIds = const [],
+  }) : startFraction = _clampFraction(startFraction, 0.0),
+       endFraction = _clampEndFraction(startFraction, endFraction),
+       lane = lane < 0 ? 0 : lane,
+       dependsOnIds = List<String>.unmodifiable(dependsOnIds);
+
+  static double _clampFraction(double value, double fallback) {
+    if (!value.isFinite) return fallback;
+    return value.clamp(0.0, 1.0).toDouble();
+  }
+
+  static double _clampEndFraction(double start, double end) {
+    final clampedStart = _clampFraction(start, 0.0);
+    final clampedEnd = _clampFraction(end, clampedStart);
+    return clampedEnd < clampedStart ? clampedStart : clampedEnd;
+  }
+
+  factory TimelineItem.fromJson(Map<String, dynamic> json) {
+    final rawId = json['id'];
+    final rawTitle = json['title'];
+    final rawStart = json['startFraction'];
+    final rawEnd = json['endFraction'];
+    final rawLane = json['lane'];
+    final rawColor = json['color'];
+    final rawMilestone = json['isMilestone'];
+    final rawDeps = json['dependsOnIds'];
+
+    final start = rawStart is num ? rawStart.toDouble() : 0.0;
+    final end = rawEnd is num ? rawEnd.toDouble() : start;
+    final lane = rawLane is num && rawLane.isFinite ? rawLane.toInt() : 0;
+    final deps = <String>[
+      if (rawDeps is List)
+        for (final dep in rawDeps)
+          if (dep is String && dep.isNotEmpty) dep,
+    ];
+
+    return TimelineItem(
+      id: rawId is String && rawId.isNotEmpty ? rawId : 'item',
+      title: rawTitle is String ? rawTitle : 'Untitled',
+      startFraction: start,
+      endFraction: end,
+      lane: lane,
+      color: rawColor is num && rawColor.isFinite
+          ? Color(rawColor.toInt())
+          : const Color(0xFF2563EB),
+      isMilestone: rawMilestone is bool ? rawMilestone : false,
+      dependsOnIds: deps,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'startFraction': startFraction,
+    'endFraction': endFraction,
+    'lane': lane,
+    'color': color.toARGB32(),
+    'isMilestone': isMilestone,
+    'dependsOnIds': List<String>.from(dependsOnIds),
+  };
+
+  TimelineItem clone() => TimelineItem(
+    id: id,
+    title: title,
+    startFraction: startFraction,
+    endFraction: endFraction,
+    lane: lane,
+    color: color,
+    isMilestone: isMilestone,
+    dependsOnIds: List<String>.from(dependsOnIds),
+  );
+
+  TimelineItem copyWith({
+    String? id,
+    String? title,
+    double? startFraction,
+    double? endFraction,
+    int? lane,
+    Color? color,
+    bool? isMilestone,
+    List<String>? dependsOnIds,
+  }) => TimelineItem(
+    id: id ?? this.id,
+    title: title ?? this.title,
+    startFraction: startFraction ?? this.startFraction,
+    endFraction: endFraction ?? this.endFraction,
+    lane: lane ?? this.lane,
+    color: color ?? this.color,
+    isMilestone: isMilestone ?? this.isMilestone,
+    dependsOnIds: dependsOnIds ?? List<String>.from(this.dependsOnIds),
+  );
+}
+
+class TimelinePayload extends NodePayload {
+  static const List<String> defaultPeriodLabels = ['Q1', 'Q2', 'Q3', 'Q4'];
+
+  static List<TimelineItem> starterItems() => [
+    TimelineItem(
+      id: 'discovery',
+      title: 'Discovery & Spec',
+      startFraction: 0.04,
+      endFraction: 0.28,
+      lane: 0,
+      color: const Color(0xFF2563EB),
+    ),
+    TimelineItem(
+      id: 'build',
+      title: 'Core Build',
+      startFraction: 0.26,
+      endFraction: 0.72,
+      lane: 1,
+      color: const Color(0xFF0D9488),
+      dependsOnIds: const ['discovery'],
+    ),
+    TimelineItem(
+      id: 'launch',
+      title: 'Launch Milestone',
+      startFraction: 0.82,
+      endFraction: 0.82,
+      lane: 2,
+      color: const Color(0xFFD97706),
+      isMilestone: true,
+      dependsOnIds: const ['build'],
+    ),
+  ];
+
+  final String title;
+  final List<String> periodLabels;
+  final List<TimelineItem> items;
+
+  TimelinePayload({
+    this.title = 'Project Roadmap',
+    List<String>? periodLabels,
+    List<TimelineItem>? items,
+    super.hotspotTargetFrameId,
+  }) : periodLabels = (periodLabels == null || periodLabels.isEmpty)
+           ? List<String>.unmodifiable(defaultPeriodLabels)
+           : List<String>.unmodifiable(periodLabels),
+       items = List<TimelineItem>.unmodifiable(items ?? starterItems());
+
+  factory TimelinePayload.fromJson(Map<String, dynamic> json) {
+    final rawTitle = json['title'];
+    final rawPeriods = json['periodLabels'];
+    final rawItems = json['items'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedPeriods = <String>[
+      if (rawPeriods is List)
+        for (final label in rawPeriods)
+          if (label is String && label.isNotEmpty) label,
+    ];
+
+    List<TimelineItem>? parsedItems;
+    if (rawItems is List) {
+      parsedItems = [
+        for (final entry in rawItems)
+          if (entry is Map)
+            TimelineItem.fromJson(Map<String, dynamic>.from(entry)),
+      ];
+    }
+
+    return TimelinePayload(
+      title: rawTitle is String ? rawTitle : 'Project Roadmap',
+      periodLabels: parsedPeriods.isEmpty ? null : parsedPeriods,
+      items: parsedItems,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'periodLabels': List<String>.from(periodLabels),
+    'items': [for (final item in items) item.toJson()],
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  TimelinePayload clone() => TimelinePayload(
+    title: title,
+    periodLabels: List<String>.from(periodLabels),
+    items: [for (final item in items) item.clone()],
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  TimelinePayload copyWith({
+    String? title,
+    List<String>? periodLabels,
+    List<TimelineItem>? items,
+    String? hotspotTargetFrameId,
+  }) => TimelinePayload(
+    title: title ?? this.title,
+    periodLabels: periodLabels ?? List<String>.from(this.periodLabels),
+    items: items ?? [for (final item in this.items) item.clone()],
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
   );
 }

@@ -202,6 +202,12 @@ class NodePainter {
       case NodeType.actionButton:
         _paintActionButton(canvas, node);
         break;
+      case NodeType.matrix2x2:
+        _paintMatrix2x2(canvas, node);
+        break;
+      case NodeType.timeline:
+        _paintTimeline(canvas, node);
+        break;
       case NodeType.mindMapNode:
         _paintMindMapNode(canvas, node, renderTokens);
         break;
@@ -7446,5 +7452,585 @@ class NodePainter {
     );
 
     canvas.restore();
+  }
+
+  static void _paintMatrix2x2(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is Matrix2x2Payload
+        ? node.payload as Matrix2x2Payload
+        : Matrix2x2Payload();
+
+    final width = max(1.0, node.width);
+    final height = max(1.0, node.height);
+    final rect = Rect.fromLTWH(0, 0, width, height);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(14));
+
+    // Soft card drop shadow
+    canvas.drawRRect(
+      rrect.shift(const Offset(0, 4)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.08)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+    );
+
+    // Card surface
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    final headerHeight = min(40.0, height * 0.22);
+    final headerRect = Rect.fromLTWH(0, 0, width, headerHeight);
+    canvas.drawRect(headerRect, Paint()..color = const Color(0xFFF8FAFC));
+    canvas.drawLine(
+      Offset(0, headerHeight),
+      Offset(width, headerHeight),
+      Paint()
+        ..color = const Color(0xFFE2E8F0)
+        ..strokeWidth = 1,
+    );
+
+    // Header title
+    final titleText = payload.title.trim().isEmpty
+        ? 'Prioritization Matrix'
+        : payload.title.trim();
+    final titleTp = TextPainter(
+      text: TextSpan(
+        text: titleText,
+        style: const TextStyle(
+          color: Color(0xFF0F172A),
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.1,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(20.0, width - 32));
+    titleTp.paint(canvas, Offset(16, (headerHeight - titleTp.height) / 2));
+
+    // Plot area with gutters for Y (left) and X (bottom) axis labels
+    final leftGutter = min(30.0, width * 0.14);
+    final bottomGutter = min(28.0, height * 0.14);
+    const rightPad = 14.0;
+    const topPad = 12.0;
+    final plotLeft = leftGutter;
+    final plotTop = headerHeight + topPad;
+    final plotWidth = max(4.0, width - plotLeft - rightPad);
+    final plotHeight = max(4.0, height - plotTop - bottomGutter);
+    final plotRect = Rect.fromLTWH(plotLeft, plotTop, plotWidth, plotHeight);
+
+    final halfW = plotRect.width / 2;
+    final halfH = plotRect.height / 2;
+    final quadrantRects = [
+      Rect.fromLTWH(plotRect.left, plotRect.top, halfW, halfH),
+      Rect.fromLTWH(plotRect.left + halfW, plotRect.top, halfW, halfH),
+      Rect.fromLTWH(plotRect.left, plotRect.top + halfH, halfW, halfH),
+      Rect.fromLTWH(plotRect.left + halfW, plotRect.top + halfH, halfW, halfH),
+    ];
+
+    // Fill 2x2 tinted quadrants
+    for (var i = 0; i < 4; i++) {
+      final qRect = quadrantRects[i];
+      canvas.drawRect(qRect, Paint()..color = payload.quadrantColors[i]);
+    }
+
+    // Crisp outer plot border
+    canvas.drawRect(
+      plotRect,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+
+    // Crisp center axis lines
+    final axisPaint = Paint()
+      ..color = const Color(0xFF475569)
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+
+    final centerX = plotRect.center.dx;
+    final centerY = plotRect.center.dy;
+    canvas.drawLine(
+      Offset(centerX, plotRect.top),
+      Offset(centerX, plotRect.bottom),
+      axisPaint,
+    );
+    canvas.drawLine(
+      Offset(plotRect.left, centerY),
+      Offset(plotRect.right, centerY),
+      axisPaint,
+    );
+
+    // Subtle directional arrowheads on top of Y-axis and right of X-axis
+    const arrowLen = 5.0;
+    final yArrow = Path()
+      ..moveTo(centerX, plotRect.top + 1)
+      ..lineTo(centerX - arrowLen * 0.7, plotRect.top + arrowLen + 1)
+      ..lineTo(centerX + arrowLen * 0.7, plotRect.top + arrowLen + 1)
+      ..close();
+    canvas.drawPath(yArrow, Paint()..color = const Color(0xFF475569));
+
+    final xArrow = Path()
+      ..moveTo(plotRect.right - 1, centerY)
+      ..lineTo(plotRect.right - arrowLen - 1, centerY - arrowLen * 0.7)
+      ..lineTo(plotRect.right - arrowLen - 1, centerY + arrowLen * 0.7)
+      ..close();
+    canvas.drawPath(xArrow, Paint()..color = const Color(0xFF475569));
+
+    // Quadrant titles in each corner
+    for (var i = 0; i < 4; i++) {
+      final qRect = quadrantRects[i];
+      final label = payload.quadrantLabels[i].trim();
+      if (label.isEmpty || qRect.width < 28 || qRect.height < 20) continue;
+
+      final qTp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: const TextStyle(
+            color: Color(0xFF1E293B),
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: max(12.0, qRect.width - 24));
+
+      final pillRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          qRect.left + 8,
+          qRect.top + 8,
+          qTp.width + 12,
+          qTp.height + 6,
+        ),
+        const Radius.circular(6),
+      );
+      canvas.drawRRect(
+        pillRect,
+        Paint()..color = Colors.white.withValues(alpha: 0.78),
+      );
+      qTp.paint(canvas, Offset(qRect.left + 14, qRect.top + 11));
+    }
+
+    // X-axis label (bottom)
+    final xLabel = payload.xAxisLabel.trim().isEmpty
+        ? 'Effort'
+        : payload.xAxisLabel.trim();
+    final xTp = TextPainter(
+      text: TextSpan(
+        text: '$xLabel →',
+        style: const TextStyle(
+          color: Color(0xFF475569),
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(20.0, plotRect.width));
+    xTp.paint(
+      canvas,
+      Offset(
+        plotRect.center.dx - xTp.width / 2,
+        plotRect.bottom + max(2.0, (bottomGutter - xTp.height) / 2),
+      ),
+    );
+
+    // Y-axis label (left, rotated -90°)
+    final yLabel = payload.yAxisLabel.trim().isEmpty
+        ? 'Impact'
+        : payload.yAxisLabel.trim();
+    final yTp = TextPainter(
+      text: TextSpan(
+        text: '$yLabel →',
+        style: const TextStyle(
+          color: Color(0xFF475569),
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(20.0, plotRect.height));
+    canvas.save();
+    canvas.translate(leftGutter / 2, plotRect.center.dy);
+    canvas.rotate(-pi / 2);
+    yTp.paint(canvas, Offset(-yTp.width / 2, -yTp.height / 2));
+    canvas.restore();
+
+    canvas.restore();
+
+    // Outer card border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+  }
+
+  static void _paintTimeline(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is TimelinePayload
+        ? node.payload as TimelinePayload
+        : TimelinePayload();
+
+    final width = max(1.0, node.width);
+    final height = max(1.0, node.height);
+    final rect = Rect.fromLTWH(0, 0, width, height);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(14));
+
+    // Soft drop shadow
+    canvas.drawRRect(
+      rrect.shift(const Offset(0, 4)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.08)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+    );
+
+    // Card surface
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    // Header bar
+    final headerHeight = min(40.0, height * 0.22);
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, width, headerHeight),
+      Paint()..color = const Color(0xFFF8FAFC),
+    );
+    canvas.drawLine(
+      Offset(0, headerHeight),
+      Offset(width, headerHeight),
+      Paint()
+        ..color = const Color(0xFFE2E8F0)
+        ..strokeWidth = 1,
+    );
+
+    final titleText = payload.title.trim().isEmpty
+        ? 'Project Roadmap'
+        : payload.title.trim();
+    final titleTp = TextPainter(
+      text: TextSpan(
+        text: titleText,
+        style: const TextStyle(
+          color: Color(0xFF0F172A),
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.1,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(20.0, width - 96));
+    titleTp.paint(canvas, Offset(16, (headerHeight - titleTp.height) / 2));
+
+    // Subtle item count chip in header
+    final countLabel =
+        '${payload.items.length} ${payload.items.length == 1 ? 'item' : 'items'}';
+    final countTp = TextPainter(
+      text: TextSpan(
+        text: countLabel,
+        style: const TextStyle(
+          color: Color(0xFF64748B),
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    if (width > titleTp.width + countTp.width + 48) {
+      final chipW = countTp.width + 14;
+      final chipH = countTp.height + 6;
+      final chipRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          width - chipW - 14,
+          (headerHeight - chipH) / 2,
+          chipW,
+          chipH,
+        ),
+        const Radius.circular(999),
+      );
+      canvas.drawRRect(chipRect, Paint()..color = const Color(0xFFE2E8F0));
+      countTp.paint(canvas, Offset(chipRect.left + 7, chipRect.top + 3));
+    }
+
+    // Period header strip & vertical columns
+    final periods = payload.periodLabels.isEmpty
+        ? TimelinePayload.defaultPeriodLabels
+        : payload.periodLabels;
+    final periodHeaderHeight = min(26.0, max(16.0, height * 0.12));
+    final periodTop = headerHeight;
+    final lanesTop = periodTop + periodHeaderHeight;
+    final lanesHeight = max(12.0, height - lanesTop - 8);
+    const sidePad = 12.0;
+    final bodyLeft = sidePad;
+    final bodyWidth = max(12.0, width - sidePad * 2);
+    final bodyRight = bodyLeft + bodyWidth;
+
+    canvas.drawRect(
+      Rect.fromLTWH(0, periodTop, width, periodHeaderHeight),
+      Paint()..color = const Color(0xFFF1F5F9),
+    );
+    canvas.drawLine(
+      Offset(0, lanesTop),
+      Offset(width, lanesTop),
+      Paint()
+        ..color = const Color(0xFFE2E8F0)
+        ..strokeWidth = 1,
+    );
+
+    final colWidth = bodyWidth / periods.length;
+    final gridPaint = Paint()
+      ..color = const Color(0xFFE2E8F0)
+      ..strokeWidth = 1;
+
+    for (var i = 0; i < periods.length; i++) {
+      final colLeft = bodyLeft + i * colWidth;
+      if (i.isOdd) {
+        canvas.drawRect(
+          Rect.fromLTWH(colLeft, lanesTop, colWidth, lanesHeight + 8),
+          Paint()..color = const Color(0xFFF8FAFC),
+        );
+      }
+      if (i > 0) {
+        canvas.drawLine(
+          Offset(colLeft, periodTop),
+          Offset(colLeft, height),
+          gridPaint,
+        );
+      }
+      final pTp = TextPainter(
+        text: TextSpan(
+          text: periods[i],
+          style: const TextStyle(
+            color: Color(0xFF475569),
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: max(12.0, colWidth - 8));
+      pTp.paint(
+        canvas,
+        Offset(
+          colLeft + (colWidth - pTp.width) / 2,
+          periodTop + (periodHeaderHeight - pTp.height) / 2,
+        ),
+      );
+    }
+
+    // Horizontal lanes
+    final maxLaneIndex = payload.items.isEmpty
+        ? 2
+        : payload.items.map((item) => item.lane).reduce(max);
+    final laneCount = max(3, maxLaneIndex + 1);
+    final laneHeight = max(22.0, lanesHeight / laneCount);
+
+    final laneDividerPaint = Paint()
+      ..color = const Color(0xFFF1F5F9)
+      ..strokeWidth = 1;
+    for (var lane = 1; lane < laneCount; lane++) {
+      final y = lanesTop + lane * laneHeight;
+      canvas.drawLine(Offset(0, y), Offset(width, y), laneDividerPaint);
+    }
+
+    // Precompute geometry & anchors for items (used for dependency arrows + drawing)
+    final barHeight = min(26.0, max(14.0, laneHeight * 0.56));
+    final diamondRadius = min(10.0, barHeight * 0.46);
+    final anchors = <String, ({Offset left, Offset right})>{};
+    final barRects = <String, Rect>{};
+    final milestoneCenters = <String, Offset>{};
+
+    for (final item in payload.items) {
+      final yCenter = lanesTop + (item.lane + 0.5) * laneHeight;
+      final startX = bodyLeft + item.startFraction * bodyWidth;
+      final rawEndX = bodyLeft + item.endFraction * bodyWidth;
+      if (item.isMilestone) {
+        final cx = startX
+            .clamp(
+              bodyLeft + diamondRadius,
+              max(bodyLeft + diamondRadius, bodyRight - diamondRadius),
+            )
+            .toDouble();
+        final center = Offset(cx, yCenter);
+        milestoneCenters[item.id] = center;
+        anchors[item.id] = (
+          left: Offset(cx - diamondRadius, yCenter),
+          right: Offset(cx + diamondRadius, yCenter),
+        );
+      } else {
+        final minBarW = min(22.0, bodyWidth);
+        final leftX = startX
+            .clamp(bodyLeft, max(bodyLeft, bodyRight - minBarW))
+            .toDouble();
+        final rightX = max(
+          leftX + minBarW,
+          rawEndX,
+        ).clamp(leftX + minBarW, bodyRight).toDouble();
+        final barRect = Rect.fromLTWH(
+          leftX,
+          yCenter - barHeight / 2,
+          rightX - leftX,
+          barHeight,
+        );
+        barRects[item.id] = barRect;
+        anchors[item.id] = (
+          left: Offset(barRect.left, yCenter),
+          right: Offset(barRect.right, yCenter),
+        );
+      }
+    }
+
+    // Paint subtle dependency arrows between dependsOnIds items
+    final depPaint = Paint()
+      ..color = const Color(0xFF94A3B8)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final depArrowFill = Paint()..color = const Color(0xFF94A3B8);
+
+    for (final item in payload.items) {
+      final target = anchors[item.id];
+      if (target == null) continue;
+      for (final depId in item.dependsOnIds) {
+        if (depId == item.id) continue;
+        final source = anchors[depId];
+        if (source == null) continue;
+
+        final start = source.right;
+        final end = target.left;
+        final dx = max(14.0, (end.dx - start.dx).abs() * 0.45);
+        final path = Path()
+          ..moveTo(start.dx, start.dy)
+          ..cubicTo(
+            start.dx + dx,
+            start.dy,
+            end.dx - dx,
+            end.dy,
+            end.dx - 4,
+            end.dy,
+          );
+        canvas.drawPath(path, depPaint);
+
+        // Small arrowhead pointing into target left edge
+        final head = Path()
+          ..moveTo(end.dx, end.dy)
+          ..lineTo(end.dx - 5.5, end.dy - 3.2)
+          ..lineTo(end.dx - 5.5, end.dy + 3.2)
+          ..close();
+        canvas.drawPath(head, depArrowFill);
+      }
+    }
+
+    // Paint timeline bars and milestone diamonds
+    for (final item in payload.items) {
+      if (item.isMilestone) {
+        final center = milestoneCenters[item.id];
+        if (center == null) continue;
+        final diamond = Path()
+          ..moveTo(center.dx, center.dy - diamondRadius)
+          ..lineTo(center.dx + diamondRadius, center.dy)
+          ..lineTo(center.dx, center.dy + diamondRadius)
+          ..lineTo(center.dx - diamondRadius, center.dy)
+          ..close();
+        canvas.drawPath(diamond, Paint()..color = item.color);
+        canvas.drawPath(
+          diamond,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+
+        final label = item.title.trim();
+        if (label.isNotEmpty) {
+          final spaceRight = bodyRight - (center.dx + diamondRadius + 6);
+          final spaceLeft = (center.dx - diamondRadius - 6) - bodyLeft;
+          final placeRight = spaceRight >= 64 || spaceRight >= spaceLeft;
+          final maxW = max(20.0, placeRight ? spaceRight : spaceLeft);
+          final tp = TextPainter(
+            text: TextSpan(
+              text: label,
+              style: const TextStyle(
+                color: Color(0xFF0F172A),
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+            ellipsis: '…',
+          )..layout(maxWidth: maxW);
+          final labelX = placeRight
+              ? center.dx + diamondRadius + 6
+              : center.dx - diamondRadius - 6 - tp.width;
+          tp.paint(canvas, Offset(labelX, center.dy - tp.height / 2));
+        }
+      } else {
+        final barRect = barRects[item.id];
+        if (barRect == null) continue;
+        final barRRect = RRect.fromRectAndRadius(
+          barRect,
+          const Radius.circular(6),
+        );
+        canvas.drawRRect(barRRect, Paint()..color = item.color);
+        canvas.drawRRect(
+          barRRect.deflate(0.5),
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.22)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1,
+        );
+
+        final label = item.title.trim();
+        if (label.isNotEmpty && barRect.width > 24) {
+          final fgColor = item.color.computeLuminance() > 0.55
+              ? const Color(0xFF0F172A)
+              : Colors.white;
+          final tp = TextPainter(
+            text: TextSpan(
+              text: label,
+              style: TextStyle(
+                color: fgColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+            ellipsis: '…',
+          )..layout(maxWidth: max(8.0, barRect.width - 14));
+          tp.paint(
+            canvas,
+            Offset(barRect.left + 7, barRect.center.dy - tp.height / 2),
+          );
+        }
+      }
+    }
+
+    canvas.restore();
+
+    // Outer card border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
   }
 }

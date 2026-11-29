@@ -14236,6 +14236,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         activeTool == CanvasTool.nestedBoard ||
         activeTool == CanvasTool.tableGrid ||
         activeTool == CanvasTool.todoList ||
+        activeTool == CanvasTool.matrix2x2 ||
+        activeTool == CanvasTool.timeline ||
         activeTool == CanvasTool.document ||
         activeTool == CanvasTool.mermaid ||
         activeTool == CanvasTool.chart ||
@@ -14978,6 +14980,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: 180,
           height: 48,
           payload: ActionButtonPayload(),
+        );
+        break;
+      case CanvasTool.matrix2x2:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.matrix2x2,
+          x: pos.dx - 280,
+          y: pos.dy - 220,
+          width: 560,
+          height: 440,
+          payload: Matrix2x2Payload(),
+        );
+        break;
+      case CanvasTool.timeline:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.timeline,
+          x: pos.dx - 320,
+          y: pos.dy - 160,
+          width: 640,
+          height: 320,
+          payload: TimelinePayload(items: TimelinePayload.starterItems()),
         );
         break;
       case CanvasTool.text:

@@ -367,6 +367,42 @@ abstract final class CanvasToolRegistry {
       description: 'Place an interactive shortcut button on the canvas.',
       keywords: ['shortcut', 'trigger', 'jump', 'command', 'button', 'link'],
     ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.matrix2x2,
+      categoryId: 'org',
+      categoryTitle: 'Structure',
+      icon: Icons.grid_view_outlined,
+      label: '2×2 Matrix',
+      description:
+          'Prioritize ideas across a 2×2 impact vs. effort quadrant matrix.',
+      keywords: [
+        'matrix',
+        '2x2',
+        'quadrant',
+        'prioritization',
+        'impact',
+        'effort',
+        'eisenhower',
+      ],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.timeline,
+      categoryId: 'org',
+      categoryTitle: 'Structure',
+      icon: Icons.timeline_outlined,
+      label: 'Timeline / Roadmap',
+      description:
+          'Plan project milestones, lanes, and dependencies on a timeline.',
+      keywords: [
+        'timeline',
+        'roadmap',
+        'gantt',
+        'milestone',
+        'schedule',
+        'quarter',
+        'plan',
+      ],
+    ),
 
     // Media & Cards
     CanvasToolDescriptor(

@@ -337,6 +337,12 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           Icons.smart_button_outlined,
           'Action Button',
         ),
+        ToolItem(CanvasTool.matrix2x2, Icons.grid_view_outlined, '2×2 Matrix'),
+        ToolItem(
+          CanvasTool.timeline,
+          Icons.timeline_outlined,
+          'Timeline / Roadmap',
+        ),
       ],
     ),
     ToolCategory(
