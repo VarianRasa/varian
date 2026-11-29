@@ -491,6 +491,40 @@ abstract final class CanvasToolRegistry {
       keywords: ['feedback', 'review', 'thread', 'discuss', 'chat'],
       requiresCollaboration: true,
     ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.poll,
+      categoryId: 'collab',
+      categoryTitle: 'Feedback',
+      icon: Icons.poll_outlined,
+      label: 'Poll',
+      description: 'Run a live team poll with instant vote bars.',
+      keywords: ['poll', 'vote', 'survey', 'feedback', 'engage', 'question'],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.alignmentScale,
+      categoryId: 'collab',
+      categoryTitle: 'Feedback',
+      icon: Icons.linear_scale_outlined,
+      label: 'Alignment Scale',
+      description: 'Gauge team alignment along a continuous consensus scale.',
+      keywords: [
+        'alignment',
+        'scale',
+        'consensus',
+        'slider',
+        'spectrum',
+        'engage',
+      ],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.spinnerWheel,
+      categoryId: 'collab',
+      categoryTitle: 'Feedback',
+      icon: Icons.casino_outlined,
+      label: 'Spinner Wheel',
+      description: 'Spin a wheel to pick a random participant or option.',
+      keywords: ['spinner', 'wheel', 'random', 'picker', 'raffle', 'engage'],
+    ),
   ];
 
   static final Map<CanvasTool, CanvasToolDescriptor> _byToolMap = {

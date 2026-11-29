@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'component_payload.dart';
 import 'connector_edge.dart';
@@ -62,6 +63,9 @@ enum NodeType {
   actionButton,
   matrix2x2,
   timeline,
+  poll,
+  alignmentScale,
+  spinnerWheel,
 }
 
 abstract class NodePayload {
@@ -156,6 +160,12 @@ abstract class NodePayload {
         return Matrix2x2Payload.fromJson(json);
       case NodeType.timeline:
         return TimelinePayload.fromJson(json);
+      case NodeType.poll:
+        return PollPayload.fromJson(json);
+      case NodeType.alignmentScale:
+        return AlignmentScalePayload.fromJson(json);
+      case NodeType.spinnerWheel:
+        return SpinnerWheelPayload.fromJson(json);
     }
   }
 }
@@ -5340,6 +5350,399 @@ class TimelinePayload extends NodePayload {
     title: title ?? this.title,
     periodLabels: periodLabels ?? List<String>.from(this.periodLabels),
     items: items ?? [for (final item in this.items) item.clone()],
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class PollOption {
+  final String id;
+  final String label;
+  final List<String> voterIds;
+
+  PollOption({
+    required this.id,
+    required this.label,
+    List<String> voterIds = const [],
+  }) : voterIds = List<String>.unmodifiable(
+         voterIds.where((id) => id.isNotEmpty).toSet(),
+       );
+
+  factory PollOption.fromJson(Map<String, dynamic> json) {
+    final rawId = json['id'];
+    final rawLabel = json['label'];
+    final rawVoters = json['voterIds'];
+    final voters = <String>[
+      if (rawVoters is List)
+        for (final entry in rawVoters)
+          if (entry is String && entry.isNotEmpty) entry,
+    ];
+    return PollOption(
+      id: rawId is String && rawId.isNotEmpty ? rawId : 'option',
+      label: rawLabel is String ? rawLabel : 'Option',
+      voterIds: voters,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'label': label,
+    'voterIds': List<String>.from(voterIds),
+  };
+
+  PollOption clone() =>
+      PollOption(id: id, label: label, voterIds: List<String>.from(voterIds));
+
+  PollOption copyWith({String? id, String? label, List<String>? voterIds}) =>
+      PollOption(
+        id: id ?? this.id,
+        label: label ?? this.label,
+        voterIds: voterIds ?? List<String>.from(this.voterIds),
+      );
+}
+
+class PollPayload extends NodePayload {
+  static List<PollOption> defaultOptions() => [
+    PollOption(id: 'opt-1', label: 'Option A'),
+    PollOption(id: 'opt-2', label: 'Option B'),
+    PollOption(id: 'opt-3', label: 'Option C'),
+  ];
+
+  final String question;
+  final List<PollOption> options;
+  final bool isAnonymous;
+  final bool allowMultiple;
+
+  PollPayload({
+    this.question = 'Team Poll',
+    List<PollOption>? options,
+    this.isAnonymous = false,
+    this.allowMultiple = false,
+    super.hotspotTargetFrameId,
+  }) : options = List<PollOption>.unmodifiable(
+         options == null || options.isEmpty ? defaultOptions() : options,
+       );
+
+  int get totalVotes =>
+      options.fold<int>(0, (sum, option) => sum + option.voterIds.length);
+
+  PollPayload withVote(String optionId, String userId) {
+    final trimmedUser = userId.trim();
+    if (trimmedUser.isEmpty) return clone();
+    final targetIndex = options.indexWhere((option) => option.id == optionId);
+    if (targetIndex < 0) return clone();
+
+    final alreadyVotedTarget = options[targetIndex].voterIds.contains(
+      trimmedUser,
+    );
+    final updatedOptions = <PollOption>[];
+    for (var i = 0; i < options.length; i++) {
+      final option = options[i];
+      if (allowMultiple) {
+        if (i == targetIndex) {
+          final nextVoters = List<String>.from(option.voterIds);
+          if (alreadyVotedTarget) {
+            nextVoters.remove(trimmedUser);
+          } else {
+            nextVoters.add(trimmedUser);
+          }
+          updatedOptions.add(option.copyWith(voterIds: nextVoters));
+        } else {
+          updatedOptions.add(option.clone());
+        }
+      } else {
+        final nextVoters = option.voterIds
+            .where((id) => id != trimmedUser)
+            .toList(growable: true);
+        if (i == targetIndex && !alreadyVotedTarget) {
+          nextVoters.add(trimmedUser);
+        }
+        updatedOptions.add(option.copyWith(voterIds: nextVoters));
+      }
+    }
+
+    return copyWith(options: updatedOptions);
+  }
+
+  factory PollPayload.fromJson(Map<String, dynamic> json) {
+    final rawQuestion = json['question'];
+    final rawOptions = json['options'];
+    final rawAnonymous = json['isAnonymous'];
+    final rawAllowMultiple = json['allowMultiple'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedOptions = <PollOption>[
+      if (rawOptions is List)
+        for (final entry in rawOptions)
+          if (entry is Map)
+            PollOption.fromJson(Map<String, dynamic>.from(entry)),
+    ];
+
+    return PollPayload(
+      question: rawQuestion is String && rawQuestion.isNotEmpty
+          ? rawQuestion
+          : 'Team Poll',
+      options: parsedOptions.isEmpty ? null : parsedOptions,
+      isAnonymous: rawAnonymous is bool ? rawAnonymous : false,
+      allowMultiple: rawAllowMultiple is bool ? rawAllowMultiple : false,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'question': question,
+    'options': [for (final option in options) option.toJson()],
+    'isAnonymous': isAnonymous,
+    'allowMultiple': allowMultiple,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  PollPayload clone() => PollPayload(
+    question: question,
+    options: [for (final option in options) option.clone()],
+    isAnonymous: isAnonymous,
+    allowMultiple: allowMultiple,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  PollPayload copyWith({
+    String? question,
+    List<PollOption>? options,
+    bool? isAnonymous,
+    bool? allowMultiple,
+    String? hotspotTargetFrameId,
+  }) => PollPayload(
+    question: question ?? this.question,
+    options: options ?? [for (final option in this.options) option.clone()],
+    isAnonymous: isAnonymous ?? this.isAnonymous,
+    allowMultiple: allowMultiple ?? this.allowMultiple,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class AlignmentScalePayload extends NodePayload {
+  final String prompt;
+  final String minLabel;
+  final String maxLabel;
+  final Map<String, double> markersByUser;
+
+  AlignmentScalePayload({
+    this.prompt = 'How aligned are we?',
+    this.minLabel = 'Strongly Disagree',
+    this.maxLabel = 'Strongly Agree',
+    Map<String, double>? markersByUser,
+    super.hotspotTargetFrameId,
+  }) : markersByUser = Map<String, double>.unmodifiable({
+         if (markersByUser != null)
+           for (final entry in markersByUser.entries)
+             if (entry.key.isNotEmpty) entry.key: _clampPosition(entry.value),
+       });
+
+  static double _clampPosition(double value) {
+    if (!value.isFinite) return 0.5;
+    return value.clamp(0.0, 1.0).toDouble();
+  }
+
+  double? get averagePosition {
+    if (markersByUser.isEmpty) return null;
+    var sum = 0.0;
+    for (final value in markersByUser.values) {
+      sum += value;
+    }
+    return sum / markersByUser.length;
+  }
+
+  AlignmentScalePayload withMarker(String userId, double position) {
+    final trimmedUser = userId.trim();
+    if (trimmedUser.isEmpty) return clone();
+    final nextMarkers = Map<String, double>.from(markersByUser);
+    nextMarkers[trimmedUser] = _clampPosition(position);
+    return copyWith(markersByUser: nextMarkers);
+  }
+
+  factory AlignmentScalePayload.fromJson(Map<String, dynamic> json) {
+    final rawPrompt = json['prompt'];
+    final rawMinLabel = json['minLabel'];
+    final rawMaxLabel = json['maxLabel'];
+    final rawMarkers = json['markersByUser'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedMarkers = <String, double>{};
+    if (rawMarkers is Map) {
+      for (final entry in rawMarkers.entries) {
+        final key = entry.key;
+        final val = entry.value;
+        if (key is String && key.isNotEmpty && val is num) {
+          parsedMarkers[key] = _clampPosition(val.toDouble());
+        }
+      }
+    }
+
+    return AlignmentScalePayload(
+      prompt: rawPrompt is String && rawPrompt.isNotEmpty
+          ? rawPrompt
+          : 'How aligned are we?',
+      minLabel: rawMinLabel is String && rawMinLabel.isNotEmpty
+          ? rawMinLabel
+          : 'Strongly Disagree',
+      maxLabel: rawMaxLabel is String && rawMaxLabel.isNotEmpty
+          ? rawMaxLabel
+          : 'Strongly Agree',
+      markersByUser: parsedMarkers,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'prompt': prompt,
+    'minLabel': minLabel,
+    'maxLabel': maxLabel,
+    'markersByUser': Map<String, double>.from(markersByUser),
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  AlignmentScalePayload clone() => AlignmentScalePayload(
+    prompt: prompt,
+    minLabel: minLabel,
+    maxLabel: maxLabel,
+    markersByUser: Map<String, double>.from(markersByUser),
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  AlignmentScalePayload copyWith({
+    String? prompt,
+    String? minLabel,
+    String? maxLabel,
+    Map<String, double>? markersByUser,
+    String? hotspotTargetFrameId,
+  }) => AlignmentScalePayload(
+    prompt: prompt ?? this.prompt,
+    minLabel: minLabel ?? this.minLabel,
+    maxLabel: maxLabel ?? this.maxLabel,
+    markersByUser:
+        markersByUser ?? Map<String, double>.from(this.markersByUser),
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class SpinnerWheelPayload extends NodePayload {
+  static const List<String> defaultSegments = [
+    'Option 1',
+    'Option 2',
+    'Option 3',
+    'Option 4',
+    'Option 5',
+    'Option 6',
+  ];
+
+  final String title;
+  final List<String> segments;
+  final int? selectedIndex;
+  final double spinAngleRadians;
+
+  SpinnerWheelPayload({
+    this.title = 'Spinner Wheel',
+    List<String>? segments,
+    int? selectedIndex,
+    double spinAngleRadians = 0.0,
+    super.hotspotTargetFrameId,
+  }) : segments = List<String>.unmodifiable(
+         segments == null || segments.isEmpty ? defaultSegments : segments,
+       ),
+       selectedIndex = _normalizeIndex(
+         selectedIndex,
+         segments == null || segments.isEmpty
+             ? defaultSegments.length
+             : segments.length,
+       ),
+       spinAngleRadians = spinAngleRadians.isFinite ? spinAngleRadians : 0.0;
+
+  static int? _normalizeIndex(int? index, int length) {
+    if (index == null || length <= 0) return null;
+    if (index < 0 || index >= length) return null;
+    return index;
+  }
+
+  SpinnerWheelPayload spinDeterministic(int seed) {
+    if (segments.isEmpty) {
+      return copyWith(clearSelectedIndex: true);
+    }
+    final rng = math.Random(seed);
+    final nextIndex = rng.nextInt(segments.length);
+    final sweep = (2 * math.pi) / segments.length;
+    final extraTurns = (3 + rng.nextInt(3)) * (2 * math.pi);
+    // Align selected slice center under the top pointer (-pi / 2).
+    final alignedAngle = -math.pi / 2 - (nextIndex + 0.5) * sweep;
+    final nextAngle = extraTurns + alignedAngle;
+    return copyWith(selectedIndex: nextIndex, spinAngleRadians: nextAngle);
+  }
+
+  factory SpinnerWheelPayload.fromJson(Map<String, dynamic> json) {
+    final rawTitle = json['title'];
+    final rawSegments = json['segments'];
+    final rawSelectedIndex = json['selectedIndex'];
+    final rawAngle = json['spinAngleRadians'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedSegments = <String>[
+      if (rawSegments is List)
+        for (final entry in rawSegments)
+          if (entry is String && entry.isNotEmpty) entry,
+    ];
+
+    return SpinnerWheelPayload(
+      title: rawTitle is String && rawTitle.isNotEmpty
+          ? rawTitle
+          : 'Spinner Wheel',
+      segments: parsedSegments.isEmpty ? null : parsedSegments,
+      selectedIndex: rawSelectedIndex is num && rawSelectedIndex.isFinite
+          ? rawSelectedIndex.toInt()
+          : null,
+      spinAngleRadians: rawAngle is num && rawAngle.isFinite
+          ? rawAngle.toDouble()
+          : 0.0,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'segments': List<String>.from(segments),
+    if (selectedIndex != null) 'selectedIndex': selectedIndex,
+    'spinAngleRadians': spinAngleRadians,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  SpinnerWheelPayload clone() => SpinnerWheelPayload(
+    title: title,
+    segments: List<String>.from(segments),
+    selectedIndex: selectedIndex,
+    spinAngleRadians: spinAngleRadians,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  SpinnerWheelPayload copyWith({
+    String? title,
+    List<String>? segments,
+    int? selectedIndex,
+    bool clearSelectedIndex = false,
+    double? spinAngleRadians,
+    String? hotspotTargetFrameId,
+  }) => SpinnerWheelPayload(
+    title: title ?? this.title,
+    segments: segments ?? List<String>.from(this.segments),
+    selectedIndex: clearSelectedIndex
+        ? null
+        : (selectedIndex ?? this.selectedIndex),
+    spinAngleRadians: spinAngleRadians ?? this.spinAngleRadians,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
   );
 }

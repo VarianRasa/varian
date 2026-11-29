@@ -54,6 +54,9 @@ enum CanvasTool {
   actionButton,
   matrix2x2,
   timeline,
+  poll,
+  alignmentScale,
+  spinnerWheel,
 }
 
 const double minBrushWidth = 1.0;

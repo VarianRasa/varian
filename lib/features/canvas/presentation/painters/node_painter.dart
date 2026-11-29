@@ -208,6 +208,15 @@ class NodePainter {
       case NodeType.timeline:
         _paintTimeline(canvas, node);
         break;
+      case NodeType.poll:
+        _paintPoll(canvas, node);
+        break;
+      case NodeType.alignmentScale:
+        _paintAlignmentScale(canvas, node);
+        break;
+      case NodeType.spinnerWheel:
+        _paintSpinnerWheel(canvas, node);
+        break;
       case NodeType.mindMapNode:
         _paintMindMapNode(canvas, node, renderTokens);
         break;
@@ -8129,6 +8138,643 @@ class NodePainter {
           );
         }
       }
+    }
+
+    canvas.restore();
+
+    // Outer card border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+  }
+
+  static void _paintPoll(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is PollPayload
+        ? node.payload as PollPayload
+        : PollPayload();
+    final width = max(120.0, node.width);
+    final height = max(100.0, node.height);
+    final rect = Rect.fromLTWH(0, 0, width, height);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+
+    // Card background
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    // Header band
+    final headerHeight = min(46.0, height * 0.28);
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, width, headerHeight),
+      Paint()..color = const Color(0xFFF8FAFC),
+    );
+    canvas.drawLine(
+      Offset(0, headerHeight),
+      Offset(width, headerHeight),
+      Paint()
+        ..color = const Color(0xFFE2E8F0)
+        ..strokeWidth = 1,
+    );
+
+    // Total votes badge on right of header
+    final totalVotes = payload.totalVotes;
+    final badgeText = totalVotes == 1 ? '1 vote' : '$totalVotes votes';
+    final badgeTp = TextPainter(
+      text: TextSpan(
+        text: badgeText,
+        style: const TextStyle(
+          color: Color(0xFF475569),
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final badgeWidth = badgeTp.width + 14;
+    final badgeHeight = 20.0;
+    final badgeRect = Rect.fromLTWH(
+      max(12.0, width - badgeWidth - 12),
+      (headerHeight - badgeHeight) / 2,
+      badgeWidth,
+      badgeHeight,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(badgeRect, const Radius.circular(10)),
+      Paint()..color = const Color(0xFFE2E8F0),
+    );
+    badgeTp.paint(
+      canvas,
+      Offset(badgeRect.left + 7, badgeRect.center.dy - badgeTp.height / 2),
+    );
+
+    // Question title
+    final questionMaxW = max(32.0, badgeRect.left - 22);
+    final questionTp = TextPainter(
+      text: TextSpan(
+        text: payload.question,
+        style: const TextStyle(
+          color: Color(0xFF0F172A),
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: questionMaxW);
+    questionTp.paint(
+      canvas,
+      Offset(14, (headerHeight - questionTp.height) / 2),
+    );
+
+    // Option rows with progress bars
+    final options = payload.options;
+    final bodyTop = headerHeight + 12;
+    final bodyBottom = height - 12;
+    final bodyHeight = max(24.0, bodyBottom - bodyTop);
+    const barPalette = <Color>[
+      Color(0xFF2563EB),
+      Color(0xFF0D9488),
+      Color(0xFF7C3AED),
+      Color(0xFFD97706),
+      Color(0xFFDB2777),
+      Color(0xFF059669),
+    ];
+
+    if (options.isNotEmpty) {
+      final rowGap = 8.0;
+      final availableRowHeight =
+          (bodyHeight - rowGap * (options.length - 1)) / options.length;
+      final rowHeight = max(22.0, min(52.0, availableRowHeight));
+      final barTrackLeft = 14.0;
+      final barTrackWidth = max(24.0, width - 28.0);
+
+      for (var i = 0; i < options.length; i++) {
+        final option = options[i];
+        final y = bodyTop + i * (rowHeight + rowGap);
+        if (y + 16 > height) break;
+
+        final votes = option.voterIds.length;
+        final fraction = totalVotes > 0 ? votes / totalVotes : 0.0;
+        final pct = (fraction * 100).round();
+        final accent = barPalette[i % barPalette.length];
+
+        // Count & percentage on right
+        final statTp = TextPainter(
+          text: TextSpan(
+            text: '$votes ($pct%)',
+            style: const TextStyle(
+              color: Color(0xFF475569),
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout();
+        final labelMaxW = max(24.0, barTrackWidth - statTp.width - 10);
+        final labelTp = TextPainter(
+          text: TextSpan(
+            text: option.label,
+            style: const TextStyle(
+              color: Color(0xFF1E293B),
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(maxWidth: labelMaxW);
+
+        labelTp.paint(canvas, Offset(barTrackLeft, y));
+        statTp.paint(
+          canvas,
+          Offset(barTrackLeft + barTrackWidth - statTp.width, y),
+        );
+
+        // Progress bar track
+        final barY = y + labelTp.height + 5;
+        final barH = max(6.0, min(10.0, rowHeight - labelTp.height - 8));
+        final trackRect = Rect.fromLTWH(
+          barTrackLeft,
+          barY,
+          barTrackWidth,
+          barH,
+        );
+        final trackRRect = RRect.fromRectAndRadius(
+          trackRect,
+          Radius.circular(barH / 2),
+        );
+        canvas.drawRRect(trackRRect, Paint()..color = const Color(0xFFF1F5F9));
+
+        if (fraction > 0) {
+          final fillW = max(barH, barTrackWidth * fraction);
+          final fillRect = Rect.fromLTWH(
+            barTrackLeft,
+            barY,
+            min(barTrackWidth, fillW),
+            barH,
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(fillRect, Radius.circular(barH / 2)),
+            Paint()..color = accent,
+          );
+        }
+      }
+    }
+
+    canvas.restore();
+
+    // Outer card border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+  }
+
+  static void _paintAlignmentScale(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is AlignmentScalePayload
+        ? node.payload as AlignmentScalePayload
+        : AlignmentScalePayload();
+    final width = max(160.0, node.width);
+    final height = max(100.0, node.height);
+    final rect = Rect.fromLTWH(0, 0, width, height);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+
+    // Card background
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    // Header band
+    final headerHeight = min(44.0, height * 0.3);
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, width, headerHeight),
+      Paint()..color = const Color(0xFFF8FAFC),
+    );
+    canvas.drawLine(
+      Offset(0, headerHeight),
+      Offset(width, headerHeight),
+      Paint()
+        ..color = const Color(0xFFE2E8F0)
+        ..strokeWidth = 1,
+    );
+
+    final count = payload.markersByUser.length;
+    final countLabel = count == 1 ? '1 marker' : '$count markers';
+    final countTp = TextPainter(
+      text: TextSpan(
+        text: countLabel,
+        style: const TextStyle(
+          color: Color(0xFF475569),
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final badgeW = countTp.width + 14;
+    final badgeRect = Rect.fromLTWH(
+      max(12.0, width - badgeW - 12),
+      (headerHeight - 20) / 2,
+      badgeW,
+      20,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(badgeRect, const Radius.circular(10)),
+      Paint()..color = const Color(0xFFE2E8F0),
+    );
+    countTp.paint(
+      canvas,
+      Offset(badgeRect.left + 7, badgeRect.center.dy - countTp.height / 2),
+    );
+
+    final promptTp = TextPainter(
+      text: TextSpan(
+        text: payload.prompt,
+        style: const TextStyle(
+          color: Color(0xFF0F172A),
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(32.0, badgeRect.left - 22));
+    promptTp.paint(canvas, Offset(14, (headerHeight - promptTp.height) / 2));
+
+    // Gradient horizontal track
+    final trackLeft = 20.0;
+    final trackRight = max(trackLeft + 40.0, width - 20.0);
+    final trackWidth = trackRight - trackLeft;
+    final trackCenterY = headerHeight + (height - headerHeight) * 0.46;
+    const trackHeight = 10.0;
+    final trackRect = Rect.fromLTWH(
+      trackLeft,
+      trackCenterY - trackHeight / 2,
+      trackWidth,
+      trackHeight,
+    );
+    final trackRRect = RRect.fromRectAndRadius(
+      trackRect,
+      const Radius.circular(5),
+    );
+    canvas.drawRRect(
+      trackRRect,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [Color(0xFFF87171), Color(0xFFFBBF24), Color(0xFF34D399)],
+        ).createShader(trackRect),
+    );
+
+    // Subtle tick marks at 0%, 50%, 100%
+    final tickPaint = Paint()
+      ..color = const Color(0xFF94A3B8)
+      ..strokeWidth = 1;
+    for (final frac in const [0.0, 0.5, 1.0]) {
+      final tx = trackLeft + frac * trackWidth;
+      canvas.drawLine(
+        Offset(tx, trackRect.bottom + 3),
+        Offset(tx, trackRect.bottom + 8),
+        tickPaint,
+      );
+    }
+
+    // Participant dots
+    const dotPalette = <Color>[
+      Color(0xFF2563EB),
+      Color(0xFF7C3AED),
+      Color(0xFF0D9488),
+      Color(0xFFD97706),
+      Color(0xFFDB2777),
+      Color(0xFF4F46E5),
+    ];
+    final sortedKeys = payload.markersByUser.keys.toList()..sort();
+    for (var i = 0; i < sortedKeys.length; i++) {
+      final pos = payload.markersByUser[sortedKeys[i]]!.clamp(0.0, 1.0);
+      final cx = trackLeft + pos * trackWidth;
+      final cy = trackCenterY;
+      final dotColor = dotPalette[i % dotPalette.length];
+      canvas.drawCircle(Offset(cx, cy), 6.5, Paint()..color = dotColor);
+      canvas.drawCircle(
+        Offset(cx, cy),
+        6.5,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8,
+      );
+    }
+
+    // Average indicator marker (diamond above track)
+    final avg = payload.averagePosition;
+    if (avg != null) {
+      final avgX = trackLeft + avg.clamp(0.0, 1.0) * trackWidth;
+      final tipY = trackRect.top - 4;
+      final diamond = Path()
+        ..moveTo(avgX, tipY)
+        ..lineTo(avgX - 6, tipY - 8)
+        ..lineTo(avgX, tipY - 16)
+        ..lineTo(avgX + 6, tipY - 8)
+        ..close();
+      canvas.drawPath(diamond, Paint()..color = const Color(0xFF0F172A));
+      canvas.drawPath(
+        diamond,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+
+      final avgTp = TextPainter(
+        text: TextSpan(
+          text: 'Avg ${(avg * 100).round()}%',
+          style: const TextStyle(
+            color: Color(0xFF0F172A),
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      final avgLabelX = (avgX - avgTp.width / 2)
+          .clamp(10.0, max(10.0, width - avgTp.width - 10.0))
+          .toDouble();
+      final avgLabelY = max(headerHeight + 4, tipY - 16 - avgTp.height - 2);
+      avgTp.paint(canvas, Offset(avgLabelX, avgLabelY));
+    }
+
+    // Min & max labels below track
+    final labelY = min(height - 22.0, trackRect.bottom + 12.0);
+    final halfWidth = max(24.0, trackWidth * 0.46);
+    final minTp = TextPainter(
+      text: TextSpan(
+        text: payload.minLabel,
+        style: const TextStyle(
+          color: Color(0xFF64748B),
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: halfWidth);
+    minTp.paint(canvas, Offset(trackLeft, labelY));
+
+    final maxTp = TextPainter(
+      text: TextSpan(
+        text: payload.maxLabel,
+        style: const TextStyle(
+          color: Color(0xFF64748B),
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: halfWidth);
+    maxTp.paint(canvas, Offset(trackRight - maxTp.width, labelY));
+
+    canvas.restore();
+
+    // Outer card border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = const Color(0xFFCBD5E1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+  }
+
+  static void _paintSpinnerWheel(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is SpinnerWheelPayload
+        ? node.payload as SpinnerWheelPayload
+        : SpinnerWheelPayload();
+    final width = max(140.0, node.width);
+    final height = max(160.0, node.height);
+    final rect = Rect.fromLTWH(0, 0, width, height);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+
+    // Card background
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    // Header band
+    final headerHeight = min(40.0, height * 0.18);
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, width, headerHeight),
+      Paint()..color = const Color(0xFFF8FAFC),
+    );
+    canvas.drawLine(
+      Offset(0, headerHeight),
+      Offset(width, headerHeight),
+      Paint()
+        ..color = const Color(0xFFE2E8F0)
+        ..strokeWidth = 1,
+    );
+
+    final titleTp = TextPainter(
+      text: TextSpan(
+        text: payload.title,
+        style: const TextStyle(
+          color: Color(0xFF0F172A),
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(24.0, width - 28));
+    titleTp.paint(
+      canvas,
+      Offset((width - titleTp.width) / 2, (headerHeight - titleTp.height) / 2),
+    );
+
+    final hasWinner =
+        payload.selectedIndex != null &&
+        payload.selectedIndex! >= 0 &&
+        payload.selectedIndex! < payload.segments.length;
+    final bannerReserve = hasWinner ? 40.0 : 12.0;
+
+    final bodyTop = headerHeight + 14;
+    final bodyBottom = max(bodyTop + 24.0, height - bannerReserve);
+    final bodyHeight = bodyBottom - bodyTop;
+    final radius = max(18.0, min((width - 36) / 2, bodyHeight / 2) - 4);
+    final center = Offset(width / 2, bodyTop + bodyHeight / 2);
+
+    const pastelSlices = <Color>[
+      Color(0xFFBFDBFE), // soft blue
+      Color(0xFFFDE68A), // soft amber
+      Color(0xFFA7F3D0), // soft emerald
+      Color(0xFFFBCFE8), // soft pink
+      Color(0xFFDDD6FE), // soft violet
+      Color(0xFFFED7AA), // soft orange
+      Color(0xFFBAE6FD), // soft sky
+      Color(0xFFE9D5FF), // soft purple
+    ];
+
+    final segments = payload.segments;
+    final sliceCount = segments.length;
+    if (sliceCount > 0) {
+      final sweep = (2 * pi) / sliceCount;
+      final wheelRect = Rect.fromCircle(center: center, radius: radius);
+
+      for (var i = 0; i < sliceCount; i++) {
+        final startAngle = payload.spinAngleRadians + i * sweep;
+        final isWinner = hasWinner && payload.selectedIndex == i;
+        final sliceColor = pastelSlices[i % pastelSlices.length];
+        canvas.drawArc(
+          wheelRect,
+          startAngle,
+          sweep,
+          true,
+          Paint()..color = sliceColor,
+        );
+        canvas.drawArc(
+          wheelRect,
+          startAngle,
+          sweep,
+          true,
+          Paint()
+            ..color = isWinner ? const Color(0xFF0F172A) : Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = isWinner ? 2.2 : 1.5,
+        );
+
+        // Segment label along slice mid-angle
+        final midAngle = startAngle + sweep / 2;
+        final labelRadius = radius * 0.62;
+        final labelPos = Offset(
+          center.dx + cos(midAngle) * labelRadius,
+          center.dy + sin(midAngle) * labelRadius,
+        );
+        final maxLabelW = max(16.0, radius * 0.68);
+        final segTp = TextPainter(
+          text: TextSpan(
+            text: segments[i],
+            style: TextStyle(
+              color: const Color(0xFF0F172A),
+              fontSize: radius < 56 ? 8.5 : 10.5,
+              fontWeight: isWinner ? FontWeight.w800 : FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(maxWidth: maxLabelW);
+
+        canvas.save();
+        canvas.translate(labelPos.dx, labelPos.dy);
+        // Keep text upright when on left half of wheel
+        var textAngle = midAngle % (2 * pi);
+        if (textAngle < 0) textAngle += 2 * pi;
+        if (textAngle > pi / 2 && textAngle < 3 * pi / 2) {
+          textAngle += pi;
+        }
+        canvas.rotate(textAngle);
+        segTp.paint(canvas, Offset(-segTp.width / 2, -segTp.height / 2));
+        canvas.restore();
+      }
+
+      // Outer wheel ring
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..color = const Color(0xFF94A3B8)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+
+      // Center hub
+      canvas.drawCircle(
+        center,
+        max(8.0, radius * 0.14),
+        Paint()..color = Colors.white,
+      );
+      canvas.drawCircle(
+        center,
+        max(8.0, radius * 0.14),
+        Paint()
+          ..color = const Color(0xFF0F172A)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8,
+      );
+
+      // Top pointer triangle pointing down into 12 o'clock
+      final pointerTipY = center.dy - radius + 5;
+      final pointerTopY = max(headerHeight + 2, center.dy - radius - 11);
+      final pointerPath = Path()
+        ..moveTo(center.dx, pointerTipY)
+        ..lineTo(center.dx - 8, pointerTopY)
+        ..lineTo(center.dx + 8, pointerTopY)
+        ..close();
+      canvas.drawPath(pointerPath, Paint()..color = const Color(0xFFEF4444));
+      canvas.drawPath(
+        pointerPath,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+    }
+
+    // Highlighted winner banner when selectedIndex != null
+    if (hasWinner) {
+      final winnerText = 'Winner: ${segments[payload.selectedIndex!]}';
+      final bannerRect = Rect.fromLTWH(12, height - 34, width - 24, 24);
+      final bannerRRect = RRect.fromRectAndRadius(
+        bannerRect,
+        const Radius.circular(8),
+      );
+      canvas.drawRRect(bannerRRect, Paint()..color = const Color(0xFFFEF3C7));
+      canvas.drawRRect(
+        bannerRRect,
+        Paint()
+          ..color = const Color(0xFFF59E0B)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+      final winnerTp = TextPainter(
+        text: TextSpan(
+          text: winnerText,
+          style: const TextStyle(
+            color: Color(0xFF92400E),
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: max(20.0, bannerRect.width - 16));
+      winnerTp.paint(
+        canvas,
+        Offset(
+          bannerRect.center.dx - winnerTp.width / 2,
+          bannerRect.center.dy - winnerTp.height / 2,
+        ),
+      );
     }
 
     canvas.restore();

@@ -370,6 +370,17 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       defaultIcon: Icons.chat_bubble_outline,
       items: [
         ToolItem(CanvasTool.comment, Icons.chat_bubble_outline, 'Comment (M)'),
+        ToolItem(CanvasTool.poll, Icons.poll_outlined, 'Poll'),
+        ToolItem(
+          CanvasTool.alignmentScale,
+          Icons.linear_scale_outlined,
+          'Alignment Scale',
+        ),
+        ToolItem(
+          CanvasTool.spinnerWheel,
+          Icons.casino_outlined,
+          'Spinner Wheel',
+        ),
       ],
     ),
   ];

@@ -10187,6 +10187,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
+    if (hit.type == NodeType.spinnerWheel &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is SpinnerWheelPayload) {
+      final payload = hit.payload as SpinnerWheelPayload;
+      final seed =
+          DateTime.now().microsecondsSinceEpoch ^
+          hit.id.hashCode ^
+          (payload.selectedIndex ?? 0);
+      final updatedNode = hit.copyWith(
+        payload: payload.spinDeterministic(seed),
+      );
+      ref
+          .read(documentNodesProvider.notifier)
+          .executeCommand(
+            UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
+          );
+      return;
+    }
+
     if (hit.type == NodeType.actionButton &&
         hit.payload is ActionButtonPayload) {
       _executeActionButton(hit.payload as ActionButtonPayload);
@@ -14380,6 +14400,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         activeTool == CanvasTool.todoList ||
         activeTool == CanvasTool.matrix2x2 ||
         activeTool == CanvasTool.timeline ||
+        activeTool == CanvasTool.poll ||
+        activeTool == CanvasTool.alignmentScale ||
+        activeTool == CanvasTool.spinnerWheel ||
         activeTool == CanvasTool.document ||
         activeTool == CanvasTool.mermaid ||
         activeTool == CanvasTool.chart ||
@@ -15144,6 +15167,39 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: 640,
           height: 320,
           payload: TimelinePayload(items: TimelinePayload.starterItems()),
+        );
+        break;
+      case CanvasTool.poll:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.poll,
+          x: pos.dx - 170,
+          y: pos.dy - 130,
+          width: 340,
+          height: 260,
+          payload: PollPayload(),
+        );
+        break;
+      case CanvasTool.alignmentScale:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.alignmentScale,
+          x: pos.dx - 210,
+          y: pos.dy - 90,
+          width: 420,
+          height: 180,
+          payload: AlignmentScalePayload(),
+        );
+        break;
+      case CanvasTool.spinnerWheel:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.spinnerWheel,
+          x: pos.dx - 160,
+          y: pos.dy - 180,
+          width: 320,
+          height: 360,
+          payload: SpinnerWheelPayload(),
         );
         break;
       case CanvasTool.text:
