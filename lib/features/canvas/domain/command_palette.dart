@@ -143,6 +143,16 @@ class CanvasCommandCatalog {
         keywords: ['bulk', 'sticky', 'notes', 'batch', 'brainstorm'],
       ),
       CanvasCommandDescriptor(
+        id: 'ai.run_selected_flow',
+        title: 'Run selected AI Flow node',
+        description:
+            'Execute the selected AI Flow node against connected upstream inputs.',
+        category: CanvasCommandCategory.create,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['ai', 'flow', 'run', 'workflow', 'generate'],
+      ),
+      CanvasCommandDescriptor(
         id: 'history.undo',
         title: 'Undo',
         description: 'Undo the most recent canvas command.',

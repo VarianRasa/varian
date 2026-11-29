@@ -42,9 +42,11 @@ import 'package:varian/domain/models/viewport.dart' as canvas_model;
 import 'package:varian/domain/models/workspace_governance.dart';
 import 'package:varian/features/ai/data/ai_service.dart';
 import 'package:varian/features/ai/data/ai_smart_clustering.dart';
+import 'package:varian/features/ai/domain/ai_flow_graph_runner.dart';
 import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
+import 'package:varian/features/canvas/presentation/widgets/ai_flow_node_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
@@ -10205,6 +10207,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
+    if (hit.type == NodeType.aiFlowNode && hit.payload is AiFlowNodePayload) {
+      unawaited(_openAiFlowNodeDialog(hit));
+      return;
+    }
+
     if (hit.type == NodeType.stickyStack &&
         !hit.locked &&
         !_collaborationReadOnly &&
@@ -11555,6 +11562,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       case 'arrange.toggle_kanban_table_view':
         _toggleKanbanTableView();
         return;
+      case 'ai.run_selected_flow':
+        unawaited(_runSelectedAiFlowNode());
+        return;
       case 'review.a11y_checker':
         unawaited(_openBoardA11yChecker());
         return;
@@ -11565,6 +11575,232 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         unawaited(_openCursorChatDialog());
         return;
     }
+  }
+
+  Future<void> _openAiFlowNodeDialog(CanvasNode flowNode) async {
+    if (!mounted || flowNode.payload is! AiFlowNodePayload) return;
+    final payload = flowNode.payload as AiFlowNodePayload;
+    final allNodes = ref.read(documentNodesProvider);
+    final allEdges = ref.read(documentEdgesProvider);
+    final upstreamCount = AiFlowGraphRunner.collectUpstreamInputs(
+      flowNodeId: flowNode.id,
+      allNodes: allNodes,
+      allEdges: allEdges,
+    ).length;
+
+    final result = await showUiDialog<AiFlowDialogResult>(
+      context: context,
+      builder: (_) => AiFlowNodeDialog(
+        initialPayload: payload,
+        upstreamInputCount: upstreamCount,
+        canRun: !_collaborationReadOnly && !flowNode.locked,
+      ),
+    );
+    if (!mounted || result == null) return;
+    if (_collaborationReadOnly || flowNode.locked) {
+      showUiToast(
+        context,
+        'Cannot edit this AI Flow node in read-only or locked mode.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+
+    final currentNodes = ref.read(documentNodesProvider);
+    final currentNode =
+        currentNodes.where((node) => node.id == flowNode.id).firstOrNull ??
+        flowNode;
+    final updatedNode = currentNode.copyWith(
+      name: result.payload.title,
+      payload: result.payload,
+    );
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(
+          UpdateNodeCommand(oldNode: currentNode, newNode: updatedNode),
+        );
+
+    if (result.shouldRunNow) {
+      await _runAiFlowNode(updatedNode);
+    }
+  }
+
+  Future<void> _runSelectedAiFlowNode() async {
+    if (!mounted) return;
+    if (_collaborationReadOnly) {
+      showUiToast(
+        context,
+        'AI Flow execution is unavailable in read-only mode.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+    final selectedIds = ref.read(selectionProvider);
+    final selectedFlow = ref
+        .read(documentNodesProvider)
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) &&
+              node.type == NodeType.aiFlowNode &&
+              node.payload is AiFlowNodePayload,
+        )
+        .firstOrNull;
+    if (selectedFlow == null) {
+      showUiToast(
+        context,
+        'Select an AI Flow node to run.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+    if (selectedFlow.locked) {
+      showUiToast(
+        context,
+        'Unlock the AI Flow node before running it.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+    await _runAiFlowNode(selectedFlow);
+  }
+
+  Future<void> _runAiFlowNode(CanvasNode flowNode) async {
+    if (!mounted ||
+        _collaborationReadOnly ||
+        flowNode.locked ||
+        flowNode.payload is! AiFlowNodePayload) {
+      return;
+    }
+
+    final initialPayload = flowNode.payload as AiFlowNodePayload;
+    final runningNode = flowNode.copyWith(
+      payload: initialPayload.copyWith(status: 'running'),
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.updateNode(runningNode);
+
+    final allNodes = ref.read(documentNodesProvider);
+    final allEdges = ref.read(documentEdgesProvider);
+    final upstreamNodes = AiFlowGraphRunner.collectUpstreamInputs(
+      flowNodeId: flowNode.id,
+      allNodes: allNodes,
+      allEdges: allEdges,
+    );
+    final inputTexts = [
+      for (final node in upstreamNodes)
+        if (AiFlowGraphRunner.extractNodeText(node).isNotEmpty)
+          AiFlowGraphRunner.extractNodeText(node),
+    ];
+
+    var usedLocalFallback = false;
+    String? liveOutput;
+    String? activeJobId;
+    AIService? activeAiService;
+    try {
+      await ref.read(backendConfigProvider.notifier).waitUntilReady();
+      final aiService = ref.read(aiServiceProvider);
+      activeAiService = aiService;
+      final promptBuffer = StringBuffer(initialPayload.prompt.trim());
+      if (inputTexts.isNotEmpty) {
+        promptBuffer.writeln('\n\nConnected inputs:');
+        for (var i = 0; i < inputTexts.length; i++) {
+          promptBuffer.writeln('${i + 1}. ${inputTexts[i]}');
+        }
+      }
+      promptBuffer.writeln(
+        '\nOutput format: ${initialPayload.outputFormat}. Return concise plain text lines.',
+      );
+      final now = DateTime.now();
+      final job = AIJob(
+        id: const Uuid().v4(),
+        projectId: widget.projectId,
+        capability: AICapability.understandSelection,
+        prompt: promptBuffer.toString().trim(),
+        status: AIJobStatus.processing,
+        sourceNodeIds: [flowNode.id, ...upstreamNodes.map((n) => n.id)],
+        createdAt: now,
+        updatedAt: now,
+      );
+      activeJobId = job.id;
+      final completed = await aiService.executeJob(job, allNodes);
+      final text = completed.resultText?.trim() ?? '';
+      if (completed.status == AIJobStatus.completed &&
+          !completed.isSimulated &&
+          text.isNotEmpty) {
+        liveOutput = text;
+      } else {
+        usedLocalFallback = true;
+      }
+    } catch (_) {
+      usedLocalFallback = true;
+    } finally {
+      if (activeAiService != null && activeJobId != null) {
+        activeAiService.completeJob(activeJobId);
+      }
+    }
+
+    if (!mounted) return;
+    final latestNodes = ref.read(documentNodesProvider);
+    final latestEdges = ref.read(documentEdgesProvider);
+    if (!latestNodes.any((node) => node.id == flowNode.id)) return;
+
+    final nextZIndex = latestNodes.isEmpty
+        ? 1
+        : latestNodes.map((node) => node.zIndex).reduce(math.max) + 1;
+
+    final result = await AiFlowGraphRunner.runFlow(
+      flowNode: runningNode,
+      allNodes: latestNodes,
+      allEdges: latestEdges,
+      nextZIndex: nextZIndex,
+      executor: liveOutput != null ? (_, _) async => liveOutput! : null,
+      idGenerator: () => const Uuid().v4(),
+    );
+    if (!mounted) return;
+
+    final completedFlowNode = flowNode.copyWith(
+      payload: result.updatedFlowPayload,
+    );
+    nodesNotifier.beginTransaction(name: 'Run AI Flow');
+    if (result.createdNodes.isNotEmpty || result.createdEdges.isNotEmpty) {
+      nodesNotifier.executeCommand(
+        CreateNodesCommand(
+          nodes: result.createdNodes,
+          edges: result.createdEdges,
+        ),
+      );
+    }
+    nodesNotifier.executeCommand(
+      UpdateNodeCommand(oldNode: flowNode, newNode: completedFlowNode),
+    );
+    nodesNotifier.commitTransaction();
+
+    if (result.createdNodes.isNotEmpty) {
+      ref.read(selectionProvider.notifier).selectAll([
+        for (final created in result.createdNodes) created.id,
+      ]);
+    }
+
+    if (result.updatedFlowPayload.status == 'error') {
+      showUiToast(
+        context,
+        result.updatedFlowPayload.lastRunSummary ?? 'AI Flow execution failed.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+
+    final summary =
+        result.updatedFlowPayload.lastRunSummary ??
+        'Generated ${result.createdNodes.length} output node(s).';
+    final message = usedLocalFallback
+        ? 'AI Flow completed (Local fallback): $summary'
+        : 'AI Flow completed: $summary';
+    showUiToast(
+      context,
+      message,
+      variant: usedLocalFallback ? UiToastVariant.info : UiToastVariant.success,
+    );
   }
 
   Future<void> _openCursorChatDialog() async {
