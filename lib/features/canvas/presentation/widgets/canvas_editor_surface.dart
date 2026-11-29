@@ -42,8 +42,10 @@ import 'package:varian/domain/models/viewport.dart' as canvas_model;
 import 'package:varian/domain/models/workspace_governance.dart';
 import 'package:varian/features/ai/data/ai_service.dart';
 import 'package:varian/features/ai/data/ai_smart_clustering.dart';
+import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
+import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
 import 'package:varian/features/ai/data/video_artifact_store.dart';
@@ -11487,7 +11489,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       case 'arrange.toggle_kanban_table_view':
         _toggleKanbanTableView();
         return;
+      case 'review.a11y_checker':
+        unawaited(_openBoardA11yChecker());
+        return;
     }
+  }
+
+  Future<void> _openBoardA11yChecker() async {
+    final nodes = ref.read(documentNodesProvider);
+    final issues = BoardA11yChecker.audit(nodes);
+    if (!mounted) return;
+    await showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => BoardA11yDialog(
+        issues: issues,
+        totalNodesAudited: nodes.length,
+        onFocusNode: (nodeId) {
+          Navigator.of(dialogContext).pop();
+          final target = nodes.where((n) => n.id == nodeId).firstOrNull;
+          if (target != null) {
+            _focusCreatedAiNode(target);
+          }
+        },
+      ),
+    );
   }
 
   void _toggleKanbanTableView() {
@@ -14403,6 +14428,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         activeTool == CanvasTool.poll ||
         activeTool == CanvasTool.alignmentScale ||
         activeTool == CanvasTool.spinnerWheel ||
+        activeTool == CanvasTool.aiFlowNode ||
         activeTool == CanvasTool.document ||
         activeTool == CanvasTool.mermaid ||
         activeTool == CanvasTool.chart ||
@@ -15200,6 +15226,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: 320,
           height: 360,
           payload: SpinnerWheelPayload(),
+        );
+        break;
+      case CanvasTool.aiFlowNode:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.aiFlowNode,
+          x: pos.dx - 160,
+          y: pos.dy - 100,
+          width: 320,
+          height: 200,
+          payload: AiFlowNodePayload(),
         );
         break;
       case CanvasTool.text:

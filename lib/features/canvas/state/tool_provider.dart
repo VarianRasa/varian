@@ -57,6 +57,7 @@ enum CanvasTool {
   poll,
   alignmentScale,
   spinnerWheel,
+  aiFlowNode,
 }
 
 const double minBrushWidth = 1.0;

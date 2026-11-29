@@ -176,6 +176,24 @@ abstract final class CanvasToolRegistry {
       description: 'Create and edit diagrams from Mermaid markup.',
       keywords: ['code', 'sequence', 'graph', 'er', 'gantt', 'syntax'],
     ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.aiFlowNode,
+      categoryId: 'diagrams',
+      categoryTitle: 'Diagrams',
+      icon: Icons.auto_awesome,
+      label: 'AI Flow',
+      description:
+          'Chain canvas inputs through an AI prompt node to generate structured outputs.',
+      keywords: [
+        'ai',
+        'flow',
+        'prompt',
+        'workflow',
+        'generate',
+        'summarize',
+        'node',
+      ],
+    ),
 
     // Charts
     CanvasToolDescriptor(

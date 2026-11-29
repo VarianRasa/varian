@@ -300,6 +300,14 @@ class CanvasCommandCatalog {
         shortcut: 'Shift+?',
         keywords: ['help', 'input', 'discoverability'],
       ),
+      const CanvasCommandDescriptor(
+        id: 'review.a11y_checker',
+        title: 'Run accessibility checker',
+        description:
+            'Audit board contrast, font legibility, image alt-text, and frame titles.',
+        category: CanvasCommandCategory.review,
+        keywords: ['a11y', 'accessibility', 'wcag', 'contrast', 'audit', 'alt'],
+      ),
     ];
   }
 }

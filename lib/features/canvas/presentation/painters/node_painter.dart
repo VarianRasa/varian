@@ -217,6 +217,9 @@ class NodePainter {
       case NodeType.spinnerWheel:
         _paintSpinnerWheel(canvas, node);
         break;
+      case NodeType.aiFlowNode:
+        _paintAiFlowNode(canvas, node);
+        break;
       case NodeType.mindMapNode:
         _paintMindMapNode(canvas, node, renderTokens);
         break;
@@ -8787,5 +8790,204 @@ class NodePainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );
+  }
+
+  static void _paintAiFlowNode(Canvas canvas, CanvasNode node) {
+    final payload = node.payload is AiFlowNodePayload
+        ? node.payload as AiFlowNodePayload
+        : AiFlowNodePayload();
+    final width = max(180.0, node.width);
+    final height = max(120.0, node.height);
+    final rect = Rect.fromLTWH(0, 0, width, height);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(14));
+
+    // Card surface
+    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    // AI violet header band
+    final headerHeight = min(44.0, height * 0.28);
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, width, headerHeight),
+      Paint()..color = const Color(0xFFEDE9FE),
+    );
+    canvas.drawLine(
+      Offset(0, headerHeight),
+      Offset(width, headerHeight),
+      Paint()
+        ..color = const Color(0xFFDDD6FE)
+        ..strokeWidth = 1,
+    );
+
+    // Sparkle icon badge (4-point diamond star)
+    const sparkleCenter = Offset(22, 22);
+    final sparklePath = Path()
+      ..moveTo(sparkleCenter.dx, sparkleCenter.dy - 7)
+      ..quadraticBezierTo(
+        sparkleCenter.dx + 1.5,
+        sparkleCenter.dy - 1.5,
+        sparkleCenter.dx + 7,
+        sparkleCenter.dy,
+      )
+      ..quadraticBezierTo(
+        sparkleCenter.dx + 1.5,
+        sparkleCenter.dy + 1.5,
+        sparkleCenter.dx,
+        sparkleCenter.dy + 7,
+      )
+      ..quadraticBezierTo(
+        sparkleCenter.dx - 1.5,
+        sparkleCenter.dy + 1.5,
+        sparkleCenter.dx - 7,
+        sparkleCenter.dy,
+      )
+      ..quadraticBezierTo(
+        sparkleCenter.dx - 1.5,
+        sparkleCenter.dy - 1.5,
+        sparkleCenter.dx,
+        sparkleCenter.dy - 7,
+      )
+      ..close();
+    canvas.drawPath(sparklePath, Paint()..color = const Color(0xFF7C3AED));
+
+    // Status pill colors
+    final (statusBg, statusFg, statusLabel) = switch (payload.status) {
+      'running' => (
+        const Color(0xFFDBEAFE),
+        const Color(0xFF1D4ED8),
+        'Running',
+      ),
+      'completed' => (const Color(0xFFD1FAE5), const Color(0xFF047857), 'Done'),
+      'error' => (const Color(0xFFFEE2E2), const Color(0xFFB91C1C), 'Error'),
+      _ => (const Color(0xFFF3E8FF), const Color(0xFF6D28D9), 'Idle'),
+    };
+
+    final statusTp = TextPainter(
+      text: TextSpan(
+        text: statusLabel,
+        style: TextStyle(
+          color: statusFg,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final pillWidth = statusTp.width + 16;
+    const pillHeight = 20.0;
+    final pillRect = Rect.fromLTWH(
+      width - pillWidth - 12,
+      (headerHeight - pillHeight) / 2,
+      pillWidth,
+      pillHeight,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(pillRect, const Radius.circular(10)),
+      Paint()..color = statusBg,
+    );
+    statusTp.paint(
+      canvas,
+      Offset(pillRect.left + 8, pillRect.center.dy - statusTp.height / 2),
+    );
+
+    // Title text
+    final titleMaxWidth = max(40.0, pillRect.left - 44);
+    final titleTp = TextPainter(
+      text: TextSpan(
+        text: payload.title,
+        style: const TextStyle(
+          color: Color(0xFF3B0764),
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: titleMaxWidth);
+    titleTp.paint(canvas, Offset(36, (headerHeight - titleTp.height) / 2));
+
+    // Prompt preview box
+    final bodyTop = headerHeight + 12;
+    final footerHeight = 28.0;
+    final promptBoxHeight = max(36.0, height - bodyTop - footerHeight - 12);
+    final promptRect = Rect.fromLTWH(14, bodyTop, width - 28, promptBoxHeight);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(promptRect, const Radius.circular(8)),
+      Paint()..color = const Color(0xFFF8FAFC),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(promptRect, const Radius.circular(8)),
+      Paint()
+        ..color = const Color(0xFFE2E8F0)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+
+    final promptText = payload.prompt.trim().isEmpty
+        ? 'Enter AI flow prompt…'
+        : payload.prompt.trim();
+    final promptTp = TextPainter(
+      text: TextSpan(
+        text: promptText,
+        style: const TextStyle(
+          color: Color(0xFF334155),
+          fontSize: 12,
+          height: 1.35,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 3,
+      ellipsis: '…',
+    )..layout(maxWidth: max(20.0, promptRect.width - 16));
+    promptTp.paint(canvas, Offset(promptRect.left + 8, promptRect.top + 8));
+
+    // Footer output format & summary hint
+    final formatLabel = switch (payload.outputFormat) {
+      'document' => 'Output: Document',
+      'summary' => 'Output: Summary',
+      _ => 'Output: Sticky Notes',
+    };
+    final footerTp = TextPainter(
+      text: TextSpan(
+        text: formatLabel,
+        style: const TextStyle(
+          color: Color(0xFF6D28D9),
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(20.0, width - 28));
+    footerTp.paint(canvas, Offset(14, height - footerHeight + 4));
+
+    canvas.restore();
+
+    // Accent outer border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = const Color(0xFF7C3AED)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+
+    // Input port (left) and Output port (right)
+    final portPaintFill = Paint()..color = const Color(0xFFFFFFFF);
+    final portPaintStroke = Paint()
+      ..color = const Color(0xFF7C3AED)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0;
+    final leftPort = Offset(0, height / 2);
+    final rightPort = Offset(width, height / 2);
+    canvas.drawCircle(leftPort, 5.5, portPaintFill);
+    canvas.drawCircle(leftPort, 5.5, portPaintStroke);
+    canvas.drawCircle(rightPort, 5.5, portPaintFill);
+    canvas.drawCircle(rightPort, 5.5, portPaintStroke);
   }
 }

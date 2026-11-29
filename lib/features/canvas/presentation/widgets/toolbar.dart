@@ -256,6 +256,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           Icons.account_tree_outlined,
           'Mermaid source',
         ),
+        ToolItem(CanvasTool.aiFlowNode, Icons.auto_awesome, 'AI Flow'),
       ],
     ),
     ToolCategory(
@@ -498,13 +499,15 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
             (expandedCategory.items.length > 1 ||
                 expandedCategory.id == 'charts');
         final flyoutCategory = hasFlyoutCategory ? expandedCategory : null;
+        final diagramVisibleItems = flyoutCategory?.id == 'diagrams'
+            ? math.min(flyoutCategory!.items.length, 3)
+            : 0;
         final diagramPaletteChromeHeight = flyoutCategory?.id == 'diagrams'
             ? AppControlSize.minimumHitTarget +
                   (AppSpacing.xxs * 2) +
                   AppSpacing.xs +
-                  (flyoutCategory!.items.length *
-                      AppControlSize.minimumHitTarget) +
-                  ((flyoutCategory.items.length - 1) * AppSpacing.xxs) +
+                  (diagramVisibleItems * AppControlSize.minimumHitTarget) +
+                  ((diagramVisibleItems - 1) * AppSpacing.xxs) +
                   AppSpacing.xs
             : 0.0;
         final diagramPaletteHeight = math.max(

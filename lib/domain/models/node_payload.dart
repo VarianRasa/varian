@@ -66,6 +66,7 @@ enum NodeType {
   poll,
   alignmentScale,
   spinnerWheel,
+  aiFlowNode,
 }
 
 abstract class NodePayload {
@@ -166,6 +167,8 @@ abstract class NodePayload {
         return AlignmentScalePayload.fromJson(json);
       case NodeType.spinnerWheel:
         return SpinnerWheelPayload.fromJson(json);
+      case NodeType.aiFlowNode:
+        return AiFlowNodePayload.fromJson(json);
     }
   }
 }
@@ -5743,6 +5746,117 @@ class SpinnerWheelPayload extends NodePayload {
         ? null
         : (selectedIndex ?? this.selectedIndex),
     spinAngleRadians: spinAngleRadians ?? this.spinAngleRadians,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+/// Payload for an on-canvas Visual AI Flow node that consumes connected
+/// upstream nodes, applies a prompt, and emits structured downstream outputs.
+class AiFlowNodePayload extends NodePayload {
+  static const Set<String> supportedOutputFormats = {
+    'stickyNotes',
+    'document',
+    'summary',
+  };
+
+  static const Set<String> supportedStatuses = {
+    'idle',
+    'running',
+    'completed',
+    'error',
+  };
+
+  final String title;
+  final String prompt;
+  final String outputFormat;
+  final String status;
+  final String? lastRunSummary;
+  final List<String> lastOutputNodeIds;
+
+  AiFlowNodePayload({
+    this.title = 'AI Flow',
+    this.prompt = 'Summarize connected notes into key takeaways',
+    String outputFormat = 'stickyNotes',
+    String status = 'idle',
+    this.lastRunSummary,
+    List<String> lastOutputNodeIds = const [],
+    super.hotspotTargetFrameId,
+  }) : outputFormat = supportedOutputFormats.contains(outputFormat)
+           ? outputFormat
+           : 'stickyNotes',
+       status = supportedStatuses.contains(status) ? status : 'idle',
+       lastOutputNodeIds = List<String>.unmodifiable(lastOutputNodeIds);
+
+  factory AiFlowNodePayload.fromJson(Map<String, dynamic> json) {
+    final rawTitle = json['title'];
+    final rawPrompt = json['prompt'];
+    final rawOutputFormat = json['outputFormat'];
+    final rawStatus = json['status'];
+    final rawLastRunSummary = json['lastRunSummary'];
+    final rawLastOutputNodeIds = json['lastOutputNodeIds'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedOutputIds = <String>[
+      if (rawLastOutputNodeIds is List)
+        for (final entry in rawLastOutputNodeIds)
+          if (entry is String && entry.isNotEmpty) entry,
+    ];
+
+    return AiFlowNodePayload(
+      title: rawTitle is String && rawTitle.isNotEmpty ? rawTitle : 'AI Flow',
+      prompt: rawPrompt is String
+          ? rawPrompt
+          : 'Summarize connected notes into key takeaways',
+      outputFormat: rawOutputFormat is String ? rawOutputFormat : 'stickyNotes',
+      status: rawStatus is String ? rawStatus : 'idle',
+      lastRunSummary: rawLastRunSummary is String ? rawLastRunSummary : null,
+      lastOutputNodeIds: parsedOutputIds,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'prompt': prompt,
+    'outputFormat': outputFormat,
+    'status': status,
+    if (lastRunSummary != null) 'lastRunSummary': lastRunSummary,
+    'lastOutputNodeIds': List<String>.from(lastOutputNodeIds),
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  AiFlowNodePayload clone() => AiFlowNodePayload(
+    title: title,
+    prompt: prompt,
+    outputFormat: outputFormat,
+    status: status,
+    lastRunSummary: lastRunSummary,
+    lastOutputNodeIds: List<String>.from(lastOutputNodeIds),
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  AiFlowNodePayload copyWith({
+    String? title,
+    String? prompt,
+    String? outputFormat,
+    String? status,
+    String? lastRunSummary,
+    bool clearLastRunSummary = false,
+    List<String>? lastOutputNodeIds,
+    String? hotspotTargetFrameId,
+  }) => AiFlowNodePayload(
+    title: title ?? this.title,
+    prompt: prompt ?? this.prompt,
+    outputFormat: outputFormat ?? this.outputFormat,
+    status: status ?? this.status,
+    lastRunSummary: clearLastRunSummary
+        ? null
+        : (lastRunSummary ?? this.lastRunSummary),
+    lastOutputNodeIds:
+        lastOutputNodeIds ?? List<String>.from(this.lastOutputNodeIds),
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
   );
 }
