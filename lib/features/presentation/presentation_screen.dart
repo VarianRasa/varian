@@ -206,7 +206,6 @@ class _PresentationScreenState extends State<PresentationScreen> {
         final nextMs = _talktrackPlaybackMs + _talktrackPlaybackTickMs;
         if (nextMs >= effectiveDurationMs) {
           final endMs = recording.durationMs;
-          final finalViewport = recording.viewportAt(endMs);
           final finalFrameIndex = _frameIndexForTalktrackPosition(
             recording,
             endMs,
@@ -215,7 +214,6 @@ class _PresentationScreenState extends State<PresentationScreen> {
           _talktrackPlaybackTimer = null;
           setState(() {
             _talktrackPlaybackMs = endMs;
-            _talktrackPlaybackViewport = finalViewport;
             if (finalFrameIndex != null) {
               _currentFrameIndex = finalFrameIndex;
               _activeOverlayNodeId = null;

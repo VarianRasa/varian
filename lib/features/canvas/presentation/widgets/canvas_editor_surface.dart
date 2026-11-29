@@ -11648,9 +11648,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
 
     final currentNodes = ref.read(documentNodesProvider);
-    final currentNode =
-        currentNodes.where((node) => node.id == flowNode.id).firstOrNull ??
-        flowNode;
+    final currentNode = currentNodes
+        .where((node) => node.id == flowNode.id)
+        .firstOrNull;
+    if (currentNode == null || currentNode.locked) return;
     final updatedNode = currentNode.copyWith(
       name: result.payload.title,
       payload: result.payload,
@@ -11681,10 +11682,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   ) {
     if (!mounted || _collaborationReadOnly) return;
     final currentNodes = ref.read(documentNodesProvider);
-    final currentNode =
-        currentNodes.where((node) => node.id == originalNode.id).firstOrNull ??
-        originalNode;
-    if (currentNode.locked) return;
+    final currentNode = currentNodes
+        .where((node) => node.id == originalNode.id)
+        .firstOrNull;
+    if (currentNode == null || currentNode.locked) return;
     final updatedNode = currentNode.copyWith(payload: updatedPayload);
     ref
         .read(documentNodesProvider.notifier)
@@ -11893,41 +11894,52 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       }
     }
 
-    if (!mounted) return;
+    if (!mounted || _collaborationReadOnly) return;
     final latestNodes = ref.read(documentNodesProvider);
     final latestEdges = ref.read(documentEdgesProvider);
-    if (!latestNodes.any((node) => node.id == flowNode.id)) return;
+    final latestFlowNode = latestNodes
+        .where((node) => node.id == flowNode.id)
+        .firstOrNull;
+    if (latestFlowNode == null || latestFlowNode.locked) return;
 
     final nextZIndex = latestNodes.isEmpty
         ? 1
         : latestNodes.map((node) => node.zIndex).reduce(math.max) + 1;
 
     final result = await AiFlowGraphRunner.runFlow(
-      flowNode: runningNode,
+      flowNode: latestFlowNode.copyWith(payload: runningNode.payload),
       allNodes: latestNodes,
       allEdges: latestEdges,
       nextZIndex: nextZIndex,
       executor: liveOutput != null ? (_, _) async => liveOutput! : null,
       idGenerator: () => const Uuid().v4(),
     );
-    if (!mounted) return;
+    if (!mounted || _collaborationReadOnly) return;
+    final postRunNodes = ref.read(documentNodesProvider);
+    final postRunFlowNode = postRunNodes
+        .where((node) => node.id == flowNode.id)
+        .firstOrNull;
+    if (postRunFlowNode == null || postRunFlowNode.locked) return;
 
-    final completedFlowNode = flowNode.copyWith(
+    final completedFlowNode = postRunFlowNode.copyWith(
       payload: result.updatedFlowPayload,
     );
     nodesNotifier.beginTransaction(name: 'Run AI Flow');
-    if (result.createdNodes.isNotEmpty || result.createdEdges.isNotEmpty) {
+    try {
+      if (result.createdNodes.isNotEmpty || result.createdEdges.isNotEmpty) {
+        nodesNotifier.executeCommand(
+          CreateNodesCommand(
+            nodes: result.createdNodes,
+            edges: result.createdEdges,
+          ),
+        );
+      }
       nodesNotifier.executeCommand(
-        CreateNodesCommand(
-          nodes: result.createdNodes,
-          edges: result.createdEdges,
-        ),
+        UpdateNodeCommand(oldNode: postRunFlowNode, newNode: completedFlowNode),
       );
+    } finally {
+      nodesNotifier.commitTransaction();
     }
-    nodesNotifier.executeCommand(
-      UpdateNodeCommand(oldNode: flowNode, newNode: completedFlowNode),
-    );
-    nodesNotifier.commitTransaction();
 
     if (result.createdNodes.isNotEmpty) {
       ref.read(selectionProvider.notifier).selectAll([
