@@ -35,12 +35,30 @@ class _NotesTrashScreenState extends ConsumerState<NotesTrashScreen> {
     }
     return UiPageScaffold(
       title: const Text('Notes Trash'),
+      leading: UiIconButton(
+        tooltip: 'Back to Notes',
+        onPressed: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/notes');
+          }
+        },
+        icon: shadcn.LucideIcons.chevronLeft,
+      ),
       actions: [
         UiButton(
           variant: UiButtonVariant.ghost,
           size: UiButtonSize.sm,
           onPressed: () => context.go('/notes'),
           child: const Text('Notes Library'),
+        ),
+        UiButton(
+          key: const ValueKey('notes-trash-canvas-action'),
+          variant: UiButtonVariant.outline,
+          size: UiButtonSize.sm,
+          onPressed: () => context.go('/'),
+          child: const Text('Canvas'),
         ),
       ],
       child: state.trashLoading && state.trashNotes.isEmpty

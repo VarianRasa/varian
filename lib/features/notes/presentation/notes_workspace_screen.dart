@@ -619,19 +619,17 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             ? 'Private Note'
             : 'Shared project note',
       ),
-      leading: widget.selectedNoteId == null
-          ? null
-          : UiIconButton(
-              tooltip: 'Back to Canvas',
-              onPressed: () {
-                if (context.canPop()) {
-                  context.pop();
-                } else {
-                  context.go('/');
-                }
-              },
-              icon: shadcn.LucideIcons.chevronLeft,
-            ),
+      leading: UiIconButton(
+        tooltip: 'Back to Canvas',
+        onPressed: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/');
+          }
+        },
+        icon: shadcn.LucideIcons.chevronLeft,
+      ),
       actions: [
         if (!localOnly && state.accountId != null && !narrow)
           UiIconButton(
@@ -653,7 +651,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                 ? null
                 : () => _moveSelectedNoteScope(selected, state.accountId!),
           ),
-        if (!narrow || selected == null)
+        if (!narrow)
           UiIconButton(
             tooltip: 'Import Markdown notes',
             icon: shadcn.LucideIcons.arrowUpToLine,
@@ -674,7 +672,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             icon: shadcn.LucideIcons.fileText,
             onPressed: () => _openTemplates(selectedScopeProjectId),
           ),
-        if (state.accountId != null && (!narrow || selected == null))
+        if (state.accountId != null && !narrow)
           UiIconButton(
             key: const ValueKey('notes-daily-note-action'),
             tooltip: 'Open Daily Note',
@@ -687,7 +685,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                     accountId: state.accountId!,
                   ),
           ),
-        if (!narrow || selected == null)
+        if (!narrow)
           UiIconButton(
             tooltip: 'Export notes',
             icon: shadcn.LucideIcons.arrowDownToLine,
@@ -720,6 +718,19 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             tooltip: 'More Notes actions',
             icon: shadcn.LucideIcons.ellipsis,
             items: [
+              if (narrow)
+                const UiMenuAction(
+                  value: 'import',
+                  label: 'Import Markdown notes',
+                  icon: shadcn.LucideIcons.arrowUpToLine,
+                ),
+              if (narrow)
+                UiMenuAction(
+                  value: 'export',
+                  label: 'Export notes',
+                  icon: shadcn.LucideIcons.arrowDownToLine,
+                  enabled: scopedNotes.isNotEmpty,
+                ),
               if (state.accountId != null &&
                   selected != null &&
                   canManageScopeChange)
@@ -737,7 +748,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                   label: 'Manage templates',
                   icon: shadcn.LucideIcons.fileText,
                 ),
-              if (state.accountId != null && selected != null)
+              if (state.accountId != null && (selected != null || narrow))
                 UiMenuAction(
                   value: 'daily',
                   label: 'Daily note',
@@ -768,7 +779,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
               ),
             ],
             onSelected: (action) async {
-              if (action == 'moveScope' &&
+              if (action == 'import') {
+                await _importNotes(state);
+              } else if (action == 'export') {
+                await _exportNotes(
+                  scopedNotes,
+                  folders.valueOrNull ?? const <WorkspaceNoteFolder>[],
+                );
+              } else if (action == 'moveScope' &&
                   selected != null &&
                   state.accountId != null &&
                   canManageScopeChange) {
@@ -807,7 +825,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             onPressed: () => context.go('/notes/trash'),
           ),
         ],
-        if (narrow)
+        if (narrow && selected != null)
           UiIconButton(
             tooltip: 'Context panel',
             icon: shadcn.LucideIcons.info,

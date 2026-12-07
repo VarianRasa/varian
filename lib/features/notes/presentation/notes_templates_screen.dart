@@ -201,6 +201,13 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
         icon: shadcn.LucideIcons.chevronLeft,
       ),
       actions: [
+        UiButton(
+          key: const ValueKey('notes-templates-canvas-action'),
+          variant: UiButtonVariant.outline,
+          size: UiButtonSize.sm,
+          onPressed: () => context.go('/'),
+          child: const Text('Canvas'),
+        ),
         UiIconButton(
           tooltip: 'Create template',
           onPressed: _loading || accountId == null

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/features/notes/data/local_notes_canvas_repository.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/notes_import_service.dart';
@@ -12,6 +14,7 @@ import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board_state.dart';
 import 'package:varian/features/notes/domain/notes_canvas_document.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
+import 'package:varian/features/notes/presentation/notes_trash_screen.dart';
 import 'package:varian/features/notes/presentation/notes_workspace_screen.dart';
 
 import '../../test_app.dart';
@@ -251,8 +254,47 @@ void main() {
       expect(find.byIcon(shadcn.LucideIcons.music), findsNothing);
       expect(find.byIcon(shadcn.LucideIcons.fileText), findsWidgets);
       expect(find.byTooltip('Set up or unlock offline Notes'), findsNothing);
+      expect(find.byTooltip('Back to Canvas'), findsOneWidget);
       expect(find.text('New note'), findsOneWidget);
       expect(find.text('Daily note'), findsOneWidget);
     },
   );
+
+  testWidgets('NotesTrashScreen navigates back to Notes or Canvas main page', (
+    tester,
+  ) async {
+    final router = GoRouter(
+      initialLocation: '/notes/trash',
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) => const Scaffold(body: Text('Canvas Home')),
+        ),
+        GoRoute(
+          path: '/notes',
+          builder: (_, _) => const NotesWorkspaceScreen(),
+        ),
+        GoRoute(
+          path: '/notes/trash',
+          builder: (_, _) => const NotesTrashScreen(),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Back to Notes'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('notes-trash-canvas-action')));
+    await tester.pumpAndSettle();
+    expect(find.text('Canvas Home'), findsOneWidget);
+  });
 }

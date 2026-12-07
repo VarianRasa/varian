@@ -66,12 +66,30 @@ class _NotesGraphScreenState extends ConsumerState<NotesGraphScreen> {
 
     return UiPageScaffold(
       title: Text(copy.notesGraphTitle),
+      leading: UiIconButton(
+        tooltip: 'Back to Notes',
+        onPressed: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/notes');
+          }
+        },
+        icon: shadcn.LucideIcons.chevronLeft,
+      ),
       actions: [
         UiButton(
           variant: UiButtonVariant.ghost,
           size: UiButtonSize.sm,
           onPressed: () => context.go('/notes'),
           child: Text(copy.notesTitle),
+        ),
+        UiButton(
+          key: const ValueKey('notes-graph-canvas-action'),
+          variant: UiButtonVariant.outline,
+          size: UiButtonSize.sm,
+          onPressed: () => context.go('/'),
+          child: const Text('Canvas'),
         ),
       ],
       childPad: false,

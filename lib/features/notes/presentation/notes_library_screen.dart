@@ -128,6 +128,17 @@ class _NotesLibraryScreenState extends ConsumerState<NotesLibraryScreen> {
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return UiPageScaffold(
       title: const Text('Notes'),
+      leading: UiIconButton(
+        tooltip: 'Back to Canvas',
+        onPressed: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/');
+          }
+        },
+        icon: shadcn.LucideIcons.chevronLeft,
+      ),
       actions: [
         UiButton(
           variant: UiButtonVariant.ghost,
