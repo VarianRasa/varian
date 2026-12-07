@@ -253,6 +253,7 @@ import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/auth/presentation/auth_screen.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 import 'package:varian/features/onboarding/state/onboarding_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/panel_visibility_toggle.dart';
@@ -2228,10 +2229,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return;
     }
     final user = ref.read(authUserProvider).asData?.value;
-    if (note.ownerUserId != accountId ||
-        ref.read(workspaceNotesProvider).accountId != accountId ||
-        user?.id != accountId ||
-        user?.isAnonymous != false) {
+    final localOnly = ref.read(notesLocalOnlyModeProvider);
+    final validLocalOwner =
+        localOnly && accountId == localNotesAccountIdForUser(user);
+    final validCloudOwner = user?.id == accountId && user?.isAnonymous == false;
+    if ((!validLocalOwner && !validCloudOwner) ||
+        note.ownerUserId != accountId ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
       showUiToast(
         context,
         'Sign in to create private Notes.',
@@ -2468,6 +2472,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Widget _buildWorkspacePanel(BuildContext context, {required double width}) {
     final auth = ref.watch(authUserProvider);
     final notes = ref.watch(workspaceNotesProvider);
+    final notesLocalOnly = ref.watch(notesLocalOnlyModeProvider);
     final notesCloudReady = ref.watch(supabaseClientProvider) != null;
     final tokens = context.appTokens;
     final user = auth.asData?.value;
@@ -2795,7 +2800,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ),
                     ),
                   ),
-                  if (notes.accountId == null)
+                  if (notesLocalOnly)
+                    Tooltip(
+                      message: notes.accountId == localNotesGuestAccountId
+                          ? 'Local Notes Vault · Saved on this device (Guest)'
+                          : 'Local Notes Vault · Saved on this device for this account',
+                      child: const Icon(LucideIcons.hardDrive, size: 16),
+                    )
+                  else if (notes.accountId == null)
                     const Tooltip(
                       message: 'Private Notes require a signed-in account.',
                       child: Icon(LucideIcons.cloud, size: 16),
@@ -2819,6 +2831,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       message: 'Private Notes are stored in cloud.',
                       child: Icon(LucideIcons.cloud, size: 16),
                     ),
+                  UiIconButton(
+                    key: const ValueKey('workspace-notes-open-vault'),
+                    tooltip: 'Open Notes Vault',
+                    onPressed: () => GoRouter.maybeOf(context)?.push('/notes'),
+                    icon: LucideIcons.bookOpen,
+                    iconSize: 18,
+                  ),
                   UiIconButton(
                     key: const ValueKey('workspace-notes-create'),
                     tooltip: 'Create Note',

@@ -593,8 +593,13 @@ void main() {
           authenticated: false,
           bootstrapReady: false,
         );
+        router.go('/notes');
+        await _pumpBounded(tester);
+        expect(router.routeInformationProvider.value.uri.path, '/notes');
+        expect(find.byType(NotesWorkspaceScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
         for (final path in const [
-          '/notes',
           '/canvas/save',
           '/join?roomId=123456',
           '/meeting/$_meetingId?projectId=$_projectId',

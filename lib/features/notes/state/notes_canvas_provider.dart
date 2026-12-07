@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/notes_canvas_repository.dart';
 import 'package:varian/features/notes/data/notes_canvas_sync_repository.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board.dart';
@@ -12,8 +13,15 @@ final notesCanvasBoardsProvider =
       scope,
     ) {
       final (accountId, projectId) = scope;
-      final user = ref.watch(authUserProvider).valueOrNull;
-      if (user?.id != accountId || user?.isAnonymous != false) {
+      final user = ref.watch(authUserProvider).asData?.value;
+      final localOnly = ref.watch(notesLocalOnlyModeProvider);
+      if (localOnly) {
+        if (localNotesAccountIdForUser(user) != accountId) {
+          return Future.error(
+            StateError('The signed-in account changed during this action.'),
+          );
+        }
+      } else if (user?.id != accountId || user?.isAnonymous != false) {
         return Future.error(
           StateError('The signed-in account changed during this action.'),
         );

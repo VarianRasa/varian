@@ -17,6 +17,12 @@ import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/secure_share_screen.dart';
 import 'package:varian/features/capture/presentation/capture_inbox_panel.dart';
 import 'package:varian/features/home/presentation/project_route_screen.dart';
+import 'package:varian/features/notes/presentation/notes_canvas_screen.dart';
+import 'package:varian/features/notes/presentation/notes_graph_screen.dart';
+import 'package:varian/features/notes/presentation/notes_route_screen.dart';
+import 'package:varian/features/notes/presentation/notes_templates_screen.dart';
+import 'package:varian/features/notes/presentation/notes_trash_screen.dart';
+import 'package:varian/features/notes/presentation/notes_workspace_screen.dart';
 import 'package:varian/features/settings/presentation/settings_screen.dart';
 import 'package:varian/features/settings/state/settings_controller.dart';
 import 'package:varian/main.dart';
@@ -60,13 +66,13 @@ void main() {
     (location: '/settings/appearance', host: SettingsScreen),
     (location: '/settings/accessibility', host: SettingsScreen),
     (location: '/settings/integrations', host: SettingsScreen),
-    (location: '/notes/canvas', host: AuthScreen),
-    (location: '/notes/canvas/board-1', host: AuthScreen),
-    (location: '/notes/templates', host: AuthScreen),
-    (location: '/notes/trash', host: AuthScreen),
-    (location: '/notes/graph', host: AuthScreen),
-    (location: '/notes', host: AuthScreen),
-    (location: '/notes/note-1', host: AuthScreen),
+    (location: '/notes/canvas', host: NotesCanvasScreen),
+    (location: '/notes/canvas/board-1', host: NotesCanvasScreen),
+    (location: '/notes/templates', host: NotesTemplatesScreen),
+    (location: '/notes/trash', host: NotesTrashScreen),
+    (location: '/notes/graph', host: NotesGraphScreen),
+    (location: '/notes', host: NotesWorkspaceScreen),
+    (location: '/notes/note-1', host: NotesRouteScreen),
     (location: '/project/missing-local-project', host: ProjectRouteScreen),
     (location: '/auth', host: AuthScreen),
     (location: '/auth/update-password', host: UpdatePasswordScreen),

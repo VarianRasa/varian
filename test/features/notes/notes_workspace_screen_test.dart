@@ -963,7 +963,8 @@ void main() {
     await tester.tap(find.byTooltip('More Notes actions'));
     await tester.pumpAndSettle();
     expect(find.text('Manage templates'), findsOneWidget);
-    expect(find.text('Offline recovery'), findsOneWidget);
+    expect(find.text('Notes Canvas'), findsOneWidget);
+    expect(find.text('Offline recovery'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

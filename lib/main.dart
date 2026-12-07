@@ -39,6 +39,7 @@ import 'features/canvas/presentation/secure_share_screen.dart';
 import 'features/canvas/state/autosave_controller.dart';
 import 'features/collaboration/presentation/join_room_screen.dart';
 import 'features/home/presentation/project_route_screen.dart';
+import 'features/notes/data/local_notes_vault_repository.dart';
 import 'features/notes/presentation/notes_route_screen.dart';
 import 'features/notes/presentation/notes_workspace_screen.dart';
 import 'features/notes/presentation/notes_graph_screen.dart';
@@ -198,6 +199,20 @@ bool _hasActiveSupabaseSession(BuildContext context) {
   }
 }
 
+bool _canAccessNotesRoutes(BuildContext context) {
+  try {
+    if (ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(notesLocalOnlyModeProvider)) {
+      return true;
+    }
+  } catch (_) {
+    // Fall back to authenticated route check if ProviderScope is absent.
+  }
+  return _hasActiveSupabaseSession(context);
+}
+
 String _authRedirectFor(GoRouterState state) {
   const safeQueryKeys = {
     'projectId',
@@ -275,14 +290,14 @@ final _router = GoRouter(
     GoRoute(
       path: '/notes/canvas',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) =>
           NotesCanvasScreen(projectId: state.uri.queryParameters['projectId']),
     ),
     GoRoute(
       path: '/notes/canvas/:boardId',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => NotesCanvasScreen(
         boardId: state.pathParameters['boardId'],
         projectId: state.uri.queryParameters['projectId'],
@@ -291,7 +306,7 @@ final _router = GoRouter(
     GoRoute(
       path: '/notes/templates',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => NotesTemplatesScreen(
         projectId: state.uri.queryParameters['projectId'],
       ),
@@ -299,25 +314,25 @@ final _router = GoRouter(
     GoRoute(
       path: '/notes/trash',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => const NotesTrashScreen(),
     ),
     GoRoute(
       path: '/notes/graph',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => const NotesGraphScreen(),
     ),
     GoRoute(
       path: '/notes',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => const NotesWorkspaceScreen(),
     ),
     GoRoute(
       path: '/notes/:noteId',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => NotesRouteScreen(
         noteId: state.pathParameters['noteId'] ?? '',
         anchorFragment: state.uri.queryParameters['anchor'],

@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
@@ -124,6 +125,7 @@ void main() {
     addTearDown(authEvents.close);
     final container = ProviderContainer(
       overrides: [
+        notesLocalOnlyModeProvider.overrideWithValue(false),
         supabaseClientProvider.overrideWith((ref) => activeClient),
         authUserProvider.overrideWith((ref) => authEvents.stream),
       ],
@@ -1003,6 +1005,7 @@ void main() {
       addTearDown(authEvents.close);
       final container = ProviderContainer(
         overrides: [
+          notesLocalOnlyModeProvider.overrideWithValue(false),
           supabaseClientProvider.overrideWith((ref) => client),
           authUserProvider.overrideWith((ref) => authEvents.stream),
         ],

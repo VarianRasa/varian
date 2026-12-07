@@ -5,6 +5,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:varian/data/remote/supabase_service.dart';
+import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_note_project_scope.dart';
@@ -18,6 +20,17 @@ import 'package:varian/features/notes/domain/workspace_notes_index.dart';
 final workspaceNoteRepositoryProvider = Provider<WorkspaceNoteRepository>((
   ref,
 ) {
+  if (ref.watch(notesLocalOnlyModeProvider)) {
+    return LocalNotesVaultRepository(
+      resolveAccountId: () {
+        final user =
+            ref.read(authUserProvider).asData?.value ??
+            ref.read(supabaseClientProvider)?.auth.currentSession?.user ??
+            ref.read(supabaseClientProvider)?.auth.currentUser;
+        return localNotesAccountIdForUser(user);
+      },
+    );
+  }
   final client = ref.watch(supabaseClientProvider);
   if (client == null) throw StateError('Notes require a configured account.');
   return WorkspaceNoteRepository(client);

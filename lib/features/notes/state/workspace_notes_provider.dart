@@ -6,6 +6,8 @@ import 'package:http/http.dart' show ClientException;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_note_attachment_repository.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/data/workspace_note_attachment_repository.dart';
 import 'package:varian/features/notes/data/notes_import_service.dart';
@@ -18,8 +20,30 @@ import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_note_version.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
 
+bool _matchesNotesScope(
+  String accountId,
+  User? user, {
+  required bool localOnly,
+}) {
+  if (localOnly) {
+    return localNotesAccountIdForUser(user) == accountId;
+  }
+  return user?.id == accountId && user?.isAnonymous == false;
+}
+
 final workspaceNoteAttachmentRepositoryProvider =
     Provider<WorkspaceNoteAttachmentRepository>((ref) {
+      if (ref.watch(notesLocalOnlyModeProvider)) {
+        return LocalWorkspaceNoteAttachmentRepository(
+          resolveAccountId: () {
+            final user =
+                ref.read(authUserProvider).asData?.value ??
+                ref.read(supabaseClientProvider)?.auth.currentSession?.user ??
+                ref.read(supabaseClientProvider)?.auth.currentUser;
+            return localNotesAccountIdForUser(user);
+          },
+        );
+      }
       final client = ref.watch(supabaseClientProvider);
       final offline = ref.watch(notesOfflineServiceProvider);
       if (client == null || offline == null) {
@@ -35,8 +59,12 @@ final workspaceNoteAttachmentRepositoryProvider =
 final workspaceNoteFoldersProvider =
     FutureProvider.family<List<WorkspaceNoteFolder>, String>((ref, accountId) {
       final auth = ref.watch(authUserProvider);
-      final user = auth.valueOrNull;
-      if (user?.id != accountId || user?.isAnonymous != false) {
+      final localOnly = ref.watch(notesLocalOnlyModeProvider);
+      if (!_matchesNotesScope(
+        accountId,
+        auth.asData?.value,
+        localOnly: localOnly,
+      )) {
         return Future.error(
           StateError('The signed-in account changed during this action.'),
         );
@@ -53,8 +81,12 @@ final workspaceScopedNoteFoldersProvider =
       final accountId = scope.$1;
       final projectId = scope.$2;
       final auth = ref.watch(authUserProvider);
-      final user = auth.valueOrNull;
-      if (user?.id != accountId || user?.isAnonymous != false) {
+      final localOnly = ref.watch(notesLocalOnlyModeProvider);
+      if (!_matchesNotesScope(
+        accountId,
+        auth.asData?.value,
+        localOnly: localOnly,
+      )) {
         return Future.error(
           StateError('The signed-in account changed during this action.'),
         );
@@ -69,8 +101,12 @@ final workspaceScopedNoteFoldersProvider =
 final workspacePinnedNotesProvider =
     FutureProvider.family<List<WorkspaceNote>, String>((ref, accountId) {
       final auth = ref.watch(authUserProvider);
-      final user = auth.valueOrNull;
-      if (user?.id != accountId || user?.isAnonymous != false) {
+      final localOnly = ref.watch(notesLocalOnlyModeProvider);
+      if (!_matchesNotesScope(
+        accountId,
+        auth.asData?.value,
+        localOnly: localOnly,
+      )) {
         return Future.error(
           StateError('The signed-in account changed during this action.'),
         );
@@ -81,11 +117,24 @@ final workspacePinnedNotesProvider =
 
 final workspaceNotesProvider =
     StateNotifierProvider<WorkspaceNotesNotifier, WorkspaceNotesState>((ref) {
+      final localOnly = ref.watch(notesLocalOnlyModeProvider);
       final client = ref.read(supabaseClientProvider);
+      final localRepository = localOnly
+          ? ref.watch(workspaceNoteRepositoryProvider)
+          : null;
       final notifier = WorkspaceNotesNotifier(
         client,
-        client == null ? null : WorkspaceNoteRepository(client),
-        offlineService: ref.watch(notesOfflineServiceProvider),
+        localOnly
+            ? localRepository
+            : (client == null ? null : WorkspaceNoteRepository(client)),
+        offlineService: localOnly
+            ? null
+            : ref.watch(notesOfflineServiceProvider),
+        localOnly: localOnly,
+        userProvider: () =>
+            ref.read(authUserProvider).asData?.value ??
+            ref.read(supabaseClientProvider)?.auth.currentSession?.user ??
+            ref.read(supabaseClientProvider)?.auth.currentUser,
       );
       ref.listen(supabaseClientProvider, (_, nextClient) {
         notifier.updateClient(nextClient);
@@ -259,18 +308,35 @@ class WorkspaceNotesState {
 }
 
 class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
-  WorkspaceNotesNotifier(this._client, this._repository, {this._offlineService})
-    : super(WorkspaceNotesState(accountId: _accountFor(_client))) {
+  WorkspaceNotesNotifier(
+    this._client,
+    this._repository, {
+    this._offlineService,
+    bool localOnly = false,
+    User? Function()? userProvider,
+  }) : _localOnly = localOnly,
+       _userProvider = userProvider,
+       super(
+         WorkspaceNotesState(
+           accountId: _accountFor(
+             _client,
+             localOnly: localOnly,
+             user: userProvider?.call(),
+           ),
+         ),
+       ) {
     final accountId = state.accountId;
     if (accountId != null) {
       unawaited(load());
-      unawaited(_resumeOfflineState(accountId, _generation));
+      if (!_localOnly) unawaited(_resumeOfflineState(accountId, _generation));
     }
   }
 
   SupabaseClient? _client;
   WorkspaceNoteRepository? _repository;
   final NotesOfflineService? _offlineService;
+  final bool _localOnly;
+  final User? Function()? _userProvider;
   int _generation = 0;
   int _accountGeneration = 0;
   int _loadGeneration = 0;
@@ -281,6 +347,16 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
     required NoteCrdtDocument document,
     required List<NoteCrdtOperation> operations,
   }) async {
+    if (_localOnly || _repository is LocalNotesVaultRepository) {
+      final outcome = await saveNote(
+        note.copyWith(
+          markdownContent: document.visibleMarkdown,
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+      if (outcome is WorkspaceNoteSaveSuccess) return outcome.note;
+      return null;
+    }
     final client = _client;
     final repository = _repository;
     final accountId = state.accountId;
@@ -422,27 +498,44 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
         .toList(growable: false);
   }
 
-  static String? _accountFor(SupabaseClient? client) {
-    final auth = client?.auth;
-    final user = auth?.currentSession?.user ?? auth?.currentUser;
-    return user != null && !user.isAnonymous ? user.id : null;
+  static String? _accountFor(
+    SupabaseClient? client, {
+    bool localOnly = false,
+    User? user,
+  }) {
+    final resolvedUser =
+        user ?? client?.auth.currentSession?.user ?? client?.auth.currentUser;
+    if (localOnly) return localNotesAccountIdForUser(resolvedUser);
+    return resolvedUser != null && !resolvedUser.isAnonymous
+        ? resolvedUser.id
+        : null;
   }
 
   void updateClient(SupabaseClient? client) {
     if (identical(client, _client)) return;
     _client = client;
-    _repository = client == null ? null : WorkspaceNoteRepository(client);
+    if (!_localOnly) {
+      _repository = client == null ? null : WorkspaceNoteRepository(client);
+    }
     _resetAccount();
   }
 
   void refreshAccount() {
-    final accountId = _accountFor(_client);
+    final accountId = _accountFor(
+      _client,
+      localOnly: _localOnly,
+      user: _userProvider?.call(),
+    );
     if (accountId == state.accountId) return;
     _resetAccount();
   }
 
   void _resetAccount() {
-    final accountId = _accountFor(_client);
+    final accountId = _accountFor(
+      _client,
+      localOnly: _localOnly,
+      user: _userProvider?.call(),
+    );
     _generation++;
     _accountGeneration++;
     _saveGenerations.clear();
@@ -450,7 +543,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
     _offlineService?.sync.accountChanged();
     if (accountId != null) {
       unawaited(load());
-      unawaited(_resumeOfflineState(accountId, _generation));
+      if (!_localOnly) unawaited(_resumeOfflineState(accountId, _generation));
     }
   }
 
@@ -1126,8 +1219,13 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
   }
 
   bool _isAuthenticated(String accountId) {
-    final auth = _client?.auth;
-    final user = auth?.currentSession?.user ?? auth?.currentUser;
+    final user =
+        _userProvider?.call() ??
+        _client?.auth.currentSession?.user ??
+        _client?.auth.currentUser;
+    if (_localOnly) {
+      return localNotesAccountIdForUser(user) == accountId;
+    }
     return user?.id == accountId && user?.isAnonymous == false;
   }
 

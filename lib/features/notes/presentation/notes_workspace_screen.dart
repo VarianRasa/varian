@@ -11,6 +11,7 @@ import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/notes/data/notes_export_service.dart';
 import 'package:varian/features/notes/data/notes_import_service.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/data/notes_key_envelope_repository.dart';
 import 'package:varian/features/notes/data/notes_key_manager.dart';
@@ -351,9 +352,13 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         : null;
     final effectiveSelectedId =
         widget.selectedNoteId ?? selectedId ?? activeTabId;
-    final resolveIds = GoRouterState.of(context)
-        .uri
-        .queryParameters['resolveLinks']
+    GoRouterState? routerState;
+    try {
+      routerState = GoRouterState.of(context);
+    } on GoError {
+      routerState = null;
+    }
+    final resolveIds = routerState?.uri.queryParameters['resolveLinks']
         ?.split(',')
         .where((id) => id.isNotEmpty)
         .toSet();
@@ -391,7 +396,10 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     final selected = activeNotes
         .where((n) => n.id == effectiveSelectedId)
         .firstOrNull;
-    final scopeChangeAccess = selected == null || state.accountId == null
+    final localOnly =
+        ref.watch(workspaceNoteRepositoryProvider) is LocalNotesVaultRepository;
+    final scopeChangeAccess =
+        localOnly || selected == null || state.accountId == null
         ? const AsyncData<bool>(false)
         : ref.watch(
             workspaceNoteScopeChangeEligibilityProvider((
@@ -557,10 +565,45 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     final editor = AppAnimatedSection(
       contentKey: selected?.id ?? 'empty-note',
       child: selected == null
-          ? const UiEmptyState(
-              icon: shadcn.LucideIcons.music,
+          ? UiEmptyState(
+              icon: shadcn.LucideIcons.fileText,
               title: 'Select a note to open it',
-              message: 'Choose a note from the sidebar or create a new draft.',
+              message: localOnly
+                  ? 'Notes are stored in your private local vault on this device. Pick a note or start a new page.'
+                  : 'Choose a note from the sidebar or create a new draft.',
+              action: Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                alignment: WrapAlignment.center,
+                children: [
+                  UiButton(
+                    onPressed: () async {
+                      final note = await ref
+                          .read(workspaceNotesProvider.notifier)
+                          .createNote();
+                      if (note != null && mounted) await _openNote(note.id);
+                    },
+                    prefix: const Icon(shadcn.LucideIcons.plus, size: 16),
+                    child: const Text('New note'),
+                  ),
+                  if (state.accountId != null)
+                    UiButton(
+                      variant: UiButtonVariant.outline,
+                      onPressed: state.loading
+                          ? null
+                          : () => _openDailyNote(
+                              localDate: DateTime.now(),
+                              projectId: selectedScopeProjectId,
+                              accountId: state.accountId!,
+                            ),
+                      prefix: const Icon(
+                        shadcn.LucideIcons.calendarDays,
+                        size: 16,
+                      ),
+                      child: const Text('Daily note'),
+                    ),
+                ],
+              ),
             )
           : NotesEditor(
               key: ValueKey('workspace-editor-${selected.id}'),
@@ -590,7 +633,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
               icon: shadcn.LucideIcons.chevronLeft,
             ),
       actions: [
-        if (state.accountId != null && !narrow)
+        if (!localOnly && state.accountId != null && !narrow)
           UiIconButton(
             tooltip: 'Set up or unlock offline Notes',
             icon: shadcn.LucideIcons.lock,
@@ -701,7 +744,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                   icon: shadcn.LucideIcons.calendarDays,
                   enabled: !state.loading,
                 ),
-              if (state.accountId != null)
+              if (!localOnly && state.accountId != null)
                 const UiMenuAction(
                   value: 'recovery',
                   label: 'Offline recovery',

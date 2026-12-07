@@ -8,6 +8,8 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_canvas_repository.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/notes_canvas_repository.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board_state.dart';
@@ -69,45 +71,60 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     }
   }
 
+  String? _resolveAccountId() {
+    final user = ref.read(authUserProvider).asData?.value;
+    final isLocalVault =
+        ref.read(notesCanvasRepositoryProvider) is LocalNotesCanvasRepository;
+    if (isLocalVault) {
+      return localNotesAccountIdForUser(user);
+    }
+    return user != null && !user.isAnonymous ? user.id : null;
+  }
+
   Future<void> _loadBoard() async {
     final boardId = widget.boardId;
     final projectId = widget.projectId;
-    final accountId = ref.read(authUserProvider).valueOrNull?.id;
+    final accountId = _resolveAccountId();
     if (boardId == null || accountId == null) return;
+    final repository = ref.read(notesCanvasRepositoryProvider);
+    final isLocalVault = repository is LocalNotesCanvasRepository;
     setState(() {
       _accountId = accountId;
-      _canvasReplicaId = null;
-      _hasEncryptionKey = false;
+      _canvasReplicaId = isLocalVault ? accountId : null;
+      _hasEncryptionKey = isLocalVault;
       _loadingBoard = true;
       _error = null;
     });
     try {
-      final board = await ref
-          .read(notesCanvasRepositoryProvider)
-          .getBoard(boardId: boardId, expectedAccountId: accountId);
+      final board = await repository.getBoard(
+        boardId: boardId,
+        expectedAccountId: accountId,
+      );
       if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
       if (board.projectId != projectId) {
         throw const NotesCanvasUnavailableException();
       }
       var document = NotesCanvasDocument.fromSnapshot(board.crdtSnapshot);
-      final offline = ref.read(notesOfflineServiceProvider);
-      String? replicaId;
-      var hasEncryptionKey = false;
+      String? replicaId = isLocalVault ? accountId : null;
+      var hasEncryptionKey = isLocalVault;
       Object? localStorageError;
-      if (offline != null) {
-        try {
-          final key = await offline.keyForAccount(accountId);
-          replicaId = await offline.store.loadOrCreateCanvasReplicaId(
-            accountId: accountId,
-          );
-          hasEncryptionKey = key?.length == 32 && replicaId != null;
-          if (key?.length == 32 && replicaId == null) {
-            localStorageError = StateError(
-              'Encrypted Notes storage is unavailable.',
+      if (!isLocalVault) {
+        final offline = ref.read(notesOfflineServiceProvider);
+        if (offline != null) {
+          try {
+            final key = await offline.keyForAccount(accountId);
+            replicaId = await offline.store.loadOrCreateCanvasReplicaId(
+              accountId: accountId,
             );
+            hasEncryptionKey = key?.length == 32 && replicaId != null;
+            if (key?.length == 32 && replicaId == null) {
+              localStorageError = StateError(
+                'Encrypted Notes storage is unavailable.',
+              );
+            }
+          } catch (error) {
+            localStorageError = error;
           }
-        } catch (error) {
-          localStorageError = error;
         }
       }
       if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
@@ -118,7 +135,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         _error = localStorageError;
       });
 
-      if (hasEncryptionKey) {
+      if (!isLocalVault && hasEncryptionKey) {
         final sync = ref.read(notesCanvasSyncRepositoryProvider);
         if (sync != null) {
           try {
@@ -159,7 +176,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   }
 
   bool _isCurrent(String accountId) =>
-      mounted && ref.read(authUserProvider).valueOrNull?.id == accountId;
+      mounted && _resolveAccountId() == accountId;
 
   bool _isCurrentBoardRequest(
     String accountId,
@@ -179,7 +196,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   }
 
   Future<void> _createBoard() async {
-    final accountId = ref.read(authUserProvider).valueOrNull?.id;
+    final accountId = _resolveAccountId();
     if (accountId == null) return;
     final title = await _requestText(
       title: 'New Notes Canvas',
@@ -585,6 +602,30 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         _saving = true;
         _error = null;
       });
+      final repository = ref.read(notesCanvasRepositoryProvider);
+      if (repository is LocalNotesCanvasRepository) {
+        var nextSequence = board.snapshotServerSequence;
+        for (final operation in operations) {
+          nextSequence = await repository.appendOperation(
+            boardId: board.id,
+            operation: operation,
+            expectedAccountId: accountId,
+          );
+        }
+        final saved = await repository.materializeSnapshot(
+          boardId: board.id,
+          expectedRevision: board.revision + operations.length,
+          throughServerSequence: nextSequence,
+          document: before,
+          expectedAccountId: accountId,
+        );
+        if (!_isCurrentBoardRequest(accountId, board.id, projectId)) return;
+        setState(() {
+          _board = saved;
+          _document = NotesCanvasDocument.fromSnapshot(saved.crdtSnapshot);
+        });
+        return;
+      }
       final sync = ref.read(notesCanvasSyncRepositoryProvider);
       if (sync == null) {
         throw StateError('Encrypted Notes storage is unavailable.');
@@ -662,15 +703,20 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(authUserProvider).valueOrNull;
-    if (user?.id == null || user!.isAnonymous) {
+    final user = ref.watch(authUserProvider).asData?.value;
+    final isLocalVault =
+        ref.watch(notesCanvasRepositoryProvider) is LocalNotesCanvasRepository;
+    final accountId = isLocalVault
+        ? localNotesAccountIdForUser(user)
+        : (user != null && !user.isAnonymous ? user.id : null);
+    if (accountId == null) {
       return const UiPageScaffold(
         title: Text('Notes Canvas'),
         child: Center(child: Text('Sign in to access Notes Canvas.')),
       );
     }
-    if (widget.boardId == null) return _buildBoardLibrary(user.id);
-    return _buildBoardEditor(user.id);
+    if (widget.boardId == null) return _buildBoardLibrary(accountId);
+    return _buildBoardEditor(accountId);
   }
 
   Widget _buildBoardLibrary(String accountId) {
