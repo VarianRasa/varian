@@ -15,6 +15,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'object_context_toolbar.dart';
 import 'canvas_empty_context_menu.dart';
+import 'canvas_node_context_menu.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/runtime_bootstrap.dart';
@@ -49,6 +50,7 @@ import 'package:varian/features/ai/data/ai_service.dart';
 import 'package:varian/features/ai/data/ai_smart_clustering.dart';
 import 'package:varian/features/ai/domain/ai_flow_graph_runner.dart';
 import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
+import 'package:varian/features/canvas/domain/frame_projection.dart';
 import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
@@ -11134,6 +11136,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _startColumnInlineEdit(node);
       return;
     }
+    if (node.type == NodeType.tableGrid) {
+      _startTableMatrixInlineEdit(node);
+      return;
+    }
+    if (node.type == NodeType.todoList) {
+      _startTodoListInlineEdit(node);
+      return;
+    }
     if (node.type == NodeType.nestedBoard) {
       _startNestedBoardInlineEdit(node);
       return;
@@ -12502,6 +12512,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     CanvasNode node,
     Offset worldPos,
   ) {
+    final allNodes = ref.read(documentNodesProvider);
     final selectedIds = ref.read(selectionProvider).toList();
     final isMulti = selectedIds.length > 1;
     final pageId = _navigationState.activePageId;
@@ -12512,19 +12523,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         !_collaborationReadOnly &&
         widget.services.enableAiStudio &&
         SmartClustering.eligibleNodes(
-              CanvasNavigationMath.nodesForPage(
-                ref.read(documentNodesProvider),
-                pageId,
-              ),
+              CanvasNavigationMath.nodesForPage(allNodes, pageId),
               selectedIds.toSet(),
             ).length >=
             2;
     final hasVariants =
         !isMulti &&
         (node.variantOfNodeId != null ||
-            ref
-                .read(documentNodesProvider)
-                .any((candidate) => candidate.variantOfNodeId == node.id));
+            allNodes.any((candidate) => candidate.variantOfNodeId == node.id));
     final mermaidSource = !isMulti ? _mermaidSourceForNode(node) : null;
     final mermaidPayload = mermaidSource?.payload;
     final mermaidIsNative =
@@ -12534,232 +12540,356 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         mermaidSource != null &&
         ref.read(mermaidConversionInFlightProvider).contains(mermaidSource.id);
 
-    showUiContextMenu<String>(
+    final nodeMap = {for (final candidate in allNodes) candidate.id: candidate};
+    final targetNodes = isMulti
+        ? selectedIds
+              .map((id) => nodeMap[id])
+              .whereType<CanvasNode>()
+              .toList(growable: false)
+        : <CanvasNode>[node];
+    var worldBounds = CanvasNodeHitGeometry.visualWorldBounds(
+      node,
+      ancestors: FrameProjection.ancestorsFor(node, nodeMap),
+    );
+    for (final candidate in targetNodes.skip(1)) {
+      worldBounds = worldBounds.expandToInclude(
+        CanvasNodeHitGeometry.visualWorldBounds(
+          candidate,
+          ancestors: FrameProjection.ancestorsFor(candidate, nodeMap),
+        ),
+      );
+    }
+
+    showNodeContextMenu(
       context: context,
       position: screenPos,
-      semanticsLabel: 'Canvas element actions',
-      items: [
-        const UiMenuAction<String>(
-          value: 'ai_generate',
-          label: 'Edit with AI',
-          icon: LucideIcons.sparkles,
-        ),
-        if (canCluster)
+      data: CanvasNodeContextMenuData(
+        node: node,
+        selectedCount: isMulti ? selectedIds.length : 1,
+        worldBounds: worldBounds,
+        readOnly: _collaborationReadOnly,
+        aiEnabled: widget.services.enableAiStudio,
+        canCluster: canCluster,
+        clustering: _clustering,
+        hasVariants: hasVariants,
+        clusterOptions: [
           for (final mode in ClusterMode.values)
-            UiMenuAction<String>(
-              value: 'cluster_${mode.name}',
-              label: 'Cluster by ${mode.label}',
-              icon: LucideIcons.grip,
-              enabled: !_clustering,
-            ),
-        if (hasVariants)
-          const UiMenuAction<String>(
-            value: 'browse_variants',
-            label: 'Browse Variants / Compare',
-            icon: LucideIcons.arrowLeftRight,
-          ),
-        const UiMenuAction<String>(
-          value: 'create_component',
-          label: 'Create Component (Ctrl/Cmd+Alt+K)',
-          icon: LucideIcons.box,
-        ),
-        if (!_collaborationReadOnly && node.type == NodeType.vectorPath)
-          const UiMenuAction<String>(
-            value: 'vector_tools',
-            label: 'Vector Path Tools',
-            icon: LucideIcons.penTool,
-          ),
-        const UiMenuAction<String>(
-          value: 'duplicate',
-          label: 'Duplicate (Ctrl/Cmd+D)',
-          icon: LucideIcons.files,
-        ),
-        if (!_collaborationReadOnly && mermaidSource != null) ...[
-          const UiMenuAction<String>(
-            value: 'edit_mermaid_source',
-            label: 'Edit Mermaid Source',
-            icon: LucideIcons.gitBranch,
-          ),
-          if (mermaidIsNative)
-            UiMenuAction<String>(
-              value: 'regenerate_mermaid',
-              label: 'Regenerate Native Diagram',
-              icon: LucideIcons.refreshCw,
-              enabled: !mermaidConversionInFlight,
-            )
-          else
-            UiMenuAction<String>(
-              value: 'convert_mermaid',
-              label: 'Convert to Native',
-              icon: LucideIcons.rotateCw,
-              enabled: !mermaidConversionInFlight,
-            ),
-          if (mermaidIsNative)
-            const UiMenuAction<String>(
-              value: 'revert_mermaid',
-              label: 'Revert to Mermaid Source',
-              icon: LucideIcons.undo2,
-            ),
+            CanvasNodeClusterOption(name: mode.name, label: mode.label),
         ],
-        if (node.type == NodeType.group)
-          const UiMenuAction<String>(
-            value: 'ungroup',
-            label: 'Ungroup (Ctrl/Cmd+Shift+G)',
-            icon: LucideIcons.folderOpen,
-          )
-        else if (isMulti)
-          const UiMenuAction<String>(
-            value: 'group',
-            label: 'Group Selection (Ctrl/Cmd+G)',
-            icon: LucideIcons.folder,
-          ),
-        const UiMenuAction<String>(
-          value: 'rename',
-          label: 'Rename / Edit Text',
-          icon: LucideIcons.pencil,
-        ),
-        UiMenuAction<String>(
-          value: 'toggle_lock',
-          label: node.locked ? 'Unlock Element' : 'Lock Element',
-          icon: node.locked ? LucideIcons.lockOpen : LucideIcons.lock,
-        ),
-        UiMenuAction<String>(
-          value: 'toggle_visibility',
-          label: node.visible ? 'Hide Element' : 'Show Element',
-          icon: node.visible ? LucideIcons.eyeOff : LucideIcons.eye,
-        ),
-        const UiMenuAction<String>(
-          value: 'bring_to_front',
-          label: 'Bring to Front',
-          icon: LucideIcons.copy,
-        ),
-        const UiMenuAction<String>(
-          value: 'bring_forward',
-          label: 'Bring Forward (Ctrl/Cmd+])',
-          icon: LucideIcons.arrowUp,
-        ),
-        const UiMenuAction<String>(
-          value: 'send_backward',
-          label: 'Send Backward (Ctrl/Cmd+[)',
-          icon: LucideIcons.arrowDown,
-        ),
-        const UiMenuAction<String>(
-          value: 'send_to_back',
-          label: 'Send to Back',
-          icon: LucideIcons.copy,
-        ),
-        const UiMenuAction<String>(
-          value: 'delete',
-          label: 'Delete (Del)',
-          icon: LucideIcons.trash2,
-          destructive: true,
-        ),
-      ],
-    ).then((choice) {
-      if (!mounted || choice == null) return;
-      final ids = ref.read(selectionProvider).toList();
-      for (final mode in ClusterMode.values) {
-        if (choice == 'cluster_${mode.name}') {
-          if (pageId != null && setEquals(ids.toSet(), selectedIds.toSet())) {
-            unawaited(_clusterSelection(selectedIds.toSet(), mode, pageId));
-          }
-          return;
-        }
-      }
-
-      switch (choice) {
-        case 'ai_generate':
-          _focusAiComposer();
-          break;
-        case 'vector_tools':
-          unawaited(_openVectorPathTools(node, ids));
-          break;
-        case 'browse_variants':
-          _openVariantBrowser(node);
-          break;
-        case 'create_component':
-          _createComponentFromSelection(ids.isNotEmpty ? ids : [node.id]);
-          break;
-        case 'duplicate':
-          final newIds = _duplicateNodesAndTrackUsage(
-            ids.isNotEmpty ? ids : [node.id],
-          );
-          ref.read(selectionProvider.notifier).selectAll(newIds);
-          break;
-        case 'group':
-          if (ids.length > 1) {
-            final groupId = ref
-                .read(documentNodesProvider.notifier)
-                .groupNodes(ids);
-            if (groupId != null) {
-              ref.read(selectionProvider.notifier).select(groupId);
-            }
-          }
-          break;
-        case 'ungroup':
-          if (node.type == NodeType.group) {
-            final payload = node.payload as GroupPayload;
-            ref.read(documentNodesProvider.notifier).ungroupNodes(node.id);
-            ref
-                .read(selectionProvider.notifier)
-                .selectAll(payload.childNodeIds);
-          }
-          break;
-        case 'edit_mermaid_source':
-          if (mermaidSource != null) _openMermaidEditor(mermaidSource);
-          break;
-        case 'convert_mermaid':
-          if (mermaidSource != null) {
-            unawaited(_runMermaidConversion(mermaidSource, regenerate: false));
-          }
-          break;
-        case 'regenerate_mermaid':
-          if (mermaidSource != null) {
-            unawaited(_runMermaidConversion(mermaidSource, regenerate: true));
-          }
-          break;
-        case 'revert_mermaid':
-          if (mermaidSource != null) {
-            _showMermaidConversionResult(
-              ref
-                  .read(documentNodesProvider.notifier)
-                  .revertMermaidToSource(mermaidSource.id),
-            );
-          }
-          break;
-        case 'rename':
-          _showRenameDialog(node);
-          break;
-        case 'toggle_lock':
-          ref
-              .read(documentNodesProvider.notifier)
-              .toggleLock(ids.isNotEmpty ? ids : [node.id]);
-          break;
-        case 'toggle_visibility':
-          ref
-              .read(documentNodesProvider.notifier)
-              .toggleVisibility(ids.isNotEmpty ? ids : [node.id]);
-          break;
-        case 'bring_to_front':
-          ref.read(documentNodesProvider.notifier).bringToFront(node.id);
-          break;
-        case 'bring_forward':
-          ref.read(documentNodesProvider.notifier).bringForward(node.id);
-          break;
-        case 'send_backward':
-          ref.read(documentNodesProvider.notifier).sendBackward(node.id);
-          break;
-        case 'send_to_back':
-          ref.read(documentNodesProvider.notifier).sendToBack(node.id);
-          break;
-        case 'delete':
-          ref
-              .read(documentNodesProvider.notifier)
-              .deleteNodes(ids.isNotEmpty ? ids : [node.id]);
-          ref.read(selectionProvider.notifier).clear();
-          break;
-      }
+        hasMermaidSource: mermaidSource != null,
+        mermaidIsNative: mermaidIsNative,
+        mermaidConversionInFlight: mermaidConversionInFlight,
+      ),
+    ).then((result) {
+      if (!mounted || result == null) return;
+      _handleNodeContextAction(
+        result: result,
+        node: node,
+        worldPos: worldPos,
+        selectedIdsAtOpen: selectedIds,
+        pageId: pageId,
+        mermaidSource: mermaidSource,
+      );
     });
+  }
+
+  void _handleNodeContextAction({
+    required CanvasNodeContextResult result,
+    required CanvasNode node,
+    required Offset worldPos,
+    required List<String> selectedIdsAtOpen,
+    required String? pageId,
+    required CanvasNode? mermaidSource,
+  }) {
+    final ids = ref.read(selectionProvider).toList();
+    final targetIds = ids.isNotEmpty ? ids : [node.id];
+
+    switch (result.action) {
+      case CanvasNodeContextAction.clusterBy:
+        for (final mode in ClusterMode.values) {
+          if (mode.name == result.clusterModeName) {
+            if (pageId != null &&
+                setEquals(ids.toSet(), selectedIdsAtOpen.toSet())) {
+              unawaited(
+                _clusterSelection(selectedIdsAtOpen.toSet(), mode, pageId),
+              );
+            }
+            return;
+          }
+        }
+        return;
+      case CanvasNodeContextAction.editWithAi:
+        _focusAiComposer();
+        return;
+      case CanvasNodeContextAction.primaryEdit:
+        _triggerPrimaryEditForNode(node);
+        return;
+      case CanvasNodeContextAction.flipCardSide:
+        if (node.payload is FlipCardPayload) {
+          final fp = node.payload as FlipCardPayload;
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(
+                    payload: fp.copyWith(isFlipped: !fp.isFlipped),
+                  ),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.spawnStickyFromStack:
+        _triggerPrimaryEditForNode(node);
+        return;
+      case CanvasNodeContextAction.flipLineDirection:
+        if ((node.type == NodeType.line || node.type == NodeType.arrow) &&
+            node.payload is ShapePayload) {
+          final p = node.payload as ShapePayload;
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(
+                    payload: p.copyWith(
+                      startXRatio: p.endXRatio,
+                      startYRatio: p.endYRatio,
+                      endXRatio: p.startXRatio,
+                      endYRatio: p.startYRatio,
+                    ),
+                  ),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.cycleLineRouting:
+        if ((node.type == NodeType.line || node.type == NodeType.arrow) &&
+            node.payload is ShapePayload) {
+          final p = node.payload as ShapePayload;
+          final nextRouting = switch (p.lineRouting) {
+            LineRouting.straight => LineRouting.curved,
+            LineRouting.curved => LineRouting.orthogonal,
+            LineRouting.orthogonal => LineRouting.straight,
+          };
+          final nextDepth =
+              nextRouting == LineRouting.curved && p.curveDepth == 0
+              ? 0.25
+              : (nextRouting == LineRouting.straight ? 0.0 : p.curveDepth);
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(
+                    payload: p.copyWith(
+                      lineRouting: nextRouting,
+                      curveDepth: nextDepth,
+                    ),
+                  ),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.toggleFrameClip:
+        if (node.type == NodeType.frame && node.payload is FramePayload) {
+          final fp = node.payload as FramePayload;
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(
+                    payload: fp.copyWith(clipContent: !fp.clipContent),
+                  ),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.openDrawingStudio:
+        _openDrawingPaperStudio(node);
+        return;
+      case CanvasNodeContextAction.addNextDrawingPaper:
+        _addAdjacentDrawingPaper(node, const Offset(1, 0));
+        return;
+      case CanvasNodeContextAction.cropImage:
+        unawaited(_openImageCrop(node));
+        return;
+      case CanvasNodeContextAction.editAnnotationPins:
+        final pinsList =
+            node.type == NodeType.annotatedImage &&
+                node.payload is AnnotatedImagePayload
+            ? (node.payload as AnnotatedImagePayload).pins
+            : node.pins;
+        if (pinsList.isNotEmpty) {
+          _showAnnotationPinEditor(node, 0);
+        }
+        return;
+      case CanvasNodeContextAction.playVideo:
+        _openVideoPlayer(node);
+        return;
+      case CanvasNodeContextAction.playAudio:
+        _openAudioPlayer(node);
+        return;
+      case CanvasNodeContextAction.openLinkInApp:
+        _openLinkInApp(node);
+        return;
+      case CanvasNodeContextAction.openLinkExternal:
+        _openLinkExternal(node);
+        return;
+      case CanvasNodeContextAction.refreshLinkPreview:
+        ref.read(linkPreviewControllerProvider.notifier).refresh(node);
+        return;
+      case CanvasNodeContextAction.openEmbed:
+        _openEmbed(node);
+        return;
+      case CanvasNodeContextAction.openMap:
+        _openMapViewer(node);
+        return;
+      case CanvasNodeContextAction.openFile:
+        if (node.payload is FilePayload) {
+          _openFilePayload(node, node.payload as FilePayload);
+        }
+        return;
+      case CanvasNodeContextAction.openDocument:
+        _openDocumentEditor(node);
+        return;
+      case CanvasNodeContextAction.editCodeBlock:
+        unawaited(_openCodeBlockEditorDialog(node));
+        return;
+      case CanvasNodeContextAction.openChartEditor:
+        _openChartDataEditor(node);
+        return;
+      case CanvasNodeContextAction.editMath:
+        _startMathInlineEdit(node);
+        return;
+      case CanvasNodeContextAction.openNestedBoard:
+        _openNestedBoardEditor(node);
+        return;
+      case CanvasNodeContextAction.spinWheel:
+        if (node.type == NodeType.spinnerWheel &&
+            node.payload is SpinnerWheelPayload) {
+          final sp = node.payload as SpinnerWheelPayload;
+          final seed =
+              DateTime.now().microsecondsSinceEpoch ^
+              node.id.hashCode ^
+              (sp.selectedIndex ?? 0);
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(payload: sp.spinDeterministic(seed)),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.copyColorHex:
+        if (node.payload is ColorSwatchPayload) {
+          final hex = (node.payload as ColorSwatchPayload).colorHex;
+          Clipboard.setData(ClipboardData(text: hex));
+          showUiToast(
+            context,
+            'Copied $hex',
+            variant: UiToastVariant.info,
+            duration: const Duration(seconds: 2),
+          );
+        }
+        return;
+      case CanvasNodeContextAction.vectorPathTools:
+        unawaited(_openVectorPathTools(node, ids));
+        return;
+      case CanvasNodeContextAction.browseVariants:
+        _openVariantBrowser(node);
+        return;
+      case CanvasNodeContextAction.editMermaidSource:
+        if (mermaidSource != null) _openMermaidEditor(mermaidSource);
+        return;
+      case CanvasNodeContextAction.convertMermaid:
+        if (mermaidSource != null) {
+          unawaited(_runMermaidConversion(mermaidSource, regenerate: false));
+        }
+        return;
+      case CanvasNodeContextAction.regenerateMermaid:
+        if (mermaidSource != null) {
+          unawaited(_runMermaidConversion(mermaidSource, regenerate: true));
+        }
+        return;
+      case CanvasNodeContextAction.revertMermaid:
+        if (mermaidSource != null) {
+          _showMermaidConversionResult(
+            ref
+                .read(documentNodesProvider.notifier)
+                .revertMermaidToSource(mermaidSource.id),
+          );
+        }
+        return;
+      case CanvasNodeContextAction.cut:
+        _copySelection(cut: true);
+        return;
+      case CanvasNodeContextAction.copy:
+        _copySelection();
+        return;
+      case CanvasNodeContextAction.duplicate:
+        final newIds = _duplicateNodesAndTrackUsage(targetIds);
+        ref.read(selectionProvider.notifier).selectAll(newIds);
+        return;
+      case CanvasNodeContextAction.createComponent:
+        _createComponentFromSelection(targetIds);
+        return;
+      case CanvasNodeContextAction.groupSelection:
+        if (ids.length > 1) {
+          final groupId = ref
+              .read(documentNodesProvider.notifier)
+              .groupNodes(ids);
+          if (groupId != null) {
+            ref.read(selectionProvider.notifier).select(groupId);
+          }
+        }
+        return;
+      case CanvasNodeContextAction.ungroupSelection:
+        if (node.type == NodeType.group) {
+          final payload = node.payload as GroupPayload;
+          ref.read(documentNodesProvider.notifier).ungroupNodes(node.id);
+          ref.read(selectionProvider.notifier).selectAll(payload.childNodeIds);
+        }
+        return;
+      case CanvasNodeContextAction.renameLayer:
+        _showRenameDialog(node);
+        return;
+      case CanvasNodeContextAction.bringToFront:
+        ref.read(documentNodesProvider.notifier).bringToFront(node.id);
+        return;
+      case CanvasNodeContextAction.bringForward:
+        ref.read(documentNodesProvider.notifier).bringForward(node.id);
+        return;
+      case CanvasNodeContextAction.sendBackward:
+        ref.read(documentNodesProvider.notifier).sendBackward(node.id);
+        return;
+      case CanvasNodeContextAction.sendToBack:
+        ref.read(documentNodesProvider.notifier).sendToBack(node.id);
+        return;
+      case CanvasNodeContextAction.resetRotation:
+        ref
+            .read(documentNodesProvider.notifier)
+            .executeCommand(
+              UpdateNodeCommand(
+                oldNode: node,
+                newNode: node.copyWith(rotation: 0.0),
+              ),
+            );
+        return;
+      case CanvasNodeContextAction.toggleLock:
+        ref.read(documentNodesProvider.notifier).toggleLock(targetIds);
+        return;
+      case CanvasNodeContextAction.toggleVisibility:
+        ref.read(documentNodesProvider.notifier).toggleVisibility(targetIds);
+        return;
+      case CanvasNodeContextAction.delete:
+        ref.read(documentNodesProvider.notifier).deleteNodes(targetIds);
+        ref.read(selectionProvider.notifier).clear();
+        return;
+    }
   }
 
   void _createComponentFromSelection(List<String> selectedIds) {

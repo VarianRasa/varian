@@ -1,18 +1,24 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/component_payload.dart';
+import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_empty_context_menu.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_node_context_menu.dart';
 import 'package:varian/features/canvas/state/canvas_precision_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
+import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/media/map_location_preview.dart';
 import '../../test_app.dart';
 
@@ -434,6 +440,311 @@ void main() {
               .gridVisible,
           !beforeGrid,
         );
+      },
+    );
+
+    test(
+      'CanvasNodeToolMetadata covers every NodeType with non-empty labels',
+      () {
+        for (final type in NodeType.values) {
+          final node = CanvasNode(
+            id: 'meta-${type.name}',
+            type: type,
+            x: 0,
+            y: 0,
+            width: 120,
+            height: 80,
+            payload: ShapePayload(),
+          );
+          expect(
+            CanvasNodeToolMetadata.labelForNode(node),
+            isNotEmpty,
+            reason: type.name,
+          );
+          expect(
+            CanvasNodeToolMetadata.iconForNode(node),
+            isNotNull,
+            reason: type.name,
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'node context menu adapts options per tool and renders Arrange flyout cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          testApp(const Scaffold(body: SizedBox.expand())),
+        );
+        await tester.pump();
+        final context = tester.element(find.byType(Scaffold));
+
+        // 1. Curved arrow exposes arrow-specific controls + Reset Rotation.
+        final arrow = CanvasNode(
+          id: 'arrow-ctx',
+          type: NodeType.arrow,
+          x: 100,
+          y: 100,
+          width: 220,
+          height: 60,
+          rotation: math.pi / 4,
+          payload: ShapePayload(lineRouting: LineRouting.curved),
+        );
+        final arrowFuture = showNodeContextMenu(
+          context: context,
+          position: const Offset(1150, 720),
+          data: CanvasNodeContextMenuData(
+            node: arrow,
+            selectedCount: 1,
+            worldBounds: const Rect.fromLTWH(100, 100, 220, 60),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Arrow'), findsOneWidget);
+        expect(find.text('220×60'), findsOneWidget);
+        expect(find.text('Edit Arrow Label'), findsOneWidget);
+        expect(find.text('Flip Direction'), findsOneWidget);
+        expect(find.text('Switch Line Style'), findsOneWidget);
+        expect(find.text('Reset Rotation'), findsOneWidget);
+        expect(find.text('45°'), findsOneWidget);
+
+        await tester.tap(find.text('Arrange'));
+        await tester.pumpAndSettle();
+        expect(find.text('Bring to Front'), findsOneWidget);
+        await tester.tap(find.text('Bring to Front'));
+        await tester.pumpAndSettle();
+        expect(
+          await arrowFuture,
+          const CanvasNodeContextResult(CanvasNodeContextAction.bringToFront),
+        );
+
+        // 2. Image exposes Crop Image instead of generic Rename/Edit Text.
+        final imageNode = CanvasNode(
+          id: 'img-ctx',
+          type: NodeType.image,
+          x: 0,
+          y: 0,
+          width: 300,
+          height: 200,
+          payload: ImagePayload(),
+        );
+        final imageFuture = showNodeContextMenu(
+          context: context,
+          position: const Offset(120, 120),
+          data: CanvasNodeContextMenuData(
+            node: imageNode,
+            selectedCount: 1,
+            worldBounds: imageNode.bounds,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Crop Image'), findsOneWidget);
+        expect(find.text('Flip Direction'), findsNothing);
+        await tester.tap(find.text('Crop Image'));
+        await tester.pumpAndSettle();
+        expect(
+          await imageFuture,
+          const CanvasNodeContextResult(CanvasNodeContextAction.cropImage),
+        );
+
+        // 3. FlipCard and CodeBlock adapt their primary tool actions.
+        final flipCard = CanvasNode(
+          id: 'flip-ctx',
+          type: NodeType.flipCard,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 160,
+          payload: FlipCardPayload(isFlipped: false),
+        );
+        final flipFuture = showNodeContextMenu(
+          context: context,
+          position: const Offset(120, 120),
+          data: CanvasNodeContextMenuData(
+            node: flipCard,
+            selectedCount: 1,
+            worldBounds: flipCard.bounds,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Edit Card Text'), findsOneWidget);
+        expect(find.text('Flip to Back'), findsOneWidget);
+        await tester.tap(find.text('Flip to Back'));
+        await tester.pumpAndSettle();
+        expect(
+          await flipFuture,
+          const CanvasNodeContextResult(CanvasNodeContextAction.flipCardSide),
+        );
+
+        final drawingPaper = CanvasNode(
+          id: 'paper-ctx',
+          type: NodeType.drawingPaper,
+          name: 'Ink Sheet',
+          x: 0,
+          y: 0,
+          width: 600,
+          height: 400,
+          payload: DrawingPaperPayload(),
+        );
+        final paperFuture = showNodeContextMenu(
+          context: context,
+          position: const Offset(120, 120),
+          data: CanvasNodeContextMenuData(
+            node: drawingPaper,
+            selectedCount: 1,
+            worldBounds: drawingPaper.bounds,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Ink Sheet'), findsOneWidget);
+        expect(find.text('Open Drawing Studio'), findsOneWidget);
+        expect(find.text('Add Adjacent Page'), findsOneWidget);
+        await tester.tap(find.text('Open Drawing Studio'));
+        await tester.pumpAndSettle();
+        expect(
+          await paperFuture,
+          const CanvasNodeContextResult(
+            CanvasNodeContextAction.openDrawingStudio,
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'node context menu supports narrow drill-down and multi-selection clustering',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          testApp(const Scaffold(body: SizedBox.expand())),
+        );
+        await tester.pump();
+        final context = tester.element(find.byType(Scaffold));
+
+        final comp = CanvasNode(
+          id: 'comp-ctx',
+          type: NodeType.component,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 120,
+          payload: ComponentPayload(
+            masterComponentId: 'comp-ctx',
+            componentName: 'Button',
+          ),
+        );
+        final multiFuture = showNodeContextMenu(
+          context: context,
+          position: const Offset(180, 260),
+          data: CanvasNodeContextMenuData(
+            node: comp,
+            selectedCount: 2,
+            worldBounds: comp.bounds,
+            canCluster: true,
+            clusterOptions: const [
+              CanvasNodeClusterOption(name: 'topic', label: 'Cluster by Topic'),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('2 elements selected'), findsOneWidget);
+        expect(find.text('Group Selection'), findsOneWidget);
+        expect(find.text('Delete (2)'), findsOneWidget);
+
+        await tester.tap(find.text('Smart Cluster'));
+        await tester.pumpAndSettle();
+        expect(find.text('Cluster by Topic'), findsOneWidget);
+        expect(find.text('Group Selection'), findsNothing);
+
+        await tester.tap(find.text('Cluster by Topic'));
+        await tester.pumpAndSettle();
+        expect(
+          await multiFuture,
+          const CanvasNodeContextResult(
+            CanvasNodeContextAction.clusterBy,
+            clusterModeName: 'topic',
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'right-clicking a tilted node on CanvasEditorSurface shows tool menu and resets rotation',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'node-context-menu-qa',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final triangle = CanvasNode(
+          id: 'tri-node-1',
+          type: NodeType.rectangle,
+          x: 200,
+          y: 180,
+          width: 180,
+          height: 140,
+          rotation: math.pi / 6,
+          payload: ShapePayload(diagramShapeId: 'triangle'),
+        );
+        container.read(documentNodesProvider.notifier).setNodes([triangle]);
+        container.read(selectionProvider.notifier).select(triangle.id);
+        await tester.pump();
+
+        final canvasFinder = find.byKey(
+          const ValueKey('canvas-pointer-surface'),
+        );
+        final topLeft = tester.getTopLeft(canvasFinder);
+        final vp = container.read(viewportProvider);
+        final center =
+            topLeft +
+            Offset(
+              vp.x + (triangle.x + triangle.width / 2) * vp.zoom,
+              vp.y + (triangle.y + triangle.height / 2) * vp.zoom,
+            );
+
+        final rightClick = await tester.startGesture(
+          center,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await rightClick.up();
+        await tester.pumpAndSettle();
+
+        expect(find.text('Triangle'), findsAtLeastNWidgets(1));
+        expect(find.text('Edit Shape Label'), findsOneWidget);
+        expect(find.text('Reset Rotation'), findsOneWidget);
+
+        await tester.tap(find.text('Reset Rotation'));
+        await tester.pumpAndSettle();
+
+        final updated = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == triangle.id);
+        expect(updated.rotation, 0.0);
       },
     );
   });

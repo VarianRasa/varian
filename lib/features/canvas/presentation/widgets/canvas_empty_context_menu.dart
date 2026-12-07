@@ -1,14 +1,8 @@
-import 'dart:math' as math;
-
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart'
-    as shadcn
-    show LucideIcons, SurfaceCard;
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn show LucideIcons;
 
 import '../../../../app/theme.dart';
+import 'canvas_context_menu_primitives.dart';
 import 'canvas_tool_artwork.dart';
 import '../../state/tool_provider.dart';
 
@@ -90,36 +84,10 @@ class _QuickInsertSpec {
   });
 }
 
-class _MenuEntrySpec {
-  final CanvasEmptyContextAction? action;
-  final _EmptyMenuSubmenu? submenu;
-  final String label;
-  final IconData icon;
-  final String? shortcut;
-  final bool enabled;
-  final bool checked;
-  final bool accentTint;
-  final String? trailingText;
-
-  const _MenuEntrySpec({
-    this.action,
-    this.submenu,
-    required this.label,
-    required this.icon,
-    this.shortcut,
-    this.enabled = true,
-    this.checked = false,
-    this.accentTint = false,
-    this.trailingText,
-  });
-}
-
-class _SubmenuGroupSpec {
-  final String label;
-  final List<_MenuEntrySpec> items;
-
-  const _SubmenuGroupSpec({required this.label, required this.items});
-}
+typedef _MenuEntrySpec =
+    CanvasMenuEntrySpec<CanvasEmptyContextAction, _EmptyMenuSubmenu>;
+typedef _SubmenuGroupSpec =
+    CanvasMenuSubmenuGroupSpec<CanvasEmptyContextAction, _EmptyMenuSubmenu>;
 
 const List<_QuickInsertSpec> _quickInsertSpecs = [
   _QuickInsertSpec(
@@ -160,24 +128,11 @@ Future<CanvasEmptyContextAction?> showEmptyCanvasContextMenu({
   required Offset position,
   required CanvasEmptyContextMenuData data,
 }) {
-  return showGeneralDialog<CanvasEmptyContextAction>(
+  return showCanvasContextMenuDialog<CanvasEmptyContextAction>(
     context: context,
-    barrierDismissible: true,
     barrierLabel: 'Canvas context menu',
-    barrierColor: Colors.transparent,
-    transitionDuration: AppMotion.durationFor(context, AppMotion.short),
-    pageBuilder: (menuContext, _, _) =>
+    pageBuilder: (_) =>
         _EmptyCanvasContextMenuOverlay(position: position, data: data),
-    transitionBuilder: (context, animation, _, child) => FadeTransition(
-      opacity: CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
-      child: ScaleTransition(
-        scale: Tween<double>(begin: 0.96, end: 1.0).animate(
-          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
-        ),
-        alignment: Alignment.topLeft,
-        child: child,
-      ),
-    ),
   );
 }
 
@@ -200,22 +155,17 @@ class _EmptyCanvasContextMenuOverlayState
   static const double _menuWidth = 268;
   static const double _insertSubmenuWidth = 348;
   static const double _templatesSubmenuWidth = 236;
-  static const double _screenMargin = 12;
   static const double _maxMenuHeight = 480;
   static const double _maxSubmenuHeight = 480;
-  static const double _submenuGap = 6;
 
   _EmptyMenuSubmenu? _activeSubmenu;
   double _submenuAnchorTop = 88;
 
-  bool get _useMacShortcuts =>
-      defaultTargetPlatform == TargetPlatform.macOS ||
-      defaultTargetPlatform == TargetPlatform.iOS;
+  bool get _useMacShortcuts => CanvasContextShortcuts.useMac;
 
-  String _mod(String key) => _useMacShortcuts ? '⌘$key' : 'Ctrl+$key';
+  String _mod(String key) => CanvasContextShortcuts.mod(key);
 
-  String _modShift(String key) =>
-      _useMacShortcuts ? '⌘⇧$key' : 'Ctrl+Shift+$key';
+  String _modShift(String key) => CanvasContextShortcuts.modShift(key);
 
   void _selectAction(CanvasEmptyContextAction action) {
     Navigator.of(context).pop(action);
@@ -495,139 +445,32 @@ class _EmptyCanvasContextMenuOverlayState
 
   @override
   Widget build(BuildContext context) {
-    final screenSize = MediaQuery.sizeOf(context);
-    final tokens = context.appTokens;
-    final menuWidth = math.min(
-      _menuWidth,
-      math.max(180.0, screenSize.width - _screenMargin * 2),
-    );
-    final menuHeight = math.min(
-      _maxMenuHeight,
-      math.max(160.0, screenSize.height - _screenMargin * 2),
-    );
-    final left = widget.position.dx
-        .clamp(
-          _screenMargin,
-          math.max(_screenMargin, screenSize.width - menuWidth - _screenMargin),
-        )
-        .toDouble();
-    final top = widget.position.dy
-        .clamp(
-          _screenMargin,
-          math.max(
-            _screenMargin,
-            screenSize.height - menuHeight - _screenMargin,
-          ),
-        )
-        .toDouble();
-
     final activeSubmenuWidth = _activeSubmenu == _EmptyMenuSubmenu.insert
         ? _insertSubmenuWidth
         : _templatesSubmenuWidth;
-    final canShowSideSubmenu =
-        screenSize.width >=
-        menuWidth + _insertSubmenuWidth + _submenuGap + _screenMargin * 2;
-
-    final double? submenuLeft;
-    if (canShowSideSubmenu && _activeSubmenu != null) {
-      final fitsRight =
-          left + menuWidth + _submenuGap + activeSubmenuWidth <=
-          screenSize.width - _screenMargin;
-      submenuLeft = fitsRight
-          ? left + menuWidth + _submenuGap
-          : math.max(_screenMargin, left - activeSubmenuWidth - _submenuGap);
-    } else {
-      submenuLeft = null;
-    }
-
-    final submenuHeight = math.min(
-      _maxSubmenuHeight,
-      math.max(120.0, screenSize.height - _screenMargin * 2),
-    );
-    final submenuTop = (_submenuAnchorTop)
-        .clamp(
-          _screenMargin,
-          math.max(
-            _screenMargin,
-            screenSize.height - submenuHeight - _screenMargin,
-          ),
-        )
-        .toDouble();
-
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_activeSubmenu != null && !canShowSideSubmenu) {
-            _closeSubmenu();
-          } else {
-            Navigator.of(context).pop();
-          }
-        },
-      },
-      child: Focus(
-        autofocus: true,
-        child: Material(
-          type: MaterialType.transparency,
-          child: SafeArea(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: () => Navigator.of(context).pop(),
-                    onSecondaryTapUp: (_) => Navigator.of(context).pop(),
-                  ),
-                ),
-                Positioned(
-                  left: left,
-                  top: top,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minWidth: menuWidth,
-                      maxWidth: menuWidth,
-                      maxHeight: menuHeight,
-                    ),
-                    child: _MenuSurface(
-                      semanticsLabel: 'Canvas creation and view actions',
-                      child: (!canShowSideSubmenu && _activeSubmenu != null)
-                          ? _buildInlineDrilldownBody(context, tokens)
-                          : _buildRootMenuBody(context, tokens, menuTop: top),
-                    ),
-                  ),
-                ),
-                if (canShowSideSubmenu &&
-                    _activeSubmenu != null &&
-                    submenuLeft != null)
-                  Positioned(
-                    left: submenuLeft,
-                    top: submenuTop,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minWidth: activeSubmenuWidth,
-                        maxWidth: activeSubmenuWidth,
-                        maxHeight: submenuHeight,
-                      ),
-                      child: _MenuSurface(
-                        semanticsLabel:
-                            _activeSubmenu == _EmptyMenuSubmenu.insert
-                            ? 'Insert element submenu'
-                            : 'Templates submenu',
-                        child: _buildSubmenuList(
-                          context,
-                          tokens,
-                          _activeSubmenu == _EmptyMenuSubmenu.insert
-                              ? _insertSubmenuGroups()
-                              : _templateSubmenuGroups(),
-                          twoColumns:
-                              _activeSubmenu == _EmptyMenuSubmenu.insert,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
+    return CanvasMenuOverlayFrame<_EmptyMenuSubmenu>(
+      position: widget.position,
+      menuWidth: _menuWidth,
+      maxMenuHeight: _maxMenuHeight,
+      activeSubmenuWidth: activeSubmenuWidth,
+      maxSubmenuHeight: _maxSubmenuHeight,
+      activeSubmenu: _activeSubmenu,
+      submenuAnchorTop: _submenuAnchorTop,
+      rootSemanticsLabel: 'Canvas creation and view actions',
+      submenuSemanticsLabel: _activeSubmenu == _EmptyMenuSubmenu.insert
+          ? 'Insert element submenu'
+          : 'Templates submenu',
+      onDismiss: () => Navigator.of(context).pop(),
+      onCloseSubmenu: _closeSubmenu,
+      buildRootBody: (ctx, menuTop) =>
+          _buildRootMenuBody(ctx, ctx.appTokens, menuTop: menuTop),
+      buildInlineSubmenuBody: _buildInlineDrilldownBody,
+      buildFlyoutSubmenuBody: (ctx, tokens) => CanvasMenuSubmenuList(
+        groups: _activeSubmenu == _EmptyMenuSubmenu.insert
+            ? _insertSubmenuGroups()
+            : _templateSubmenuGroups(),
+        twoColumns: _activeSubmenu == _EmptyMenuSubmenu.insert,
+        onSelectAction: _selectAction,
       ),
     );
   }
@@ -650,30 +493,15 @@ class _EmptyCanvasContextMenuOverlayState
             onSelect: (action) => _selectAction(action),
             onHover: _closeSubmenu,
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-            child: Divider(
-              height: AppBorder.thin,
-              thickness: AppBorder.thin,
-              color: tokens.panelBorder,
-            ),
-          ),
+          const CanvasMenuDivider(),
           for (
             var sectionIndex = 0;
             sectionIndex < sections.length;
             sectionIndex++
           ) ...[
-            if (sectionIndex > 0)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-                child: Divider(
-                  height: AppBorder.thin,
-                  thickness: AppBorder.thin,
-                  color: tokens.panelBorder,
-                ),
-              ),
+            if (sectionIndex > 0) const CanvasMenuDivider(),
             for (final entry in sections[sectionIndex])
-              _ContextMenuRow(
+              CanvasMenuRow<CanvasEmptyContextAction, _EmptyMenuSubmenu>(
                 entry: entry,
                 activeSubmenu:
                     _activeSubmenu == entry.submenu && entry.submenu != null,
@@ -728,7 +556,9 @@ class _EmptyCanvasContextMenuOverlayState
             AppSpacing.xs,
           ),
           child: Row(
-            children: [_BackHeaderButton(title: title, onTap: _closeSubmenu)],
+            children: [
+              CanvasMenuBackButton(title: title, onTap: _closeSubmenu),
+            ],
           ),
         ),
         Divider(
@@ -736,128 +566,13 @@ class _EmptyCanvasContextMenuOverlayState
           thickness: AppBorder.thin,
           color: tokens.panelBorder,
         ),
-        Flexible(child: _buildSubmenuList(context, tokens, groups)),
-      ],
-    );
-  }
-
-  Widget _buildSubmenuList(
-    BuildContext context,
-    AppTokens tokens,
-    List<_SubmenuGroupSpec> groups, {
-    bool twoColumns = false,
-  }) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < groups.length; i++) ...[
-            if (i > 0)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-                child: Divider(
-                  height: AppBorder.thin,
-                  thickness: AppBorder.thin,
-                  color: tokens.panelBorder,
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.md,
-                AppSpacing.xs,
-                AppSpacing.md,
-                AppSpacing.xxs,
-              ),
-              child: Text(
-                groups[i].label,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: tokens.textMuted,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: AppTypography.menuSectionTracking,
-                ),
-              ),
-            ),
-            if (twoColumns)
-              for (var j = 0; j < groups[i].items.length; j += 2)
-                Row(
-                  children: [
-                    Expanded(
-                      child: _ContextMenuRow(
-                        entry: groups[i].items[j],
-                        onTap: (_) {
-                          final entry = groups[i].items[j];
-                          if (entry.action != null && entry.enabled) {
-                            _selectAction(entry.action!);
-                          }
-                        },
-                      ),
-                    ),
-                    Expanded(
-                      child: j + 1 < groups[i].items.length
-                          ? _ContextMenuRow(
-                              entry: groups[i].items[j + 1],
-                              onTap: (_) {
-                                final entry = groups[i].items[j + 1];
-                                if (entry.action != null && entry.enabled) {
-                                  _selectAction(entry.action!);
-                                }
-                              },
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                  ],
-                )
-            else
-              for (final entry in groups[i].items)
-                _ContextMenuRow(
-                  entry: entry,
-                  onTap: (_) {
-                    if (entry.action != null && entry.enabled) {
-                      _selectAction(entry.action!);
-                    }
-                  },
-                ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _MenuSurface extends StatelessWidget {
-  final String semanticsLabel;
-  final Widget child;
-
-  const _MenuSurface({required this.semanticsLabel, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.appTokens;
-    return Semantics(
-      container: true,
-      label: semanticsLabel,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(tokens.panelRadius),
-          boxShadow: AppShadows.popover(
-            tokens,
-            dark: Theme.of(context).brightness == Brightness.dark,
+        Flexible(
+          child: CanvasMenuSubmenuList(
+            groups: groups,
+            onSelectAction: _selectAction,
           ),
         ),
-        child: shadcn.SurfaceCard(
-          filled: true,
-          fillColor: tokens.panelElevated.withValues(alpha: 0.98),
-          borderColor: tokens.panelBorder,
-          borderWidth: AppBorder.thin,
-          borderRadius: BorderRadius.circular(tokens.panelRadius),
-          padding: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          child: child,
-        ),
-      ),
+      ],
     );
   }
 }
@@ -983,220 +698,4 @@ class _QuickInsertTileState extends State<_QuickInsertTile> {
   }
 }
 
-class _ContextMenuRow extends StatefulWidget {
-  final _MenuEntrySpec entry;
-  final bool activeSubmenu;
-  final ValueChanged<double>? onHoverEnter;
-  final ValueChanged<double> onTap;
-
-  const _ContextMenuRow({
-    required this.entry,
-    this.activeSubmenu = false,
-    this.onHoverEnter,
-    required this.onTap,
-  });
-
-  @override
-  State<_ContextMenuRow> createState() => _ContextMenuRowState();
-}
-
-class _ContextMenuRowState extends State<_ContextMenuRow> {
-  bool _hovered = false;
-
-  double _rowGlobalTop() {
-    final renderObject = context.findRenderObject();
-    if (renderObject is RenderBox && renderObject.hasSize) {
-      return renderObject.localToGlobal(Offset.zero).dy;
-    }
-    return 0;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.appTokens;
-    final entry = widget.entry;
-    final highlighted = (_hovered || widget.activeSubmenu) && entry.enabled;
-    final foreground = entry.enabled
-        ? tokens.text
-        : tokens.textMuted.withValues(alpha: AppOpacity.disabled);
-    final iconColor = !entry.enabled
-        ? tokens.textMuted.withValues(alpha: AppOpacity.disabled)
-        : entry.accentTint || entry.checked
-        ? tokens.accent
-        : highlighted
-        ? tokens.text
-        : tokens.textMuted;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-      child: Semantics(
-        button: true,
-        enabled: entry.enabled,
-        selected: entry.checked,
-        label: entry.label,
-        child: MouseRegion(
-          cursor: entry.enabled
-              ? SystemMouseCursors.click
-              : SystemMouseCursors.basic,
-          onEnter: (_) {
-            setState(() => _hovered = true);
-            widget.onHoverEnter?.call(_rowGlobalTop());
-          },
-          onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: entry.enabled ? () => widget.onTap(_rowGlobalTop()) : null,
-            child: AnimatedContainer(
-              duration: AppMotion.durationFor(context, AppMotion.short),
-              height: 31,
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              decoration: BoxDecoration(
-                color: highlighted ? tokens.panel : Colors.transparent,
-                borderRadius: BorderRadius.circular(
-                  math.max(4.0, tokens.controlRadius - 2),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(entry.icon, size: 15, color: iconColor),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Text(
-                      entry.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: 12.5,
-                        color: foreground,
-                        fontWeight: entry.checked
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        letterSpacing: AppTypography.menuItemTracking,
-                      ),
-                    ),
-                  ),
-                  if (entry.trailingText != null) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    Text(
-                      entry.trailingText!,
-                      style:
-                          AppTypography.mono(
-                            context,
-                            color: tokens.textMuted,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                          ).copyWith(
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                    ),
-                  ],
-                  if (entry.shortcut != null) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    Text(
-                      entry.shortcut!,
-                      style:
-                          AppTypography.mono(
-                            context,
-                            color: entry.enabled
-                                ? tokens.textMuted
-                                : tokens.textMuted.withValues(
-                                    alpha: AppOpacity.disabled,
-                                  ),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                          ).copyWith(
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                    ),
-                  ],
-                  if (entry.checked) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    Icon(
-                      shadcn.LucideIcons.check,
-                      size: AppIconSize.compact,
-                      color: tokens.accent,
-                    ),
-                  ],
-                  if (entry.submenu != null) ...[
-                    const SizedBox(width: AppSpacing.xs),
-                    Icon(
-                      shadcn.LucideIcons.chevronRight,
-                      size: AppIconSize.compact,
-                      color: entry.enabled
-                          ? tokens.textMuted
-                          : tokens.textMuted.withValues(
-                              alpha: AppOpacity.disabled,
-                            ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BackHeaderButton extends StatefulWidget {
-  final String title;
-  final VoidCallback onTap;
-
-  const _BackHeaderButton({required this.title, required this.onTap});
-
-  @override
-  State<_BackHeaderButton> createState() => _BackHeaderButtonState();
-}
-
-class _BackHeaderButtonState extends State<_BackHeaderButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.appTokens;
-    return Expanded(
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: Container(
-            height: 30,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-            decoration: BoxDecoration(
-              color: _hovered ? tokens.panel : Colors.transparent,
-              borderRadius: BorderRadius.circular(
-                math.max(4.0, tokens.controlRadius - 2),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  shadcn.LucideIcons.chevronLeft,
-                  size: AppIconSize.compact,
-                  color: tokens.textMuted,
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Expanded(
-                  child: Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.text,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
+/// Draws a single row cleanly inside [_QuickInsertTile].
