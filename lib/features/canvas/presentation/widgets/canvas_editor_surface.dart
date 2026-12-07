@@ -53,6 +53,7 @@ import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
+import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
@@ -6004,6 +6005,74 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     ref.read(activeDeckPresentationIndexProvider.notifier).state = idx;
   }
 
+  void _insertDevBlueprintToCanvas(
+    WorkspaceDevFramework framework,
+    DevUiBlueprint blueprint,
+  ) {
+    if (_collaborationReadOnly) return;
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final generated = DevFrameworkCodegen.materializeBlueprint(
+      framework: framework,
+      blueprint: blueprint,
+      centerWorld: centerWorld,
+      pageId: pageId,
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(
+      name: 'Insert ${framework.label} ${blueprint.label}',
+    );
+    for (final node in generated) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(generated.first.id);
+    _focusCreatedAiNode(generated.first);
+  }
+
+  void _renderDevCodeToCanvas(WorkspaceDevFramework framework, String code) {
+    if (_collaborationReadOnly) return;
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final generated = DevFrameworkCodegen.parseCodeToCanvasNodes(
+      framework: framework,
+      sourceCode: code,
+      centerWorld: centerWorld,
+      pageId: pageId,
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Render ${framework.label} component');
+    for (final node in generated) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(generated.first.id);
+    _focusCreatedAiNode(generated.first);
+  }
+
+  Future<void> _exportDevCodeFile(
+    WorkspaceDevFramework framework,
+    String code,
+  ) async {
+    final fileName = framework.sampleFileName.split('/').last;
+    final outcome = await ExportFileSaver().save(
+      fileName: fileName,
+      bytes: Uint8List.fromList(utf8.encode(code)),
+      mimeType: 'text/plain',
+      dialogTitle: 'Export ${framework.label} Component',
+    );
+    if (!mounted) return;
+    if (outcome == ExportSaveOutcome.saved) {
+      showUiToast(context, 'Exported $fileName');
+    }
+  }
+
   Future<void> _exportMotionGifClip(
     List<CanvasNode> pageNodes,
     List<CanvasEdge> edges,
@@ -9713,6 +9782,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                     child: DevInspectorRailPanel(
                                       nodes: nodes,
                                       selectedNodeIds: selectedIds,
+                                      onInsertBlueprint: _collaborationReadOnly
+                                          ? null
+                                          : _insertDevBlueprintToCanvas,
+                                      onRenderCodeToCanvas:
+                                          _collaborationReadOnly
+                                          ? null
+                                          : _renderDevCodeToCanvas,
+                                      onExportCode: (fw, code) => unawaited(
+                                        _exportDevCodeFile(fw, code),
+                                      ),
                                     ),
                                   ),
                                 ),

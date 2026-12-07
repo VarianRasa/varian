@@ -9,6 +9,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
@@ -761,17 +762,31 @@ class _MotionTimelineDockStripState
   }
 }
 
-/// Right-hand Figma Dev Mode inspector rail sitting beside the live canvas.
+enum _DevRailTab { inspect, build, tokens }
+
+/// Right-hand Figma Dev Mode inspector + Code-to-Canvas builder rail sitting beside the live canvas.
 class DevInspectorRailPanel extends ConsumerStatefulWidget {
   final List<CanvasNode> nodes;
   final Set<String> selectedNodeIds;
   final double width;
+  final void Function(
+    WorkspaceDevFramework framework,
+    DevUiBlueprint blueprint,
+  )?
+  onInsertBlueprint;
+  final void Function(WorkspaceDevFramework framework, String code)?
+  onRenderCodeToCanvas;
+  final void Function(WorkspaceDevFramework framework, String code)?
+  onExportCode;
 
   const DevInspectorRailPanel({
     super.key,
     required this.nodes,
     required this.selectedNodeIds,
     this.width = 280,
+    this.onInsertBlueprint,
+    this.onRenderCodeToCanvas,
+    this.onExportCode,
   });
 
   @override
@@ -780,17 +795,106 @@ class DevInspectorRailPanel extends ConsumerStatefulWidget {
 }
 
 class _DevInspectorRailPanelState extends ConsumerState<DevInspectorRailPanel> {
-  bool _showTokensTab = false;
+  _DevRailTab _activeTab = _DevRailTab.inspect;
+  late final TextEditingController _codeController;
+  WorkspaceDevFramework? _lastSeededFramework;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialFw = ref.read(workspaceDevFrameworkProvider);
+    _lastSeededFramework = initialFw;
+    _codeController = TextEditingController(
+      text: DevFrameworkCodegen.starterSnippet(initialFw),
+    );
+  }
+
+  @override
+  void dispose() {
+    _codeController.dispose();
+    super.dispose();
+  }
+
+  void _syncSnippetForFramework(WorkspaceDevFramework framework) {
+    if (_lastSeededFramework == framework) return;
+    final prevStarter = _lastSeededFramework == null
+        ? null
+        : DevFrameworkCodegen.starterSnippet(_lastSeededFramework!);
+    _lastSeededFramework = framework;
+    if (prevStarter == null ||
+        _codeController.text.trim().isEmpty ||
+        _codeController.text == prevStarter) {
+      _codeController.text = DevFrameworkCodegen.starterSnippet(framework);
+    }
+  }
+
+  Widget _buildFrameworkChips(
+    BuildContext context,
+    AppTokens tokens,
+    WorkspaceDevFramework activeFramework,
+  ) {
+    return Wrap(
+      spacing: AppSpacing.xs,
+      runSpacing: AppSpacing.xs,
+      children: [
+        for (final fw in WorkspaceDevFramework.values)
+          UiPressable(
+            key: ValueKey('dev-studio-framework-${fw.name}'),
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            onTap: () {
+              ref.read(workspaceDevFrameworkProvider.notifier).state = fw;
+              _syncSnippetForFramework(fw);
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.sm,
+                vertical: AppSpacing.xs,
+              ),
+              decoration: BoxDecoration(
+                color: activeFramework == fw
+                    ? tokens.success.withValues(alpha: 0.14)
+                    : tokens.panel,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                border: Border.all(
+                  color: activeFramework == fw
+                      ? tokens.success
+                      : tokens.panelBorder,
+                  width: AppBorder.thin,
+                ),
+              ),
+              child: Text(
+                fw.label,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: activeFramework == fw ? tokens.success : tokens.text,
+                  fontWeight: activeFramework == fw
+                      ? FontWeight.w600
+                      : FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final framework = ref.watch(workspaceDevFrameworkProvider);
+    ref.listen<WorkspaceDevFramework>(
+      workspaceDevFrameworkProvider,
+      (_, next) => _syncSnippetForFramework(next),
+    );
+
     final selectedNodes = widget.nodes
         .where((node) => widget.selectedNodeIds.contains(node.id))
         .toList(growable: false);
     final inspectTarget = selectedNodes.isNotEmpty ? selectedNodes.first : null;
-    final code = _generateCode(framework, inspectTarget);
+    final code = DevFrameworkCodegen.generateCode(
+      framework,
+      inspectTarget,
+      allNodes: widget.nodes,
+    );
 
     return Container(
       key: const ValueKey('dev-inspector-rail-panel'),
@@ -806,28 +910,51 @@ class _DevInspectorRailPanelState extends ConsumerState<DevInspectorRailPanel> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
+              horizontal: AppSpacing.sm,
               vertical: AppSpacing.sm,
             ),
             child: Row(
               children: [
-                _DevTabButton(
-                  label: 'Inspect',
-                  selected: !_showTokensTab,
-                  accent: tokens.success,
-                  onTap: () => setState(() => _showTokensTab = false),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _DevTabButton(
+                          key: const ValueKey('dev-inspector-tab-inspect'),
+                          label: 'Inspect',
+                          selected: _activeTab == _DevRailTab.inspect,
+                          accent: tokens.success,
+                          onTap: () =>
+                              setState(() => _activeTab = _DevRailTab.inspect),
+                        ),
+                        const SizedBox(width: 4),
+                        _DevTabButton(
+                          key: const ValueKey('dev-inspector-tab-build'),
+                          label: 'Build',
+                          selected: _activeTab == _DevRailTab.build,
+                          accent: tokens.success,
+                          onTap: () =>
+                              setState(() => _activeTab = _DevRailTab.build),
+                        ),
+                        const SizedBox(width: 4),
+                        _DevTabButton(
+                          key: const ValueKey('dev-inspector-tab-tokens'),
+                          label: 'Tokens',
+                          selected: _activeTab == _DevRailTab.tokens,
+                          accent: tokens.success,
+                          onTap: () =>
+                              setState(() => _activeTab = _DevRailTab.tokens),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 const SizedBox(width: AppSpacing.xs),
-                _DevTabButton(
-                  label: 'Tokens',
-                  selected: _showTokensTab,
-                  accent: tokens.success,
-                  onTap: () => setState(() => _showTokensTab = true),
-                ),
-                const Spacer(),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs + 2,
+                    horizontal: AppSpacing.xs + 1,
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
@@ -842,7 +969,7 @@ class _DevInspectorRailPanelState extends ConsumerState<DevInspectorRailPanel> {
                     'DEV',
                     style: AppTypography.mono(
                       context,
-                      fontSize: 10.5,
+                      fontSize: 10,
                       color: tokens.success,
                       fontWeight: FontWeight.w700,
                     ),
@@ -859,165 +986,21 @@ class _DevInspectorRailPanelState extends ConsumerState<DevInspectorRailPanel> {
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(AppSpacing.md),
-              child: _showTokensTab
-                  ? _buildTokensSection(context, tokens)
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          inspectTarget == null
-                              ? 'PAGE OVERVIEW'
-                              : (inspectTarget.name?.isNotEmpty == true
-                                    ? inspectTarget.name!
-                                    : inspectTarget.type.name.toUpperCase()),
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: tokens.text,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: AppTypography.overlineTracking,
-                              ),
-                        ),
-                        const SizedBox(height: AppSpacing.xs),
-                        if (inspectTarget == null)
-                          Text(
-                            'Select any object or frame on the canvas to inspect layout metrics and framework code.',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: tokens.textMuted),
-                          )
-                        else ...[
-                          _MetricRow(
-                            label: 'Size',
-                            value:
-                                '${inspectTarget.width.round()} × ${inspectTarget.height.round()}',
-                          ),
-                          _MetricRow(
-                            label: 'Position',
-                            value:
-                                'X ${inspectTarget.x.round()} · Y ${inspectTarget.y.round()}',
-                          ),
-                          _MetricRow(
-                            label: 'Opacity',
-                            value: '${(inspectTarget.opacity * 100).round()}%',
-                          ),
-                          _MetricRow(
-                            label: 'Rotation',
-                            value: '${inspectTarget.rotation.round()}°',
-                          ),
-                        ],
-                        const SizedBox(height: AppSpacing.md),
-                        Divider(
-                          height: 1,
-                          thickness: AppBorder.thin,
-                          color: tokens.panelBorder,
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                        Row(
-                          children: [
-                            Text(
-                              'CODE SETTINGS',
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: tokens.textMuted,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing:
-                                        AppTypography.overlineTracking,
-                                  ),
-                            ),
-                            const Spacer(),
-                            UiIconButton(
-                              icon: LucideIcons.copy,
-                              tooltip: 'Copy generated code',
-                              size: UiButtonSize.sm,
-                              onPressed: () {
-                                Clipboard.setData(ClipboardData(text: code));
-                                showUiToast(context, 'Code copied');
-                              },
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: AppSpacing.xs),
-                        Wrap(
-                          spacing: AppSpacing.xs,
-                          runSpacing: AppSpacing.xs,
-                          children: [
-                            for (final fw in WorkspaceDevFramework.values)
-                              UiPressable(
-                                key: ValueKey(
-                                  'dev-studio-framework-${fw.name}',
-                                ),
-                                borderRadius: BorderRadius.circular(
-                                  tokens.controlRadius,
-                                ),
-                                onTap: () =>
-                                    ref
-                                            .read(
-                                              workspaceDevFrameworkProvider
-                                                  .notifier,
-                                            )
-                                            .state =
-                                        fw,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: AppSpacing.sm,
-                                    vertical: AppSpacing.xs,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: framework == fw
-                                        ? tokens.success.withValues(alpha: 0.14)
-                                        : tokens.panel,
-                                    borderRadius: BorderRadius.circular(
-                                      tokens.controlRadius,
-                                    ),
-                                    border: Border.all(
-                                      color: framework == fw
-                                          ? tokens.success
-                                          : tokens.panelBorder,
-                                      width: AppBorder.thin,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    fw.label,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          color: framework == fw
-                                              ? tokens.success
-                                              : tokens.text,
-                                          fontWeight: framework == fw
-                                              ? FontWeight.w600
-                                              : FontWeight.w500,
-                                        ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: AppSpacing.sm),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(AppSpacing.sm),
-                          decoration: BoxDecoration(
-                            color: tokens.panel,
-                            borderRadius: BorderRadius.circular(
-                              tokens.controlRadius,
-                            ),
-                            border: Border.all(
-                              color: tokens.panelBorder,
-                              width: AppBorder.thin,
-                            ),
-                          ),
-                          child: SelectableText(
-                            code,
-                            style: AppTypography.mono(
-                              context,
-                              fontSize: 11.5,
-                              color: tokens.text,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+              child: switch (_activeTab) {
+                _DevRailTab.tokens => _buildTokensSection(context, tokens),
+                _DevRailTab.build => _buildComposerSection(
+                  context,
+                  tokens,
+                  framework,
+                ),
+                _DevRailTab.inspect => _buildInspectSection(
+                  context,
+                  tokens,
+                  framework,
+                  inspectTarget,
+                  code,
+                ),
+              },
             ),
           ),
         ],
@@ -1025,17 +1008,344 @@ class _DevInspectorRailPanelState extends ConsumerState<DevInspectorRailPanel> {
     );
   }
 
-  Widget _buildTokensSection(BuildContext context, AppTokens tokens) {
+  Widget _buildInspectSection(
+    BuildContext context,
+    AppTokens tokens,
+    WorkspaceDevFramework framework,
+    CanvasNode? inspectTarget,
+    String code,
+  ) {
+    final childCount = inspectTarget == null
+        ? 0
+        : widget.nodes.where((n) => n.parentId == inspectTarget.id).length;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                inspectTarget == null
+                    ? 'PAGE OVERVIEW'
+                    : (inspectTarget.name?.isNotEmpty == true
+                          ? inspectTarget.name!
+                          : inspectTarget.type.name.toUpperCase()),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: tokens.text,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: AppTypography.overlineTracking,
+                ),
+              ),
+            ),
+            UiBadge(framework.platformTarget),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        if (inspectTarget == null)
+          Text(
+            'Select any object or frame on the canvas to inspect layout metrics, tokens, and framework code.',
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+          )
+        else ...[
+          _MetricRow(
+            label: 'Size',
+            value:
+                '${inspectTarget.width.round()} × ${inspectTarget.height.round()}',
+          ),
+          _MetricRow(
+            label: 'Position',
+            value:
+                'X ${inspectTarget.x.round()} · Y ${inspectTarget.y.round()}',
+          ),
+          _MetricRow(
+            label: 'Opacity',
+            value: '${(inspectTarget.opacity * 100).round()}%',
+          ),
+          _MetricRow(
+            label: 'Rotation',
+            value: '${(inspectTarget.rotation * 180 / math.pi).round()}°',
+          ),
+          if (childCount > 0)
+            _MetricRow(label: 'Children', value: '$childCount'),
+        ],
+        const SizedBox(height: AppSpacing.md),
+        Divider(
+          height: 1,
+          thickness: AppBorder.thin,
+          color: tokens.panelBorder,
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                framework.sampleFileName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.mono(
+                  context,
+                  fontSize: 10.5,
+                  color: tokens.textMuted,
+                ),
+              ),
+            ),
+            UiIconButton(
+              key: const ValueKey('dev-inspector-copy-code'),
+              icon: LucideIcons.copy,
+              tooltip: 'Copy generated code',
+              size: UiButtonSize.sm,
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: code));
+                showUiToast(context, '${framework.label} code copied');
+              },
+            ),
+            if (widget.onExportCode != null)
+              UiIconButton(
+                key: const ValueKey('dev-inspector-export-code'),
+                icon: LucideIcons.code,
+                tooltip: 'Save ${framework.sampleFileName}',
+                size: UiButtonSize.sm,
+                onPressed: () => widget.onExportCode!(framework, code),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _buildFrameworkChips(context, tokens, framework),
+        const SizedBox(height: AppSpacing.sm),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: SelectableText(
+            code,
+            style: AppTypography.mono(
+              context,
+              fontSize: 11.2,
+              color: tokens.text,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildComposerSection(
+    BuildContext context,
+    AppTokens tokens,
+    WorkspaceDevFramework framework,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'TARGET FRAMEWORK',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: tokens.textMuted,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: AppTypography.overlineTracking,
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Flexible(child: UiBadge(framework.platformTarget)),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _buildFrameworkChips(context, tokens, framework),
+        const SizedBox(height: AppSpacing.md),
         Text(
-          'THEME TOKENS',
+          'QUICK UI BLUEPRINTS',
           style: Theme.of(context).textTheme.labelSmall?.copyWith(
             color: tokens.textMuted,
             fontWeight: FontWeight.w600,
             letterSpacing: AppTypography.overlineTracking,
           ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final bp in DevUiBlueprint.values)
+              UiPressable(
+                key: ValueKey('dev-blueprint-${bp.name}'),
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                onTap: widget.onInsertBlueprint == null
+                    ? null
+                    : () => widget.onInsertBlueprint!(framework, bp),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: AppSpacing.xs + 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.panel,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(LucideIcons.plus, size: 12, color: tokens.success),
+                      const SizedBox(width: 4),
+                      Text(
+                        bp.label,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.text,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Divider(
+          height: 1,
+          thickness: AppBorder.thin,
+          color: tokens.panelBorder,
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Row(
+          children: [
+            Text(
+              'CODE TO CANVAS',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: tokens.textMuted,
+                fontWeight: FontWeight.w600,
+                letterSpacing: AppTypography.overlineTracking,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Text(
+                framework.subtitle,
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Container(
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
+          child: TextField(
+            key: const ValueKey('dev-code-to-canvas-input'),
+            controller: _codeController,
+            minLines: 6,
+            maxLines: 10,
+            style: AppTypography.mono(
+              context,
+              fontSize: 11,
+              color: tokens.text,
+            ),
+            decoration: const InputDecoration(
+              isDense: true,
+              border: InputBorder.none,
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        SizedBox(
+          width: double.infinity,
+          child: UiButton(
+            key: const ValueKey('dev-render-code-to-canvas'),
+            size: UiButtonSize.sm,
+            onPressed: widget.onRenderCodeToCanvas == null
+                ? null
+                : () => widget.onRenderCodeToCanvas!(
+                    framework,
+                    _codeController.text,
+                  ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  LucideIcons.sparkles,
+                  size: 13,
+                  color: tokens.accentForeground,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    'Generate ${framework.label} on Canvas',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTokensSection(BuildContext context, AppTokens tokens) {
+    final cssTokens = DevFrameworkCodegen.generateCssTokens(tokens);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              'THEME TOKENS',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: tokens.textMuted,
+                fontWeight: FontWeight.w600,
+                letterSpacing: AppTypography.overlineTracking,
+              ),
+            ),
+            const Spacer(),
+            UiIconButton(
+              key: const ValueKey('dev-inspector-copy-tokens'),
+              icon: LucideIcons.copy,
+              tooltip: 'Copy CSS Tokens',
+              size: UiButtonSize.sm,
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: cssTokens));
+                showUiToast(context, 'CSS tokens copied');
+              },
+            ),
+          ],
         ),
         const SizedBox(height: AppSpacing.xs),
         _MetricRow(
@@ -1061,47 +1371,29 @@ class _DevInspectorRailPanelState extends ConsumerState<DevInspectorRailPanel> {
           label: 'Panel Radius',
           value: '${AppRadius.panel.round()}px',
         ),
+        const SizedBox(height: AppSpacing.sm),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: SelectableText(
+            cssTokens,
+            style: AppTypography.mono(
+              context,
+              fontSize: 10.5,
+              color: tokens.textMuted,
+            ),
+          ),
+        ),
       ],
     );
-  }
-
-  static String _generateCode(
-    WorkspaceDevFramework framework,
-    CanvasNode? node,
-  ) {
-    final w = node?.width.round() ?? 320;
-    final h = node?.height.round() ?? 180;
-    final name = node?.type.name ?? 'Container';
-    switch (framework) {
-      case WorkspaceDevFramework.flutter:
-        return '''Container(
-  width: $w.0,
-  height: $h.0,
-  decoration: BoxDecoration(
-    borderRadius: BorderRadius.circular(8),
-  ),
-  child: const Text('$name'),
-)''';
-      case WorkspaceDevFramework.react:
-      case WorkspaceDevFramework.nextjs:
-        return '''export function CanvasSelection() {
-  return (
-    <div style={{ width: $w, height: $h, borderRadius: 8 }}>
-      {/* $name */}
-    </div>
-  );
-}''';
-      case WorkspaceDevFramework.htmlCss:
-        return '''.canvas-selection {
-  width: ${w}px;
-  height: ${h}px;
-  border-radius: 8px;
-}''';
-      case WorkspaceDevFramework.vue:
-        return '''<template>
-  <div class="canvas-selection" :style="{ width: '${w}px', height: '${h}px' }" />
-</template>''';
-    }
   }
 }
 
@@ -1484,6 +1776,7 @@ class _DevTabButton extends StatelessWidget {
   final VoidCallback onTap;
 
   const _DevTabButton({
+    super.key,
     required this.label,
     required this.selected,
     required this.accent,
@@ -1498,7 +1791,7 @@ class _DevTabButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(tokens.controlRadius),
       child: Container(
         padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm + 2,
+          horizontal: AppSpacing.xs + 2,
           vertical: AppSpacing.xs,
         ),
         decoration: BoxDecoration(

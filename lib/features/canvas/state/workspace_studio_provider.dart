@@ -66,23 +66,71 @@ enum WorkspaceStudioMode {
   }
 }
 
-/// Target UI framework options prepared for the Dev Studio mode.
+/// Target UI framework options prepared for the Dev Studio mode across Web, Mobile, and Desktop.
 enum WorkspaceDevFramework {
-  react('React', 'TSX + Hooks', 'src/components/CanvasSelection.tsx'),
-  nextjs('Next.js', 'App Router RSC', 'app/components/CanvasSelection.tsx'),
+  react(
+    'React',
+    'TSX + Hooks',
+    'src/components/CanvasSelection.tsx',
+    'Web',
+    'tsx',
+  ),
+  nextjs(
+    'Next.js',
+    'App Router RSC',
+    'app/components/CanvasSelection.tsx',
+    'Web Full-Stack',
+    'tsx',
+  ),
   flutter(
     'Flutter',
     'Dart Material/Shadcn',
     'lib/widgets/canvas_selection.dart',
+    'Mobile / Desktop',
+    'dart',
   ),
-  htmlCss('HTML / CSS', 'Modern CSS Tokens', 'canvas-selection.css'),
-  vue('Vue 3', 'Composition API', 'src/components/CanvasSelection.vue');
+  htmlCss(
+    'HTML / CSS',
+    'Modern CSS Tokens',
+    'canvas-selection.css',
+    'Web Native',
+    'html',
+  ),
+  tailwind(
+    'Tailwind CSS',
+    'Utility Markup',
+    'canvas-selection.html',
+    'Web Utility',
+    'html',
+  ),
+  vue(
+    'Vue 3',
+    'Composition API',
+    'src/components/CanvasSelection.vue',
+    'Web SFC',
+    'vue',
+  ),
+  swiftui(
+    'SwiftUI',
+    'Apple iOS & macOS',
+    'Sources/Views/CanvasSelectionView.swift',
+    'iOS / Desktop',
+    'swift',
+  );
 
   final String label;
   final String subtitle;
   final String sampleFileName;
+  final String platformTarget;
+  final String languageId;
 
-  const WorkspaceDevFramework(this.label, this.subtitle, this.sampleFileName);
+  const WorkspaceDevFramework(
+    this.label,
+    this.subtitle,
+    this.sampleFileName,
+    this.platformTarget,
+    this.languageId,
+  );
 }
 
 /// Target artboard format presets prepared for the Canva & Decks studio mode.
