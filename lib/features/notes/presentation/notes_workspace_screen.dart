@@ -36,6 +36,8 @@ import 'package:varian/features/notes/presentation/workspace_note_scope_change_d
 import 'package:varian/features/notes/state/notes_offline_provider.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
+import 'package:varian/features/notes/domain/workspace_note_links.dart';
+import 'package:varian/features/notes/presentation/notes_folder_dialog.dart';
 
 class _QuickSwitcherIntent extends Intent {
   const _QuickSwitcherIntent();
@@ -71,6 +73,9 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
   String? selectedProjectId;
   String? selectedFolderId;
   bool showNarrowContext = false;
+  final _editorKey = GlobalKey<NotesEditorState>();
+  String? _headingAnchorNoteId;
+  String? _headingAnchorSlug;
   String? _syncedRouteNoteId;
 
   @override
@@ -148,6 +153,53 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       setState(() => selectedId = null);
       if (mounted) context.go('/notes');
     }
+  }
+
+  Future<void> _createFolder({String? parentId}) async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null) return;
+    final name = await showUiDialog<String>(
+      context: context,
+      builder: (_) => const NotesFolderDialog(),
+    );
+    if (name == null || !mounted) return;
+    try {
+      await ref
+          .read(workspaceNoteRepositoryProvider)
+          .createFolder(
+            name: name,
+            projectId: selectedProjectId,
+            parentFolderId: parentId,
+            expectedAccountId: accountId,
+          );
+      ref.invalidate(
+        workspaceScopedNoteFoldersProvider((accountId, selectedProjectId)),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      showUiToast(
+        context,
+        error is StateError && error.message.isNotEmpty
+            ? error.message
+            : 'Folder action failed. Try again.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
+  void _collapseAllFolders(List<WorkspaceNoteFolder> folders) {
+    ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .collapseAllFolders(folders.map((folder) => folder.id));
+  }
+
+  void _jumpToHeading(String title) {
+    final currentId = selectedId;
+    if (currentId == null) return;
+    setState(() {
+      _headingAnchorNoteId = currentId;
+      _headingAnchorSlug = workspaceHeadingSlug(title);
+    });
   }
 
   Future<void> _stepHistory(int delta) async {
@@ -419,6 +471,12 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       ),
       if (selected != null) ...[
         ObsidianPaletteCommand(
+          id: 'close-tab',
+          label: 'Close current tab',
+          icon: shadcn.LucideIcons.x,
+          onExecute: () => unawaited(_closeTab(selected.id)),
+        ),
+        ObsidianPaletteCommand(
           id: 'toggle-reading',
           label: obsidian.viewMode == ObsidianViewMode.reading
               ? 'Switch to Editing view'
@@ -436,6 +494,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           onExecute: () => ref
               .read(obsidianWorkspaceProvider.notifier)
               .setViewMode(ObsidianViewMode.split),
+        ),
+        ObsidianPaletteCommand(
+          id: 'view-editing',
+          label: 'Switch to Editing view',
+          icon: shadcn.LucideIcons.pencil,
+          onExecute: () => ref
+              .read(obsidianWorkspaceProvider.notifier)
+              .setViewMode(ObsidianViewMode.editing),
         ),
       ],
       ObsidianPaletteCommand(
@@ -512,6 +578,92 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           icon: shadcn.LucideIcons.lock,
           onExecute: () => unawaited(_recoverNotesKey()),
         ),
+      ObsidianPaletteCommand(
+        id: 'go-back',
+        label: 'Go back in tab history',
+        icon: shadcn.LucideIcons.arrowLeft,
+        onExecute: () => unawaited(_stepHistory(-1)),
+      ),
+      ObsidianPaletteCommand(
+        id: 'go-forward',
+        label: 'Go forward in tab history',
+        icon: shadcn.LucideIcons.arrowRight,
+        onExecute: () => unawaited(_stepHistory(1)),
+      ),
+      ObsidianPaletteCommand(
+        id: 'open-files',
+        label: 'Open File Explorer pane',
+        icon: shadcn.LucideIcons.folder,
+        onExecute: () => ref
+            .read(obsidianWorkspaceProvider.notifier)
+            .setLeftTab(ObsidianLeftTab.files),
+      ),
+      ObsidianPaletteCommand(
+        id: 'open-search',
+        label: 'Open Search pane',
+        icon: shadcn.LucideIcons.search,
+        onExecute: () => ref
+            .read(obsidianWorkspaceProvider.notifier)
+            .setLeftTab(ObsidianLeftTab.search),
+      ),
+      ObsidianPaletteCommand(
+        id: 'open-bookmarks',
+        label: 'Open Bookmarks pane',
+        icon: shadcn.LucideIcons.bookmark,
+        onExecute: () => ref
+            .read(obsidianWorkspaceProvider.notifier)
+            .setLeftTab(ObsidianLeftTab.bookmarks),
+      ),
+      ObsidianPaletteCommand(
+        id: 'open-backlinks',
+        label: 'Open Backlinks pane',
+        icon: shadcn.LucideIcons.link2,
+        onExecute: () => ref
+            .read(obsidianWorkspaceProvider.notifier)
+            .setRightTab(ObsidianRightTab.backlinks),
+      ),
+      ObsidianPaletteCommand(
+        id: 'open-outline',
+        label: 'Open Outline pane',
+        icon: shadcn.LucideIcons.listTree,
+        onExecute: () => ref
+            .read(obsidianWorkspaceProvider.notifier)
+            .setRightTab(ObsidianRightTab.outline),
+      ),
+      ObsidianPaletteCommand(
+        id: 'open-tags',
+        label: 'Open Tags & Properties pane',
+        icon: shadcn.LucideIcons.hash,
+        onExecute: () => ref
+            .read(obsidianWorkspaceProvider.notifier)
+            .setRightTab(ObsidianRightTab.tags),
+      ),
+      if (state.accountId != null)
+        ObsidianPaletteCommand(
+          id: 'new-folder',
+          label: 'Create new folder',
+          icon: shadcn.LucideIcons.folderPlus,
+          onExecute: () => unawaited(_createFolder()),
+        ),
+      ObsidianPaletteCommand(
+        id: 'toggle-sort',
+        label: 'Toggle note sort order',
+        icon: shadcn.LucideIcons.listOrdered,
+        onExecute: () =>
+            ref.read(obsidianWorkspaceProvider.notifier).toggleSortOrder(),
+      ),
+      ObsidianPaletteCommand(
+        id: 'collapse-all-folders',
+        label: 'Collapse all folders',
+        icon: shadcn.LucideIcons.chevronsUpDown,
+        onExecute: () => _collapseAllFolders(folderList),
+      ),
+      ObsidianPaletteCommand(
+        id: 'open-settings',
+        label: 'Open Settings',
+        icon: shadcn.LucideIcons.settings,
+        onExecute: () => context.go('/settings'),
+      ),
       ObsidianPaletteCommand(
         id: 'back-canvas',
         label: 'Back to Canvas Studio',
@@ -649,7 +801,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     final narrow = AppResponsive.isNarrow(context);
     final compact = MediaQuery.sizeOf(context).width < 1100;
     final showDesktopRightPanel =
-        obsidian.rightSidebarOpen && MediaQuery.sizeOf(context).width >= 800;
+        obsidian.rightSidebarOpen && MediaQuery.sizeOf(context).width >= 1100;
     final tokens = context.appTokens;
     final accountLabel = state.accountId == null
         ? 'Guest'
@@ -934,9 +1086,11 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           child: selected == null
               ? emptyTabCanvas
               : NotesEditor(
-                  key: ValueKey('workspace-editor-${selected.id}'),
+                  key: _editorKey,
                   noteId: selected.id,
-                  anchorFragment: widget.selectedAnchorFragment,
+                  anchorFragment: _headingAnchorNoteId == selected.id
+                      ? _headingAnchorSlug
+                      : widget.selectedAnchorFragment,
                   embeddedInWorkspace: true,
                 ),
         ),
@@ -1026,6 +1180,11 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                             activeTab: obsidian.rightTab,
                             onSelectTab: obsidianCtrl.setRightTab,
                             onOpenNote: (n) => unawaited(_openNote(n.id)),
+                            onOpenProperties: () => unawaited(
+                              _editorKey.currentState?.openProperties() ??
+                                  Future<void>.value(),
+                            ),
+                            onJumpToHeading: _jumpToHeading,
                           ),
                         ),
                     ],
@@ -1042,6 +1201,9 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         ObsidianRibbon(
+                          leftTab: obsidian.leftTab,
+                          onSelectLeftTab: obsidianCtrl.setLeftTab,
+                          onOpenSettings: () => context.go('/settings'),
                           leftSidebarOpen: obsidian.leftSidebarOpen,
                           onToggleLeftSidebar: obsidianCtrl.toggleLeftSidebar,
                           onQuickSwitcher: () => unawaited(
@@ -1087,6 +1249,11 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                             activeTab: obsidian.rightTab,
                             onSelectTab: obsidianCtrl.setRightTab,
                             onOpenNote: (n) => unawaited(_openNote(n.id)),
+                            onOpenProperties: () => unawaited(
+                              _editorKey.currentState?.openProperties() ??
+                                  Future<void>.value(),
+                            ),
+                            onJumpToHeading: _jumpToHeading,
                           ),
                       ],
                     ),

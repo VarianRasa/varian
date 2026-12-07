@@ -924,7 +924,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  Future<GoRouter> _pumpObsidian(
+  Future<GoRouter> pumpObsidian(
     WidgetTester tester, {
     required String initialLocation,
   }) async {
@@ -959,10 +959,7 @@ void main() {
   }
 
   testWidgets('Obsidian tabs, history, and close work', (tester) async {
-    final router = await _pumpObsidian(
-      tester,
-      initialLocation: '/notes/note-a',
-    );
+    final router = await pumpObsidian(tester, initialLocation: '/notes/note-a');
     expect(find.byKey(const ValueKey('obsidian-tab-note-a')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('obsidian-quick-switcher-btn')));
@@ -994,7 +991,7 @@ void main() {
   testWidgets('Obsidian keyboard shortcuts open switcher and palette', (
     tester,
   ) async {
-    await _pumpObsidian(tester, initialLocation: '/notes/note-a');
+    await pumpObsidian(tester, initialLocation: '/notes/note-a');
 
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
@@ -1018,8 +1015,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('command palette lists pane, tab, and settings commands', (
+    tester,
+  ) async {
+    await pumpObsidian(tester, initialLocation: '/notes/note-a');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    // Palette rows build lazily in a ListView; filter by a word from each
+    // label so the expected row is built.
+    const queriesById = {
+      'close-tab': 'Close current tab',
+      'view-editing': 'Editing view',
+      'go-back': 'Go back in tab history',
+      'go-forward': 'Go forward in tab history',
+      'open-files': 'File Explorer pane',
+      'open-search': 'Search pane',
+      'open-bookmarks': 'Bookmarks pane',
+      'open-backlinks': 'Backlinks pane',
+      'open-outline': 'Outline pane',
+      'open-tags': 'Tags & Properties pane',
+      'new-folder': 'Create new folder',
+      'toggle-sort': 'Toggle note sort order',
+      'collapse-all-folders': 'Collapse all folders',
+      'open-settings': 'Open Settings',
+    };
+    for (final entry in queriesById.entries) {
+      await tester.enterText(
+        find.byKey(const ValueKey('obsidian-command-palette-input')),
+        entry.value,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(ValueKey('command-palette-${entry.key}')),
+        findsOneWidget,
+        reason: entry.key,
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Obsidian toggles between editing and reading', (tester) async {
-    await _pumpObsidian(tester, initialLocation: '/notes/note-a');
+    await pumpObsidian(tester, initialLocation: '/notes/note-a');
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
     expect(find.byKey(const ValueKey('note-markdown-preview')), findsNothing);
 

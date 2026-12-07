@@ -3390,23 +3390,30 @@ class UiSwitch extends StatelessWidget {
                   alignment: AlignmentDirectional.centerStart,
                   disableFocusOutline: true,
                   onPressed: canChange ? () => onChange!(!value) : null,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: AppSpacing.xs,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ?label,
-                        if (description != null) ...[
-                          const SizedBox(height: AppSpacing.xs),
-                          DefaultTextStyle.merge(
-                            style: TextStyle(color: tokens.textMuted),
-                            child: description!,
-                          ),
-                        ],
-                      ],
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => SizedBox(
+                      width: constraints.hasBoundedWidth
+                          ? constraints.maxWidth
+                          : null,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppSpacing.xs,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ?label,
+                            if (description != null) ...[
+                              const SizedBox(height: AppSpacing.xs),
+                              DefaultTextStyle.merge(
+                                style: TextStyle(color: tokens.textMuted),
+                                child: description!,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

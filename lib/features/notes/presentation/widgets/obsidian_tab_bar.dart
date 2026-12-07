@@ -165,8 +165,11 @@ class _TabChip extends StatelessWidget {
                 key: ValueKey('obsidian-close-tab-${note.id}'),
                 onTap: onClose,
                 borderRadius: BorderRadius.circular(4),
-                child: Padding(
-                  padding: const EdgeInsets.all(2),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: AppControlSize.minimumHitTarget,
+                    minHeight: AppControlSize.minimumHitTarget,
+                  ),
                   child: Icon(
                     shadcn.LucideIcons.x,
                     size: 12,

@@ -75,10 +75,10 @@ class NotesEditor extends ConsumerStatefulWidget {
   final bool embeddedInWorkspace;
 
   @override
-  ConsumerState<NotesEditor> createState() => _NotesEditorState();
+  ConsumerState<NotesEditor> createState() => NotesEditorState();
 }
 
-class _NotesEditorState extends ConsumerState<NotesEditor> {
+class NotesEditorState extends ConsumerState<NotesEditor> {
   final _titleController = TextEditingController();
   final _markdownController = TextEditingController();
   final _markdownFocusNode = FocusNode();
@@ -1432,6 +1432,9 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
       );
     }
   }
+
+  /// Opens the Properties dialog for the currently loaded note.
+  Future<void> openProperties() => _openProperties();
 
   Future<void> _openProperties() async {
     final note = _note;

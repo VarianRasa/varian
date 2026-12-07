@@ -16,6 +16,7 @@ class ObsidianRightSidebar extends StatelessWidget {
     required this.onSelectTab,
     required this.onOpenNote,
     this.onOpenProperties,
+    this.onJumpToHeading,
     super.key,
   });
 
@@ -25,6 +26,7 @@ class ObsidianRightSidebar extends StatelessWidget {
   final ValueChanged<ObsidianRightTab> onSelectTab;
   final ValueChanged<WorkspaceNote> onOpenNote;
   final VoidCallback? onOpenProperties;
+  final ValueChanged<String>? onJumpToHeading;
 
   String _propertyValue(Object? value) {
     if (value is Iterable && value is! String) {
@@ -75,15 +77,17 @@ class ObsidianRightSidebar extends StatelessWidget {
       width: 276,
       decoration: BoxDecoration(
         color: tokens.panel,
-        border: Border(
-          left: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        border: BorderDirectional(
+          start: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            height: 38,
+            constraints: const BoxConstraints(
+              minHeight: AppControlSize.minimumHitTarget,
+            ),
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
             decoration: BoxDecoration(
               border: Border(
@@ -224,12 +228,19 @@ class ObsidianRightSidebar extends StatelessWidget {
                           )
                         else
                           for (final heading in headings)
-                            Padding(
+                            AppInteractiveRow(
+                              key: ValueKey(
+                                'obsidian-outline-${heading.title}',
+                              ),
                               padding: EdgeInsetsDirectional.only(
                                 start: (heading.level - 1) * 12.0,
+                                end: AppSpacing.xs,
                                 top: 5,
                                 bottom: 5,
                               ),
+                              onTap: onJumpToHeading == null
+                                  ? null
+                                  : () => onJumpToHeading!(heading.title),
                               child: Text(
                                 heading.title,
                                 maxLines: 1,
@@ -368,7 +379,7 @@ class _RightTabIcon extends StatelessWidget {
           onTap: onPressed,
           borderRadius: BorderRadius.circular(tokens.controlRadius),
           child: Container(
-            height: 28,
+            height: AppControlSize.minimumHitTarget,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: selected ? tokens.panelElevated : Colors.transparent,

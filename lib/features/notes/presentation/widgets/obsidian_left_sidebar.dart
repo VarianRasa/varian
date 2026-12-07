@@ -151,20 +151,57 @@ class ObsidianLeftSidebar extends ConsumerWidget {
           .toList(growable: false),
     );
 
+    final filesTab = _FilesTab(
+      accountId: accountId,
+      folders: folders,
+      folderItems: folderItems,
+      filteredNotes: filteredNotes,
+      pinnedIds: pinnedIds,
+      selectedNoteId: selectedNoteId,
+      selectedProjectId: selectedProjectId,
+      selectedFolderId: selectedFolderId,
+      collapsedFolderIds: collapsedFolderIds,
+      sortAlphabetical: sortAlphabetical,
+      isFiltered:
+          query.trim().isNotEmpty || selectedTag != null || resolveIds != null,
+      resolveMode: resolveIds != null,
+      onNewNote: onNewNote,
+      onNewFolder: () => _createFolder(context, ref),
+      onCreateSubfolder: (parentId) =>
+          _createFolder(context, ref, parentId: parentId),
+      onToggleSort: onToggleSort,
+      onToggleCollapseAll: () =>
+          onToggleCollapseAll(folderItems.map((f) => f.id)),
+      onToggleFolderCollapsed: onToggleFolderCollapsed,
+      onSelectFolder: onFolderSelected,
+      onFoldersChanged: () {
+        if (accountId != null) {
+          ref.invalidate(
+            workspaceScopedNoteFoldersProvider((accountId!, selectedProjectId)),
+          );
+        }
+      },
+      onOpenNote: onOpenNote,
+      onImportNotes: onImportNotes,
+    );
+
+    final viewportWidth = MediaQuery.sizeOf(context).width;
     return Container(
       key: const ValueKey('obsidian-left-sidebar'),
-      width: 268,
+      width: viewportWidth < 840 ? viewportWidth : 268,
       decoration: BoxDecoration(
         color: tokens.panel,
-        border: Border(
-          right: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        border: BorderDirectional(
+          end: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            height: 38,
+            constraints: const BoxConstraints(
+              minHeight: AppControlSize.minimumHitTarget,
+            ),
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
             decoration: BoxDecoration(
               border: Border(
@@ -223,7 +260,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                 onChanged: onProjectSelected,
               ),
             ),
-          if (activeTab != ObsidianLeftTab.bookmarks) ...[
+          ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.sm,
@@ -267,44 +304,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
           ],
           Expanded(
             child: switch (activeTab) {
-              ObsidianLeftTab.files => _FilesTab(
-                accountId: accountId,
-                folders: folders,
-                folderItems: folderItems,
-                filteredNotes: filteredNotes,
-                pinnedIds: pinnedIds,
-                selectedNoteId: selectedNoteId,
-                selectedProjectId: selectedProjectId,
-                selectedFolderId: selectedFolderId,
-                collapsedFolderIds: collapsedFolderIds,
-                sortAlphabetical: sortAlphabetical,
-                isFiltered:
-                    query.trim().isNotEmpty ||
-                    selectedTag != null ||
-                    resolveIds != null,
-                resolveMode: resolveIds != null,
-                onNewNote: onNewNote,
-                onNewFolder: () => _createFolder(context, ref),
-                onCreateSubfolder: (parentId) =>
-                    _createFolder(context, ref, parentId: parentId),
-                onToggleSort: onToggleSort,
-                onToggleCollapseAll: () =>
-                    onToggleCollapseAll(folderItems.map((f) => f.id)),
-                onToggleFolderCollapsed: onToggleFolderCollapsed,
-                onSelectFolder: onFolderSelected,
-                onFoldersChanged: () {
-                  if (accountId != null) {
-                    ref.invalidate(
-                      workspaceScopedNoteFoldersProvider((
-                        accountId!,
-                        selectedProjectId,
-                      )),
-                    );
-                  }
-                },
-                onOpenNote: onOpenNote,
-                onImportNotes: onImportNotes,
-              ),
+              ObsidianLeftTab.files => filesTab,
               ObsidianLeftTab.search => _SearchResultsList(
                 accountId: accountId,
                 matches: filteredNotes,
@@ -313,13 +313,37 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                 folderItems: folderItems,
                 onOpenNote: onOpenNote,
               ),
-              ObsidianLeftTab.bookmarks => _BookmarksTab(
-                accountId: accountId,
-                pinnedNotes: pinnedNotes,
-                scopedNotes: scopedNotes,
-                selectedNoteId: selectedNoteId,
-                folderItems: folderItems,
-                onOpenNote: onOpenNote,
+              ObsidianLeftTab.bookmarks => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: filesTab),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.sm,
+                      AppSpacing.sm,
+                      AppSpacing.sm,
+                      AppSpacing.xs,
+                    ),
+                    child: Text(
+                      'Bookmarks',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: _BookmarksTab(
+                        accountId: accountId,
+                        pinnedNotes: pinnedNotes,
+                        scopedNotes: scopedNotes,
+                        selectedNoteId: selectedNoteId,
+                        folderItems: folderItems,
+                        onOpenNote: onOpenNote,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             },
           ),
@@ -420,7 +444,7 @@ class _SidebarTabButton extends StatelessWidget {
           onTap: onPressed,
           borderRadius: BorderRadius.circular(tokens.controlRadius),
           child: Container(
-            height: 28,
+            height: AppControlSize.minimumHitTarget,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: selected ? tokens.panelElevated : Colors.transparent,
@@ -865,6 +889,7 @@ class _ObsidianFileRow extends StatelessWidget {
     required this.isPinned,
     required this.folders,
     required this.onTap,
+    this.rowKey,
   });
 
   final WorkspaceNote note;
@@ -874,12 +899,13 @@ class _ObsidianFileRow extends StatelessWidget {
   final bool isPinned;
   final List<WorkspaceNoteFolder> folders;
   final VoidCallback onTap;
+  final Key? rowKey;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     return AppInteractiveRow(
-      key: ValueKey('workspace-note-${note.id}'),
+      key: rowKey ?? ValueKey('workspace-note-${note.id}'),
       selected: selected,
       padding: EdgeInsetsDirectional.only(
         start: AppSpacing.md + depth * AppSpacing.md,
@@ -1056,6 +1082,7 @@ class _BookmarksTab extends StatelessWidget {
                     .where((f) => f.projectId == note.projectId)
                     .toList(growable: false),
                 onTap: () => onOpenNote(note.id),
+                rowKey: ValueKey('bookmark-note-${note.id}'),
               ),
           ],
         );

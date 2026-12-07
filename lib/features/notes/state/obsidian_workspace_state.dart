@@ -208,6 +208,12 @@ class ObsidianWorkspaceController
     state = state.copyWith(collapsedFolderIds: next);
   }
 
+  void collapseAllFolders(Iterable<String> allFolderIds) {
+    final ids = allFolderIds.toSet();
+    if (ids.isEmpty) return;
+    state = state.copyWith(collapsedFolderIds: ids);
+  }
+
   void toggleCollapseAll(Iterable<String> allFolderIds) {
     final ids = allFolderIds.toSet();
     if (ids.isEmpty) return;

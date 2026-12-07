@@ -71,4 +71,31 @@ void main() {
     expect(find.text('Drop Shadow'), findsOneWidget);
     semantics.dispose();
   });
+
+  testWidgets('labeled UiSwitch lays out in a row with unbounded children', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      testApp(
+        SizedBox(
+          width: 166,
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  UiSwitch(
+                    label: const Text('Drop Shadow'),
+                    value: false,
+                    onChange: (_) {},
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+  });
 }

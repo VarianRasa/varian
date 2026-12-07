@@ -85,7 +85,7 @@ class ObsidianStatusBar extends StatelessWidget {
               onTap: onBackToCanvas,
             ),
             const SizedBox(width: AppSpacing.md),
-            if (MediaQuery.sizeOf(context).width >= 780) ...[
+            ...[
               _StatusAction(
                 icon: shadcn.LucideIcons.search,
                 label: 'Ctrl+O',
@@ -107,12 +107,13 @@ class ObsidianStatusBar extends StatelessWidget {
                 onTap: onBacklinksTap,
               ),
               const SizedBox(width: AppSpacing.md),
-              Text(
-                '${stats.words} ${stats.words == 1 ? 'word' : 'words'} · ${stats.chars} characters',
-                style: Theme.of(
-                  context,
-                ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
-              ),
+              if (MediaQuery.sizeOf(context).width >= 1000)
+                Text(
+                  '${stats.words} ${stats.words == 1 ? 'word' : 'words'} · ${stats.chars} characters',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                ),
               const SizedBox(width: AppSpacing.md),
               _StatusAction(
                 icon: viewMode == ObsidianViewMode.reading
