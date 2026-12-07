@@ -1168,7 +1168,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             },
           ),
         },
-        child: body,
+        child: Focus(autofocus: true, child: body),
       ),
     );
   }

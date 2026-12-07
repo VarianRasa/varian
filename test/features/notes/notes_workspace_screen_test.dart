@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/theme.dart';
@@ -920,6 +921,116 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Main idea'), findsWidgets);
     expect(find.text('Detail'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<GoRouter> _pumpObsidian(
+    WidgetTester tester, {
+    required String initialLocation,
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final noteA = _note(id: 'note-a', title: 'Alpha note');
+    final noteB = _note(id: 'note-b', title: 'Beta note');
+    final router = _router(initialLocation: initialLocation);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workspaceNotesProvider.overrideWith(
+            (ref) => _Notes(
+              WorkspaceNotesState(accountId: 'owner-a', notes: [noteA, noteB]),
+            ),
+          ),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return router;
+  }
+
+  testWidgets('Obsidian tabs, history, and close work', (tester) async {
+    final router = await _pumpObsidian(
+      tester,
+      initialLocation: '/notes/note-a',
+    );
+    expect(find.byKey(const ValueKey('obsidian-tab-note-a')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-quick-switcher-btn')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('obsidian-quick-switcher-input')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('quick-switcher-note-note-b')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
+    expect(find.byKey(const ValueKey('obsidian-tab-note-b')), findsOneWidget);
+    expect(find.byKey(const ValueKey('obsidian-tab-note-a')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-history-back')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-a');
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-history-forward')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-close-tab-note-b')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('obsidian-tab-note-b')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Obsidian keyboard shortcuts open switcher and palette', (
+    tester,
+  ) async {
+    await _pumpObsidian(tester, initialLocation: '/notes/note-a');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('obsidian-quick-switcher-input')),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('obsidian-command-palette-input')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Obsidian toggles between editing and reading', (tester) async {
+    await _pumpObsidian(tester, initialLocation: '/notes/note-a');
+    expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
+    expect(find.byKey(const ValueKey('note-markdown-preview')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('note-source-preview-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('note-markdown-preview')), findsOneWidget);
+    expect(find.byKey(const ValueKey('note-markdown-editor')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('note-source-preview-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
