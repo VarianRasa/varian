@@ -11508,15 +11508,69 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final node = match.first;
     final tokens = context.appTokens;
     final viewport = ref.read(viewportProvider);
-    final nodeScreenPosition = ref
-        .read(viewportProvider.notifier)
-        .toScreen(Offset(node.x, node.y));
-    final overlayWidth = node.width * viewport.zoom;
-    final overlayHeight = node.height * viewport.zoom;
-    Widget positioned(Widget child, String key) => Positioned(
-      key: ValueKey(key),
-      left: nodeScreenPosition.dx,
-      top: nodeScreenPosition.dy,
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+    final zoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+    final angle = node.rotation.isFinite ? node.rotation : 0.0;
+    final overlayWidth = node.width * zoom;
+    final overlayHeight = node.height * zoom;
+
+    Widget positionedRotatedLocalRect({
+      required String key,
+      required double localLeft,
+      required double localTop,
+      required double width,
+      double? height,
+      required Widget child,
+    }) {
+      if (height != null) {
+        final localCenter = Offset(
+          localLeft + width / (2.0 * zoom),
+          localTop + height / (2.0 * zoom),
+        );
+        final worldCenter = CanvasNodeHitGeometry.toWorld(node, localCenter);
+        final screenCenter = viewportNotifier.toScreen(worldCenter);
+        return Positioned(
+          key: ValueKey(key),
+          left: screenCenter.dx - width / 2.0,
+          top: screenCenter.dy - height / 2.0,
+          width: width,
+          height: height,
+          child: angle != 0.0
+              ? Transform.rotate(
+                  angle: angle,
+                  alignment: Alignment.center,
+                  child: child,
+                )
+              : child,
+        );
+      }
+
+      final topAnchorWorld = CanvasNodeHitGeometry.toWorld(
+        node,
+        Offset(localLeft + width / (2.0 * zoom), localTop),
+      );
+      final screenAnchor = viewportNotifier.toScreen(topAnchorWorld);
+      return Positioned(
+        key: ValueKey(key),
+        left: screenAnchor.dx - width / 2.0,
+        top: screenAnchor.dy,
+        width: width,
+        child: angle != 0.0
+            ? Transform.rotate(
+                angle: angle,
+                alignment: Alignment.topCenter,
+                child: child,
+              )
+            : child,
+      );
+    }
+
+    Widget positioned(Widget child, String key) => positionedRotatedLocalRect(
+      key: key,
+      localLeft: 0.0,
+      localTop: 0.0,
       width: overlayWidth,
       height: overlayHeight,
       child: child,
@@ -11681,10 +11735,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (_editingMath && node.payload is MathNodePayload) {
       final mathPayload = node.payload as MathNodePayload;
       return [
-        Positioned(
-          key: ValueKey('math-inline-position-${node.id}'),
-          left: nodeScreenPosition.dx,
-          top: nodeScreenPosition.dy,
+        positionedRotatedLocalRect(
+          key: 'math-inline-position-${node.id}',
+          localLeft: 0.0,
+          localTop: 0.0,
           width: math.max(overlayWidth, 430.0),
           child: MathInlineEditor(
             key: ValueKey('math-inline-editor-${node.id}'),
@@ -11756,9 +11810,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         (node.type == NodeType.line || node.type == NodeType.arrow) &&
         shapePayload != null;
 
-    final zoom = viewport.zoom.isFinite && viewport.zoom > 0
-        ? viewport.zoom
-        : 1.0;
     final double insetLeft;
     final double insetRight;
     final double insetTop;
@@ -11790,14 +11841,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       insetBottom = 0.0;
     }
 
-    final nodeTopScreen = ref
-        .read(viewportProvider.notifier)
-        .toScreen(Offset(node.x, node.y));
-    final nodeBottomScreen = ref
-        .read(viewportProvider.notifier)
-        .toScreen(Offset(node.x + node.width, node.y + node.height));
-    final nodeCenterScreenX = (nodeTopScreen.dx + nodeBottomScreen.dx) / 2.0;
-    final Offset screenPos;
+    final screenCorners =
+        [
+          Offset.zero,
+          Offset(node.width, 0),
+          Offset(node.width, node.height),
+          Offset(0, node.height),
+        ].map(
+          (pt) => viewportNotifier.toScreen(
+            CanvasNodeHitGeometry.toWorld(node, pt),
+          ),
+        );
+    var minScreenX = double.infinity;
+    var maxScreenX = double.negativeInfinity;
+    var minScreenY = double.infinity;
+    var maxScreenY = double.negativeInfinity;
+    for (final corner in screenCorners) {
+      if (corner.dx < minScreenX) minScreenX = corner.dx;
+      if (corner.dx > maxScreenX) maxScreenX = corner.dx;
+      if (corner.dy < minScreenY) minScreenY = corner.dy;
+      if (corner.dy > maxScreenY) maxScreenY = corner.dy;
+    }
+    final nodeTopY = minScreenY;
+    final nodeBottomY = maxScreenY;
+    final nodeCenterScreenX = (minScreenX + maxScreenX) / 2.0;
+    final double localLeft;
+    final double localTop;
     final double width;
     final double? height;
     if (!_editingFrameLabel && isLineLabelNode) {
@@ -11808,25 +11877,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             shapePayload.labelOffset,
           ) ??
           Offset(node.x + node.width / 2, node.y + node.height / 2);
-      final screenAnchor = ref
-          .read(viewportProvider.notifier)
-          .toScreen(labelAnchor);
+      final localAnchor = CanvasNodeHitGeometry.toLocal(node, labelAnchor);
       width = math.max(120.0, node.width * zoom);
       height = math.max(20.0, shapePayload.labelFontSize * zoom * 1.5);
-      screenPos = Offset(
-        screenAnchor.dx - width / 2,
-        screenAnchor.dy - height / 2,
-      );
+      localLeft = localAnchor.dx - width / (2.0 * zoom);
+      localTop = localAnchor.dy - height / (2.0 * zoom);
     } else if (_editingFrameLabel) {
-      screenPos = ref
-          .read(viewportProvider.notifier)
-          .toScreen(Offset(node.x, node.y - 18));
+      localLeft = 0.0;
+      localTop = -18.0;
       width = math.max(120.0, node.width * zoom);
       height = null;
     } else {
-      screenPos = ref
-          .read(viewportProvider.notifier)
-          .toScreen(Offset(node.x + insetLeft, node.y + insetTop));
+      localLeft = insetLeft;
+      localTop = insetTop;
       width = math.max(24.0, (node.width - insetLeft - insetRight) * zoom);
       height = math.max(20.0, (node.height - insetTop - insetBottom) * zoom);
     }
@@ -11888,8 +11951,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           child: CustomSingleChildLayout(
             delegate: _AnchoredFloatingBarDelegate(
               anchorCenterX: nodeCenterScreenX,
-              objectTopY: nodeTopScreen.dy,
-              objectBottomY: nodeBottomScreen.dy,
+              objectTopY: nodeTopY,
+              objectBottomY: nodeBottomY,
               verticalGap: 36.0,
             ),
             child: TapRegion(
@@ -11987,8 +12050,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           child: CustomSingleChildLayout(
             delegate: _AnchoredFloatingBarDelegate(
               anchorCenterX: nodeCenterScreenX,
-              objectTopY: nodeTopScreen.dy,
-              objectBottomY: nodeBottomScreen.dy,
+              objectTopY: nodeTopY,
+              objectBottomY: nodeBottomY,
               verticalGap: 36.0,
             ),
             child: TapRegion(
@@ -12305,9 +12368,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         ),
 
-      Positioned(
-        left: screenPos.dx,
-        top: screenPos.dy,
+      positionedRotatedLocalRect(
+        key: 'inline-editor-position-${node.id}',
+        localLeft: localLeft,
+        localTop: localTop,
         width: width,
         height: height,
         child: TapRegion(
