@@ -617,12 +617,15 @@ class _DevInspectorRailPanelState extends ConsumerState<DevInspectorRailPanel> {
 }
 
 /// Bottom Canva & Decks format strip for inserting slide/banner/poster frames
-/// and navigating existing frames directly on the live canvas page.
+/// and navigating, organizing, duplicating, and presenting slides on canvas.
 class DecksFormatToolbarStrip extends ConsumerWidget {
   final List<CanvasNode> nodes;
   final Set<String> selectedNodeIds;
   final ValueChanged<WorkspaceDeckFormat> onInsertDeckFrame;
   final ValueChanged<CanvasNode>? onFocusFrame;
+  final VoidCallback? onDuplicateSelectedFrame;
+  final VoidCallback? onTidyDeckFrames;
+  final VoidCallback? onStartPresentation;
 
   const DecksFormatToolbarStrip({
     super.key,
@@ -630,17 +633,33 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
     required this.selectedNodeIds,
     required this.onInsertDeckFrame,
     this.onFocusFrame,
+    this.onDuplicateSelectedFrame,
+    this.onTidyDeckFrames,
+    this.onStartPresentation,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.appTokens;
     final activeFormat = ref.watch(workspaceDeckFormatProvider);
-    final frames = nodes
-        .where(
-          (node) => node.type == NodeType.frame && node.payload is FramePayload,
-        )
-        .toList(growable: false);
+    final activeTemplate = ref.watch(workspaceDeckTemplateProvider);
+    final activeTheme = ref.watch(workspaceDeckThemeProvider);
+    final frames =
+        nodes
+            .where(
+              (node) =>
+                  node.type == NodeType.frame && node.payload is FramePayload,
+            )
+            .toList(growable: false)
+          ..sort((a, b) {
+            final cmpX = a.x.compareTo(b.x);
+            return cmpX != 0 ? cmpX : a.y.compareTo(b.y);
+          });
+
+    final selectedFrameIdx = frames.indexWhere(
+      (f) => selectedNodeIds.contains(f.id),
+    );
+    final currentSlideIdx = selectedFrameIdx >= 0 ? selectedFrameIdx : 0;
 
     return Container(
       key: const ValueKey('decks-format-dock-strip'),
@@ -668,6 +687,118 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
+                  // Layout template cycler
+                  UiPressable(
+                    key: const ValueKey('decks-studio-template-chip'),
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    onTap: () {
+                      const values = WorkspaceDeckTemplate.values;
+                      final next =
+                          values[(values.indexOf(activeTemplate) + 1) %
+                              values.length];
+                      ref.read(workspaceDeckTemplateProvider.notifier).state =
+                          next;
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xs + 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.panel,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.layoutGrid,
+                            size: 13,
+                            color: tokens.accent,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            activeTemplate.label,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: tokens.text,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  // Deck color theme cycler
+                  UiPressable(
+                    key: const ValueKey('decks-studio-theme-chip'),
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    onTap: () {
+                      const values = WorkspaceDeckTheme.values;
+                      final next =
+                          values[(values.indexOf(activeTheme) + 1) %
+                              values.length];
+                      ref.read(workspaceDeckThemeProvider.notifier).state =
+                          next;
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xs + 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.panel,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 11,
+                            height: 11,
+                            decoration: BoxDecoration(
+                              color: Color(activeTheme.backgroundArgb),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Color(activeTheme.accentArgb),
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            activeTheme.label,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: tokens.text,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: AppBorder.thin,
+                    height: 20,
+                    margin: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                    ),
+                    color: tokens.panelBorder,
+                  ),
                   for (final preset in WorkspaceDeckFormat.values) ...[
                     UiPressable(
                       key: ValueKey('decks-studio-format-${preset.name}'),
@@ -734,6 +865,7 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                     ),
                     for (var i = 0; i < frames.length; i++) ...[
                       UiPressable(
+                        key: ValueKey('decks-studio-slide-chip-$i'),
                         onTap: () => onFocusFrame?.call(frames[i]),
                         borderRadius: BorderRadius.circular(
                           tokens.controlRadius,
@@ -771,7 +903,85 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
               ),
             ),
           ),
+          const SizedBox(width: AppSpacing.xs),
+          if (frames.length >= 2) ...[
+            UiIconButton(
+              key: const ValueKey('decks-studio-prev-slide'),
+              icon: LucideIcons.chevronLeft,
+              tooltip: 'Previous Slide',
+              size: UiButtonSize.sm,
+              onPressed: currentSlideIdx > 0
+                  ? () => onFocusFrame?.call(frames[currentSlideIdx - 1])
+                  : null,
+            ),
+            UiIconButton(
+              key: const ValueKey('decks-studio-next-slide'),
+              icon: LucideIcons.chevronRight,
+              tooltip: 'Next Slide',
+              size: UiButtonSize.sm,
+              onPressed: currentSlideIdx < frames.length - 1
+                  ? () => onFocusFrame?.call(frames[currentSlideIdx + 1])
+                  : null,
+            ),
+            const SizedBox(width: 2),
+          ],
+          if (frames.isNotEmpty && onDuplicateSelectedFrame != null) ...[
+            UiIconButton(
+              key: const ValueKey('decks-studio-duplicate-slide'),
+              icon: LucideIcons.copy,
+              tooltip: 'Duplicate Slide',
+              size: UiButtonSize.sm,
+              onPressed: onDuplicateSelectedFrame,
+            ),
+            const SizedBox(width: 2),
+          ],
+          if (frames.length >= 2 && onTidyDeckFrames != null) ...[
+            UiIconButton(
+              key: const ValueKey('decks-studio-tidy-deck'),
+              icon: LucideIcons.layoutGrid,
+              tooltip: 'Tidy Slides into Row',
+              size: UiButtonSize.sm,
+              onPressed: onTidyDeckFrames,
+            ),
+            const SizedBox(width: 2),
+          ],
           UiBadge('${frames.length} slides'),
+          if (frames.isNotEmpty && onStartPresentation != null) ...[
+            const SizedBox(width: AppSpacing.xs),
+            UiPressable(
+              key: const ValueKey('decks-studio-present-button'),
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              onTap: onStartPresentation,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm + 2,
+                  vertical: AppSpacing.xs + 1,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.accent,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      LucideIcons.play,
+                      size: 13,
+                      color: tokens.accentForeground,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Present',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.accentForeground,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

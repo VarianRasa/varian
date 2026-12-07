@@ -118,7 +118,86 @@ final workspaceDevFrameworkProvider = StateProvider<WorkspaceDevFramework>(
   (ref) => WorkspaceDevFramework.flutter,
 );
 
+/// Target artboard layout template inserted when adding a Deck/Canva frame.
+enum WorkspaceDeckTemplate {
+  blank('Blank'),
+  titleHero('Title Slide'),
+  twoColumnSplit('Split 2-Col'),
+  metricDashboard('KPI Cards'),
+  quotePoster('Poster Quote');
+
+  final String label;
+
+  const WorkspaceDeckTemplate(this.label);
+}
+
+/// Visual theme palette applied to newly created Deck/Canva artboards.
+enum WorkspaceDeckTheme {
+  midnight(
+    'Midnight',
+    0xFF0F172A,
+    0xFF1E293B,
+    0xFF38BDF8,
+    0xFFF8FAFC,
+    0xFF94A3B8,
+  ),
+  paper(
+    'Clean Paper',
+    0xFFFFFFFF,
+    0xFFF1F5F9,
+    0xFF2563EB,
+    0xFF0F172A,
+    0xFF475569,
+  ),
+  emerald(
+    'Forest Studio',
+    0xFF064E3B,
+    0xFF065F46,
+    0xFF34D399,
+    0xFFECFDF5,
+    0xFFA7F3D0,
+  ),
+  coral(
+    'Warm Editorial',
+    0xFF1C1917,
+    0xFF292524,
+    0xFFF97316,
+    0xFFFAFAF9,
+    0xFFD6D3D1,
+  );
+
+  final String label;
+  final int backgroundArgb;
+  final int surfaceArgb;
+  final int accentArgb;
+  final int inkArgb;
+  final int mutedInkArgb;
+
+  const WorkspaceDeckTheme(
+    this.label,
+    this.backgroundArgb,
+    this.surfaceArgb,
+    this.accentArgb,
+    this.inkArgb,
+    this.mutedInkArgb,
+  );
+}
+
 /// Selected deck/banner format inside [WorkspaceStudioMode.decks].
 final workspaceDeckFormatProvider = StateProvider<WorkspaceDeckFormat>(
   (ref) => WorkspaceDeckFormat.slide16x9,
 );
+
+/// Selected deck template preset inside [WorkspaceStudioMode.decks].
+final workspaceDeckTemplateProvider = StateProvider<WorkspaceDeckTemplate>(
+  (ref) => WorkspaceDeckTemplate.titleHero,
+);
+
+/// Selected color theme preset inside [WorkspaceStudioMode.decks].
+final workspaceDeckThemeProvider = StateProvider<WorkspaceDeckTheme>(
+  (ref) => WorkspaceDeckTheme.midnight,
+);
+
+/// Active full-screen slideshow presentation index inside [WorkspaceStudioMode.decks].
+/// `null` means presentation mode is closed.
+final activeDeckPresentationIndexProvider = StateProvider<int?>((ref) => null);

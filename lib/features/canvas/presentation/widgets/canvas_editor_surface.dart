@@ -52,6 +52,7 @@ import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
 import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
+import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/ai_flow_node_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
@@ -87,6 +88,7 @@ import 'package:varian/features/canvas/domain/math_node_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_rulers_overlay.dart';
 import 'package:varian/features/canvas/presentation/widgets/math_node_overlay.dart';
 import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
+import 'package:varian/features/canvas/presentation/widgets/deck_present_overlay.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/domain/vector_path_editing.dart';
 import 'package:varian/features/canvas/presentation/widgets/table_matrix_editor_modal.dart';
@@ -5896,35 +5898,105 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  List<CanvasNode> _sortedDeckFrames(List<CanvasNode> pageNodes) {
+    final frames =
+        pageNodes
+            .where(
+              (node) =>
+                  node.type == NodeType.frame && node.payload is FramePayload,
+            )
+            .toList(growable: false)
+          ..sort((a, b) {
+            final cmpX = a.x.compareTo(b.x);
+            return cmpX != 0 ? cmpX : a.y.compareTo(b.y);
+          });
+    return frames;
+  }
+
   void _addDeckPresetFrame(WorkspaceDeckFormat format) {
     if (_collaborationReadOnly) return;
-    final existingFrames = ref
-        .read(documentNodesProvider)
-        .where((node) => node.type == NodeType.frame)
-        .toList(growable: false);
-    final frameWidth = format.widthPx.toDouble() * 0.5;
-    final frameHeight = format.heightPx.toDouble() * 0.5;
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final existingFrames = _sortedDeckFrames(pageNodes);
     final viewportSize = MediaQuery.sizeOf(context);
     final centerWorld = ref
         .read(viewportProvider.notifier)
         .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
-    final xOffset = existingFrames.length * 40.0;
-    final frameNode = CanvasNode(
-      id: const Uuid().v4(),
-      type: NodeType.frame,
-      x: centerWorld.dx - (frameWidth / 2) + xOffset,
-      y: centerWorld.dy - (frameHeight / 2),
-      width: frameWidth,
-      height: frameHeight,
-      pageId: _navigationLoaded ? _navigationState.activePageId : null,
-      payload: FramePayload(
-        name: '${format.label} #${existingFrames.length + 1}',
-        isLandscape: format.widthPx >= format.heightPx,
-      ),
+    final template = ref.read(workspaceDeckTemplateProvider);
+    final theme = ref.read(workspaceDeckThemeProvider);
+    final composedNodes = DeckTemplateComposer.compose(
+      format: format,
+      template: template,
+      theme: theme,
+      existingFrames: existingFrames,
+      fallbackCenterWorld: centerWorld,
+      pageId: pageId,
     );
-    ref.read(documentNodesProvider.notifier).addNode(frameNode);
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Insert ${format.label}');
+    for (final node in composedNodes) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+
+    final frameNode = composedNodes.first;
     ref.read(selectionProvider.notifier).select(frameNode.id);
     _focusCreatedAiNode(frameNode);
+  }
+
+  void _duplicateSelectedDeckSlide(List<CanvasNode> pageNodes) {
+    if (_collaborationReadOnly) return;
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) return;
+    final selectedIds = ref.read(selectionProvider);
+    final target = frames.firstWhere(
+      (f) => selectedIds.contains(f.id),
+      orElse: () => frames.last,
+    );
+    final clones = DeckTemplateComposer.buildDuplicateSlide(target, pageNodes);
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Duplicate Slide');
+    for (final node in clones) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(clones.first.id);
+    _focusCreatedAiNode(clones.first);
+  }
+
+  void _tidyDeckFrames(List<CanvasNode> pageNodes) {
+    if (_collaborationReadOnly) return;
+    final moves = DeckTemplateComposer.computeTidyMoves(pageNodes);
+    if (moves.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(moves, historyName: 'Tidy deck slides');
+    final frames = _sortedDeckFrames(
+      CanvasNavigationMath.nodesForPage(
+        ref.read(documentNodesProvider),
+        _navigationLoaded ? _navigationState.activePageId : null,
+      ),
+    );
+    if (frames.isNotEmpty) {
+      _focusCreatedAiNode(frames.first);
+    }
+  }
+
+  void _startDeckPresentation(
+    List<CanvasNode> pageNodes, {
+    CanvasNode? focusFrame,
+  }) {
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) return;
+    final selectedIds = ref.read(selectionProvider);
+    var idx = focusFrame != null
+        ? frames.indexWhere((f) => f.id == focusFrame.id)
+        : frames.indexWhere((f) => selectedIds.contains(f.id));
+    if (idx < 0) idx = 0;
+    ref.read(activeDeckPresentationIndexProvider.notifier).state = idx;
   }
 
   void _openNestedBoardEditor(CanvasNode node) {
@@ -6774,6 +6846,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
     ref.listen<WorkspaceStudioMode>(workspaceStudioModeProvider, (prev, next) {
       if (prev == next) return;
+      if (prev == WorkspaceStudioMode.decks &&
+          next != WorkspaceStudioMode.decks) {
+        ref.read(activeDeckPresentationIndexProvider.notifier).state = null;
+      }
       if (next == WorkspaceStudioMode.drawing) {
         final currentTool = ref.read(activeToolProvider);
         if (currentTool != CanvasTool.brush &&
@@ -6827,6 +6903,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final selectedIds = ref.watch(selectionProvider);
     final activeTool = ref.watch(activeToolProvider);
     final studioMode = ref.watch(workspaceStudioModeProvider);
+    final presentSlideIndex = ref.watch(activeDeckPresentationIndexProvider);
     final activeDiagramShape = ref.watch(activeDiagramShapeProvider);
     final brushConfig = ref.watch(activeBrushConfigProvider);
     final history = ref.watch(historyProvider);
@@ -9597,6 +9674,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                     .select(frameNode.id);
                                 _focusCreatedAiNode(frameNode);
                               },
+                              onDuplicateSelectedFrame: _collaborationReadOnly
+                                  ? null
+                                  : () => _duplicateSelectedDeckSlide(nodes),
+                              onTidyDeckFrames: _collaborationReadOnly
+                                  ? null
+                                  : () => _tidyDeckFrames(nodes),
+                              onStartPresentation: () =>
+                                  _startDeckPresentation(nodes),
                             ),
                           ),
                       ],
@@ -9693,6 +9778,50 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     rightInset: canvasNoticeRightInset,
                     topInset: panelHeaderInset + AppSpacing.xs,
                   ),
+                  if (presentSlideIndex != null)
+                    Builder(
+                      builder: (_) {
+                        final sortedSlides = _sortedDeckFrames(nodes);
+                        if (sortedSlides.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        return Positioned.fill(
+                          child: DeckPresentOverlay(
+                            allPageNodes: nodes,
+                            edges: edges,
+                            slides: sortedSlides,
+                            initialIndex: presentSlideIndex.clamp(
+                              0,
+                              sortedSlides.length - 1,
+                            ),
+                            designTokens: designTokens,
+                            imageCache: _imageCache,
+                            onIndexChanged: (nextIndex) =>
+                                ref
+                                        .read(
+                                          activeDeckPresentationIndexProvider
+                                              .notifier,
+                                        )
+                                        .state =
+                                    nextIndex,
+                            onFocusOnCanvas: (slide) {
+                              ref
+                                  .read(selectionProvider.notifier)
+                                  .select(slide.id);
+                              _focusCreatedAiNode(slide);
+                            },
+                            onClose: () =>
+                                ref
+                                        .read(
+                                          activeDeckPresentationIndexProvider
+                                              .notifier,
+                                        )
+                                        .state =
+                                    null,
+                          ),
+                        );
+                      },
+                    ),
                 ],
               );
             },
@@ -11171,6 +11300,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   ? () => unawaited(_promptFileUrl(node))
                   : node.payload is LinkPayload
                   ? () => unawaited(_promptLinkUrl(node))
+                  : null,
+              onPresentFrame: node.payload is FramePayload
+                  ? () => _startDeckPresentation(nodes, focusFrame: node)
                   : null,
             ),
           ),

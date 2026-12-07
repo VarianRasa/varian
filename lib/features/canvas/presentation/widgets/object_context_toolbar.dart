@@ -53,6 +53,7 @@ class CanvasObjectContextToolbar extends StatelessWidget {
   final Widget Function(BuildContext context, VoidCallback close)?
   allPropertiesPopoverBuilder;
   final ValueChanged<String>? onExportFormat;
+  final VoidCallback? onPresentFrame;
 
   const CanvasObjectContextToolbar({
     super.key,
@@ -81,6 +82,7 @@ class CanvasObjectContextToolbar extends StatelessWidget {
     this.onCancelCodeBlockEdit,
     this.allPropertiesPopoverBuilder,
     this.onExportFormat,
+    this.onPresentFrame,
   });
 
   static const _stickySwatches = <Color>[
@@ -2944,6 +2946,16 @@ class CanvasObjectContextToolbar extends StatelessWidget {
           size: UiButtonSize.sm,
           onPressed: onPrimaryEdit,
         ),
+        if (onPresentFrame != null) ...[
+          const SizedBox(width: 4),
+          _pillAction(
+            tokens,
+            key: const ValueKey('context-bar-frame-present'),
+            icon: LucideIcons.play,
+            label: 'Present',
+            onTap: onPresentFrame!,
+          ),
+        ],
         _pillAction(
           tokens,
           icon: LucideIcons.layoutGrid,
