@@ -85,7 +85,8 @@ class CanvasNodeHitGeometry {
     if (node.type != NodeType.line && node.type != NodeType.arrow) {
       final shapeBounds = shapeSelectionLocalBounds(node);
       final fullBounds = Rect.fromLTWH(0, 0, node.width, node.height);
-      if (shapeBounds != fullBounds) {
+      final hasRotation = node.rotation.isFinite && node.rotation != 0;
+      if (hasRotation || shapeBounds != fullBounds) {
         return _toWorldBounds(node, shapeBounds, 0.0);
       }
       return node.bounds;
@@ -822,7 +823,8 @@ class CanvasNodeHitGeometry {
     }
 
     if (node.type != NodeType.drawing || node.payload is! DrawingPayload) {
-      return node.bounds.contains(worldPoint);
+      final localPoint = _toNodeLocal(node, worldPoint);
+      return shapeSelectionLocalBounds(node).contains(localPoint);
     }
 
     final payload = node.payload as DrawingPayload;

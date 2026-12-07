@@ -1,18 +1,21 @@
 import 'dart:ui';
 
 import '../../../domain/models/node.dart';
+import '../domain/canvas_node_hit_geometry.dart';
 
 class CanvasSpatialIndex {
   final double cellSize;
   final Map<_CellKey, List<CanvasNode>> _cells;
   final List<CanvasNode> _largeNodes;
   final List<CanvasNode> _allNodes;
+  final Map<String, Rect> _worldBoundsById;
 
   CanvasSpatialIndex._({
     required this.cellSize,
     required this._cells,
     required this._largeNodes,
     required this._allNodes,
+    required this._worldBoundsById,
   });
 
   factory CanvasSpatialIndex.build(
@@ -25,8 +28,10 @@ class CanvasSpatialIndex {
     final cells = <_CellKey, List<CanvasNode>>{};
     final largeNodes = <CanvasNode>[];
     final allNodes = List<CanvasNode>.unmodifiable(nodes);
+    final worldBoundsById = <String, Rect>{};
     for (final node in allNodes) {
-      final bounds = node.bounds;
+      final bounds = CanvasNodeHitGeometry.visualWorldBounds(node);
+      worldBoundsById[node.id] = bounds;
       final minColumn = _cellCoordinate(bounds.left, cellSize);
       final maxColumn = _cellCoordinate(bounds.right, cellSize);
       final minRow = _cellCoordinate(bounds.top, cellSize);
@@ -47,7 +52,18 @@ class CanvasSpatialIndex {
       cells: cells,
       largeNodes: List<CanvasNode>.unmodifiable(largeNodes),
       allNodes: allNodes,
+      worldBoundsById: worldBoundsById,
     );
+  }
+
+  Rect _boundsFor(CanvasNode node) =>
+      _worldBoundsById[node.id] ??
+      CanvasNodeHitGeometry.visualWorldBounds(node);
+
+  bool _intersectsNode(CanvasNode node, Rect queryBounds) {
+    final nodeBounds = _boundsFor(node);
+    return nodeBounds.overlaps(queryBounds) ||
+        nodeBounds.contains(queryBounds.center);
   }
 
   List<CanvasNode> query(Rect bounds) {
@@ -59,11 +75,7 @@ class CanvasSpatialIndex {
     final queryCells = (maxColumn - minColumn + 1) * (maxRow - minRow + 1);
     if (queryCells > 2048) {
       return _allNodes
-          .where(
-            (node) =>
-                node.bounds.overlaps(bounds) ||
-                node.bounds.contains(bounds.center),
-          )
+          .where((node) => _intersectsNode(node, bounds))
           .toList(growable: false);
     }
     final result = <String, CanvasNode>{};
@@ -71,15 +83,14 @@ class CanvasSpatialIndex {
       for (var row = minRow; row <= maxRow; row++) {
         for (final node
             in _cells[_CellKey(column, row)] ?? const <CanvasNode>[]) {
-          if (node.bounds.overlaps(bounds) ||
-              node.bounds.contains(bounds.center)) {
+          if (_intersectsNode(node, bounds)) {
             result[node.id] = node;
           }
         }
       }
     }
     for (final node in _largeNodes) {
-      if (node.bounds.overlaps(bounds) || node.bounds.contains(bounds.center)) {
+      if (_intersectsNode(node, bounds)) {
         result[node.id] = node;
       }
     }

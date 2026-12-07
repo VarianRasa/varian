@@ -8,6 +8,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/presentation/widgets/todo_list_inline_editor.dart';
@@ -75,7 +76,6 @@ void main() {
         final container = ProviderContainer();
         addTearDown(container.dispose);
         container.read(documentNodesProvider.notifier).setNodes([textNode]);
-        container.read(selectionProvider.notifier).select(textNode.id);
 
         await tester.pumpWidget(
           UncontrolledProviderScope(
@@ -110,11 +110,26 @@ void main() {
               vp.x + (textNode.x + textNode.width / 2) * vp.zoom,
               vp.y + (textNode.y + textNode.height / 2) * vp.zoom,
             );
+        final tiltedRightEndWorld = CanvasNodeHitGeometry.toWorld(
+          textNode,
+          Offset(textNode.width - 24, textNode.height / 2),
+        );
+        final tiltedRightEndScreen =
+            topLeft +
+            Offset(
+              vp.x + tiltedRightEndWorld.dx * vp.zoom,
+              vp.y + tiltedRightEndWorld.dy * vp.zoom,
+            );
 
-        // Double tap center of rotated text box to open inline editor.
-        await tester.tapAt(centerScreen);
+        // Tap the far tilted end ('d' area) and wait past double-tap slop to select.
+        await tester.tapAt(tiltedRightEndScreen);
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(container.read(selectionProvider), contains(textNode.id));
+
+        // Double tap the same tilted end ('d' area) to open the rotated inline editor.
+        await tester.tapAt(tiltedRightEndScreen);
         await tester.pump(const Duration(milliseconds: 40));
-        await tester.tapAt(centerScreen);
+        await tester.tapAt(tiltedRightEndScreen);
         await tester.pumpAndSettle();
 
         final positionFinder = find.byKey(
