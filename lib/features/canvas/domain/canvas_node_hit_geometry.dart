@@ -1090,6 +1090,43 @@ class CanvasNodeHitGeometry {
     return Offset(midX + offsetX, midY + offsetY);
   }
 
+  /// Solves `(curveDepth, curveTangentOffset)` so that a quadratic Bezier from
+  /// [pStart] to [pEnd] passes its midpoint `B(0.5)` through [targetMidpoint].
+  static ({double curveDepth, double curveTangentOffset, bool snapStraight})
+  curveParamsForMidpoint(
+    Offset pStart,
+    Offset pEnd,
+    Offset targetMidpoint, {
+    bool snapToStraight = false,
+    double maxRatio = 2.5,
+  }) {
+    final lineVec = pEnd - pStart;
+    final lineLen = lineVec.distance;
+    if (lineLen <= 1.0) {
+      return (curveDepth: 0.0, curveTangentOffset: 0.0, snapStraight: false);
+    }
+    final mid = Offset((pStart.dx + pEnd.dx) / 2, (pStart.dy + pEnd.dy) / 2);
+    final unitDir = Offset(lineVec.dx / lineLen, lineVec.dy / lineLen);
+    final perpUnit = Offset(-unitDir.dy, unitDir.dx);
+    final dragVec = targetMidpoint - mid;
+    // Since B(0.5) = mid + 0.5 * (controlPt - mid), multiplying both
+    // projections by 2.0 keeps the curve midpoint locked to targetMidpoint.
+    final projectedPerp = dragVec.dx * perpUnit.dx + dragVec.dy * perpUnit.dy;
+    final projectedTangent = dragVec.dx * unitDir.dx + dragVec.dy * unitDir.dy;
+    final rawDepth = (2.0 * projectedPerp / lineLen).clamp(-maxRatio, maxRatio);
+    final rawTangent = (2.0 * projectedTangent / lineLen).clamp(
+      -maxRatio,
+      maxRatio,
+    );
+    final snapStraight =
+        snapToStraight && rawDepth.abs() < 0.03 && rawTangent.abs() < 0.03;
+    return (
+      curveDepth: snapStraight ? 0.0 : rawDepth.toDouble(),
+      curveTangentOffset: snapStraight ? 0.0 : rawTangent.toDouble(),
+      snapStraight: snapStraight,
+    );
+  }
+
   /// Returns the curve midpoint handle (B(0.5)) in world coordinates for a
   /// straight or curved line/arrow node.
   static Offset? curveMidpointHandle(CanvasNode node) {

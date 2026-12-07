@@ -394,11 +394,14 @@ class CanvasHitTester {
         final sy = p != null ? p.startYRatio : 0.0;
         final ex = p != null ? p.endXRatio : 1.0;
         final ey = p != null ? p.endYRatio : 1.0;
-        final start = Offset(
-          node.x + sx * node.width,
-          node.y + sy * node.height,
+        final start = CanvasNodeHitGeometry.toWorld(
+          node,
+          Offset(sx * node.width, sy * node.height),
         );
-        final end = Offset(node.x + ex * node.width, node.y + ey * node.height);
+        final end = CanvasNodeHitGeometry.toWorld(
+          node,
+          Offset(ex * node.width, ey * node.height),
+        );
         if ((worldPoint - start).distance <= hitRadius) {
           return (node.id, ResizeHandle.startPoint);
         }

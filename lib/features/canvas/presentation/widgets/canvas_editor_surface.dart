@@ -412,6 +412,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   int? _activeVectorPointIndex;
   Rect? _initialNodeBounds;
   Offset? _fixedLineAnchor;
+  Offset? _fixedCurveMidpointWorld;
   late CanvasEditorPanelController _panelController;
   bool _ownsPanelController = false;
   final FocusNode _canvasKeyboardFocusNode = FocusNode(
@@ -20971,20 +20972,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             target.payload is ShapePayload) {
           final p = target.payload as ShapePayload;
           if (_activeResizeHandle == ResizeHandle.startPoint) {
-            _fixedLineAnchor = Offset(
-              target.x + p.endXRatio * target.width,
-              target.y + p.endYRatio * target.height,
+            _fixedLineAnchor = CanvasNodeHitGeometry.toWorld(
+              target,
+              Offset(p.endXRatio * target.width, p.endYRatio * target.height),
             );
+            _fixedCurveMidpointWorld = p.lineRouting == LineRouting.curved
+                ? CanvasNodeHitGeometry.curveMidpointHandle(target)
+                : null;
           } else if (_activeResizeHandle == ResizeHandle.endPoint) {
-            _fixedLineAnchor = Offset(
-              target.x + p.startXRatio * target.width,
-              target.y + p.startYRatio * target.height,
+            _fixedLineAnchor = CanvasNodeHitGeometry.toWorld(
+              target,
+              Offset(
+                p.startXRatio * target.width,
+                p.startYRatio * target.height,
+              ),
             );
+            _fixedCurveMidpointWorld = p.lineRouting == LineRouting.curved
+                ? CanvasNodeHitGeometry.curveMidpointHandle(target)
+                : null;
           } else {
             _fixedLineAnchor = null;
+            _fixedCurveMidpointWorld = null;
           }
         } else {
           _fixedLineAnchor = null;
+          _fixedCurveMidpointWorld = null;
         }
         _isDraggingNodes = false;
         return;
@@ -21482,55 +21494,37 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               (node.type == NodeType.line || node.type == NodeType.arrow) &&
               node.payload is ShapePayload) {
             final payload = node.payload as ShapePayload;
-            final pStart = Offset(
-              node.x + payload.startXRatio * node.width,
-              node.y + payload.startYRatio * node.height,
+            final pStart = CanvasNodeHitGeometry.toWorld(
+              node,
+              Offset(
+                payload.startXRatio * node.width,
+                payload.startYRatio * node.height,
+              ),
             );
-            final pEnd = Offset(
-              node.x + payload.endXRatio * node.width,
-              node.y + payload.endYRatio * node.height,
+            final pEnd = CanvasNodeHitGeometry.toWorld(
+              node,
+              Offset(
+                payload.endXRatio * node.width,
+                payload.endYRatio * node.height,
+              ),
             );
-
-            final mid = Offset(
-              (pStart.dx + pEnd.dx) / 2,
-              (pStart.dy + pEnd.dy) / 2,
-            );
-            final lineVec = pEnd - pStart;
-            final lineLen = lineVec.distance;
-
-            if (lineLen > 1.0) {
-              // Orthonormal line basis: unitDir (tangent) and perpUnit (normal).
-              final unitDir = Offset(
-                lineVec.dx / lineLen,
-                lineVec.dy / lineLen,
+            if ((pEnd - pStart).distance > 1.0) {
+              final solved = CanvasNodeHitGeometry.curveParamsForMidpoint(
+                pStart,
+                pEnd,
+                worldPos,
+                snapToStraight: true,
               );
-              final perpUnit = Offset(-unitDir.dy, unitDir.dx);
-              final dragVec = worldPos - mid;
-              // Since B(0.5) = mid + 0.5 * (controlPt - mid), multiplying both
-              // projections by 2.0 keeps the curve midpoint locked to the cursor
-              // in any 2D direction.
-              final projectedPerp =
-                  dragVec.dx * perpUnit.dx + dragVec.dy * perpUnit.dy;
-              final projectedTangent =
-                  dragVec.dx * unitDir.dx + dragVec.dy * unitDir.dy;
-              final rawDepth = (2.0 * projectedPerp / lineLen).clamp(-2.5, 2.5);
-              final rawTangent = (2.0 * projectedTangent / lineLen).clamp(
-                -2.5,
-                2.5,
-              );
-              final snapStraight =
-                  rawDepth.abs() < 0.03 && rawTangent.abs() < 0.03;
-
               ref
                   .read(documentNodesProvider.notifier)
                   .updateNode(
                     node.copyWith(
                       payload: payload.copyWith(
-                        lineRouting: snapStraight
+                        lineRouting: solved.snapStraight
                             ? LineRouting.straight
                             : LineRouting.curved,
-                        curveDepth: snapStraight ? 0.0 : rawDepth,
-                        curveTangentOffset: snapStraight ? 0.0 : rawTangent,
+                        curveDepth: solved.curveDepth,
+                        curveTangentOffset: solved.curveTangentOffset,
                       ),
                     ),
                   );
@@ -21671,15 +21665,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             // True static anchor captured at drag start
             final anchor =
                 _fixedLineAnchor ??
-                (isStart
-                    ? Offset(
-                        node.x + payload.endXRatio * node.width,
-                        node.y + payload.endYRatio * node.height,
-                      )
-                    : Offset(
-                        node.x + payload.startXRatio * node.width,
-                        node.y + payload.startYRatio * node.height,
-                      ));
+                CanvasNodeHitGeometry.toWorld(
+                  node,
+                  isStart
+                      ? Offset(
+                          payload.endXRatio * node.width,
+                          payload.endYRatio * node.height,
+                        )
+                      : Offset(
+                          payload.startXRatio * node.width,
+                          payload.startYRatio * node.height,
+                        ),
+                );
 
             final newStart = isStart ? worldPos : anchor;
             final newEnd = isStart ? anchor : worldPos;
@@ -21704,6 +21701,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 ? 1.0
                 : (newStart.dy <= newEnd.dy ? 1.0 : 0.0);
 
+            var updatedPayload = payload.copyWith(
+              startXRatio: sxRatio,
+              startYRatio: syRatio,
+              endXRatio: exRatio,
+              endYRatio: eyRatio,
+            );
+            if (payload.lineRouting == LineRouting.curved &&
+                _fixedCurveMidpointWorld != null) {
+              final solved = CanvasNodeHitGeometry.curveParamsForMidpoint(
+                newStart,
+                newEnd,
+                _fixedCurveMidpointWorld!,
+                maxRatio: 8.0,
+              );
+              updatedPayload = updatedPayload.copyWith(
+                lineRouting: LineRouting.curved,
+                curveDepth: solved.curveDepth,
+                curveTangentOffset: solved.curveTangentOffset,
+              );
+            }
+
             ref
                 .read(documentNodesProvider.notifier)
                 .updateNode(
@@ -21712,12 +21730,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     y: minY,
                     width: width,
                     height: height,
-                    payload: payload.copyWith(
-                      startXRatio: sxRatio,
-                      startYRatio: syRatio,
-                      endXRatio: exRatio,
-                      endYRatio: eyRatio,
-                    ),
+                    rotation: 0.0,
+                    payload: updatedPayload,
                   ),
                 );
             return;
@@ -22212,6 +22226,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _rotationStartNodeRotation = null;
       _initialNodeBounds = null;
       _fixedLineAnchor = null;
+      _fixedCurveMidpointWorld = null;
       _activeSnapGuides = [];
       _activeMeasurements = [];
       _activeDropZone = null;
