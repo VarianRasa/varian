@@ -152,9 +152,23 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
+        find.byKey(const ValueKey('canvas-toolbar-launcher-flyout')),
+        findsOneWidget,
+      );
+      expect(find.byType(Dialog), findsNothing);
+      expect(
         find.byKey(const ValueKey('tool-launcher-search')),
         findsOneWidget,
       );
+
+      final dockRect = tester.getRect(
+        find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+      );
+      final flyoutRect = tester.getRect(
+        find.byKey(const ValueKey('canvas-toolbar-launcher-flyout')),
+      );
+      expect(flyoutRect.center.dx, closeTo(dockRect.center.dx, 2.0));
+      expect(flyoutRect.bottom, lessThanOrEqualTo(dockRect.top));
 
       await tester.enterText(
         find.byKey(const ValueKey('tool-launcher-search')),
@@ -170,6 +184,10 @@ void main() {
       expect(container.read(activeToolProvider), CanvasTool.model3d);
       expect(model3dPressed, isTrue);
       expect(find.byKey(const ValueKey('tool-launcher-search')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-launcher-flyout')),
+        findsNothing,
+      );
     },
   );
 

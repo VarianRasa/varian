@@ -2492,11 +2492,18 @@ void main() {
     );
     await tester.pumpAndSettle();
     final search = find.byKey(const ValueKey('tool-launcher-search'));
-    final surface = find.ancestor(of: search, matching: find.byType(UiDialog));
+    final surface = find.ancestor(
+      of: search,
+      matching: find.byType(AppFloatingBar),
+    );
     expect(surface, findsOneWidget);
-    final bounds = tester.getRect(surface);
+    final bounds = tester.getRect(surface.first);
+    final dockRect = tester.getRect(
+      find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+    );
     expect(bounds.left, greaterThanOrEqualTo(0));
     expect(bounds.right, lessThanOrEqualTo(390));
+    expect(bounds.bottom, lessThanOrEqualTo(dockRect.top));
     expect(tester.takeException(), isNull);
   });
 

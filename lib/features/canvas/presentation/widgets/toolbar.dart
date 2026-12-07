@@ -396,6 +396,8 @@ class CanvasToolbar extends ConsumerStatefulWidget {
 class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   String? _expandedCategoryId;
   bool _brushPickerOpen = false;
+  bool _toolLauncherOpen = false;
+  final Object _toolLauncherTapGroup = Object();
   PaperPresetSpec _selectedPaperPreset = PaperPresetSpec.presets.first;
   final LayerLink _dockLink = LayerLink();
   final LayerLink _brushToolLink = LayerLink();
@@ -463,40 +465,39 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     super.didUpdateWidget(oldWidget);
     if (widget.coveredByCompactPanel &&
         !oldWidget.coveredByCompactPanel &&
-        _expandedCategoryId != null) {
+        (_expandedCategoryId != null || _toolLauncherOpen)) {
       _expandedCategoryId = null;
+      _toolLauncherOpen = false;
     }
   }
 
   void _selectStudioMode(WorkspaceStudioMode studioMode) {
-    setState(() => _expandedCategoryId = null);
+    setState(() {
+      _expandedCategoryId = null;
+      _toolLauncherOpen = false;
+    });
     ref.read(workspaceStudioModeProvider.notifier).state = studioMode;
     widget.onStudioModeChanged?.call(studioMode);
   }
 
-  Future<void> _openToolLauncher(
-    BuildContext context, {
-    required Set<String> visibleCategoryIds,
-  }) {
-    setState(() => _expandedCategoryId = null);
-    return showUiDialog<void>(
-      context: context,
-      builder: (dialogContext) => CanvasToolLauncherPopover(
-        showCollaborationTools: widget.showCollaborationTools,
-        onClose: () => Navigator.of(dialogContext).pop(),
-        onToolSelected: (tool) {
-          if (tool == CanvasTool.drawingPaper ||
-              tool == CanvasTool.sketchCard) {
-            _selectStudioMode(WorkspaceStudioMode.drawing);
-            return;
-          }
-          ref.read(activeToolProvider.notifier).setTool(tool);
-          if (tool == CanvasTool.model3d) {
-            widget.onModel3dPressed?.call();
-          }
-        },
-      ),
-    );
+  void _toggleToolLauncher() {
+    setState(() {
+      _expandedCategoryId = null;
+      _brushPickerOpen = false;
+      _toolLauncherOpen = !_toolLauncherOpen;
+    });
+  }
+
+  void _handleLauncherToolSelected(CanvasTool tool) {
+    setState(() => _toolLauncherOpen = false);
+    if (tool == CanvasTool.drawingPaper || tool == CanvasTool.sketchCard) {
+      _selectStudioMode(WorkspaceStudioMode.drawing);
+      return;
+    }
+    ref.read(activeToolProvider.notifier).setTool(tool);
+    if (tool == CanvasTool.model3d) {
+      widget.onModel3dPressed?.call();
+    }
   }
 
   static const List<ToolCategory> _categories = [
@@ -870,6 +871,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     );
 
     setState(() {
+      _toolLauncherOpen = false;
       if (group != null) _lastGroupTools[group.categoryId] = item.tool;
       if (fromFlyout) {
         if (item.tool != CanvasTool.diagramShape) {
@@ -1258,12 +1260,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final navigationTools = _categories
               .firstWhere((category) => category.id == 'pointer')
               .items;
-          final visibleCategories = _categories
-              .where(
-                (category) =>
-                    widget.showCollaborationTools || category.id != 'collab',
-              )
-              .toList(growable: false);
           final modeItems = _dockItemsForMode(
             mode,
             activeTool: activeTool,
@@ -1347,16 +1343,32 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final hasFlyoutCategory =
               expandedCategory != null && expandedCategory.items.length > 1;
           final flyoutCategory = hasFlyoutCategory ? expandedCategory : null;
+          final showLauncherPanel = _toolLauncherOpen && !widget.aiActive;
           final showBrushPanel =
+              !showLauncherPanel &&
               activeTool == CanvasTool.brush &&
               !widget.aiActive &&
               expandedCategory == null;
           final showDrawingPaperPanel =
+              !showLauncherPanel &&
               activeTool == CanvasTool.drawingPaper &&
               !widget.aiActive &&
               expandedCategory == null;
           final dockLeft = (constraints.maxWidth - dockWidth) / 2;
-          final panelKey = hasFlyoutCategory
+          final launcherPanelWidth = math.min(
+            468.0,
+            math.max(
+              260.0,
+              constraints.maxWidth -
+                  canvasInsets.horizontal -
+                  (AppSpacing.sm * 2) -
+                  (AppBorder.thin * 2),
+            ),
+          );
+          final launcherPanelHeight = math.min(maxPopoverHeight, 360.0);
+          final panelKey = showLauncherPanel
+              ? const ValueKey<String>('tool-launcher')
+              : hasFlyoutCategory
               ? ValueKey<String>('category-${expandedCategory.id}')
               : showDrawingPaperPanel
               ? const ValueKey<String>('drawing-paper-presets')
@@ -1557,49 +1569,58 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                 ),
                               ),
                             ),
-                          UiFollowerSafeTooltip(
-                            message: 'Tools & Search (+)',
-                            preferBelow: false,
-                            child: Semantics(
-                              button: true,
-                              label: 'Tools & Search (+)',
-                              child: Material(
-                                color: Colors.transparent,
-                                child: UiPressable(
-                                  borderRadius: BorderRadius.circular(
-                                    AppRadius.pill,
-                                  ),
-                                  onTap: () => _openToolLauncher(
-                                    context,
-                                    visibleCategoryIds: {
-                                      for (final category in visibleCategories)
-                                        category.id,
-                                    },
-                                  ),
-                                  child: SizedBox(
-                                    key: const ValueKey(
-                                      'canvas-toolbar-launcher-button',
+                          TapRegion(
+                            groupId: _toolLauncherTapGroup,
+                            child: UiFollowerSafeTooltip(
+                              message: 'Tools & Search (+)',
+                              preferBelow: false,
+                              child: Semantics(
+                                button: true,
+                                toggled: _toolLauncherOpen,
+                                label: 'Tools & Search (+)',
+                                child: Material(
+                                  color: Colors.transparent,
+                                  child: UiPressable(
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.pill,
                                     ),
-                                    width: AppControlSize.minimumHitTarget,
-                                    height: AppControlSize.minimumHitTarget,
-                                    child: Center(
-                                      child: Container(
-                                        width: AppControlSize.regular,
-                                        height: AppControlSize.regular,
-                                        decoration: BoxDecoration(
-                                          color: tokens.accentSoft,
-                                          borderRadius: BorderRadius.circular(
-                                            AppRadius.pill,
+                                    onTap: _toggleToolLauncher,
+                                    child: SizedBox(
+                                      key: const ValueKey(
+                                        'canvas-toolbar-launcher-button',
+                                      ),
+                                      width: AppControlSize.minimumHitTarget,
+                                      height: AppControlSize.minimumHitTarget,
+                                      child: Center(
+                                        child: AnimatedContainer(
+                                          duration: AppMotion.durationFor(
+                                            context,
+                                            AppMotion.hover,
                                           ),
-                                          border: Border.all(
-                                            color: tokens.panelBorder,
-                                            width: AppBorder.thin,
+                                          width: AppControlSize.regular,
+                                          height: AppControlSize.regular,
+                                          decoration: BoxDecoration(
+                                            color: _toolLauncherOpen
+                                                ? tokens.accent
+                                                : tokens.accentSoft,
+                                            borderRadius: BorderRadius.circular(
+                                              AppRadius.pill,
+                                            ),
+                                            border: Border.all(
+                                              color: _toolLauncherOpen
+                                                  ? tokens.accentForeground
+                                                        .withValues(alpha: 0.2)
+                                                  : tokens.panelBorder,
+                                              width: AppBorder.thin,
+                                            ),
                                           ),
-                                        ),
-                                        child: Icon(
-                                          LucideIcons.plus,
-                                          size: 19,
-                                          color: tokens.text,
+                                          child: Icon(
+                                            LucideIcons.plus,
+                                            size: 19,
+                                            color: _toolLauncherOpen
+                                                ? tokens.accentForeground
+                                                : tokens.text,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1637,8 +1658,36 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            // Tools & Search floating dock panel.
+                            if (showLauncherPanel)
+                              TapRegion(
+                                groupId: _toolLauncherTapGroup,
+                                onTapOutside: (_) {
+                                  if (_toolLauncherOpen && mounted) {
+                                    setState(() => _toolLauncherOpen = false);
+                                  }
+                                },
+                                child: AppFloatingBar(
+                                  key: const ValueKey(
+                                    'canvas-toolbar-launcher-flyout',
+                                  ),
+                                  elevated: true,
+                                  padding: const EdgeInsets.all(AppSpacing.sm),
+                                  child: CanvasToolLauncherPopover(
+                                    embeddedInFloatingDock: true,
+                                    maxWidth: launcherPanelWidth,
+                                    maxHeight: launcherPanelHeight,
+                                    showCollaborationTools:
+                                        widget.showCollaborationTools,
+                                    onClose: () => setState(
+                                      () => _toolLauncherOpen = false,
+                                    ),
+                                    onToolSelected: _handleLauncherToolSelected,
+                                  ),
+                                ),
+                              ),
                             // Category flyout panel.
-                            if (flyoutCategory != null)
+                            if (!showLauncherPanel && flyoutCategory != null)
                               AppFloatingBar(
                                 elevated: true,
                                 padding: const EdgeInsets.all(
@@ -2431,7 +2480,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                         );
 
                         final panelContent =
-                            hasFlyoutCategory ||
+                            showLauncherPanel ||
+                                hasFlyoutCategory ||
                                 showBrushPanel ||
                                 showDrawingPaperPanel
                             ? KeyedSubtree(key: panelKey, child: panels)

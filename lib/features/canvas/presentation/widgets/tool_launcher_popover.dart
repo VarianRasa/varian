@@ -19,11 +19,17 @@ class CanvasToolLauncherPopover extends ConsumerStatefulWidget {
   final ValueChanged<CanvasTool> onToolSelected;
   final bool showCollaborationTools;
   final VoidCallback? onClose;
+  final bool embeddedInFloatingDock;
+  final double? maxWidth;
+  final double? maxHeight;
 
   const CanvasToolLauncherPopover({
     required this.onToolSelected,
     this.showCollaborationTools = true,
     this.onClose,
+    this.embeddedInFloatingDock = false,
+    this.maxWidth,
+    this.maxHeight,
     super.key,
   });
 
@@ -70,8 +76,12 @@ class _CanvasToolLauncherPopoverState
     final pinnedTools = ref.watch(pinnedToolsProvider);
     final pinnedSet = pinnedTools.toSet();
     final mediaSize = MediaQuery.sizeOf(context);
-    final maxWidth = math.min(460.0, math.max(280.0, mediaSize.width - 32));
-    final maxHeight = math.min(540.0, math.max(300.0, mediaSize.height - 64));
+    final resolvedMaxWidth =
+        widget.maxWidth ??
+        math.min(460.0, math.max(280.0, mediaSize.width - 32));
+    final resolvedMaxHeight =
+        widget.maxHeight ??
+        math.min(540.0, math.max(300.0, mediaSize.height - 64));
 
     final isSearching = _query.trim().isNotEmpty;
     final filteredTools = isSearching
@@ -106,122 +116,174 @@ class _CanvasToolLauncherPopoverState
       );
     }
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
-      child: UiSurface(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        color: tokens.panelElevated,
-        borderRadius: BorderRadius.circular(AppRadius.dialog),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Tools & Search',
-                    style: AppTypography.sectionHeading(
-                      context,
-                      fontSize: AppTypography.compactSectionHeadingSize,
-                    ),
-                  ),
+    void closeAction() {
+      if (widget.onClose != null) {
+        widget.onClose!();
+      } else {
+        Navigator.of(context).maybePop();
+      }
+    }
+
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.embeddedInFloatingDock ? AppSpacing.xxs : 0,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.embeddedInFloatingDock
+                      ? 'TOOLS & SEARCH'
+                      : 'Tools & Search',
+                  style: widget.embeddedInFloatingDock
+                      ? Theme.of(context).textTheme.labelSmall!.copyWith(
+                          color: tokens.textMuted,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: AppTypography.overlineTracking,
+                        )
+                      : AppTypography.sectionHeading(
+                          context,
+                          fontSize: AppTypography.compactSectionHeadingSize,
+                        ),
                 ),
-                UiIconButton(
-                  icon: LucideIcons.x,
-                  tooltip: 'Close tool launcher',
-                  onPressed: () {
-                    if (widget.onClose != null) {
-                      widget.onClose!();
-                    } else {
-                      Navigator.of(context).maybePop();
-                    }
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            UiTextField(
-              key: const ValueKey('tool-launcher-search'),
-              controller: _searchController,
-              hint: 'Search tools...',
-              autofocus: true,
-              clearable: true,
-              prefix: Icon(
-                LucideIcons.search,
-                size: AppIconSize.regular,
-                color: tokens.textMuted,
               ),
-              onChanged: (value) => setState(() => _query = value),
-              onSubmitted: (_) {
-                if (filteredTools.isNotEmpty) {
-                  _selectTool(filteredTools.first.tool);
-                }
-              },
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Flexible(
-              child: filteredTools.isEmpty
-                  ? _EmptySearchState(
-                      query: _query.trim(),
-                      onClear: _clearSearch,
-                    )
-                  : ListView(
-                      shrinkWrap: true,
-                      children: [
-                        if (!isSearching && pinnedDescriptors.isNotEmpty) ...[
-                          _SectionHeader(
-                            title: 'PINNED',
-                            trailing: UiButton(
-                              variant: UiButtonVariant.ghost,
-                              size: UiButtonSize.sm,
-                              onPressed: () => ref
-                                  .read(pinnedToolsProvider.notifier)
-                                  .resetDefaults(),
-                              child: const Text('Reset'),
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Wrap(
-                            spacing: AppSpacing.sm,
-                            runSpacing: AppSpacing.xs,
-                            children: [
-                              for (final descriptor in pinnedDescriptors)
-                                _PinnedToolChip(
-                                  descriptor: descriptor,
-                                  isActive: activeTool == descriptor.tool,
-                                  onSelect: () => _selectTool(descriptor.tool),
-                                  onUnpin: () => ref
-                                      .read(pinnedToolsProvider.notifier)
-                                      .unpin(descriptor.tool),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: AppSpacing.lg),
-                        ],
-                        for (final entry in groupedByCategory.entries) ...[
-                          _SectionHeader(
-                            title: categoryTitles[entry.key]!.toUpperCase(),
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          for (final descriptor in entry.value)
-                            _ToolCatalogRow(
+              UiButton(
+                onPressed: closeAction,
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                semanticsLabel: 'Close tool launcher',
+                iconOnly: true,
+                child: const Icon(LucideIcons.x, size: 16),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: widget.embeddedInFloatingDock ? AppSpacing.xs : AppSpacing.md,
+        ),
+        UiTextField(
+          key: const ValueKey('tool-launcher-search'),
+          controller: _searchController,
+          hint: 'Search tools or shortcuts...',
+          autofocus: true,
+          clearable: true,
+          prefix: Icon(
+            LucideIcons.search,
+            size: AppIconSize.regular,
+            color: tokens.textMuted,
+          ),
+          onChanged: (value) => setState(() => _query = value),
+          onSubmitted: (_) {
+            if (filteredTools.isNotEmpty) {
+              _selectTool(filteredTools.first.tool);
+            }
+          },
+        ),
+        SizedBox(
+          height: widget.embeddedInFloatingDock ? AppSpacing.sm : AppSpacing.md,
+        ),
+        Flexible(
+          child: filteredTools.isEmpty
+              ? _EmptySearchState(query: _query.trim(), onClear: _clearSearch)
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    if (!isSearching && pinnedDescriptors.isNotEmpty) ...[
+                      _SectionHeader(
+                        title: 'PINNED',
+                        trailing: UiButton(
+                          variant: UiButtonVariant.ghost,
+                          size: UiButtonSize.sm,
+                          onPressed: () => ref
+                              .read(pinnedToolsProvider.notifier)
+                              .resetDefaults(),
+                          child: const Text('Reset'),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Wrap(
+                        spacing: AppSpacing.xs,
+                        runSpacing: AppSpacing.xs,
+                        children: [
+                          for (final descriptor in pinnedDescriptors)
+                            _PinnedToolChip(
                               descriptor: descriptor,
                               isActive: activeTool == descriptor.tool,
-                              isPinned: pinnedSet.contains(descriptor.tool),
                               onSelect: () => _selectTool(descriptor.tool),
-                              onTogglePin: () => ref
+                              onUnpin: () => ref
                                   .read(pinnedToolsProvider.notifier)
-                                  .togglePin(descriptor.tool),
+                                  .unpin(descriptor.tool),
                             ),
-                          const SizedBox(height: AppSpacing.md),
                         ],
-                      ],
-                    ),
-            ),
-          ],
+                      ),
+                      SizedBox(
+                        height: widget.embeddedInFloatingDock
+                            ? AppSpacing.md
+                            : AppSpacing.lg,
+                      ),
+                    ],
+                    for (final entry in groupedByCategory.entries) ...[
+                      _SectionHeader(
+                        title: categoryTitles[entry.key]!.toUpperCase(),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      if (widget.embeddedInFloatingDock && !isSearching)
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [
+                            for (final descriptor in entry.value)
+                              _CompactLauncherToolChip(
+                                descriptor: descriptor,
+                                isActive: activeTool == descriptor.tool,
+                                isPinned: pinnedSet.contains(descriptor.tool),
+                                onSelect: () => _selectTool(descriptor.tool),
+                                onTogglePin: () => ref
+                                    .read(pinnedToolsProvider.notifier)
+                                    .togglePin(descriptor.tool),
+                              ),
+                          ],
+                        )
+                      else
+                        for (final descriptor in entry.value)
+                          _ToolCatalogRow(
+                            descriptor: descriptor,
+                            isActive: activeTool == descriptor.tool,
+                            isPinned: pinnedSet.contains(descriptor.tool),
+                            onSelect: () => _selectTool(descriptor.tool),
+                            onTogglePin: () => ref
+                                .read(pinnedToolsProvider.notifier)
+                                .togglePin(descriptor.tool),
+                          ),
+                      SizedBox(
+                        height: widget.embeddedInFloatingDock
+                            ? AppSpacing.xs
+                            : AppSpacing.md,
+                      ),
+                    ],
+                  ],
+                ),
         ),
+      ],
+    );
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: resolvedMaxWidth,
+        maxHeight: resolvedMaxHeight,
       ),
+      child: widget.embeddedInFloatingDock
+          ? content
+          : UiSurface(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              color: tokens.panelElevated,
+              borderRadius: BorderRadius.circular(AppRadius.dialog),
+              child: content,
+            ),
     );
   }
 }
@@ -249,6 +311,115 @@ class _SectionHeader extends StatelessWidget {
         ),
         ?trailing,
       ],
+    );
+  }
+}
+
+class _CompactLauncherToolChip extends StatelessWidget {
+  final CanvasToolDescriptor descriptor;
+  final bool isActive;
+  final bool isPinned;
+  final VoidCallback onSelect;
+  final VoidCallback onTogglePin;
+
+  const _CompactLauncherToolChip({
+    required this.descriptor,
+    required this.isActive,
+    required this.isPinned,
+    required this.onSelect,
+    required this.onTogglePin,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: isActive ? tokens.accentSoft : tokens.panel,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        border: Border.all(
+          color: isActive
+              ? tokens.accent.withValues(alpha: 0.55)
+              : tokens.panelBorder,
+          width: AppBorder.thin,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Material(
+            color: Colors.transparent,
+            child: UiPressable(
+              key: ValueKey('tool-launcher-item-${descriptor.tool.name}'),
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              onTap: onSelect,
+              child: Padding(
+                padding: const EdgeInsets.only(
+                  left: AppSpacing.sm + 2,
+                  right: AppSpacing.xs,
+                  top: AppSpacing.xs + 2,
+                  bottom: AppSpacing.xs + 2,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CanvasToolArtwork(
+                      tool: descriptor.tool,
+                      size: 16,
+                      iconColor: isActive ? tokens.accent : tokens.textMuted,
+                    ),
+                    const SizedBox(width: AppSpacing.xs + 2),
+                    Text(
+                      descriptor.label,
+                      style: Theme.of(context).textTheme.labelMedium!.copyWith(
+                        color: tokens.text,
+                        fontWeight: isActive
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    if (descriptor.shortcut != null) ...[
+                      const SizedBox(width: AppSpacing.xs),
+                      Text(
+                        '(${descriptor.shortcut!})',
+                        style: AppTypography.mono(
+                          context,
+                          fontSize: AppTypography.compactMetadataSize,
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          UiFollowerSafeTooltip(
+            message: isPinned
+                ? 'Unpin ${descriptor.label}'
+                : 'Pin ${descriptor.label}',
+            child: Material(
+              color: Colors.transparent,
+              child: UiPressable(
+                key: ValueKey('tool-pin-${descriptor.tool.name}'),
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                onTap: onTogglePin,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                    vertical: AppSpacing.xs + 2,
+                  ),
+                  child: Icon(
+                    LucideIcons.pin,
+                    size: 12,
+                    color: isPinned ? tokens.accent : tokens.textMuted,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -288,15 +459,15 @@ class _PinnedToolChip extends StatelessWidget {
               onTap: onSelect,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.md,
-                  vertical: AppSpacing.sm,
+                  horizontal: AppSpacing.sm + 2,
+                  vertical: AppSpacing.xs + 2,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     CanvasToolArtwork(
                       tool: descriptor.tool,
-                      size: AppIconSize.regular + AppSpacing.xxs,
+                      size: 15,
                       iconColor: isActive ? tokens.accent : tokens.textMuted,
                     ),
                     const SizedBox(width: AppSpacing.xs),
