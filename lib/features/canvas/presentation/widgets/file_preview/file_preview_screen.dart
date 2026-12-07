@@ -1,36 +1,39 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
-import 'package:open_file/open_file.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/document_preview_parser.dart';
-import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_source.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_type.dart';
 import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'transient_file_source_resolver.dart';
 
 const _maxTextBytes = 1024 * 1024;
+const _renderedTextChunkBytes = 4 * 1024;
 
 class FilePreviewScreen extends StatefulWidget {
   const FilePreviewScreen({
     super.key,
     required this.payload,
     required this.previewType,
+    this.sourceResolver = const TransientFileSourceResolver(),
     this.openExternal,
+    this.onClose,
   });
 
   final FilePayload payload;
   final FilePreviewType previewType;
-  final Future<bool> Function(String? localPath, Uri? remoteUri)? openExternal;
+  final TransientFileSourceResolver sourceResolver;
+  final Future<bool> Function(Uint8List bytes, String fileName)? openExternal;
+  final VoidCallback? onClose;
 
   @override
   State<FilePreviewScreen> createState() => _FilePreviewScreenState();
@@ -54,62 +57,31 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
 
   Future<void> _load() async {
     if (widget.previewType == FilePreviewType.external ||
-        widget.previewType == FilePreviewType.html ||
         widget.previewType == FilePreviewType.audio ||
         widget.previewType == FilePreviewType.video) {
       if (mounted) setState(() => _loading = false);
       return;
     }
-    final limit = widget.previewType == FilePreviewType.text
-        ? _maxTextBytes + 1
-        : null;
-    Uint8List? bytes;
-    final encoded = widget.payload.base64Data?.trim();
-    if (encoded != null && encoded.isNotEmpty) {
-      try {
-        final data = encoded.contains(',')
-            ? encoded.substring(encoded.indexOf(',') + 1)
-            : encoded;
-        final encodedLimit = limit == null
-            ? data.length
-            : ((limit + 2) ~/ 3) * 4;
-        bytes = base64Decode(
-          data.substring(0, data.length.clamp(0, encodedLimit)),
-        );
-      } catch (_) {}
+    final hasDirectByteSource =
+        widget.payload.artifactReference?.trim().isNotEmpty == true ||
+        widget.payload.base64Data?.trim().isNotEmpty == true ||
+        widget.payload.storagePath?.trim().isNotEmpty == true ||
+        widget.payload.localPath?.trim().isNotEmpty == true;
+    if (widget.previewType == FilePreviewType.image && !hasDirectByteSource) {
+      if (mounted) setState(() => _loading = false);
+      return;
     }
-    final path = widget.payload.localPath?.trim();
-    if (bytes == null && path != null && path.isNotEmpty) {
-      try {
-        bytes = await readLocalPreviewBytes(path, maxBytes: limit);
-      } catch (_) {}
-    }
-    if (bytes == null && _remoteUri != null) {
-      if (widget.previewType == FilePreviewType.image) {
-        if (mounted) setState(() => _loading = false);
-        return;
-      }
-      try {
-        final request = http.Request('GET', _remoteUri!);
-        final response = await request.send();
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw http.ClientException('HTTP ${response.statusCode}');
-        }
-        final builder = BytesBuilder(copy: false);
-        await for (final chunk in response.stream) {
-          final remaining = limit == null
-              ? chunk.length
-              : limit - builder.length;
-          if (remaining <= 0) break;
-          builder.add(
-            chunk.length <= remaining ? chunk : chunk.sublist(0, remaining),
-          );
-        }
-        bytes = builder.takeBytes();
-      } catch (_) {}
-    }
+    final bytes = await widget.sourceResolver.resolveBytes(
+      widget.payload,
+      maxBytes: maxTransientFileBytes,
+    );
     if (bytes == null) {
-      _error = 'No usable file source was found.';
+      // A query-free public image may still be rendered by Image.network when
+      // the test/runtime HTTP client cannot prefetch it. Signed/query-bearing
+      // URLs never reach this fallback because publicUri rejects them.
+      if (widget.previewType != FilePreviewType.image || _remoteUri == null) {
+        _error = 'No usable file source was found.';
+      }
     } else {
       _bytes = bytes;
       if (widget.previewType == FilePreviewType.text) {
@@ -132,41 +104,32 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
-  Uri? get _remoteUri {
-    final value = widget.payload.remoteUrl?.trim();
-    if (value == null || value.isEmpty) return null;
-    final uri = Uri.tryParse(value);
-    if (uri == null ||
-        !uri.hasAuthority ||
-        (uri.scheme != 'http' && uri.scheme != 'https')) {
-      return null;
-    }
-    return uri;
-  }
+  Uri? get _remoteUri =>
+      widget.sourceResolver.publicUri(widget.payload.remoteUrl);
 
-  bool get _hasSource =>
-      (widget.payload.base64Data?.trim().isNotEmpty ?? false) ||
-      (widget.payload.localPath?.trim().isNotEmpty ?? false) ||
-      _remoteUri != null;
+  bool get _hasSource => widget.sourceResolver.hasSource(widget.payload);
 
   Future<void> _openExternal() async {
-    final path = widget.payload.localPath?.trim();
-    final uri = _remoteUri;
     try {
+      final bytes =
+          _bytes ?? await widget.sourceResolver.resolveBytes(widget.payload);
+      if (bytes == null || bytes.isEmpty) {
+        throw StateError('No usable file bytes were found.');
+      }
       if (widget.openExternal != null) {
-        if (!await widget.openExternal!(path, uri)) {
+        if (!await widget.openExternal!(bytes, widget.payload.fileName)) {
           throw StateError('External application rejected the file.');
         }
         return;
       }
-      if (!kIsWeb && path != null && path.isNotEmpty) {
-        final result = await OpenFile.open(path);
-        if (result.type != ResultType.done) throw StateError(result.message);
-        return;
-      }
-      if (uri == null ||
-          !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-        throw StateError('No external application could open this file.');
+      final outcome = await ExportFileSaver().save(
+        fileName: widget.payload.fileName,
+        bytes: bytes,
+        mimeType: 'application/octet-stream',
+        dialogTitle: 'Save file',
+      );
+      if (outcome != ExportSaveOutcome.saved) {
+        throw StateError('No external application could save this file.');
       }
     } catch (_) {
       if (mounted) {
@@ -181,36 +144,40 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     return UiPageScaffold(
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.payload.fileName, overflow: TextOverflow.ellipsis),
+          Tooltip(
+            message: widget.payload.fileName,
+            child: Text(
+              widget.payload.fileName,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           Text(
             '${widget.payload.fileExtension.toUpperCase()} • ${widget.payload.fileSizeText}',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w400,
-              color: tokens.textMuted,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
           ),
         ],
       ),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         tooltip: 'Back',
-        onPressed: () => Navigator.of(context).maybePop(),
+        onPressed: widget.onClose ?? () => Navigator.of(context).maybePop(),
       ),
       actions: widget.previewType == FilePreviewType.text && _text != null
           ? [
               UiIconButton(
-                icon: Icons.search,
+                icon: LucideIcons.search,
                 tooltip: 'Search text',
                 onPressed: () => setState(() => _searching = !_searching),
               ),
               UiIconButton(
-                icon: Icons.copy,
+                icon: LucideIcons.files,
                 tooltip: 'Copy text',
                 onPressed: () => Clipboard.setData(ClipboardData(text: _text!)),
               ),
@@ -218,7 +185,9 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
           : const [],
       child: _loading
           ? const Center(
-              child: FCircularProgress(semanticsLabel: 'Loading file preview'),
+              child: UiProgressIndicator(
+                semanticsLabel: 'Loading file preview',
+              ),
             )
           : _error != null || !_hasSource
           ? _Fallback(
@@ -235,15 +204,18 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
     FilePreviewType.audio => _AudioPreview(
       payload: widget.payload,
       remoteUri: _remoteUri,
+      sourceResolver: widget.sourceResolver,
       onOpen: _openExternal,
     ),
     FilePreviewType.video => _VideoPreview(
       payload: widget.payload,
       remoteUri: _remoteUri,
+      sourceResolver: widget.sourceResolver,
       onOpen: _openExternal,
     ),
     FilePreviewType.html => _HtmlPreview(
       remoteUri: _remoteUri,
+      bytes: _bytes,
       onOpen: _openExternal,
     ),
     FilePreviewType.document => _buildDocument(),
@@ -255,13 +227,15 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
     final image = _bytes != null
         ? Image.memory(
             _bytes!,
+            semanticLabel: widget.payload.fileName,
             fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => _PreviewError(onOpen: _openExternal),
+            errorBuilder: (_, _, _) => _PreviewError(onOpen: _openExternal),
           )
         : Image.network(
             _remoteUri.toString(),
+            semanticLabel: widget.payload.fileName,
             fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => _PreviewError(onOpen: _openExternal),
+            errorBuilder: (_, _, _) => _PreviewError(onOpen: _openExternal),
           );
     return Center(
       child: InteractiveViewer(minScale: 0.5, maxScale: 5, child: image),
@@ -274,23 +248,23 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
       children: [
         Expanded(
           child: ListView.separated(
-            padding: const EdgeInsets.all(24),
+            padding: AppResponsive.pagePadding(context),
             itemCount: sections.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 12),
+            separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
             itemBuilder: (_, index) => SelectableText(
               sections[index],
-              style: const TextStyle(fontSize: 15, height: 1.5),
+              style: AppTypography.body(context).copyWith(height: 1.5),
             ),
           ),
         ),
         SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: AppResponsive.pagePadding(context),
             child: UiButton(
               onPressed: _openExternal,
-              variant: FButtonVariant.outline,
-              prefix: const Icon(Icons.open_in_new),
+              variant: UiButtonVariant.outline,
+              prefix: const Icon(LucideIcons.externalLink),
               child: const Text('OPEN EXTERNALLY'),
             ),
           ),
@@ -307,7 +281,7 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
       children: [
         if (_searching)
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: AppResponsive.pagePadding(context),
             child: UiTextField(
               autofocus: true,
               hint: 'Find in file',
@@ -315,26 +289,58 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
             ),
           ),
         if (_textTruncated)
-          MaterialBanner(
-            content: const Text('Preview limited to the first 1 MB.'),
-            actions: [
-              UiButton(
+          Padding(
+            padding: AppResponsive.pagePadding(context),
+            child: UiAlert(
+              title: 'Preview limited',
+              description: 'Preview limited to the first 1 MB.',
+              icon: LucideIcons.info,
+              variant: UiAlertVariant.info,
+              trailing: UiButton(
                 onPressed: _openExternal,
-                variant: FButtonVariant.outline,
+                variant: UiButtonVariant.outline,
                 child: const Text('OPEN FULL FILE'),
               ),
-            ],
-          ),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: SelectableText(
-              matches ? text : 'No matches found.',
-              style: const TextStyle(fontFamily: 'monospace', height: 1.45),
             ),
           ),
+        Expanded(
+          child: matches
+              ? _buildMatchedText(text)
+              : SingleChildScrollView(
+                  padding: AppResponsive.pagePadding(context),
+                  child: SelectableText(
+                    'No matches found.',
+                    style: TextStyle(fontFamily: 'monospace', height: 1.45),
+                  ),
+                ),
         ),
       ],
+    );
+  }
+
+  Widget _buildMatchedText(String text) {
+    if (text.length <= _renderedTextChunkBytes) {
+      return SingleChildScrollView(
+        padding: AppResponsive.pagePadding(context),
+        child: SelectableText(
+          text,
+          style: const TextStyle(fontFamily: 'monospace', height: 1.45),
+        ),
+      );
+    }
+    final chunkCount =
+        (text.length + _renderedTextChunkBytes - 1) ~/ _renderedTextChunkBytes;
+    return ListView.builder(
+      padding: AppResponsive.pagePadding(context),
+      itemCount: chunkCount,
+      itemBuilder: (context, index) {
+        final start = index * _renderedTextChunkBytes;
+        final end = (start + _renderedTextChunkBytes).clamp(0, text.length);
+        return SelectableText(
+          text.substring(start, end),
+          style: const TextStyle(fontFamily: 'monospace', height: 1.45),
+        );
+      },
     );
   }
 }
@@ -349,33 +355,41 @@ class _Fallback extends StatelessWidget {
   final VoidCallback? onOpen;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.insert_drive_file_outlined, size: 56),
-          const SizedBox(height: 16),
-          const Text(
-            'Preview unavailable',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          Text(message, textAlign: TextAlign.center),
-          if (onOpen != null) ...[
-            const SizedBox(height: 20),
-            UiButton(
-              onPressed: onOpen,
-              variant: FButtonVariant.primary,
-              prefix: const Icon(Icons.open_in_new),
-              child: const Text('OPEN EXTERNALLY'),
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Center(
+      child: Padding(
+        padding: AppResponsive.pagePadding(context),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.file, size: 56, color: tokens.textMuted),
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              'Preview unavailable',
+              style: Theme.of(context).textTheme.titleLarge,
+              textAlign: TextAlign.center,
             ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            if (onOpen != null) ...[
+              const SizedBox(height: AppSpacing.xl),
+              UiButton(
+                onPressed: onOpen,
+                variant: UiButtonVariant.primary,
+                prefix: const Icon(LucideIcons.externalLink),
+                child: const Text('OPEN EXTERNALLY'),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _PreviewError extends StatelessWidget {
@@ -392,11 +406,13 @@ class _AudioPreview extends StatefulWidget {
   const _AudioPreview({
     required this.payload,
     required this.remoteUri,
+    required this.sourceResolver,
     required this.onOpen,
   });
 
   final FilePayload payload;
   final Uri? remoteUri;
+  final TransientFileSourceResolver sourceResolver;
   final VoidCallback onOpen;
 
   @override
@@ -424,15 +440,16 @@ class _AudioPreviewState extends State<_AudioPreview> {
       return;
     }
     try {
-      final encoded = widget.payload.base64Data?.trim();
-      if (encoded != null && encoded.isNotEmpty) {
-        await _player.setUrl(
-          encoded.startsWith('data:')
-              ? encoded
-              : 'data:audio/${widget.payload.fileExtension};base64,$encoded',
+      final bytes = await widget.sourceResolver.resolveBytes(widget.payload);
+      if (bytes != null && bytes.isNotEmpty) {
+        await _player.setAudioSource(
+          AudioSource.uri(
+            UriData.fromBytes(
+              bytes,
+              mimeType: 'audio/${widget.payload.fileExtension}',
+            ).uri,
+          ),
         );
-      } else if (!kIsWeb && (widget.payload.localPath?.isNotEmpty ?? false)) {
-        await _player.setFilePath(widget.payload.localPath!);
       } else if (widget.remoteUri != null) {
         await _player.setUrl(widget.remoteUri.toString());
       } else {
@@ -444,13 +461,12 @@ class _AudioPreviewState extends State<_AudioPreview> {
   }
 
   @override
-  void dispose() {
-    _player.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
+    final sliderWidth =
+        (MediaQuery.sizeOf(context).width -
+                AppResponsive.pagePadding(context).horizontal)
+            .clamp(0.0, 240.0)
+            .toDouble();
     if (_error != null) {
       return _Fallback(message: _error!, onOpen: widget.onOpen);
     }
@@ -462,7 +478,7 @@ class _AudioPreviewState extends State<_AudioPreview> {
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.audiotrack, size: 64),
+              const Icon(LucideIcons.music, size: 64),
               StreamBuilder<Duration>(
                 stream: _player.positionStream,
                 builder: (context, position) {
@@ -472,37 +488,31 @@ class _AudioPreviewState extends State<_AudioPreview> {
                   final normalized = durationMs <= 0
                       ? 0.0
                       : (positionMs / durationMs).clamp(0.0, 1.0);
-                  return FSlider(
-                    control: FSliderControl.managedContinuous(
-                      initial: FSliderValue(max: normalized),
-                      onChange: (value) => _player.seek(
-                        Duration(
-                          milliseconds: (value.max * durationMs).round(),
-                        ),
-                      ),
+                  return UiSlider(
+                    semanticsLabel: 'Audio position',
+                    value: normalized,
+                    onChanged: (value) => _player.seek(
+                      Duration(milliseconds: (value * durationMs).round()),
                     ),
-                    tooltipControls: const FSliderTooltipControls.disabled(),
                   );
                 },
               ),
               UiIconButton(
-                icon: playing ? Icons.pause_circle : Icons.play_circle,
+                icon: playing
+                    ? LucideIcons.circlePause
+                    : LucideIcons.circlePlay,
                 tooltip: playing ? 'Pause' : 'Play',
-                size: FButtonSizeVariant.lg,
+                size: UiButtonSize.lg,
                 onPressed: playing ? _player.pause : _player.play,
               ),
               StreamBuilder<double>(
                 stream: _player.volumeStream,
                 builder: (context, volume) => SizedBox(
-                  width: 240,
-                  child: FSlider(
-                    control: FSliderControl.managedContinuous(
-                      initial: FSliderValue(
-                        max: (volume.data ?? 1).clamp(0.0, 1.0),
-                      ),
-                      onChange: (value) => _player.setVolume(value.max),
-                    ),
-                    tooltipControls: const FSliderTooltipControls.disabled(),
+                  width: sliderWidth,
+                  child: UiSlider(
+                    semanticsLabel: 'Audio volume',
+                    value: (volume.data ?? 1).clamp(0.0, 1.0),
+                    onChanged: _player.setVolume,
                   ),
                 ),
               ),
@@ -518,11 +528,13 @@ class _VideoPreview extends StatefulWidget {
   const _VideoPreview({
     required this.payload,
     required this.remoteUri,
+    required this.sourceResolver,
     required this.onOpen,
   });
 
   final FilePayload payload;
   final Uri? remoteUri;
+  final TransientFileSourceResolver sourceResolver;
   final VoidCallback onOpen;
 
   @override
@@ -550,18 +562,13 @@ class _VideoPreviewState extends State<_VideoPreview> {
       return;
     }
     try {
-      final encoded = widget.payload.base64Data?.trim();
-      final controller = encoded != null && encoded.isNotEmpty
-          ? VideoPlayerController.networkUrl(
-              Uri.parse(
-                encoded.startsWith('data:')
-                    ? encoded
-                    : 'data:video/${widget.payload.fileExtension};base64,$encoded',
-              ),
-            )
-          : widget.payload.localPath?.isNotEmpty == true && !kIsWeb
+      final bytes = await widget.sourceResolver.resolveBytes(widget.payload);
+      final controller = bytes != null && bytes.isNotEmpty
           ? VideoPlayerController.contentUri(
-              Uri.file(widget.payload.localPath!),
+              Uri.dataFromBytes(
+                bytes,
+                mimeType: 'video/${widget.payload.fileExtension}',
+              ),
             )
           : widget.remoteUri != null
           ? VideoPlayerController.networkUrl(widget.remoteUri!)
@@ -583,13 +590,18 @@ class _VideoPreviewState extends State<_VideoPreview> {
 
   @override
   Widget build(BuildContext context) {
+    final sliderWidth =
+        (MediaQuery.sizeOf(context).width -
+                AppResponsive.pagePadding(context).horizontal)
+            .clamp(0.0, 180.0)
+            .toDouble();
     if (_error != null) {
       return _Fallback(message: _error!, onOpen: widget.onOpen);
     }
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) {
       return const Center(
-        child: FCircularProgress(semanticsLabel: 'Loading video preview'),
+        child: UiProgressIndicator(semanticsLabel: 'Loading video preview'),
       );
     }
     return Column(
@@ -607,7 +619,9 @@ class _VideoPreviewState extends State<_VideoPreview> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             UiIconButton(
-              icon: controller.value.isPlaying ? Icons.pause : Icons.play_arrow,
+              icon: controller.value.isPlaying
+                  ? LucideIcons.pause
+                  : LucideIcons.play,
               tooltip: controller.value.isPlaying ? 'Pause' : 'Play',
               onPressed: () async {
                 controller.value.isPlaying
@@ -616,20 +630,16 @@ class _VideoPreviewState extends State<_VideoPreview> {
                 if (mounted) setState(() {});
               },
             ),
-            const Icon(Icons.volume_down),
+            const Icon(LucideIcons.volume1),
             SizedBox(
-              width: 180,
-              child: FSlider(
-                control: FSliderControl.managedContinuous(
-                  initial: FSliderValue(
-                    max: controller.value.volume.clamp(0.0, 1.0),
-                  ),
-                  onChange: (value) async {
-                    await controller.setVolume(value.max);
-                    if (mounted) setState(() {});
-                  },
-                ),
-                tooltipControls: const FSliderTooltipControls.disabled(),
+              width: sliderWidth,
+              child: UiSlider(
+                semanticsLabel: 'Video volume',
+                value: controller.value.volume.clamp(0.0, 1.0),
+                onChanged: (value) async {
+                  await controller.setVolume(value);
+                  if (mounted) setState(() {});
+                },
               ),
             ),
           ],
@@ -640,9 +650,14 @@ class _VideoPreviewState extends State<_VideoPreview> {
 }
 
 class _HtmlPreview extends StatefulWidget {
-  const _HtmlPreview({required this.remoteUri, required this.onOpen});
+  const _HtmlPreview({
+    required this.remoteUri,
+    required this.bytes,
+    required this.onOpen,
+  });
 
   final Uri? remoteUri;
+  final Uint8List? bytes;
   final VoidCallback onOpen;
 
   @override
@@ -659,21 +674,31 @@ class _HtmlPreviewState extends State<_HtmlPreview> {
         defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS ||
         defaultTargetPlatform == TargetPlatform.macOS;
-    if (!kIsWeb && supportsWebView && widget.remoteUri != null) {
-      _controller = WebViewController()
+    if (!kIsWeb && supportsWebView) {
+      final controller = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.disabled)
         ..setNavigationDelegate(
           NavigationDelegate(
             onNavigationRequest: (request) {
               final uri = Uri.tryParse(request.url);
               return uri != null &&
+                      uri.query.isEmpty &&
+                      uri.fragment.isEmpty &&
                       (uri.scheme == 'http' || uri.scheme == 'https')
                   ? NavigationDecision.navigate
                   : NavigationDecision.prevent;
             },
           ),
-        )
-        ..loadRequest(widget.remoteUri!);
+        );
+      final bytes = widget.bytes;
+      if (bytes != null && bytes.isNotEmpty) {
+        controller.loadHtmlString(utf8.decode(bytes, allowMalformed: true));
+      } else if (widget.remoteUri != null) {
+        controller.loadRequest(widget.remoteUri!);
+      } else {
+        return;
+      }
+      _controller = controller;
     }
   }
 

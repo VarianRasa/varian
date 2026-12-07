@@ -1,11 +1,12 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
-import '../../../app/theme.dart';
 
-import '../../../app/widgets/forui_primitives.dart';
+import '../../../app/responsive.dart';
+import '../../../app/theme.dart';
+import '../../../app/widgets/ui_primitives.dart';
 import '../snapshot_manager.dart';
 
 /// Displays persisted document versions and delegates all actions to its host.
@@ -33,13 +34,13 @@ class RecoveryBrowser extends StatelessWidget {
   Widget build(BuildContext context) {
     return versions.when(
       loading: () => const _RecoveryState(
-        icon: Icons.hourglass_top_rounded,
+        icon: LucideIcons.hourglass,
         title: 'Loading recovery history',
         message: 'Reading saved versions from local storage…',
         progress: true,
       ),
       error: (error, _) => _RecoveryState(
-        icon: Icons.error_outline_rounded,
+        icon: LucideIcons.pencil,
         title: 'Recovery history unavailable',
         message: error.toString(),
         isError: true,
@@ -72,41 +73,50 @@ class _RecoveryState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
+    if (isError) {
+      return UiAlert(
+        title: title,
+        description: message,
+        icon: icon,
+        variant: UiAlertVariant.destructive,
+        liveRegion: true,
+      );
+    }
     return UiSurface(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(AppSpacing.xl),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (progress) ...[
-            const FCircularProgress(
-              size: FCircularProgressSizeVariant.sm,
+            const UiProgressIndicator(
+              size: 18,
               semanticsLabel: 'Loading recovery snapshots',
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: AppSpacing.md),
           ] else ...[
             Icon(
               icon,
               size: 32,
               color: isError ? tokens.danger : tokens.textMuted,
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
           ],
           Text(
             title,
             textAlign: TextAlign.center,
-            style: context.theme.typography.body.md.copyWith(
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(
               color: tokens.text,
               fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
           Text(
             message,
             textAlign: TextAlign.center,
-            style: context.theme.typography.body.sm.copyWith(
-              color: tokens.textMuted,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
           ),
         ],
       ),
@@ -133,51 +143,69 @@ class _RecoveryData extends StatelessWidget {
   Widget build(BuildContext context) {
     if (records.isEmpty) {
       return const UiEmptyState(
-        icon: Icons.restore_rounded,
+        icon: LucideIcons.rotateCcw,
         title: 'No saved versions',
         message: 'Saved recovery snapshots will appear here.',
       );
     }
 
     final ordered = records.reversed.toList(growable: false);
-    return UiSurface(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: context.theme.typography.body.md.copyWith(
-                      fontWeight: FontWeight.w700,
+    return ConstrainedBox(
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 560,
+        maxHeight: 520,
+      ),
+      child: UiSurface(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                0,
+                AppSpacing.md,
+                AppSpacing.sm,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleSmall!.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-                Text(
-                  '${records.length}/$maxVersions saved',
-                  semanticsLabel:
-                      '${records.length} of $maxVersions recovery versions saved',
-                  style: context.theme.typography.body.xs.copyWith(
-                    color: context.theme.appTokens.textMuted,
+                  Text(
+                    '${records.length}/$maxVersions saved',
+                    semanticsLabel:
+                        '${records.length} of $maxVersions recovery versions saved',
+                    style: AppTypography.bodySmall(
+                      context,
+                      color: context.appTokens.textMuted,
+                    ),
                   ),
+                ],
+              ),
+            ),
+            const Divider(height: AppBorder.thin),
+            Flexible(
+              child: ListView.separated(
+                padding: EdgeInsets.zero,
+                itemCount: ordered.length,
+                separatorBuilder: (_, _) =>
+                    const Divider(height: AppBorder.thin),
+                itemBuilder: (context, index) => _RecoveryRecordTile(
+                  snapshot: ordered[index],
+                  onRestore: onRestore,
+                  onDelete: onDelete,
                 ),
-              ],
+              ),
             ),
-          ),
-          const Divider(height: 1),
-          for (var index = 0; index < ordered.length; index++) ...[
-            _RecoveryRecordTile(
-              snapshot: ordered[index],
-              onRestore: onRestore,
-              onDelete: onDelete,
-            ),
-            if (index < ordered.length - 1) const Divider(height: 1),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -196,7 +224,7 @@ class _RecoveryRecordTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final description = snapshot.description.trim().isEmpty
         ? 'Untitled snapshot'
         : snapshot.description.trim();
@@ -204,50 +232,58 @@ class _RecoveryRecordTile extends StatelessWidget {
     final edgeCount = snapshot.document.edges.length;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm + AppSpacing.xxs,
+        AppSpacing.sm,
+        AppSpacing.sm + AppSpacing.xxs,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.history_rounded, size: 18, color: tokens.textMuted),
-          const SizedBox(width: 10),
+          Icon(LucideIcons.clock, size: 18, color: tokens.textMuted),
+          const SizedBox(width: AppSpacing.md),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  description,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.theme.typography.body.sm.copyWith(
-                    color: tokens.text,
-                    fontWeight: FontWeight.w600,
+                Tooltip(
+                  message: description,
+                  child: Text(
+                    description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                      color: tokens.text,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: AppSpacing.xs),
                 Text(
                   '${_formatTimestamp(snapshot.timestamp)} · $nodeCount nodes · $edgeCount edges',
-                  style: context.theme.typography.body.xs.copyWith(
-                    color: tokens.textMuted,
-                  ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
                 ),
               ],
             ),
           ),
           if (onRestore != null)
             UiIconButton(
-              icon: Icons.restore_rounded,
+              icon: LucideIcons.rotateCcw,
               tooltip: 'Restore $description',
               onPressed: () => onRestore!(snapshot),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.sm,
+              variant: UiButtonVariant.outline,
+              size: UiButtonSize.sm,
             ),
           if (onDelete != null)
             UiIconButton(
-              icon: Icons.delete_outline_rounded,
+              icon: LucideIcons.trash2,
               tooltip: 'Delete $description',
               onPressed: () => onDelete!(snapshot),
-              variant: FButtonVariant.destructive,
-              size: FButtonSizeVariant.sm,
+              variant: UiButtonVariant.destructive,
+              size: UiButtonSize.sm,
             ),
         ],
       ),

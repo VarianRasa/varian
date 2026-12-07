@@ -117,10 +117,12 @@ class AssetLibraryService implements AssetLibraryRepository {
     final durable = durableStore == null
         ? const <AssetLibraryItem>[]
         : await durableStore!.loadAssetLibrary(scopeId);
-    final legacy = durable.isNotEmpty
-        ? const <AssetLibraryItem>[]
-        : await localStorage.loadAssetLibrary(scopeId);
-    final local = [...durable, ...legacy]
+    final legacy = await localStorage.loadAssetLibrary(scopeId);
+    final mergedLocalById = <String, AssetLibraryItem>{
+      for (final item in legacy) item.id: item,
+      for (final item in durable) item.id: item,
+    };
+    final local = mergedLocalById.values
         .where((item) => !_pendingDeletionTombstones.containsKey(item.id))
         .toList(growable: false);
     final localFolders = await localStorage.loadAssetLibraryFolders(scopeId);
@@ -332,7 +334,7 @@ class AssetLibraryService implements AssetLibraryRepository {
       item.sourceUrl != null ||
       item.downloadUrl != null ||
       item.previewUrl?.trim().toLowerCase().startsWith('https://') == true ||
-      (item.storagePath != null && item.localPath == null);
+      item.storagePath != null;
 
   AssetLibraryItem _mergeLocalWithRemoteBinary(
     AssetLibraryItem localItem,
@@ -729,7 +731,12 @@ class AssetLibraryService implements AssetLibraryRepository {
   });
 
   @override
-  Future<AssetLibraryItem> save(AssetLibraryItem item) async {
+  Future<AssetLibraryItem> save(AssetLibraryItem item) => _save(item);
+
+  Future<AssetLibraryItem> _save(
+    AssetLibraryItem item, {
+    bool allowLocalStorageFallback = false,
+  }) async {
     if (item.source == AssetLibrarySource.bundled) {
       throw ArgumentError('Bundled assets are local-only.');
     }
@@ -783,8 +790,11 @@ class AssetLibraryService implements AssetLibraryRepository {
       final remoteCandidate = next.copyWith(
         status: shouldSync ? AssetLibraryItemStatus.ready : next.status,
       );
+      final canUseLocalFallback =
+          allowLocalStorageFallback &&
+          next.localPath?.trim().isNotEmpty == true;
       _upsertInMemory(
-        shouldSync
+        shouldSync && !canUseLocalFallback
             ? next.copyWith(status: AssetLibraryItemStatus.syncing)
             : next,
       );
@@ -804,7 +814,11 @@ class AssetLibraryService implements AssetLibraryRepository {
         return remoteCandidate;
       }
       if (shouldSync) {
-        final pending = next.copyWith(status: AssetLibraryItemStatus.syncing);
+        final pending = next.copyWith(
+          status: canUseLocalFallback
+              ? AssetLibraryItemStatus.ready
+              : AssetLibraryItemStatus.syncing,
+        );
         _upsertInMemory(pending);
         await _persistLocal();
         return pending;
@@ -931,6 +945,29 @@ class AssetLibraryService implements AssetLibraryRepository {
         'Remote asset references must use HTTPS.',
       );
     }
+    final storageReference = result.storagePath?.trim();
+    if (storageReference != null &&
+        storageReference.isNotEmpty &&
+        !_isScopedStoragePath(storageReference)) {
+      await _cleanupPickerStorage(result);
+      throw ArgumentError.value(
+        result.storagePath,
+        'result.storagePath',
+        'Uploaded asset paths must belong to the active project.',
+      );
+    }
+    if (storageReference != null &&
+        storageReference.isNotEmpty &&
+        remoteReference != null &&
+        remoteReference.isNotEmpty) {
+      await _cleanupPickerStorage(result);
+      throw ArgumentError(
+        'A private Storage upload must not persist a public URL alongside its path.',
+      );
+    }
+    final hasRemoteReference =
+        remoteReference?.isNotEmpty == true ||
+        storageReference?.isNotEmpty == true;
     final localReference = result.path?.trim();
     final localPathIsNonLocal =
         localReference != null &&
@@ -973,7 +1010,7 @@ class AssetLibraryService implements AssetLibraryRepository {
         scopeId: scopeId,
         kind: _kindFromMime(mimeType),
         source: AssetLibrarySource.upload,
-        status: reference == null
+        status: reference == null && !hasRemoteReference
             ? AssetLibraryItemStatus.missing
             : AssetLibraryItemStatus.ready,
         name: result.name,
@@ -987,13 +1024,9 @@ class AssetLibraryService implements AssetLibraryRepository {
         mimeType: mimeType,
         sizeBytes: sizeBytes,
         checksum: checksum,
-        // A staged path is only a catalog reference after the upload returned
-        // a validated remote URL. It is still retained on the picker result so
-        // failure cleanup can remove the owned orphan.
-        storagePath:
-            result.storagePathOwned && remoteReference?.isNotEmpty != true
-            ? null
-            : result.storagePath,
+        // The catalog stores a stable bucket-relative path. Signed URLs are
+        // resolved only by runtime readers and are never persisted here.
+        storagePath: storageReference,
         folderId: normalizedFolderId?.isEmpty == true
             ? null
             : normalizedFolderId,
@@ -1011,7 +1044,10 @@ class AssetLibraryService implements AssetLibraryRepository {
       rethrow;
     }
     try {
-      final saved = await save(item);
+      final saved = await _save(
+        item,
+        allowLocalStorageFallback: item.localPath?.trim().isNotEmpty == true,
+      );
       if (saved.id != item.id || item.storagePath == null) {
         // A checksum duplicate, a local fallback, or a failed cloud upload
         // leaves the staged object unreferenced by this catalog row.
@@ -1068,7 +1104,7 @@ class AssetLibraryService implements AssetLibraryRepository {
   ) async {
     if (item.localPath?.trim().isNotEmpty != true) return null;
     try {
-      return await save(
+      return await _save(
         item.copyWith(
           status: AssetLibraryItemStatus.ready,
           sourceUrl: null,
@@ -1076,6 +1112,7 @@ class AssetLibraryService implements AssetLibraryRepository {
           downloadUrl: null,
           storagePath: null,
         ),
+        allowLocalStorageFallback: true,
       );
     } catch (fallbackError) {
       debugPrint('[AssetLibrary] Local upload fallback failed: $fallbackError');

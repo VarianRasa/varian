@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:varian/app/responsive.dart';
@@ -8,6 +9,7 @@ import 'package:varian/domain/models/node_payload.dart';
 /// Shared Varian dialog container used by Sprint 3/4 interactive node editors.
 class _NodeEditorDialogShell extends StatelessWidget {
   final String semanticsLabel;
+  final bool embedded;
   final String title;
   final String subtitle;
   final IconData icon;
@@ -20,6 +22,7 @@ class _NodeEditorDialogShell extends StatelessWidget {
 
   const _NodeEditorDialogShell({
     required this.semanticsLabel,
+    this.embedded = false,
     required this.title,
     required this.subtitle,
     required this.icon,
@@ -35,8 +38,119 @@ class _NodeEditorDialogShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final compact = AppResponsive.isNarrow(context);
-    final width = AppResponsive.dialogWidth(context, preferred: maxWidth);
-
+    final isDocked = UiDockedPanelScope.isDockedOf(context);
+    final content = Container(
+      decoration: isDocked || embedded
+          ? BoxDecoration(
+              color: tokens.panel,
+              borderRadius: BorderRadius.circular(tokens.panelRadius),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            )
+          : BoxDecoration(
+              color: tokens.panel,
+              borderRadius: BorderRadius.circular(AppRadius.dialog),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+      child: Column(
+        mainAxisSize: embedded ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md,
+              AppSpacing.md,
+              AppSpacing.md,
+              AppSpacing.sm,
+            ),
+            child: AppDialogHeader(
+              title: title,
+              subtitle: subtitle,
+              icon: icon,
+              onClose: embedded || isDocked
+                  ? null
+                  : () => Navigator.of(context).pop(),
+              showRule: true,
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+              child: body,
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: tokens.panelBorder,
+                  width: AppBorder.thin,
+                ),
+              ),
+            ),
+            child: compact
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (leadingFooterAction != null) ...[
+                        leadingFooterAction!,
+                        const SizedBox(height: AppSpacing.sm),
+                      ],
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (!embedded) ...[
+                            UiButton(
+                              variant: UiButtonVariant.ghost,
+                              onPressed: () => Navigator.of(context).pop(),
+                              child: const Text('Cancel'),
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                          ],
+                          UiButton(
+                            key: saveButtonKey,
+                            variant: UiButtonVariant.primary,
+                            onPressed: onSave,
+                            child: Text(embedded ? 'Save' : 'Save'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      ?leadingFooterAction,
+                      const Spacer(),
+                      if (!embedded) ...[
+                        UiButton(
+                          variant: UiButtonVariant.ghost,
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Text('Cancel'),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                      ],
+                      UiButton(
+                        key: saveButtonKey,
+                        variant: UiButtonVariant.primary,
+                        onPressed: onSave,
+                        child: const Text('Save'),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+    if (embedded) return content;
     return UiDialog(
       semanticsLabel: semanticsLabel,
       constraints: AppResponsive.dialogConstraints(
@@ -45,108 +159,9 @@ class _NodeEditorDialogShell extends StatelessWidget {
         maxHeight: maxHeight,
       ),
       builder: (context, style) => SizedBox(
-        width: width,
-        child: Container(
-          decoration: BoxDecoration(
-            color: tokens.panel,
-            borderRadius: BorderRadius.circular(AppRadius.dialog),
-            border: Border.all(
-              color: tokens.panelBorder,
-              width: AppBorder.thin,
-            ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.lg,
-                  AppSpacing.lg,
-                  AppSpacing.md,
-                ),
-                child: AppDialogHeader(
-                  title: title,
-                  subtitle: subtitle,
-                  icon: icon,
-                  onClose: () => Navigator.of(context).pop(),
-                  showRule: true,
-                ),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.xs,
-                    AppSpacing.lg,
-                    AppSpacing.lg,
-                  ),
-                  child: body,
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.lg,
-                  vertical: AppSpacing.md,
-                ),
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(
-                      color: tokens.panelBorder,
-                      width: AppBorder.thin,
-                    ),
-                  ),
-                ),
-                child: compact
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (leadingFooterAction != null) ...[
-                            leadingFooterAction!,
-                            const SizedBox(height: AppSpacing.sm),
-                          ],
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              UiButton(
-                                variant: UiButtonVariant.ghost,
-                                onPressed: () => Navigator.of(context).pop(),
-                                child: const Text('Cancel'),
-                              ),
-                              const SizedBox(width: AppSpacing.sm),
-                              UiButton(
-                                key: saveButtonKey,
-                                variant: UiButtonVariant.primary,
-                                onPressed: onSave,
-                                child: const Text('Save'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      )
-                    : Row(
-                        children: [
-                          ?leadingFooterAction,
-                          const Spacer(),
-                          UiButton(
-                            variant: UiButtonVariant.ghost,
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: const Text('Cancel'),
-                          ),
-                          const SizedBox(width: AppSpacing.sm),
-                          UiButton(
-                            key: saveButtonKey,
-                            variant: UiButtonVariant.primary,
-                            onPressed: onSave,
-                            child: const Text('Save'),
-                          ),
-                        ],
-                      ),
-              ),
-            ],
-          ),
-        ),
+        width: AppResponsive.dialogWidth(context, preferred: maxWidth),
+        height: AppResponsive.dialogHeight(context, preferred: maxHeight),
+        child: content,
       ),
     );
   }
@@ -253,7 +268,7 @@ class _CodeBlockEditorDialogState extends State<CodeBlockEditorDialog> {
       semanticsLabel: 'Edit Code Block',
       title: 'Code Block',
       subtitle: 'Edit source snippet, syntax language, and display options.',
-      icon: Icons.code_rounded,
+      icon: LucideIcons.code,
       maxWidth: 600,
       maxHeight: 680,
       saveButtonKey: const ValueKey('code-block-save'),
@@ -262,7 +277,7 @@ class _CodeBlockEditorDialogState extends State<CodeBlockEditorDialog> {
         key: const ValueKey('code-block-copy'),
         variant: UiButtonVariant.outline,
         prefix: Icon(
-          _copied ? Icons.check_rounded : Icons.copy_outlined,
+          _copied ? LucideIcons.check : LucideIcons.files,
           size: AppIconSize.regular,
         ),
         onPressed: _copyCode,
@@ -443,7 +458,7 @@ class _PollInteractionDialogState extends State<PollInteractionDialog> {
       semanticsLabel: 'Edit Poll',
       title: 'Team Poll',
       subtitle: 'Click an option to cast or toggle your vote, or edit choices.',
-      icon: Icons.poll_outlined,
+      icon: LucideIcons.chartColumn,
       maxWidth: 560,
       maxHeight: 680,
       saveButtonKey: const ValueKey('poll-save'),
@@ -505,10 +520,7 @@ class _PollInteractionDialogState extends State<PollInteractionDialog> {
               UiButton(
                 key: const ValueKey('poll-add-option'),
                 variant: UiButtonVariant.outline,
-                prefix: const Icon(
-                  Icons.add_rounded,
-                  size: AppIconSize.regular,
-                ),
+                prefix: const Icon(LucideIcons.plus, size: AppIconSize.regular),
                 onPressed: _addOption,
                 child: const Text('Add Option'),
               ),
@@ -568,7 +580,7 @@ class _PollOptionCard extends StatelessWidget {
         children: [
           Material(
             color: Colors.transparent,
-            child: InkWell(
+            child: UiPressable(
               key: ValueKey('poll-option-vote-${option.id}'),
               onTap: onToggleVote,
               borderRadius: BorderRadius.circular(AppRadius.control),
@@ -585,11 +597,11 @@ class _PollOptionCard extends StatelessWidget {
                         Icon(
                           voted
                               ? (allowMultiple
-                                    ? Icons.check_box_rounded
-                                    : Icons.check_circle_rounded)
+                                    ? LucideIcons.squareCheckBig
+                                    : LucideIcons.circleCheck)
                               : (allowMultiple
-                                    ? Icons.check_box_outline_blank_rounded
-                                    : Icons.radio_button_unchecked_rounded),
+                                    ? LucideIcons.square
+                                    : LucideIcons.circle),
                           size: AppIconSize.large,
                           color: voted ? tokens.accent : tokens.textMuted,
                         ),
@@ -619,15 +631,10 @@ class _PollOptionCard extends StatelessWidget {
                     const SizedBox(height: AppSpacing.xs),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(AppRadius.pill),
-                      child: LinearProgressIndicator(
+                      child: UiLinearProgressIndicator(
                         value: ratio,
-                        minHeight: 6,
-                        backgroundColor: tokens.panelBorder.withValues(
-                          alpha: 0.4,
-                        ),
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          voted ? tokens.accent : tokens.textMuted,
-                        ),
+                        height: AppSpacing.sm,
+                        semanticsLabel: 'Poll option votes',
                       ),
                     ),
                   ],
@@ -649,7 +656,7 @@ class _PollOptionCard extends StatelessWidget {
               const SizedBox(width: AppSpacing.xs),
               UiIconButton(
                 key: ValueKey('poll-option-remove-${option.id}'),
-                icon: Icons.delete_outline_rounded,
+                icon: LucideIcons.delete,
                 tooltip: 'Remove option',
                 onPressed: canRemove ? onRemove : null,
               ),
@@ -740,7 +747,7 @@ class _AlignmentScaleInteractionDialogState
       semanticsLabel: 'Edit Alignment Scale',
       title: 'Alignment Scale',
       subtitle: 'Place your marker on the spectrum and customize scale labels.',
-      icon: Icons.linear_scale_rounded,
+      icon: LucideIcons.slidersHorizontal,
       maxWidth: 540,
       maxHeight: 620,
       saveButtonKey: const ValueKey('alignment-save'),
@@ -829,7 +836,7 @@ class _AlignmentScaleInteractionDialogState
                   ],
                 ),
                 const SizedBox(height: AppSpacing.sm),
-                Slider(
+                UiSlider(
                   key: const ValueKey('alignment-slider'),
                   value: _sliderValue,
                   min: 0.0,
@@ -880,8 +887,17 @@ class _AlignmentScaleInteractionDialogState
 /// Interactive editor dialog for [Matrix2x2Payload] nodes.
 class Matrix2x2EditorDialog extends StatefulWidget {
   final Matrix2x2Payload initialPayload;
+  final bool embedded;
+  final ValueChanged<Matrix2x2Payload>? onSave;
+  final VoidCallback? onCancel;
 
-  const Matrix2x2EditorDialog({super.key, required this.initialPayload});
+  const Matrix2x2EditorDialog({
+    super.key,
+    required this.initialPayload,
+    this.embedded = false,
+    this.onSave,
+    this.onCancel,
+  });
 
   @override
   State<Matrix2x2EditorDialog> createState() => _Matrix2x2EditorDialogState();
@@ -939,14 +955,17 @@ class _Matrix2x2EditorDialogState extends State<Matrix2x2EditorDialog> {
           ? Matrix2x2Payload.defaultQuadrantLabels[index]
           : value;
     });
-    Navigator.of(context).pop(
-      widget.initialPayload.copyWith(
-        title: trimmedTitle.isEmpty ? 'Prioritization Matrix' : trimmedTitle,
-        xAxisLabel: trimmedX.isEmpty ? 'Effort' : trimmedX,
-        yAxisLabel: trimmedY.isEmpty ? 'Impact' : trimmedY,
-        quadrantLabels: labels,
-      ),
+    final updated = widget.initialPayload.copyWith(
+      title: trimmedTitle.isEmpty ? 'Prioritization Matrix' : trimmedTitle,
+      xAxisLabel: trimmedX.isEmpty ? 'Effort' : trimmedX,
+      yAxisLabel: trimmedY.isEmpty ? 'Impact' : trimmedY,
+      quadrantLabels: labels,
     );
+    if (widget.embedded) {
+      widget.onSave?.call(updated);
+    } else {
+      Navigator.of(context).pop(updated);
+    }
   }
 
   Widget _buildQuadrantField(int index, AppTokens tokens) {
@@ -1000,9 +1019,10 @@ class _Matrix2x2EditorDialogState extends State<Matrix2x2EditorDialog> {
     final tokens = context.appTokens;
     return _NodeEditorDialogShell(
       semanticsLabel: 'Edit 2x2 Matrix',
+      embedded: widget.embedded,
       title: '2x2 Matrix',
       subtitle: 'Customize matrix title, axes, and quadrant labels.',
-      icon: Icons.grid_view_rounded,
+      icon: LucideIcons.layoutGrid,
       maxWidth: 560,
       maxHeight: 640,
       saveButtonKey: const ValueKey('matrix-save'),
@@ -1094,8 +1114,17 @@ class _EditableTimelineRow {
 /// Interactive editor dialog for [TimelinePayload] nodes.
 class TimelineEditorDialog extends StatefulWidget {
   final TimelinePayload initialPayload;
+  final bool embedded;
+  final ValueChanged<TimelinePayload>? onSave;
+  final VoidCallback? onCancel;
 
-  const TimelineEditorDialog({super.key, required this.initialPayload});
+  const TimelineEditorDialog({
+    super.key,
+    required this.initialPayload,
+    this.embedded = false,
+    this.onSave,
+    this.onCancel,
+  });
 
   @override
   State<TimelineEditorDialog> createState() => _TimelineEditorDialogState();
@@ -1175,12 +1204,15 @@ class _TimelineEditorDialogState extends State<TimelineEditorDialog> {
           lane: i,
         ),
     ];
-    Navigator.of(context).pop(
-      widget.initialPayload.copyWith(
-        title: trimmedTitle.isEmpty ? 'Project Roadmap' : trimmedTitle,
-        items: updatedItems,
-      ),
+    final updated = widget.initialPayload.copyWith(
+      title: trimmedTitle.isEmpty ? 'Project Roadmap' : trimmedTitle,
+      items: updatedItems,
     );
+    if (widget.embedded) {
+      widget.onSave?.call(updated);
+    } else {
+      Navigator.of(context).pop(updated);
+    }
   }
 
   @override
@@ -1188,9 +1220,10 @@ class _TimelineEditorDialogState extends State<TimelineEditorDialog> {
     final tokens = context.appTokens;
     return _NodeEditorDialogShell(
       semanticsLabel: 'Edit Timeline',
+      embedded: widget.embedded,
       title: 'Timeline',
       subtitle: 'Add, remove, and adjust roadmap items and milestones.',
-      icon: Icons.view_timeline_outlined,
+      icon: LucideIcons.squareDashed,
       maxWidth: 600,
       maxHeight: 680,
       saveButtonKey: const ValueKey('timeline-save'),
@@ -1214,10 +1247,7 @@ class _TimelineEditorDialogState extends State<TimelineEditorDialog> {
                 key: const ValueKey('timeline-add-item'),
                 variant: UiButtonVariant.outline,
                 size: UiButtonSize.sm,
-                prefix: const Icon(
-                  Icons.add_rounded,
-                  size: AppIconSize.regular,
-                ),
+                prefix: const Icon(LucideIcons.plus, size: AppIconSize.regular),
                 onPressed: _addItem,
                 child: const Text('Add Item'),
               ),
@@ -1291,7 +1321,7 @@ class _TimelineEditorDialogState extends State<TimelineEditorDialog> {
               const SizedBox(width: AppSpacing.xs),
               UiIconButton(
                 key: ValueKey('timeline-item-remove-$index'),
-                icon: Icons.delete_outline_rounded,
+                icon: LucideIcons.delete,
                 tooltip: 'Remove item',
                 onPressed: () => _removeItem(index),
               ),
@@ -1331,7 +1361,7 @@ class _TimelineEditorDialogState extends State<TimelineEditorDialog> {
             },
           ),
           if (item.isMilestone)
-            Slider(
+            UiSlider(
               key: ValueKey('timeline-item-milestone-slider-$index'),
               value: item.startFraction,
               min: 0.0,

@@ -7,7 +7,13 @@ import 'package:http/http.dart' as http;
 
 import 'video_media_validation.dart';
 
-enum VideoProviderMode { openAiVideos, ffmpeg }
+enum VideoProviderMode {
+  openAiVideos,
+  comfyUiBridge,
+  wanGradio,
+  ffmpeg,
+  invalid,
+}
 
 const _allowedVideoStatuses = {
   'queued',
@@ -111,6 +117,58 @@ abstract interface class VideoProviderClient {
   Future<Uint8List> downloadContent(String requestId);
 
   Future<(bool, String?)> testConnection();
+}
+
+class ComfyUiBridgeVideoProviderClient implements VideoProviderClient {
+  final OpenAiVideosProviderClient _delegate;
+  final Future<void> Function() _ensureReady;
+
+  factory ComfyUiBridgeVideoProviderClient({
+    required OpenAiVideosProviderClient delegate,
+    required Future<void> Function() ensureReady,
+  }) => ComfyUiBridgeVideoProviderClient._(delegate, ensureReady);
+
+  ComfyUiBridgeVideoProviderClient._(this._delegate, this._ensureReady);
+
+  @override
+  Future<VideoProviderJob> createImageToVideo({
+    required Uint8List imageBytes,
+    required String imageMimeType,
+    required String prompt,
+    required String duration,
+    required String aspectRatio,
+  }) async {
+    await _ensureReady();
+    await _delegate.ensureVideoSupport();
+    return _delegate.createImageToVideo(
+      imageBytes: imageBytes,
+      imageMimeType: imageMimeType,
+      prompt: prompt,
+      duration: duration,
+      aspectRatio: aspectRatio,
+    );
+  }
+
+  @override
+  Future<VideoProviderJob> poll(String requestId) => _delegate.poll(requestId);
+
+  @override
+  Future<Uint8List> downloadContent(String requestId) =>
+      _delegate.downloadContent(requestId);
+
+  @override
+  Future<(bool, String?)> testConnection() async {
+    try {
+      await _ensureReady();
+      return await _delegate.testConnection();
+    } on VideoProviderException catch (error) {
+      return (false, error.message);
+    } on TimeoutException {
+      return (false, 'ComfyUI bridge startup timed out.');
+    } catch (_) {
+      return (false, 'ComfyUI bridge could not be started.');
+    }
+  }
 }
 
 class OpenAiVideosProviderClient implements VideoProviderClient {
@@ -235,20 +293,28 @@ class OpenAiVideosProviderClient implements VideoProviderClient {
     return response.bytes;
   }
 
+  Future<void> ensureVideoSupport() async {
+    _validateConfiguration();
+    final request = http.Request('GET', _endpoint('videos'))
+      ..headers.addAll(_jsonHeaders());
+    final response = await _send(request, maxBytes: _maxJsonBytes);
+    _throwForStatus(response.statusCode, response.bytes, response.headers);
+  }
+
   @override
   Future<(bool, String?)> testConnection() async {
     try {
-      _validateConfiguration();
+      await ensureVideoSupport();
       final request = http.Request('GET', _endpoint('models'))
         ..headers.addAll(_jsonHeaders());
       final response = await _send(request, maxBytes: _maxJsonBytes);
       if (response.statusCode == 404 || response.statusCode == 405) {
         return (
           true,
-          'Endpoint is reachable, but /models is unavailable; verify video support with one generation.',
+          'Videos endpoint is reachable, but /models is unavailable; verify the configured video model.',
         );
       }
-      _throwForStatus(response.statusCode, response.bytes);
+      _throwForStatus(response.statusCode, response.bytes, response.headers);
       final map = _decodeJson(response.bytes);
       final data = map['data'];
       if (data is! List) {
@@ -272,7 +338,7 @@ class OpenAiVideosProviderClient implements VideoProviderClient {
       if (models.isEmpty) {
         return (
           true,
-          'Video API is reachable, but video support is unverified; verify video support with one generation.',
+          'Videos endpoint is reachable, but the model list is empty; verify the configured video model.',
         );
       }
       return (true, null);
@@ -427,7 +493,10 @@ class OpenAiVideosProviderClient implements VideoProviderClient {
         statusCode: statusCode,
       );
     }
-    if (statusCode == 404 || statusCode == 405) {
+    if (statusCode == 404 ||
+        statusCode == 405 ||
+        statusCode == 415 ||
+        statusCode == 501) {
       throw VideoProviderException(
         'VIDEO_UNSUPPORTED_PROVIDER',
         'Video provider does not support the configured Videos API endpoint.',
@@ -509,28 +578,14 @@ class OpenAiVideosProviderClient implements VideoProviderClient {
         if (code != null && code.isNotEmpty) code,
         if (message != null && message.isNotEmpty) message,
       ].join(': ');
-      final sanitized = detail
-          .replaceAll(
-            RegExp(r'bearer\s+[a-z0-9._~+/=-]+', caseSensitive: false),
-            'Bearer [redacted]',
-          )
-          .replaceAll(
-            RegExp(
-              r'(api[_ -]?key|token|secret)\s*[:=]\s*[^\s,;]+',
-              caseSensitive: false,
-            ),
-            r'$1=[redacted]',
-          );
+      final sanitized = _sanitizeProviderText(detail);
       return sanitized.length > 240
           ? '${sanitized.substring(0, 240)}…'
           : sanitized;
     } catch (_) {
       final text = utf8.decode(bytes, allowMalformed: true).trim();
       if (text.isEmpty) return null;
-      final sanitized = text.replaceAll(
-        RegExp(r'bearer\s+[a-z0-9._~+/=-]+', caseSensitive: false),
-        'Bearer [redacted]',
-      );
+      final sanitized = _sanitizeProviderText(text);
       return sanitized.length > 240
           ? '${sanitized.substring(0, 240)}…'
           : sanitized;
@@ -617,6 +672,537 @@ class OpenAiVideosProviderClient implements VideoProviderClient {
   }
 }
 
+class WanGradioVideoProviderClient implements VideoProviderClient {
+  static const defaultSpaceUrl = 'https://multimodalart-wan2-1-fast.hf.space';
+  static const _defaultNegativePrompt =
+      'static, blurry, distorted, low quality, watermark, text';
+  static final _requestIdPattern = RegExp(
+    r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$',
+  );
+
+  final String spaceUrl;
+  final String hfToken;
+  final http.Client _client;
+  final Duration requestTimeout;
+  final Map<String, String> _completedVideoUrls = {};
+
+  WanGradioVideoProviderClient({
+    this.spaceUrl = defaultSpaceUrl,
+    this.hfToken = '',
+    http.Client? client,
+    this.requestTimeout = const Duration(seconds: 120),
+  }) : _client = client ?? http.Client();
+
+  @override
+  Future<VideoProviderJob> createImageToVideo({
+    required Uint8List imageBytes,
+    required String imageMimeType,
+    required String prompt,
+    required String duration,
+    required String aspectRatio,
+  }) async {
+    final space = _validatedSpace();
+    _validateImage(imageBytes, imageMimeType);
+    final trimmedPrompt = prompt.trim();
+    if (trimmedPrompt.isEmpty || trimmedPrompt.length > 4000) {
+      throw const VideoProviderException(
+        'VIDEO_CONFIGURATION_ERROR',
+        'Video prompt must contain 1 to 4000 characters.',
+      );
+    }
+    if (!_allowedVideoDurations.contains(duration)) {
+      throw const VideoProviderException(
+        'VIDEO_CONFIGURATION_ERROR',
+        'Video duration must be 4, 8, or 12 seconds.',
+      );
+    }
+
+    final (height, width) = _dimensionsForAspectRatio(aspectRatio);
+    final normalizedMimeType = imageMimeType
+        .split(';')
+        .first
+        .trim()
+        .toLowerCase();
+    final fileData = {
+      'path': null,
+      'url': 'data:$normalizedMimeType;base64,${base64Encode(imageBytes)}',
+      'size': imageBytes.length,
+      'orig_name': 'input.${_extensionForMime(normalizedMimeType)}',
+      'mime_type': normalizedMimeType,
+      'is_stream': false,
+      'meta': {'_type': 'gradio.FileData'},
+    };
+    final request =
+        http.Request('POST', _endpoint(space, '/call/generate_video'))
+          ..headers.addAll({
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+          })
+          ..body = jsonEncode({
+            'data': [
+              fileData,
+              trimmedPrompt,
+              height,
+              width,
+              _defaultNegativePrompt,
+              _durationForWan(duration),
+              1.0,
+              4,
+              42,
+              true,
+            ],
+          });
+    _addAuthorization(request);
+    final response = await _send(request, maxBytes: _maxJsonBytes);
+    _throwForStatus(response);
+    final eventId = _eventId(response.bytes);
+    return VideoProviderJob(requestId: eventId, status: 'queued');
+  }
+
+  @override
+  Future<VideoProviderJob> poll(String requestId) async {
+    final id = _validateRequestId(requestId);
+    final space = _validatedSpace();
+    final request = http.Request(
+      'GET',
+      _endpoint(space, '/call/generate_video/$id'),
+    )..headers['Accept'] = 'text/event-stream';
+    _addAuthorization(request);
+    final response = await _send(request, maxBytes: _maxJsonBytes);
+    _throwForStatus(response);
+    return _parseEventStream(response.bytes, id, space);
+  }
+
+  @override
+  Future<Uint8List> downloadContent(String requestId) async {
+    final id = _validateRequestId(requestId);
+    final url = _completedVideoUrls[id];
+    if (url == null) {
+      throw const VideoProviderException(
+        'VIDEO_DOWNLOAD_ERROR',
+        'Wan2.1 did not return a downloadable video.',
+      );
+    }
+    final space = _validatedSpace();
+    final response = await _downloadResponse(Uri.parse(url), space);
+    _validateMp4(
+      response.bytes,
+      response.headers['content-type']?.toLowerCase() ?? '',
+    );
+    _completedVideoUrls.remove(id);
+    return response.bytes;
+  }
+
+  @override
+  Future<(bool, String?)> testConnection() async {
+    try {
+      final space = _validatedSpace();
+      final request = http.Request('GET', _endpoint(space, '/info'))
+        ..headers['Accept'] = 'application/json';
+      _addAuthorization(request);
+      final response = await _send(request, maxBytes: _maxJsonBytes);
+      _throwForStatus(response);
+      final decoded = _decodeJson(response.bytes);
+      final namedEndpoints = decoded['named_endpoints'];
+      if (namedEndpoints is! Map ||
+          !namedEndpoints.keys.any(
+            (key) => key.toString().replaceFirst('/', '') == 'generate_video',
+          )) {
+        return (false, 'Wan2.1 Space does not expose /generate_video.');
+      }
+      return (true, null);
+    } on VideoProviderException catch (error) {
+      return (false, error.message);
+    } on TimeoutException {
+      return (false, 'Wan2.1 Space request timed out.');
+    } on http.ClientException {
+      return (false, 'Wan2.1 Space could not be reached.');
+    } catch (_) {
+      return (false, 'Wan2.1 Space connection failed.');
+    }
+  }
+
+  Uri _validatedSpace() {
+    final uri = Uri.tryParse(spaceUrl.trim());
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        uri.port != 443 && uri.port != 0 ||
+        !uri.host.toLowerCase().endsWith('.hf.space')) {
+      throw const VideoProviderException(
+        'VIDEO_CONFIGURATION_ERROR',
+        'Wan2.1 Space URL must be a valid HTTPS Hugging Face Space URL.',
+      );
+    }
+    return uri.replace(path: '', query: null, fragment: null);
+  }
+
+  Uri _endpoint(Uri space, String path) => Uri.parse(
+    '${space.toString().replaceFirst(RegExp(r'/+$'), '')}/gradio_api$path',
+  );
+
+  void _addAuthorization(http.BaseRequest request) {
+    final token = hfToken.trim();
+    if (token.isEmpty) return;
+    if (token.length > 512 || token.contains(RegExp(r'\s'))) {
+      throw const VideoProviderException(
+        'VIDEO_CONFIGURATION_ERROR',
+        'Hugging Face access token is invalid.',
+      );
+    }
+    request.headers['Authorization'] = 'Bearer $token';
+  }
+
+  Future<_RawResponse> _downloadResponse(Uri uri, Uri space) async {
+    var currentUri = uri;
+    for (var redirectCount = 0; redirectCount <= 3; redirectCount++) {
+      final request = http.Request('GET', currentUri)
+        ..followRedirects = false
+        ..headers['Accept'] = 'video/mp4, application/octet-stream';
+      if (_hasSameOrigin(currentUri, space)) _addAuthorization(request);
+      final response = await _send(request, maxBytes: _maxVideoBytes);
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        final location = response.headers['location'];
+        final redirectUri = location == null
+            ? null
+            : currentUri.resolve(location);
+        if (redirectUri == null ||
+            !_isTrustedDownloadRedirect(redirectUri, space)) {
+          throw const VideoProviderException(
+            'VIDEO_DOWNLOAD_ERROR',
+            'Wan2.1 returned an unsafe video download redirect.',
+          );
+        }
+        currentUri = redirectUri;
+        continue;
+      }
+      _throwForStatus(response);
+      return response;
+    }
+    throw const VideoProviderException(
+      'VIDEO_DOWNLOAD_ERROR',
+      'Wan2.1 video download exceeded the redirect limit.',
+    );
+  }
+
+  bool _hasSameOrigin(Uri first, Uri second) =>
+      first.scheme == second.scheme &&
+      first.host.toLowerCase() == second.host.toLowerCase() &&
+      first.port == second.port;
+
+  bool _isTrustedDownloadRedirect(Uri uri, Uri space) {
+    final host = uri.host.toLowerCase();
+    final trustedHost =
+        _hasSameOrigin(uri, space) ||
+        host.endsWith('.hf.space') ||
+        host == 'huggingface.co' ||
+        host.endsWith('.huggingface.co') ||
+        host == 'hf.co' ||
+        host.endsWith('.hf.co');
+    return uri.scheme == 'https' &&
+        uri.port == 443 &&
+        uri.userInfo.isEmpty &&
+        trustedHost;
+  }
+
+  Future<_RawResponse> _send(
+    http.BaseRequest request, {
+    required int maxBytes,
+  }) async {
+    final streamed = await _client.send(request).timeout(requestTimeout);
+    final bytes = <int>[];
+    await for (final chunk in streamed.stream.timeout(requestTimeout)) {
+      if (bytes.length + chunk.length > maxBytes) {
+        throw VideoProviderException(
+          maxBytes == _maxVideoBytes
+              ? 'VIDEO_DOWNLOAD_ERROR'
+              : 'VIDEO_UNSUPPORTED_PROVIDER',
+          'Wan2.1 provider response is too large.',
+        );
+      }
+      bytes.addAll(chunk);
+    }
+    return _RawResponse(
+      statusCode: streamed.statusCode,
+      headers: streamed.headers,
+      bytes: Uint8List.fromList(bytes),
+    );
+  }
+
+  void _throwForStatus(_RawResponse response) {
+    if (response.statusCode >= 200 && response.statusCode < 300) return;
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      throw VideoProviderException(
+        'VIDEO_AUTH_ERROR',
+        'Hugging Face rejected the access token or this Space does not allow access.',
+        statusCode: response.statusCode,
+      );
+    }
+    if (response.statusCode == 429) {
+      throw VideoProviderException(
+        'VIDEO_RATE_LIMITED',
+        'Wan2.1 public quota or rate limit reached. Try again later.',
+        statusCode: response.statusCode,
+      );
+    }
+    if (response.statusCode == 404 || response.statusCode == 405) {
+      throw VideoProviderException(
+        'VIDEO_UNSUPPORTED_PROVIDER',
+        'Wan2.1 Space does not support the requested Gradio endpoint.',
+        statusCode: response.statusCode,
+      );
+    }
+    final detail = _safeResponseText(response.bytes);
+    throw VideoProviderException(
+      response.statusCode == 400 || response.statusCode == 422
+          ? 'VIDEO_CONFIGURATION_ERROR'
+          : 'VIDEO_GENERATION_FAILED',
+      detail == null
+          ? 'Wan2.1 provider request failed (HTTP ${response.statusCode}).'
+          : 'Wan2.1 provider request failed (HTTP ${response.statusCode}): $detail',
+      statusCode: response.statusCode,
+    );
+  }
+
+  String _eventId(Uint8List bytes) {
+    final decoded = _decodeJson(bytes);
+    final raw = decoded['event_id'] ?? decoded['eventId'];
+    final value = raw?.toString().trim();
+    if (value == null || !_requestIdPattern.hasMatch(value)) {
+      throw const VideoProviderException(
+        'VIDEO_UNSUPPORTED_PROVIDER',
+        'Wan2.1 provider returned an invalid event ID.',
+      );
+    }
+    return value;
+  }
+
+  VideoProviderJob _parseEventStream(
+    Uint8List bytes,
+    String requestId,
+    Uri space,
+  ) {
+    final body = utf8.decode(bytes, allowMalformed: true);
+    final events = body.replaceAll('\r\n', '\n').split('\n\n');
+    for (final block in events) {
+      var eventName = 'message';
+      final dataLines = <String>[];
+      for (final line in block.split('\n')) {
+        if (line.startsWith('event:')) {
+          eventName = line.substring('event:'.length).trim();
+        } else if (line.startsWith('data:')) {
+          dataLines.add(line.substring('data:'.length).trimLeft());
+        }
+      }
+      if (eventName == 'error') {
+        final detail = _sanitizeProviderText(_eventDetail(dataLines));
+        throw VideoProviderException(
+          'VIDEO_GENERATION_FAILED',
+          detail.isEmpty
+              ? 'Wan2.1 failed while generating the video. The public Space returned no error detail; it may be busy, out of GPU quota, or unable to process this image.'
+              : 'Wan2.1 failed while generating the video$detail.',
+        );
+      }
+      if (eventName == 'complete') {
+        final url = _completedUrl(dataLines, space);
+        _completedVideoUrls[requestId] = url;
+        return VideoProviderJob(
+          requestId: requestId,
+          status: 'completed',
+          videoUrl: url,
+        );
+      }
+      if (eventName == 'generating' || eventName == 'process_starts') {
+        continue;
+      }
+    }
+    return VideoProviderJob(requestId: requestId, status: 'in_progress');
+  }
+
+  String _completedUrl(List<String> dataLines, Uri space) {
+    if (dataLines.isEmpty) {
+      throw const VideoProviderException(
+        'VIDEO_UNSUPPORTED_PROVIDER',
+        'Wan2.1 provider returned an empty completion event.',
+      );
+    }
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(dataLines.join('\\n'));
+    } catch (_) {
+      throw const VideoProviderException(
+        'VIDEO_UNSUPPORTED_PROVIDER',
+        'Wan2.1 provider returned malformed completion data.',
+      );
+    }
+    if (decoded is! List || decoded.isEmpty || decoded.first is! Map) {
+      throw const VideoProviderException(
+        'VIDEO_UNSUPPORTED_PROVIDER',
+        'Wan2.1 provider returned an invalid completion result.',
+      );
+    }
+    final video = (decoded.first as Map)['video'];
+    final rawUrl = video is Map ? video['url']?.toString().trim() : null;
+    final uri = rawUrl == null ? null : Uri.tryParse(rawUrl);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.toLowerCase() != space.host.toLowerCase() ||
+        uri.port != space.port ||
+        uri.userInfo.isNotEmpty ||
+        uri.query.isNotEmpty ||
+        uri.fragment.isNotEmpty ||
+        rawUrl != rawUrl?.trim()) {
+      throw const VideoProviderException(
+        'VIDEO_UNSUPPORTED_PROVIDER',
+        'Wan2.1 provider returned an unsafe video URL.',
+      );
+    }
+    return uri.toString();
+  }
+
+  String _eventDetail(List<String> dataLines) {
+    if (dataLines.isEmpty) return '';
+    final text = dataLines.join(' ').trim();
+    if (text.isEmpty ||
+        text.length > 160 ||
+        text.toLowerCase() == 'null' ||
+        text == '[]') {
+      return '';
+    }
+    return ': $text';
+  }
+
+  Map<String, dynamic> _decodeJson(Uint8List bytes) {
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    throw const VideoProviderException(
+      'VIDEO_UNSUPPORTED_PROVIDER',
+      'Wan2.1 provider returned malformed JSON.',
+    );
+  }
+
+  String? _safeResponseText(Uint8List bytes) {
+    final text = utf8.decode(bytes, allowMalformed: true).trim();
+    if (text.isEmpty) return null;
+    final sanitized = _sanitizeProviderText(text);
+    return sanitized.length > 240
+        ? '${sanitized.substring(0, 240)}…'
+        : sanitized;
+  }
+
+  String _validateRequestId(String value) {
+    final id = value.trim();
+    if (!_requestIdPattern.hasMatch(id)) {
+      throw const VideoProviderException(
+        'VIDEO_UNSUPPORTED_PROVIDER',
+        'Wan2.1 provider returned an invalid event ID.',
+      );
+    }
+    return id;
+  }
+
+  void _validateImage(Uint8List bytes, String mimeType) {
+    final normalized = mimeType.split(';').first.trim().toLowerCase();
+    if (bytes.isEmpty || bytes.length > _maxImageBytes) {
+      throw const VideoProviderException(
+        'VIDEO_SOURCE_ERROR',
+        'The selected image is empty or too large.',
+      );
+    }
+    if (!isValidImageBytes(bytes) ||
+        !_allowedImageMimeTypes.contains(normalized)) {
+      throw const VideoProviderException(
+        'VIDEO_SOURCE_ERROR',
+        'Use a valid PNG, JPEG, or WebP image as the video reference.',
+      );
+    }
+  }
+
+  static String _sanitizeProviderText(String value) => value
+      .replaceAll(
+        RegExp(
+          r'\b(?:https?|blob|content|memory|file|varian-[a-z0-9-]+)://[^\s<>]+',
+          caseSensitive: false,
+        ),
+        '[redacted URL]',
+      )
+      .replaceAll(
+        RegExp(r'\bdata:[^\s<>]+', caseSensitive: false),
+        '[redacted data URI]',
+      )
+      .replaceAll(
+        RegExp(
+          r'\b(?:bearer|token|api[_-]?key|authorization|signature|sig|access_token|refresh_token)\s*[:=]?\s*[^\s,;]+',
+          caseSensitive: false,
+        ),
+        '[redacted credential]',
+      )
+      .replaceAll(
+        RegExp(
+          r'(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|/(?:Users|home|tmp|data)/)[^\s<>]+',
+          caseSensitive: false,
+        ),
+        '[redacted path]',
+      )
+      .trim();
+
+  void _validateMp4(Uint8List bytes, String contentType) {
+    if (bytes.isEmpty || bytes.length > _maxVideoBytes) {
+      throw const VideoProviderException(
+        'VIDEO_DOWNLOAD_ERROR',
+        'Wan2.1 returned an empty or oversized video.',
+      );
+    }
+    if (contentType.isNotEmpty &&
+        !contentType.contains('video/mp4') &&
+        !contentType.contains('application/octet-stream')) {
+      throw const VideoProviderException(
+        'VIDEO_DOWNLOAD_ERROR',
+        'Wan2.1 returned a non-MP4 content type.',
+      );
+    }
+    if (!isValidMp4Bytes(bytes)) {
+      throw const VideoProviderException(
+        'VIDEO_DOWNLOAD_ERROR',
+        'Wan2.1 returned invalid MP4 content.',
+      );
+    }
+  }
+
+  static (int, int) _dimensionsForAspectRatio(String aspectRatio) {
+    switch (aspectRatio) {
+      case '9:16':
+        return (896, 512);
+      case '16:9':
+        return (512, 896);
+      default:
+        throw const VideoProviderException(
+          'VIDEO_CONFIGURATION_ERROR',
+          'Video aspect ratio is not supported by Wan2.1.',
+        );
+    }
+  }
+
+  static double _durationForWan(String duration) => switch (duration) {
+    '4' => 2.0,
+    '8' => 3.0,
+    '12' => 3.4,
+    _ => 2.0,
+  };
+
+  static String _extensionForMime(String mimeType) => switch (mimeType) {
+    'image/jpeg' => 'jpg',
+    'image/webp' => 'webp',
+    _ => 'png',
+  };
+}
+
 class _PreparedImageReference {
   final Uint8List bytes;
   final String fileName;
@@ -641,9 +1227,41 @@ class _RawResponse {
   });
 }
 
+String _sanitizeProviderText(String value) => value
+    .replaceAll(
+      RegExp(
+        r'\b(?:https?|blob|content|memory|file|varian-[a-z0-9-]+)://[^\s<>]+',
+        caseSensitive: false,
+      ),
+      '[redacted URL]',
+    )
+    .replaceAll(
+      RegExp(r'\bdata:[^\s<>]+', caseSensitive: false),
+      '[redacted data URI]',
+    )
+    .replaceAll(
+      RegExp(
+        r'\b(?:bearer|token|api[_-]?key|authorization|signature|sig|access_token|refresh_token)\s*[:=]?\s*[^\s,;]+',
+        caseSensitive: false,
+      ),
+      '[redacted credential]',
+    )
+    .replaceAll(
+      RegExp(
+        r'(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|/(?:Users|home|tmp|data)/)[^\s<>]+',
+        caseSensitive: false,
+      ),
+      '[redacted path]',
+    )
+    .trim();
+
 bool _isHttpsUrl(String value) {
   final uri = Uri.tryParse(value.trim());
   return uri != null &&
       uri.scheme.toLowerCase() == 'https' &&
-      uri.host.isNotEmpty;
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty &&
+      uri.query.isEmpty &&
+      uri.fragment.isEmpty &&
+      value == value.trim();
 }

@@ -201,30 +201,128 @@ class RasterCanvasEngine {
     if (points.isEmpty || size <= 0) return 0;
     final selectedBrush = brush ?? StudioBrushCategory.gPen;
     final radiusScale = switch (selectedBrush) {
-      StudioBrushCategory.maruPen => 0.65,
-      StudioBrushCategory.fudeBrush => 1.45,
-      StudioBrushCategory.marker => 1.2,
+      StudioBrushCategory.gPen => 1.18,
+      StudioBrushCategory.maruPen => 0.48,
+      StudioBrushCategory.fudeBrush => 1.65,
+      StudioBrushCategory.marker => 1.35,
       StudioBrushCategory.airbrush => 1.9,
-      StudioBrushCategory.pencilRough => 0.82,
+      StudioBrushCategory.pencilRough => 0.72,
       StudioBrushCategory.oilPastel => 1.25,
-      StudioBrushCategory.watercolor => 1.8,
+      StudioBrushCategory.watercolor => 2.0,
+      StudioBrushCategory.screentoneBrush => 1.25,
+      StudioBrushCategory.specialPen => 0.85,
       StudioBrushCategory.eraserSoft => 1.35,
       _ => 1.0,
     };
     final opacityScale = switch (selectedBrush) {
-      StudioBrushCategory.marker => 0.82,
-      StudioBrushCategory.oilPastel => 0.72,
-      StudioBrushCategory.watercolor => 0.28,
-      StudioBrushCategory.pencilRough => 0.78,
-      StudioBrushCategory.screentoneBrush => 0.85,
+      StudioBrushCategory.marker => 0.62,
+      StudioBrushCategory.airbrush => 0.42,
+      StudioBrushCategory.oilPastel => 0.76,
+      StudioBrushCategory.watercolor => 0.24,
+      StudioBrushCategory.pencilRough => 0.68,
+      StudioBrushCategory.screentoneBrush => 0.88,
       _ => 1.0,
     };
-    final baseRadius = size * radiusScale / 2;
+    final baseRadius = math.max(0.5, size * radiusScale / 2.0);
     final useSoftFalloff =
         soft ||
         selectedBrush == StudioBrushCategory.airbrush ||
         selectedBrush == StudioBrushCategory.watercolor ||
         selectedBrush == StudioBrushCategory.eraserSoft;
+    final isTapered =
+        selectedBrush == StudioBrushCategory.gPen ||
+        selectedBrush == StudioBrushCategory.maruPen ||
+        selectedBrush == StudioBrushCategory.fudeBrush;
+    final isSquareChisel = selectedBrush == StudioBrushCategory.marker;
+
+    final cumulativeLengths = List<double>.filled(points.length, 0.0);
+    for (int i = 1; i < points.length; i++) {
+      cumulativeLengths[i] =
+          cumulativeLengths[i - 1] + (points[i] - points[i - 1]).distance;
+    }
+    final totalLength = cumulativeLengths.last;
+
+    int stampBrushAt(
+      Offset center,
+      double radius,
+      double alphaMultiplier,
+      int stepSeed,
+    ) {
+      var localChanged = 0;
+      final bounds = _circleBounds(center, radius);
+      for (int y = bounds.top.floor(); y <= bounds.bottom.ceil(); y++) {
+        for (int x = bounds.left.floor(); x <= bounds.right.ceil(); x++) {
+          if (!_allows(x, y, selection)) continue;
+          if (selectedBrush == StudioBrushCategory.screentoneBrush) {
+            final cell = math.max(3, (size * 0.45).round());
+            final gx = (x % cell) - cell * 0.5;
+            final gy = (y % cell) - cell * 0.5;
+            if (gx * gx + gy * gy > (cell * 0.26) * (cell * 0.26)) {
+              continue;
+            }
+          }
+          if (selectedBrush == StudioBrushCategory.pencilRough &&
+              (x * 31 + y * 17 + stepSeed * 13) % 11 < 4) {
+            continue;
+          }
+          if (selectedBrush == StudioBrushCategory.oilPastel &&
+              ((x + y * 3) % 7 == 0 || (x * 13 + y * 29) % 13 < 2)) {
+            continue;
+          }
+          final point = Offset(x + 0.5, y + 0.5);
+          final dx = (point.dx - center.dx).abs();
+          final dy = (point.dy - center.dy).abs();
+          final distanceFromCenter = isSquareChisel
+              ? math.max(dx, dy)
+              : (point - center).distance;
+          if (distanceFromCenter > radius) continue;
+          if (eraser) {
+            if (useSoftFalloff) {
+              final existing = surface.colorAt(x, y);
+              final eraseStrength =
+                  (1 - distanceFromCenter / math.max(1.0, radius)).clamp(
+                    0.0,
+                    1.0,
+                  );
+              final nextAlpha = (existing.a * (1.0 - eraseStrength)).clamp(
+                0.0,
+                1.0,
+              );
+              surface.setColor(x, y, existing.withValues(alpha: nextAlpha));
+            } else {
+              surface.setColor(x, y, Colors.transparent);
+            }
+          } else {
+            final falloff = useSoftFalloff
+                ? math
+                      .pow(
+                        (1 - distanceFromCenter / math.max(1.0, radius)).clamp(
+                          0.0,
+                          1.0,
+                        ),
+                        selectedBrush == StudioBrushCategory.airbrush
+                            ? 1.8
+                            : 1.1,
+                      )
+                      .toDouble()
+                : 1.0;
+            surface.blendColor(
+              x,
+              y,
+              color,
+              opacity:
+                  opacity.clamp(0.0, 1.0) *
+                  opacityScale *
+                  alphaMultiplier *
+                  falloff,
+            );
+          }
+          localChanged++;
+        }
+      }
+      return localChanged;
+    }
+
     var changed = 0;
     for (int i = 0; i < points.length; i++) {
       final start = i == 0 ? points[i] : points[i - 1];
@@ -232,49 +330,63 @@ class RasterCanvasEngine {
       final distance = (end - start).distance;
       final steps = math.max(
         1,
-        (distance / math.max(1.0, baseRadius * 0.5)).ceil(),
+        (distance / math.max(0.75, baseRadius * 0.4)).ceil(),
       );
       final pressure = pressures != null && i < pressures.length
           ? pressures[i].clamp(0.0, 1.0).toDouble()
           : 1.0;
-      final pressureScale = 0.45 + pressure * 0.55;
-      final radius = baseRadius * pressureScale;
+      final segStartLen = i == 0 ? 0.0 : cumulativeLengths[i - 1];
+
       for (int step = 0; step <= steps; step++) {
         final t = step / steps;
         final center = Offset(
           start.dx + (end.dx - start.dx) * t,
           start.dy + (end.dy - start.dy) * t,
         );
-        final bounds = _circleBounds(center, radius);
-        for (int y = bounds.top.floor(); y <= bounds.bottom.ceil(); y++) {
-          for (int x = bounds.left.floor(); x <= bounds.right.ceil(); x++) {
-            if (!_allows(x, y, selection)) continue;
-            if (selectedBrush == StudioBrushCategory.screentoneBrush &&
-                (x + y + step) % 4 != 0) {
-              continue;
-            }
-            if (selectedBrush == StudioBrushCategory.pencilRough &&
-                (x * 31 + y * 17 + step * 13) % 11 < 2) {
-              continue;
-            }
-            final point = Offset(x + 0.5, y + 0.5);
-            final distanceFromCenter = (point - center).distance;
-            if (distanceFromCenter > radius) continue;
-            if (eraser) {
-              surface.setColor(x, y, Colors.transparent);
-            } else {
-              final falloff = useSoftFalloff
-                  ? (1 - distanceFromCenter / math.max(1.0, radius))
-                  : 1.0;
-              surface.blendColor(
-                x,
-                y,
-                color,
-                opacity: opacity.clamp(0.0, 1.0) * opacityScale * falloff,
-              );
-            }
-            changed++;
-          }
+        double radius;
+        if (isTapered && totalLength > 1e-4) {
+          final progress = ((segStartLen + distance * t) / totalLength).clamp(
+            0.0,
+            1.0,
+          );
+          final taperPower = switch (selectedBrush) {
+            StudioBrushCategory.fudeBrush => 1.2,
+            StudioBrushCategory.maruPen => 0.85,
+            _ => 0.65,
+          };
+          final envelope = math
+              .pow(math.sin(progress * math.pi), taperPower)
+              .toDouble();
+          radius = math.max(0.35, baseRadius * (0.16 + 0.84 * envelope));
+        } else {
+          final pressureScale = 0.45 + pressure * 0.55;
+          radius = baseRadius * pressureScale;
+        }
+
+        changed += stampBrushAt(center, radius, 1.0, i * 37 + step);
+
+        if (!eraser && selectedBrush == StudioBrushCategory.specialPen) {
+          final gap = math.max(1.5, size * 0.6);
+          final accentRadius = math.max(0.45, size * 0.16);
+          changed += stampBrushAt(
+            center + Offset(0, -gap),
+            accentRadius,
+            0.46,
+            step,
+          );
+          changed += stampBrushAt(
+            center + Offset(0, gap),
+            accentRadius,
+            0.46,
+            step,
+          );
+        } else if (!eraser && selectedBrush == StudioBrushCategory.fudeBrush) {
+          changed += stampBrushAt(
+            center + Offset(size * 0.28, size * 0.34),
+            math.max(0.4, radius * 0.22),
+            0.4,
+            step,
+          );
         }
       }
     }

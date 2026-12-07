@@ -1,8 +1,9 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
+import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
@@ -18,6 +19,8 @@ class TimelapsePlaybackDialog extends ConsumerStatefulWidget {
 
 class _TimelapsePlaybackDialogState
     extends ConsumerState<TimelapsePlaybackDialog> {
+  static const Duration _playbackFrameInterval = Duration(milliseconds: 120);
+
   int _currentFrame = 0;
   bool _isPlaying = false;
 
@@ -28,30 +31,32 @@ class _TimelapsePlaybackDialogState
     );
     final recorder = notifier.timelapseRecorder;
     final totalFrames = recorder.frameCount;
-    final tokens = context.theme.appTokens;
-    final maxWidth = (MediaQuery.sizeOf(context).width - 32).clamp(
-      280.0,
-      560.0,
-    );
+    final tokens = context.appTokens;
+    final width = AppResponsive.dialogWidth(context, preferred: 560);
+    final height = AppResponsive.dialogHeight(context, preferred: 380);
 
-    return FDialog(
+    return UiDialog(
       semanticsLabel: 'Drawing time-lapse playback',
-      constraints: BoxConstraints(minWidth: 280, maxWidth: maxWidth),
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 560,
+        maxHeight: 380,
+      ),
       builder: (context, style) => SizedBox(
-        width: 500,
-        height: 380,
+        width: width,
+        height: height,
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: AppResponsive.dialogPadding(context),
           child: Column(
             children: [
               Row(
                 children: [
                   Icon(
-                    Icons.play_circle_outline,
+                    shadcn.LucideIcons.circlePlay,
                     color: tokens.accent,
                     size: 20,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
                       'Drawing Time-lapse Playback',
@@ -59,14 +64,14 @@ class _TimelapsePlaybackDialogState
                     ),
                   ),
                   UiIconButton(
-                    icon: Icons.close,
+                    icon: shadcn.LucideIcons.x,
                     tooltip: 'Close time-lapse playback',
-                    size: FButtonSizeVariant.sm,
+                    size: UiButtonSize.sm,
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
-              Divider(color: tokens.panelBorder),
+              Divider(color: tokens.panelBorder, thickness: AppBorder.thin),
               Expanded(
                 child: UiSurface(
                   padding: EdgeInsets.zero,
@@ -77,64 +82,65 @@ class _TimelapsePlaybackDialogState
                         ? Text(
                             'Frame: $_currentFrame / $totalFrames\nAction: ${recorder.frames[_currentFrame.clamp(0, totalFrames - 1)].action}',
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: tokens.info, fontSize: 12),
+                            style: AppTypography.bodySmall(
+                              context,
+                              color: tokens.info,
+                            ),
                           )
                         : Text(
                             'No timelapse steps recorded yet.',
-                            style: TextStyle(
-                              color: tokens.textMuted,
-                              fontSize: 12,
-                            ),
+                            style: Theme.of(context).textTheme.bodySmall!
+                                .copyWith(color: tokens.textMuted),
                           ),
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.md),
               Row(
                 children: [
                   UiIconButton(
-                    icon: _isPlaying ? Icons.pause : Icons.play_arrow,
+                    icon: _isPlaying
+                        ? shadcn.LucideIcons.pause
+                        : shadcn.LucideIcons.play,
                     tooltip: _isPlaying ? 'Pause playback' : 'Play playback',
-                    variant: FButtonVariant.ghost,
+                    variant: UiButtonVariant.ghost,
                     onPressed: totalFrames > 0
                         ? () async {
-                            setState(() => _isPlaying = !_isPlaying);
-                            if (_isPlaying) {
-                              for (
-                                int i = _currentFrame;
-                                i < totalFrames;
-                                i++
-                              ) {
-                                if (!mounted || !_isPlaying) break;
-                                setState(() => _currentFrame = i);
-                                await Future<void>.delayed(
-                                  const Duration(milliseconds: 120),
-                                );
-                              }
-                              if (mounted) setState(() => _isPlaying = false);
+                            final shouldPlay = !_isPlaying;
+                            setState(() => _isPlaying = shouldPlay);
+                            if (!shouldPlay) return;
+
+                            while (mounted && _isPlaying) {
+                              await Future<void>.delayed(
+                                _playbackFrameInterval,
+                              );
+                              if (!mounted || !_isPlaying) break;
+                              setState(() {
+                                _currentFrame =
+                                    (_currentFrame + 1) % totalFrames;
+                              });
                             }
                           }
                         : null,
                   ),
                   Expanded(
-                    child: FSlider(
-                      control: FSliderControl.managedContinuous(
-                        initial: FSliderValue(
-                          max: totalFrames > 1
-                              ? (_currentFrame / (totalFrames - 1)).clamp(
-                                  0.0,
-                                  1.0,
-                                )
-                              : 0.0,
-                        ),
-                        onChange: totalFrames > 0
-                            ? (value) => setState(
-                                () => _currentFrame =
-                                    (value.max * (totalFrames - 1)).round(),
-                              )
-                            : null,
-                      ),
-                      tooltipControls: const FSliderTooltipControls.disabled(),
+                    child: UiSlider(
+                      key: const ValueKey('timelapse-frame-slider'),
+                      label: 'Time-lapse frame',
+                      semanticValueFormatterCallback: (value) {
+                        final frame = (value * (totalFrames - 1)).round() + 1;
+                        return 'Frame $frame of $totalFrames';
+                      },
+                      value: totalFrames > 1
+                          ? (_currentFrame / (totalFrames - 1)).clamp(0.0, 1.0)
+                          : 0.0,
+                      divisions: totalFrames > 1 ? totalFrames - 1 : null,
+                      onChanged: totalFrames > 0
+                          ? (value) => setState(
+                              () => _currentFrame = (value * (totalFrames - 1))
+                                  .round(),
+                            )
+                          : null,
                     ),
                   ),
                 ],

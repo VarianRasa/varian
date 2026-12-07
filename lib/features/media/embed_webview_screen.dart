@@ -1,9 +1,13 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/media/embed_url_service.dart';
+import 'package:varian/features/media/inline_embed_frame.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class EmbedWebviewScreen extends StatefulWidget {
@@ -26,103 +30,87 @@ class _EmbedWebviewScreenState extends State<EmbedWebviewScreen> {
           defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.macOS);
 
-  @override
-  void initState() {
-    super.initState();
-    if (_hasEmbeddedWebView) {
-      _controller = WebViewController()
-        ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setBackgroundColor(AppTheme.canvasDarkBg)
-        ..setNavigationDelegate(
-          NavigationDelegate(
-            onPageStarted: (_) => setState(() => _loading = true),
-            onPageFinished: (_) => setState(() => _loading = false),
-            onWebResourceError: (_) => setState(() => _loading = false),
-          ),
-        )
-        ..loadRequest(Uri.parse(widget.url));
+  String _resolvedLaunchUrl() {
+    try {
+      return parseEmbedUrl(widget.url).launchUrl.toString();
+    } catch (_) {
+      return widget.url;
     }
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final backgroundColor = context.appTokens.canvas;
+    final existingController = _controller;
+    if (existingController != null) {
+      unawaited(existingController.setBackgroundColor(backgroundColor));
+      return;
+    }
+    if (!_hasEmbeddedWebView) return;
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(backgroundColor)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageStarted: (_) => setState(() => _loading = true),
+          onPageFinished: (_) => setState(() => _loading = false),
+          onWebResourceError: (_) => setState(() => _loading = false),
+        ),
+      )
+      ..loadRequest(Uri.parse(widget.url));
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
     return UiPageScaffold(
       title: Text(
         widget.title.toUpperCase(),
-        style: const TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.2,
-        ),
+        style: Theme.of(
+          context,
+        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
       ),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         onPressed: () => Navigator.of(context).maybePop(),
         tooltip: 'Back',
       ),
       actions: [
         if (_controller != null) ...[
           UiIconButton(
-            icon: Icons.arrow_back,
+            icon: LucideIcons.chevronLeft,
             onPressed: () => _controller!.goBack(),
             tooltip: 'Back in page',
           ),
           UiIconButton(
-            icon: Icons.arrow_forward,
+            icon: LucideIcons.chevronRight,
             onPressed: () => _controller!.goForward(),
             tooltip: 'Forward in page',
           ),
           UiIconButton(
-            icon: Icons.refresh,
+            icon: LucideIcons.refreshCw,
             onPressed: () => _controller!.reload(),
             tooltip: 'Reload page',
           ),
         ],
         UiIconButton(
-          icon: Icons.open_in_new,
+          icon: LucideIcons.externalLink,
           onPressed: () => launchUrl(Uri.parse(widget.url)),
           tooltip: 'Open in new browser tab',
         ),
       ],
-      child: !_hasEmbeddedWebView
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.language, size: 64, color: tokens.accent),
-                    const SizedBox(height: 16),
-                    Text(
-                      widget.title,
-                      style: TextStyle(
-                        color: tokens.text,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      widget.url,
-                      style: TextStyle(color: tokens.textMuted, fontSize: 12),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 24),
-                    UiButton(
-                      onPressed: () => launchUrl(Uri.parse(widget.url)),
-                      prefix: const Icon(Icons.open_in_new, size: 16),
-                      child: const Text('OPEN EXTERNAL LINK'),
-                    ),
-                  ],
-                ),
-              ),
-            )
+      child: kIsWeb || !_hasEmbeddedWebView
+          ? InlineEmbedFrame(url: _resolvedLaunchUrl())
           : Stack(
               children: [
                 if (_controller != null)
                   WebViewWidget(controller: _controller!),
-                if (_loading) const Center(child: FCircularProgress()),
+                if (_loading)
+                  const Center(
+                    child: UiProgressIndicator(
+                      semanticsLabel: 'Loading embedded page',
+                    ),
+                  ),
               ],
             ),
     );

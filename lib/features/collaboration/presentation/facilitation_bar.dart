@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/theme.dart';
@@ -64,7 +65,7 @@ class FacilitationBar extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    Icons.timer_outlined,
+                    shadcn.LucideIcons.timer,
                     size: AppIconSize.compact,
                     color: timer.isRunning ? tokens.accent : tokens.textMuted,
                   ),
@@ -86,8 +87,8 @@ class FacilitationBar extends ConsumerWidget {
             UiIconButton(
               key: const ValueKey('facilitation-timer-toggle'),
               icon: timer.isRunning
-                  ? Icons.pause_rounded
-                  : Icons.play_arrow_rounded,
+                  ? shadcn.LucideIcons.pause
+                  : shadcn.LucideIcons.play,
               tooltip: timer.isRunning ? 'Pause timer' : 'Start timer',
               size: UiButtonSize.xs,
               iconSize: AppIconSize.regular,
@@ -105,7 +106,7 @@ class FacilitationBar extends ConsumerWidget {
             ),
             UiIconButton(
               key: const ValueKey('facilitation-timer-reset'),
-              icon: Icons.replay_rounded,
+              icon: shadcn.LucideIcons.rotateCcw,
               tooltip: 'Reset timer',
               size: UiButtonSize.xs,
               iconSize: AppIconSize.compact,
@@ -122,7 +123,7 @@ class FacilitationBar extends ConsumerWidget {
                   : UiButtonVariant.ghost,
               selected: voting.isActive,
               prefix: Icon(
-                Icons.how_to_vote_outlined,
+                shadcn.LucideIcons.arrowUpToLine,
                 size: AppIconSize.compact,
               ),
               onPressed: () {
@@ -144,8 +145,8 @@ class FacilitationBar extends ConsumerWidget {
             UiIconButton(
               key: const ValueKey('facilitation-private-toggle'),
               icon: privateMode.enabled
-                  ? Icons.visibility_off_outlined
-                  : Icons.visibility_outlined,
+                  ? shadcn.LucideIcons.eyeOff
+                  : shadcn.LucideIcons.eye,
               tooltip: privateMode.enabled
                   ? 'Disable private mode'
                   : 'Enable private mode',

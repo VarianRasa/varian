@@ -2,11 +2,29 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
+import 'package:image/image.dart' as image;
 
 import '../../domain/models/document.dart';
 import 'export_service.dart';
+import 'export_capabilities.dart';
+import 'domain/portable_asset_collector.dart';
 
-enum ExportPresetFormat { json, svg, png, markdown, plainText, pdf }
+enum ExportPresetFormat {
+  json,
+  projectPackage,
+  portablePackage,
+  presentation,
+  video,
+  svg,
+  png,
+  jpeg,
+  webp,
+  markdown,
+  plainText,
+  mermaid,
+  drawio,
+  pdf,
+}
 
 /// A typed result from one of the document export presets.
 ///
@@ -17,14 +35,29 @@ class ExportPresetResult {
   final ExportPreset preset;
   final String? text;
   final Uint8List? bytes;
+  final String? error;
+  final ExportCapability? capability;
 
-  const ExportPresetResult.text(this.preset, this.text) : bytes = null;
+  const ExportPresetResult.text(this.preset, this.text, {this.capability})
+    : bytes = null,
+      error = null;
 
-  const ExportPresetResult.bytes(this.preset, this.bytes) : text = null;
+  const ExportPresetResult.bytes(this.preset, this.bytes, {this.capability})
+    : text = null,
+      error = null;
+
+  const ExportPresetResult.failure(
+    this.preset, {
+    required this.error,
+    this.capability,
+  }) : text = null,
+       bytes = null;
 
   bool get isBinary => bytes != null;
+  bool get isFailure => error != null;
 
   Uint8List get data {
+    if (isFailure) throw StateError(error!);
     final binary = bytes;
     if (binary != null) return binary;
     return Uint8List.fromList(utf8.encode(text ?? ''));
@@ -48,9 +81,15 @@ class ExportPreset {
   });
 
   bool get isBinary =>
-      format == ExportPresetFormat.png || format == ExportPresetFormat.pdf;
+      format == ExportPresetFormat.png ||
+      format == ExportPresetFormat.jpeg ||
+      format == ExportPresetFormat.webp ||
+      format == ExportPresetFormat.pdf;
 
-  bool get requiresRenderBoundary => format == ExportPresetFormat.png;
+  bool get requiresRenderBoundary =>
+      format == ExportPresetFormat.png ||
+      format == ExportPresetFormat.jpeg ||
+      format == ExportPresetFormat.webp;
 
   /// Runs the existing exporter selected by this preset.
   ///
@@ -60,6 +99,9 @@ class ExportPreset {
   Future<ExportPresetResult?> export(
     CanvasDocument document, {
     RenderRepaintBoundary? boundary,
+    Map<String, Uint8List> assetBytes = const {},
+    PortableAssetCollector? portableAssetCollector,
+    String? password,
   }) async {
     switch (format) {
       case ExportPresetFormat.json:
@@ -67,12 +109,52 @@ class ExportPreset {
           this,
           ExportService.exportNativeJson(document),
         );
+      case ExportPresetFormat.projectPackage:
+        return ExportPresetResult.text(
+          this,
+          ExportService.exportProjectPackage(document),
+        );
+      case ExportPresetFormat.portablePackage:
+        final collector = portableAssetCollector;
+        if (collector == null) {
+          return ExportPresetResult.bytes(
+            this,
+            ExportService.exportPortablePackage(
+              document,
+              assetBytes: assetBytes,
+              password: password,
+            ),
+          );
+        }
+        return ExportPresetResult.bytes(
+          this,
+          await ExportService.exportPortablePackageWithAssets(
+            document,
+            collector: collector,
+            assetBytes: assetBytes,
+            password: password,
+          ),
+        );
+      case ExportPresetFormat.presentation:
+        return ExportPresetResult.text(
+          this,
+          ExportService.exportPresentationContract(document),
+          capability: ExportCapabilityRegistry.presentation,
+        );
+      case ExportPresetFormat.video:
+        return ExportPresetResult.failure(
+          this,
+          error: ExportCapabilityRegistry.video.reason,
+          capability: ExportCapabilityRegistry.video,
+        );
       case ExportPresetFormat.svg:
         return ExportPresetResult.text(
           this,
           ExportService.exportVectorSvg(document),
         );
       case ExportPresetFormat.png:
+      case ExportPresetFormat.jpeg:
+      case ExportPresetFormat.webp:
         if (boundary == null) {
           throw ArgumentError.value(
             boundary,
@@ -81,7 +163,14 @@ class ExportPreset {
           );
         }
         final bytes = await ExportService.capturePng(boundary);
-        return bytes == null ? null : ExportPresetResult.bytes(this, bytes);
+        if (bytes == null) return null;
+        if (format == ExportPresetFormat.png) {
+          return ExportPresetResult.bytes(this, bytes);
+        }
+        return ExportPresetResult.bytes(
+          this,
+          encodeRasterExport(bytes, format: format),
+        );
       case ExportPresetFormat.markdown:
         return ExportPresetResult.text(
           this,
@@ -91,6 +180,16 @@ class ExportPreset {
         return ExportPresetResult.text(
           this,
           ExportService.exportPlainText(document),
+        );
+      case ExportPresetFormat.mermaid:
+        return ExportPresetResult.text(
+          this,
+          ExportService.exportMermaid(document),
+        );
+      case ExportPresetFormat.drawio:
+        return ExportPresetResult.text(
+          this,
+          ExportService.exportDrawioXml(document),
         );
       case ExportPresetFormat.pdf:
         return ExportPresetResult.bytes(
@@ -111,6 +210,24 @@ class ExportPreset {
   String toString() => 'ExportPreset($id)';
 }
 
+Uint8List encodeRasterExport(
+  Uint8List pngBytes, {
+  required ExportPresetFormat format,
+}) {
+  if (format == ExportPresetFormat.png) return pngBytes;
+  if (format != ExportPresetFormat.jpeg && format != ExportPresetFormat.webp) {
+    throw ArgumentError.value(format, 'format', 'Expected a raster format.');
+  }
+  final decoded = image.decodePng(pngBytes);
+  if (decoded == null) {
+    throw StateError('Rendered PNG could not be decoded for export.');
+  }
+  final encoded = format == ExportPresetFormat.jpeg
+      ? image.encodeJpg(decoded, quality: 92)
+      : image.encodeWebP(decoded);
+  return Uint8List.fromList(encoded);
+}
+
 /// Canonical export presets used by the canvas and other integrations.
 class ExportPresetRegistry {
   ExportPresetRegistry._();
@@ -121,6 +238,34 @@ class ExportPresetRegistry {
     extension: 'json',
     mimeType: 'application/json',
     format: ExportPresetFormat.json,
+  );
+  static const projectPackage = ExportPreset(
+    id: 'varian-package',
+    label: 'Export Varian Project Package',
+    extension: 'varian.json',
+    mimeType: 'application/vnd.varian.canvas+json',
+    format: ExportPresetFormat.projectPackage,
+  );
+  static const portablePackage = ExportPreset(
+    id: 'varian-archive',
+    label: 'Export Portable Varian Archive',
+    extension: 'varian',
+    mimeType: 'application/vnd.varian.canvas+zip',
+    format: ExportPresetFormat.portablePackage,
+  );
+  static const presentation = ExportPreset(
+    id: 'presentation-contract',
+    label: 'Export Presentation Contract',
+    extension: 'presentation.json',
+    mimeType: 'application/vnd.varian.presentation+json',
+    format: ExportPresetFormat.presentation,
+  );
+  static const video = ExportPreset(
+    id: 'video',
+    label: 'Export Video',
+    extension: 'mp4',
+    mimeType: 'video/mp4',
+    format: ExportPresetFormat.video,
   );
   static const svg = ExportPreset(
     id: 'svg',
@@ -136,6 +281,20 @@ class ExportPresetRegistry {
     mimeType: 'image/png',
     format: ExportPresetFormat.png,
   );
+  static const jpeg = ExportPreset(
+    id: 'jpeg',
+    label: 'Export JPEG Image',
+    extension: 'jpg',
+    mimeType: 'image/jpeg',
+    format: ExportPresetFormat.jpeg,
+  );
+  static const webp = ExportPreset(
+    id: 'webp',
+    label: 'Export WebP Image',
+    extension: 'webp',
+    mimeType: 'image/webp',
+    format: ExportPresetFormat.webp,
+  );
   static const markdown = ExportPreset(
     id: 'markdown',
     label: 'Export Markdown',
@@ -150,6 +309,20 @@ class ExportPresetRegistry {
     mimeType: 'text/plain',
     format: ExportPresetFormat.plainText,
   );
+  static const mermaid = ExportPreset(
+    id: 'mermaid',
+    label: 'Export Mermaid',
+    extension: 'mmd',
+    mimeType: 'text/vnd.mermaid',
+    format: ExportPresetFormat.mermaid,
+  );
+  static const drawio = ExportPreset(
+    id: 'drawio',
+    label: 'Export Draw.io XML',
+    extension: 'drawio',
+    mimeType: 'application/xml',
+    format: ExportPresetFormat.drawio,
+  );
   static const pdf = ExportPreset(
     id: 'pdf',
     label: 'Export PDF Document',
@@ -161,9 +334,17 @@ class ExportPresetRegistry {
   static const List<ExportPreset> all = [
     svg,
     png,
+    jpeg,
+    webp,
     markdown,
     plainText,
+    mermaid,
+    drawio,
     json,
+    projectPackage,
+    portablePackage,
+    presentation,
+    video,
     pdf,
   ];
 

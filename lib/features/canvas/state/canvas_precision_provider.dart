@@ -29,6 +29,9 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
   void setRulersVisible(bool value) =>
       _update(state.copyWith(rulersVisible: value));
 
+  void toggleRulers() =>
+      _update(state.copyWith(rulersVisible: !state.rulersVisible));
+
   void setGuidesVisible(bool value) =>
       _update(state.copyWith(guidesVisible: value));
 
@@ -86,6 +89,16 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
       state.copyWith(
         guides: state.guides
             .where((guide) => guide.id != guideId || guide.locked)
+            .toList(growable: false),
+      ),
+    );
+  }
+
+  void clearGuides() {
+    _update(
+      state.copyWith(
+        guides: state.guides
+            .where((guide) => guide.locked)
             .toList(growable: false),
       ),
     );

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' hide Viewport;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/domain/models/viewport.dart';
+import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 
 final viewportProvider = StateNotifierProvider<ViewportNotifier, Viewport>((
   ref,
@@ -19,9 +20,16 @@ class ViewportNotifier extends StateNotifier<Viewport> {
     state = state.copyWith(x: x, y: y);
   }
 
+  void setViewport(Viewport viewport) {
+    state = viewport.copyWith();
+  }
+
   void zoomBy(double delta, Offset focalPoint) {
     final double oldZoom = state.zoom;
-    final double newZoom = (oldZoom * delta).clamp(0.1, 5.0);
+    final double newZoom = (oldZoom * delta).clamp(
+      Viewport.minZoom,
+      Viewport.maxZoom,
+    );
     if (oldZoom == newZoom) return;
 
     final double newX =
@@ -33,7 +41,9 @@ class ViewportNotifier extends StateNotifier<Viewport> {
   }
 
   void setZoom(double newZoom) {
-    state = state.copyWith(zoom: newZoom.clamp(0.1, 5.0));
+    state = state.copyWith(
+      zoom: newZoom.clamp(Viewport.minZoom, Viewport.maxZoom),
+    );
   }
 
   void reset() {
@@ -41,24 +51,26 @@ class ViewportNotifier extends StateNotifier<Viewport> {
   }
 
   void zoomToNode(Rect bounds, Size screenSize) {
-    const double padding = 80.0;
-    final double targetWidth = bounds.width + padding * 2;
-    final double targetHeight = bounds.height + padding * 2;
-
-    final double scaleX = screenSize.width / targetWidth;
-    final double scaleY = screenSize.height / targetHeight;
-    final double targetZoom = (scaleX < scaleY ? scaleX : scaleY).clamp(
-      0.2,
-      2.0,
+    state = CanvasNavigationMath.fitBounds(
+      bounds,
+      screenSize,
+      minZoom: 0.2,
+      maxZoom: 2.0,
     );
+  }
 
-    final double nodeCenterX = bounds.center.dx;
-    final double nodeCenterY = bounds.center.dy;
-
-    final double newX = (screenSize.width / 2.0) - (nodeCenterX * targetZoom);
-    final double newY = (screenSize.height / 2.0) - (nodeCenterY * targetZoom);
-
-    state = Viewport(x: newX, y: newY, zoom: targetZoom);
+  void zoomToContent(Iterable<Rect> bounds, Size screenSize) {
+    var contentBounds = Rect.zero;
+    var hasContent = false;
+    for (final boundsRect in bounds) {
+      if (boundsRect.isEmpty) continue;
+      contentBounds = hasContent
+          ? contentBounds.expandToInclude(boundsRect)
+          : boundsRect;
+      hasContent = true;
+    }
+    if (!hasContent) return;
+    state = CanvasNavigationMath.fitBounds(contentBounds, screenSize);
   }
 
   void panToNodeCenter(Rect bounds, Size screenSize) {

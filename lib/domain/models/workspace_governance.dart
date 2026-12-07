@@ -347,23 +347,38 @@ class AccessibilitySettings {
 
   factory AccessibilitySettings.fromJson(Object? raw) {
     if (raw is! Map) return const AccessibilitySettings();
+
+    bool readBool(String key, bool fallback) =>
+        raw[key] is bool ? raw[key] as bool : fallback;
+    String readString(String key, String fallback) =>
+        raw[key] is String ? raw[key] as String : fallback;
+    double readScale() {
+      final value = raw['textScaleFactor'];
+      final scale = value is num ? value.toDouble() : 1.0;
+      return scale.clamp(0.8, 2.0).toDouble();
+    }
+
+    final shortcuts = <String, String>{};
+    final rawShortcuts = raw['shortcuts'];
+    if (rawShortcuts is Map) {
+      for (final entry in rawShortcuts.entries) {
+        if (entry.key is String && entry.value is String) {
+          shortcuts[entry.key as String] = entry.value as String;
+        }
+      }
+    }
+
     return AccessibilitySettings(
-      reducedMotion: raw['reducedMotion'] as bool? ?? false,
-      highContrast: raw['highContrast'] as bool? ?? false,
-      keyboardOnly: raw['keyboardOnly'] as bool? ?? false,
-      largerText: raw['largerText'] as bool? ?? false,
-      alwaysShowFocus: raw['alwaysShowFocus'] as bool? ?? true,
-      shortcuts: raw['shortcuts'] is Map
-          ? Map<String, String>.from(raw['shortcuts'] as Map)
-          : const {},
-      locale: raw['locale'] as String? ?? 'en',
-      textScaleFactor:
-          (((raw['textScaleFactor'] as num?)?.toDouble() ?? 1.0).clamp(
-            0.8,
-            2.0,
-          )).toDouble(),
-      forceRtl: raw['forceRtl'] as bool? ?? false,
-      colorBlindSafe: raw['colorBlindSafe'] as bool? ?? false,
+      reducedMotion: readBool('reducedMotion', false),
+      highContrast: readBool('highContrast', false),
+      keyboardOnly: readBool('keyboardOnly', false),
+      largerText: readBool('largerText', false),
+      alwaysShowFocus: readBool('alwaysShowFocus', true),
+      shortcuts: shortcuts,
+      locale: readString('locale', 'en'),
+      textScaleFactor: readScale(),
+      forceRtl: readBool('forceRtl', false),
+      colorBlindSafe: readBool('colorBlindSafe', false),
     );
   }
 }
@@ -683,6 +698,55 @@ class WorkspacePolicy {
   static const Object _sentinel = Object();
 }
 
+class WorkspaceOwnerEligibility {
+  final String projectId;
+  final String ownerId;
+  final String currentUserId;
+
+  const WorkspaceOwnerEligibility({
+    required this.projectId,
+    required this.ownerId,
+    required this.currentUserId,
+  });
+
+  bool get isOwner => currentUserId == ownerId;
+}
+
+class ProjectDeletionRequestReceipt {
+  final String projectId;
+  final DateTime deletionRequestedAt;
+
+  const ProjectDeletionRequestReceipt({
+    required this.projectId,
+    required this.deletionRequestedAt,
+  });
+
+  factory ProjectDeletionRequestReceipt.fromJson(Map<String, dynamic> json) {
+    final projectId = json['projectId'];
+    final requestedAt = json['deletionRequestedAt'];
+    if (projectId is! String || projectId.trim().isEmpty) {
+      throw const FormatException(
+        'Project deletion RPC returned no project ID.',
+      );
+    }
+    if (requestedAt is! String) {
+      throw const FormatException(
+        'Project deletion RPC returned no request timestamp.',
+      );
+    }
+    final parsedAt = DateTime.tryParse(requestedAt);
+    if (parsedAt == null) {
+      throw const FormatException(
+        'Project deletion RPC returned an invalid request timestamp.',
+      );
+    }
+    return ProjectDeletionRequestReceipt(
+      projectId: projectId,
+      deletionRequestedAt: parsedAt,
+    );
+  }
+}
+
 class WorkspaceGovernanceSnapshot {
   final String projectId;
   final WorkspacePolicy policy;
@@ -698,14 +762,69 @@ class WorkspaceGovernanceSnapshot {
     this.archivedAt,
   });
 
-  factory WorkspaceGovernanceSnapshot.fromJson(Map<String, dynamic> json) =>
-      WorkspaceGovernanceSnapshot(
-        projectId: json['projectId']?.toString() ?? '',
-        policy: WorkspacePolicy.fromJson(json['policy']),
-        usage: WorkspaceUsage.fromJson(json['usage']),
-        deletionRequestedAt: DateTime.tryParse(
-          json['deletionRequestedAt']?.toString() ?? '',
-        ),
-        archivedAt: DateTime.tryParse(json['archivedAt']?.toString() ?? ''),
+  bool get hasPendingDeletionRequest => deletionRequestedAt != null;
+
+  factory WorkspaceGovernanceSnapshot.fromJson(Map<String, dynamic> json) {
+    final projectId = json['projectId'];
+    if (projectId is! String || projectId.trim().isEmpty) {
+      throw const FormatException(
+        'Workspace governance response has no project ID.',
       );
+    }
+    if (!json.containsKey('deletionRequestedAt')) {
+      throw const FormatException(
+        'Workspace governance response has unknown deletion status.',
+      );
+    }
+    final requestedAt = _parseLifecycleTimestamp(
+      json['deletionRequestedAt'],
+      field: 'deletionRequestedAt',
+    );
+    final archivedAt = _parseLifecycleTimestamp(
+      json['archivedAt'],
+      field: 'archivedAt',
+    );
+    return WorkspaceGovernanceSnapshot(
+      projectId: projectId,
+      policy: WorkspacePolicy.fromJson(json['policy']),
+      usage: WorkspaceUsage.fromJson(json['usage']),
+      deletionRequestedAt: requestedAt,
+      archivedAt: archivedAt,
+    );
+  }
+
+  static DateTime? _parseLifecycleTimestamp(
+    Object? raw, {
+    required String field,
+  }) {
+    if (raw == null) return null;
+    if (raw is! String) {
+      throw FormatException('Workspace governance $field is invalid.');
+    }
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) {
+      throw FormatException('Workspace governance $field is invalid.');
+    }
+    return parsed;
+  }
+
+  static const Object _unset = Object();
+
+  WorkspaceGovernanceSnapshot copyWith({
+    String? projectId,
+    WorkspacePolicy? policy,
+    WorkspaceUsage? usage,
+    Object? deletionRequestedAt = _unset,
+    Object? archivedAt = _unset,
+  }) => WorkspaceGovernanceSnapshot(
+    projectId: projectId ?? this.projectId,
+    policy: policy ?? this.policy,
+    usage: usage ?? this.usage,
+    deletionRequestedAt: identical(deletionRequestedAt, _unset)
+        ? this.deletionRequestedAt
+        : deletionRequestedAt as DateTime?,
+    archivedAt: identical(archivedAt, _unset)
+        ? this.archivedAt
+        : archivedAt as DateTime?,
+  );
 }

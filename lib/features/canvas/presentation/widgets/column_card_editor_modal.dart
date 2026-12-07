@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,11 +13,15 @@ import '../../../../domain/models/node_payload.dart';
 class ColumnCardEditorModal extends StatefulWidget {
   final CanvasNode node;
   final ValueChanged<CanvasNode> onUpdate;
+  final bool embedded;
+  final VoidCallback? onCancel;
 
   const ColumnCardEditorModal({
     super.key,
     required this.node,
     required this.onUpdate,
+    this.embedded = false,
+    this.onCancel,
   });
 
   static Future<void> show(
@@ -46,6 +51,18 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
   final FocusNode _inputFocus = FocusNode();
   final ScrollController _headerColorScrollController = ScrollController();
   final ScrollController _filterScrollController = ScrollController();
+  int? _editingCardIndex;
+  late TextEditingController _detailTitleController;
+  late TextEditingController _detailDescriptionController;
+  late TextEditingController _detailAssigneeController;
+  late TextEditingController _detailPointsController;
+  late TextEditingController _detailStatusController;
+  late TextEditingController _detailTagsController;
+  ColumnCardPriority _detailPriority = ColumnCardPriority.none;
+  TShirtSize? _detailTshirtSize;
+  List<String> _detailTags = [];
+  String? _detailDueDate;
+  Color? _detailColor;
 
   static const List<(String, Color)> _palette = [
     ('Blue', Color(0xFF3B82F6)),
@@ -68,7 +85,7 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
     return Semantics(
       label: label,
       selected: selected,
-      child: InkWell(
+      child: UiPressable(
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppRadius.pill),
         child: SizedBox(
@@ -100,16 +117,16 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
     return Semantics(
       label: 'Card accent color: None',
       selected: selected,
-      child: InkWell(
+      child: UiPressable(
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppRadius.pill),
         child: SizedBox(
           width: AppControlSize.minimumHitTarget,
           height: AppControlSize.minimumHitTarget,
           child: Icon(
-            Icons.block,
+            LucideIcons.ban,
             color: selected ? tokens.accent : tokens.textMuted,
-            size: 22,
+            size: 18,
           ),
         ),
       ),
@@ -294,6 +311,12 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
     _wipLimit = _payload.wipLimit;
     _wipLimitController = TextEditingController(text: _wipLimit.toString());
     _filter = _payload.filterMode;
+    _detailTitleController = TextEditingController();
+    _detailDescriptionController = TextEditingController();
+    _detailAssigneeController = TextEditingController();
+    _detailPointsController = TextEditingController();
+    _detailStatusController = TextEditingController();
+    _detailTagsController = TextEditingController();
   }
 
   @override
@@ -304,19 +327,34 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
     _inputFocus.dispose();
     _headerColorScrollController.dispose();
     _filterScrollController.dispose();
+    _detailTitleController.dispose();
+    _detailDescriptionController.dispose();
+    _detailAssigneeController.dispose();
+    _detailPointsController.dispose();
+    _detailStatusController.dispose();
+    _detailTagsController.dispose();
     super.dispose();
   }
 
+  ColumnPayload _composePayload() => _payload.copyWith(
+    headerTitle: _titleController.text.trim().isEmpty
+        ? 'Column'
+        : _titleController.text.trim(),
+    cards: _cards,
+    wipLimit: _wipLimit,
+    filterMode: _filter,
+  );
+
   void _syncChanges() {
-    final updatedPayload = _payload.copyWith(
-      headerTitle: _titleController.text.trim().isEmpty
-          ? 'Column'
-          : _titleController.text.trim(),
-      cards: _cards,
-      wipLimit: _wipLimit,
-      filterMode: _filter,
-    );
-    widget.onUpdate(widget.node.copyWith(payload: updatedPayload));
+    final updatedPayload = _composePayload();
+    _payload = updatedPayload;
+    if (!widget.embedded) {
+      widget.onUpdate(widget.node.copyWith(payload: updatedPayload));
+    }
+  }
+
+  void _saveEmbeddedChanges() {
+    widget.onUpdate(widget.node.copyWith(payload: _composePayload()));
   }
 
   void _addNewCard([String? titleOverride]) {
@@ -356,341 +394,62 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
   }
 
   void _showCardDetailDialog(int index) {
+    if (index < 0 || index >= _cards.length) return;
     final card = _cards[index];
-    final titleCtrl = TextEditingController(text: card.title);
-    final descCtrl = TextEditingController(text: card.description);
-    final tagCtrl = TextEditingController();
-    final assigneeCtrl = TextEditingController(text: card.assignee ?? '');
-    final storyPointsCtrl = TextEditingController(
-      text: card.storyPoints?.toString() ?? '',
-    );
-    final statusTagCtrl = TextEditingController(text: card.statusTag ?? '');
-    ColumnCardPriority priority = card.priority;
-    TShirtSize? tshirtSize = card.tshirtSize;
-    List<String> tags = List<String>.from(card.tags);
-    String? dueDate = card.dueDate;
-    Color? cardColor = card.cardColor;
+    setState(() {
+      _editingCardIndex = index;
+      _detailTitleController.text = card.title;
+      _detailDescriptionController.text = card.description;
+      _detailAssigneeController.text = card.assignee ?? '';
+      _detailPointsController.text = card.storyPoints?.toString() ?? '';
+      _detailStatusController.text = card.statusTag ?? '';
+      _detailTagsController.clear();
+      _detailPriority = card.priority;
+      _detailTshirtSize = card.tshirtSize;
+      _detailTags = List<String>.from(card.tags);
+      _detailDueDate = card.dueDate;
+      _detailColor = card.cardColor;
+    });
+  }
 
-    showUiDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        final tokens = dialogContext.appTokens;
-        void addTag(StateSetter setDialogState) {
-          final trimmed = tagCtrl.text.trim();
-          if (trimmed.isNotEmpty && !tags.contains(trimmed)) {
-            setDialogState(() {
-              tags.add(trimmed);
-              tagCtrl.clear();
-            });
-          }
-        }
+  void _addDetailTag() {
+    final tag = _detailTagsController.text.trim();
+    if (tag.isEmpty || _detailTags.contains(tag)) return;
+    setState(() {
+      _detailTags = [..._detailTags, tag];
+      _detailTagsController.clear();
+    });
+  }
 
-        return StatefulBuilder(
-          builder: (context, setDialogState) => UiDialog(
-            constraints: AppResponsive.dialogConstraints(
-              context,
-              maxWidth: 560,
-              maxHeight: 640,
-            ),
-            builder: (context, style) => Padding(
-              padding: AppResponsive.dialogPadding(context),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.dashboard_customize_outlined,
-                        size: 20,
-                        color: tokens.accent,
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Text('Card Properties', style: style.titleTextStyle),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final compact = constraints.maxWidth < 480;
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              UiTextField(
-                                controller: titleCtrl,
-                                label: 'Card Title *',
-                              ),
-                              const SizedBox(height: AppSpacing.md),
-                              UiTextField(
-                                controller: descCtrl,
-                                label: 'Description / Notes',
-                                minLines: 3,
-                                maxLines: 3,
-                              ),
-                              const SizedBox(
-                                height: AppSpacing.lg - AppSpacing.xxs,
-                              ),
-                              if (compact) ...[
-                                _buildPriorityField(
-                                  tokens,
-                                  priority,
-                                  (value) =>
-                                      setDialogState(() => priority = value),
-                                ),
-                                const SizedBox(height: AppSpacing.md),
-                                UiTextField(
-                                  controller: assigneeCtrl,
-                                  label: 'ASSIGNEE',
-                                  hint: '@username',
-                                ),
-                              ] else
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: _buildPriorityField(
-                                        tokens,
-                                        priority,
-                                        (value) => setDialogState(
-                                          () => priority = value,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: AppSpacing.md),
-                                    Expanded(
-                                      child: UiTextField(
-                                        controller: assigneeCtrl,
-                                        label: 'ASSIGNEE',
-                                        hint: '@username',
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              const SizedBox(
-                                height: AppSpacing.lg - AppSpacing.xxs,
-                              ),
-                              if (compact) ...[
-                                UiTextField(
-                                  controller: storyPointsCtrl,
-                                  label: 'STORY POINTS',
-                                  hint: 'e.g. 3',
-                                  keyboardType: TextInputType.number,
-                                  inputFormatters: [
-                                    FilteringTextInputFormatter.digitsOnly,
-                                  ],
-                                ),
-                                const SizedBox(height: AppSpacing.md),
-                                _buildTShirtSizeField(
-                                  tokens,
-                                  tshirtSize,
-                                  (value) =>
-                                      setDialogState(() => tshirtSize = value),
-                                ),
-                                const SizedBox(height: AppSpacing.md),
-                                UiTextField(
-                                  controller: statusTagCtrl,
-                                  label: 'STATUS TAG',
-                                  hint: 'e.g. Ready, Blocked, QA',
-                                ),
-                              ] else ...[
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: UiTextField(
-                                        controller: storyPointsCtrl,
-                                        label: 'STORY POINTS',
-                                        hint: 'e.g. 3',
-                                        keyboardType: TextInputType.number,
-                                        inputFormatters: [
-                                          FilteringTextInputFormatter
-                                              .digitsOnly,
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: AppSpacing.md),
-                                    Expanded(
-                                      child: _buildTShirtSizeField(
-                                        tokens,
-                                        tshirtSize,
-                                        (value) => setDialogState(
-                                          () => tshirtSize = value,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: AppSpacing.md),
-                                UiTextField(
-                                  controller: statusTagCtrl,
-                                  label: 'STATUS TAG',
-                                  hint: 'e.g. Ready, Blocked, QA',
-                                ),
-                              ],
-                              const SizedBox(
-                                height: AppSpacing.lg - AppSpacing.xxs,
-                              ),
-                              if (compact) ...[
-                                _buildDueDateField(
-                                  tokens,
-                                  context,
-                                  dueDate,
-                                  (value) =>
-                                      setDialogState(() => dueDate = value),
-                                ),
-                                const SizedBox(height: AppSpacing.md),
-                                _buildCardAccentField(
-                                  tokens,
-                                  cardColor,
-                                  (value) =>
-                                      setDialogState(() => cardColor = value),
-                                ),
-                              ] else
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: _buildDueDateField(
-                                        tokens,
-                                        context,
-                                        dueDate,
-                                        (value) => setDialogState(
-                                          () => dueDate = value,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: AppSpacing.md),
-                                    Expanded(
-                                      child: _buildCardAccentField(
-                                        tokens,
-                                        cardColor,
-                                        (value) => setDialogState(
-                                          () => cardColor = value,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              const SizedBox(
-                                height: AppSpacing.lg - AppSpacing.xxs,
-                              ),
-                              Text(
-                                'TAGS & LABELS',
-                                style: TextStyle(
-                                  color: tokens.textMuted,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const SizedBox(
-                                height: AppSpacing.xs + AppSpacing.xxs,
-                              ),
-                              Wrap(
-                                spacing: AppSpacing.sm,
-                                runSpacing: AppSpacing.sm,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  SizedBox(
-                                    width: compact
-                                        ? constraints.maxWidth
-                                        : math.max(
-                                            180.0,
-                                            constraints.maxWidth - 120,
-                                          ),
-                                    child: UiTextField(
-                                      controller: tagCtrl,
-                                      hint: 'Add tag (e.g. Design, Bug, UI)...',
-                                      onSubmitted: (_) =>
-                                          addTag(setDialogState),
-                                    ),
-                                  ),
-                                  UiButton(
-                                    onPressed: () => addTag(setDialogState),
-                                    variant: UiButtonVariant.outline,
-                                    prefix: const Icon(Icons.add, size: 14),
-                                    child: const Text('Add Tag'),
-                                  ),
-                                ],
-                              ),
-                              if (tags.isNotEmpty) ...[
-                                const SizedBox(height: AppSpacing.sm),
-                                Wrap(
-                                  spacing: AppSpacing.xs + AppSpacing.xxs,
-                                  runSpacing: AppSpacing.xs,
-                                  children: tags
-                                      .map(
-                                        (tag) => UiBadge(
-                                          tag,
-                                          variant: UiBadgeVariant.secondary,
-                                        ),
-                                      )
-                                      .toList(),
-                                ),
-                              ],
-                            ],
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    children: [
-                      UiButton(
-                        onPressed: () => Navigator.of(dialogContext).pop(),
-                        variant: UiButtonVariant.ghost,
-                        child: const Text('Cancel'),
-                      ),
-                      UiButton(
-                        onPressed: () {
-                          final newTitle = titleCtrl.text.trim();
-                          if (newTitle.isEmpty) return;
-                          final trimmedAssignee = assigneeCtrl.text.trim();
-                          final parsedPoints = int.tryParse(
-                            storyPointsCtrl.text.trim(),
-                          );
-                          final trimmedStatusTag = statusTagCtrl.text.trim();
-                          setState(() {
-                            _cards[index] = _cards[index].copyWith(
-                              title: newTitle,
-                              description: descCtrl.text.trim(),
-                              priority: priority,
-                              assignee: trimmedAssignee.isEmpty
-                                  ? null
-                                  : trimmedAssignee,
-                              clearAssignee: trimmedAssignee.isEmpty,
-                              dueDate: dueDate,
-                              cardColor: cardColor,
-                              clearCardColor: cardColor == null,
-                              tags: tags,
-                              storyPoints: parsedPoints,
-                              clearStoryPoints: parsedPoints == null,
-                              tshirtSize: tshirtSize,
-                              clearTshirtSize: tshirtSize == null,
-                              statusTag: trimmedStatusTag.isEmpty
-                                  ? null
-                                  : trimmedStatusTag,
-                              clearStatusTag: trimmedStatusTag.isEmpty,
-                            );
-                          });
-                          _syncChanges();
-                          Navigator.of(dialogContext).pop();
-                        },
-                        variant: UiButtonVariant.primary,
-                        child: const Text('Save Card'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
+  void _saveCardDetails() {
+    final index = _editingCardIndex;
+    if (index == null || index >= _cards.length) return;
+    final title = _detailTitleController.text.trim();
+    if (title.isEmpty) return;
+    final assignee = _detailAssigneeController.text.trim();
+    final status = _detailStatusController.text.trim();
+    final points = int.tryParse(_detailPointsController.text.trim());
+    setState(() {
+      _cards[index] = _cards[index].copyWith(
+        title: title,
+        description: _detailDescriptionController.text.trim(),
+        priority: _detailPriority,
+        assignee: assignee.isEmpty ? null : assignee,
+        clearAssignee: assignee.isEmpty,
+        storyPoints: points,
+        clearStoryPoints: points == null,
+        tshirtSize: _detailTshirtSize,
+        clearTshirtSize: _detailTshirtSize == null,
+        statusTag: status.isEmpty ? null : status,
+        clearStatusTag: status.isEmpty,
+        tags: _detailTags,
+        dueDate: _detailDueDate,
+        cardColor: _detailColor,
+        clearCardColor: _detailColor == null,
+      );
+      _editingCardIndex = null;
+    });
+    _syncChanges();
   }
 
   void _showBatchImportDialog() {
@@ -735,7 +494,7 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
         onPressed: _showBatchImportDialog,
         variant: UiButtonVariant.outline,
         size: UiButtonSize.sm,
-        prefix: const Icon(Icons.playlist_add, size: 14),
+        prefix: const Icon(LucideIcons.plus, size: 14),
         child: const Text('Batch Add'),
       ),
     ];
@@ -770,34 +529,884 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: filterButtons,
           );
+    final addCardInput = widget.embedded
+        ? Row(
+            children: [
+              Expanded(
+                child: UiTextField(
+                  controller: _newCardTitleController,
+                  minimal: true,
+                  prefix: Icon(
+                    LucideIcons.plus,
+                    color: tokens.textMuted,
+                    size: AppIconSize.small,
+                  ),
+                  onSubmitted: (_) => _addNewCard(),
+                  hint: 'Add a card...',
+                ),
+              ),
+              UiIconButton(
+                icon: LucideIcons.plus,
+                tooltip: 'Add Card',
+                size: UiButtonSize.xs,
+                onPressed: _addNewCard,
+              ),
+            ],
+          )
+        : UiSurface(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.xs,
+            ),
+            color: tokens.panelElevated,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final input = UiTextField(
+                  controller: _newCardTitleController,
+                  onSubmitted: (_) => _addNewCard(),
+                  hint: 'Type card title and press Enter...',
+                );
+                final addButton = UiButton(
+                  onPressed: _addNewCard,
+                  variant: UiButtonVariant.primary,
+                  size: UiButtonSize.sm,
+                  child: const Text('Add Card'),
+                );
+                if (constraints.maxWidth < 420 && !shortCompactViewport) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            LucideIcons.plus,
+                            color: tokens.textMuted,
+                            size: 18,
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(child: input),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+                      Align(alignment: Alignment.centerRight, child: addButton),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Icon(LucideIcons.plus, color: tokens.textMuted, size: 18),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(child: input),
+                    const SizedBox(width: AppSpacing.sm),
+                    addButton,
+                  ],
+                );
+              },
+            ),
+          );
 
-    return UiDialog(
-      constraints: AppResponsive.dialogConstraints(
-        context,
-        maxWidth: 720,
-        maxHeight: 660,
+    final cardListContent = filteredIndices.isEmpty
+        ? Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.md,
+            ),
+            decoration: BoxDecoration(
+              color: tokens.panelElevated,
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: Center(
+              child: shortCompactViewport || widget.embedded
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.inbox,
+                          size: AppIconSize.regular,
+                          color: tokens.textMuted,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Flexible(
+                          child: Text(
+                            'No cards found for current filter',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.textMuted,
+                              fontSize: AppTypography.labelSize,
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.inbox,
+                          size: 36,
+                          color: tokens.textMuted,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(
+                          'No cards found for current filter',
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: AppTypography.labelSize,
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          )
+        : ReorderableListView.builder(
+            shrinkWrap: widget.embedded,
+            buildDefaultDragHandles: !widget.embedded,
+            physics: widget.embedded
+                ? const NeverScrollableScrollPhysics()
+                : null,
+            itemCount: filteredIndices.length,
+            onReorderItem: (oldIndex, newIndex) {
+              setState(() {
+                final actualOld = filteredIndices[oldIndex];
+                final actualNew = filteredIndices[newIndex];
+                final moved = _cards.removeAt(actualOld);
+                _cards.insert(actualNew, moved);
+              });
+              _syncChanges();
+            },
+            itemBuilder: (context, index) {
+              final actualIndex = filteredIndices[index];
+              final card = _cards[actualIndex];
+
+              Color priorityColor = tokens.textMuted;
+              String priorityLabel = '';
+              switch (card.priority) {
+                case ColumnCardPriority.high:
+                  priorityColor = tokens.danger;
+                  priorityLabel = 'HIGH';
+                  break;
+                case ColumnCardPriority.medium:
+                  priorityColor = tokens.warning;
+                  priorityLabel = 'MED';
+                  break;
+                case ColumnCardPriority.low:
+                  priorityColor = tokens.accent;
+                  priorityLabel = 'LOW';
+                  break;
+                case ColumnCardPriority.none:
+                  break;
+              }
+
+              return Container(
+                key: ValueKey(card.id),
+                margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+                padding: widget.embedded
+                    ? const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xxs,
+                      )
+                    : const EdgeInsets.all(AppSpacing.sm + AppSpacing.xxs),
+                decoration: BoxDecoration(
+                  color: card.cardColor != null
+                      ? Color.alphaBlend(
+                          card.cardColor!.withValues(alpha: 0.14),
+                          tokens.panelElevated,
+                        )
+                      : tokens.panelElevated,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: card.cardColor ?? tokens.panelBorder,
+                    width: card.cardColor != null ? 1.4 : AppBorder.thin,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    if (widget.embedded)
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.grab,
+                          child: Padding(
+                            padding: const EdgeInsets.only(
+                              right: AppSpacing.xs,
+                            ),
+                            child: Icon(
+                              LucideIcons.gripVertical,
+                              color: tokens.textMuted,
+                              size: AppIconSize.small,
+                            ),
+                          ),
+                        ),
+                      )
+                    else ...[
+                      Icon(LucideIcons.menu, color: tokens.textMuted, size: 18),
+                      const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
+                    ],
+                    UiCheckbox(
+                      value: card.isDone,
+                      semanticsLabel: 'Mark ${card.title} as done',
+                      onChange: (_) => _toggleDone(actualIndex),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => _showCardDetailDialog(actualIndex),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                if (card.priority != ColumnCardPriority.none)
+                                  Container(
+                                    key: ValueKey(
+                                      'column-card-priority-${card.id}',
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.xs,
+                                      vertical: AppSpacing.xxs,
+                                    ),
+                                    margin: const EdgeInsets.only(
+                                      right: AppSpacing.sm,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: priorityColor.withValues(
+                                        alpha: 0.2,
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.control,
+                                      ),
+                                      border: Border.all(
+                                        color: priorityColor,
+                                        width: AppBorder.thin,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      priorityLabel,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall!
+                                          .copyWith(
+                                            color: priorityColor,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                    ),
+                                  ),
+                                Expanded(
+                                  child: Text(
+                                    card.title,
+                                    style: TextStyle(
+                                      color: card.isDone
+                                          ? tokens.textMuted
+                                          : tokens.text,
+                                      fontSize: widget.embedded
+                                          ? 11.5
+                                          : AppTypography.bodySize,
+                                      fontWeight: widget.embedded
+                                          ? FontWeight.w500
+                                          : FontWeight.w600,
+                                      decoration: card.isDone
+                                          ? TextDecoration.lineThrough
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (card.description.isNotEmpty) ...[
+                              const SizedBox(height: AppSpacing.xxs),
+                              Tooltip(
+                                message: card.description,
+                                child: Text(
+                                  card.description,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall!
+                                      .copyWith(color: tokens.textMuted),
+                                ),
+                              ),
+                            ],
+                            if (card.storyPoints != null ||
+                                card.tshirtSize != null ||
+                                (card.statusTag != null &&
+                                    card.statusTag!.isNotEmpty) ||
+                                card.tags.isNotEmpty ||
+                                card.dueDate != null ||
+                                card.assignee != null) ...[
+                              const SizedBox(
+                                height: AppSpacing.xs + AppSpacing.xxs,
+                              ),
+                              Wrap(
+                                spacing: AppSpacing.sm,
+                                runSpacing: AppSpacing.xs,
+                                children: [
+                                  if (card.storyPoints != null)
+                                    UiBadge(
+                                      '${card.storyPoints} pts',
+                                      variant: UiBadgeVariant.secondary,
+                                    ),
+                                  if (card.tshirtSize != null)
+                                    UiBadge(
+                                      card.tshirtSize!.label,
+                                      variant: UiBadgeVariant.outline,
+                                    ),
+                                  if (card.statusTag != null &&
+                                      card.statusTag!.isNotEmpty)
+                                    UiBadge(
+                                      card.statusTag!,
+                                      variant: UiBadgeVariant.secondary,
+                                    ),
+                                  if (card.dueDate != null)
+                                    Semantics(
+                                      container: true,
+                                      label:
+                                          CreativeStudioLocalizations.of(
+                                            context,
+                                          ).columnCardDueDateSemantics(
+                                            card.dueDate!,
+                                          ),
+                                      child: ExcludeSemantics(
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              LucideIcons.clock,
+                                              size: AppIconSize.small,
+                                              color: tokens.warning,
+                                            ),
+                                            const SizedBox(
+                                              width: AppSpacing.xs,
+                                            ),
+                                            Flexible(
+                                              child: Text(
+                                                card.dueDate!,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall!
+                                                    .copyWith(
+                                                      color: tokens.warning,
+                                                    ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  if (card.assignee != null)
+                                    Semantics(
+                                      container: true,
+                                      label:
+                                          CreativeStudioLocalizations.of(
+                                            context,
+                                          ).columnCardAssigneeSemantics(
+                                            card.assignee!,
+                                          ),
+                                      child: ExcludeSemantics(
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              LucideIcons.user,
+                                              size: AppIconSize.small,
+                                              color: tokens.accent,
+                                            ),
+                                            const SizedBox(
+                                              width: AppSpacing.xs,
+                                            ),
+                                            Flexible(
+                                              child: ConstrainedBox(
+                                                constraints:
+                                                    const BoxConstraints(
+                                                      maxWidth: 140,
+                                                    ),
+                                                child: Text(
+                                                  card.assignee!,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .bodySmall!
+                                                      .copyWith(
+                                                        color: tokens.accent,
+                                                      ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ...card.tags.map(
+                                    (tag) => Semantics(
+                                      container: true,
+                                      label: CreativeStudioLocalizations.of(
+                                        context,
+                                      ).columnCardTagSemantics(tag),
+                                      child: ExcludeSemantics(
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 120,
+                                          ),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: AppSpacing.xs,
+                                              vertical: AppSpacing.xxs,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: tokens.panel,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    AppRadius.control,
+                                                  ),
+                                            ),
+                                            child: Text(
+                                              tag,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .labelSmall!
+                                                  .copyWith(color: tokens.text),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    UiIconButton(
+                      icon: LucideIcons.pencil,
+                      tooltip: 'Edit Card Detail',
+                      color: widget.embedded ? tokens.textMuted : null,
+                      size: widget.embedded ? UiButtonSize.xs : UiButtonSize.sm,
+                      onPressed: () => _showCardDetailDialog(actualIndex),
+                    ),
+                    UiIconButton(
+                      icon: LucideIcons.trash2,
+                      tooltip: 'Delete Card',
+                      variant: widget.embedded
+                          ? UiButtonVariant.ghost
+                          : UiButtonVariant.destructive,
+                      color: widget.embedded ? tokens.textMuted : null,
+                      size: widget.embedded ? UiButtonSize.xs : UiButtonSize.sm,
+                      onPressed: () => _deleteCard(actualIndex),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+
+    final wipSection = Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: shortCompactViewport || widget.embedded
+            ? AppSpacing.xs
+            : AppSpacing.sm,
       ),
-      builder: (context, style) {
-        final dialogWidth = AppResponsive.dialogWidth(context, preferred: 720);
-        final dialogHeight = AppResponsive.dialogHeight(
-          context,
-          preferred: 660,
-        );
-        return SizedBox(
-          width: dialogWidth,
-          height: dialogHeight,
-          child: Padding(
-            padding: AppResponsive.dialogPadding(context),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      decoration: BoxDecoration(
+        color: tokens.panelElevated,
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
+        border: Border.all(
+          color: isWipExceeded ? tokens.danger : tokens.panelBorder,
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final summary = Row(
+            children: [
+              Icon(
+                isWipExceeded
+                    ? LucideIcons.triangleAlert
+                    : LucideIcons.circleCheck,
+                size: 16,
+                color: isWipExceeded ? tokens.danger : tokens.success,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'Cards: $totalCards${_wipLimit > 0 ? ' / WIP Limit $_wipLimit' : ''} • Completed: $doneCards${totalStoryPoints > 0 ? ' • $totalStoryPoints pts' : ''}',
+                  style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                    color: isWipExceeded ? tokens.danger : tokens.text,
+                    fontWeight: isWipExceeded
+                        ? FontWeight.w600
+                        : FontWeight.normal,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          );
+          final limit = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'WIP Limit: ',
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+              ),
+              SizedBox(
+                width: 60,
+                child: UiTextField(
+                  controller: _wipLimitController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (val) {
+                    final parsed = int.tryParse(val) ?? 0;
+                    setState(() => _wipLimit = parsed.clamp(0, 999));
+                    _syncChanges();
+                  },
+                ),
+              ),
+            ],
+          );
+          if (shortCompactViewport) {
+            return Row(
               children: [
-                // Top Header: Title, Color, WIP, Close
+                Expanded(child: summary),
+                const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
+                limit,
+              ],
+            );
+          }
+          if (constraints.maxWidth < 520) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                summary,
+                const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+                limit,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: summary),
+              const SizedBox(width: AppSpacing.sm),
+              limit,
+            ],
+          );
+        },
+      ),
+    );
+
+    final detailsSection = _editingCardIndex == null
+        ? null
+        : Container(
+            key: const ValueKey('column-card-inline-details'),
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: tokens.panelElevated,
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) => ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.min(220, constraints.maxHeight),
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Card details',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      UiTextField(
+                        controller: _detailTitleController,
+                        label: 'Card title',
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      UiTextField(
+                        controller: _detailDescriptionController,
+                        label: 'Description',
+                        minLines: 2,
+                        maxLines: 2,
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.xs,
+                        children: [
+                          SizedBox(
+                            width: 180,
+                            child: _buildPriorityField(
+                              tokens,
+                              _detailPriority,
+                              (value) =>
+                                  setState(() => _detailPriority = value),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 180,
+                            child: _buildTShirtSizeField(
+                              tokens,
+                              _detailTshirtSize,
+                              (value) =>
+                                  setState(() => _detailTshirtSize = value),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 180,
+                            child: UiTextField(
+                              controller: _detailAssigneeController,
+                              label: 'Assignee',
+                            ),
+                          ),
+                          SizedBox(
+                            width: 150,
+                            child: UiTextField(
+                              controller: _detailPointsController,
+                              label: 'Story points',
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                            ),
+                          ),
+                          SizedBox(
+                            width: 180,
+                            child: UiTextField(
+                              controller: _detailStatusController,
+                              label: 'Status tag',
+                            ),
+                          ),
+                          SizedBox(
+                            width: 220,
+                            child: UiTextField(
+                              controller: _detailTagsController,
+                              label: 'Add tag',
+                              onSubmitted: (_) => _addDetailTag(),
+                            ),
+                          ),
+                          UiButton(
+                            onPressed: _addDetailTag,
+                            variant: UiButtonVariant.outline,
+                            child: const Text('Add tag'),
+                          ),
+                          for (final tag in _detailTags)
+                            UiBadge(tag, variant: UiBadgeVariant.secondary),
+                          _buildCardAccentField(
+                            tokens,
+                            _detailColor,
+                            (value) => setState(() => _detailColor = value),
+                          ),
+                          _buildDueDateField(
+                            tokens,
+                            context,
+                            _detailDueDate,
+                            (value) => setState(() => _detailDueDate = value),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: AppSpacing.xs,
+                        children: [
+                          UiButton(
+                            onPressed: () =>
+                                setState(() => _editingCardIndex = null),
+                            variant: UiButtonVariant.ghost,
+                            child: const Text('Cancel details'),
+                          ),
+                          UiButton(
+                            onPressed: _saveCardDetails,
+                            variant: UiButtonVariant.primary,
+                            child: const Text('Save details'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+
+    final content = LayoutBuilder(
+      builder: (context, constraints) => Container(
+        constraints: BoxConstraints(
+          maxWidth: constraints.maxWidth,
+          maxHeight: constraints.maxHeight,
+        ),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(tokens.panelRadius),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        padding: widget.embedded
+            ? EdgeInsets.zero
+            : const EdgeInsets.all(AppSpacing.sm),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(tokens.panelRadius),
+          child: Column(
+            mainAxisSize: MainAxisSize.max,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.embedded) ...[
+                // Mirrors preview card header band (36px accentSoft + hairline)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: AppSpacing.xxs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isWipExceeded
+                        ? Color.alphaBlend(
+                            tokens.danger.withValues(alpha: 0.10),
+                            tokens.accentSoft,
+                          )
+                        : tokens.accentSoft,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: UiTextField(
+                          controller: _titleController,
+                          hint: 'Column / Stage Title...',
+                          minimal: true,
+                          textStyle: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                          onChanged: (_) => _syncChanges(),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      UiBadge(
+                        _wipLimit > 0
+                            ? '$totalCards/$_wipLimit'
+                            : '$totalCards',
+                        variant: isWipExceeded
+                            ? UiBadgeVariant.destructive
+                            : UiBadgeVariant.outline,
+                      ),
+                      UiIconButton(
+                        icon: LucideIcons.x,
+                        tooltip: 'Cancel changes',
+                        size: UiButtonSize.xs,
+                        onPressed: widget.onCancel,
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (detailsSection != null) ...[
+                          detailsSection,
+                          const SizedBox(height: AppSpacing.sm),
+                        ],
+                        cardListContent,
+                        const SizedBox(height: AppSpacing.xs),
+                        addCardInput,
+                      ],
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: AppSpacing.xxs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.panel,
+                    border: Border(
+                      top: BorderSide(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _buildFilterButton('all', 'All'),
+                              const SizedBox(width: AppSpacing.xxs),
+                              _buildFilterButton('active', 'Active'),
+                              const SizedBox(width: AppSpacing.xxs),
+                              _buildFilterButton('done', 'Done'),
+                              const SizedBox(width: AppSpacing.sm),
+                              Text(
+                                'WIP',
+                                style: Theme.of(context).textTheme.labelSmall!
+                                    .copyWith(color: tokens.textMuted),
+                              ),
+                              const SizedBox(width: AppSpacing.xs),
+                              SizedBox(
+                                width: 38,
+                                child: UiTextField(
+                                  controller: _wipLimitController,
+                                  minimal: true,
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
+                                  onChanged: (val) {
+                                    final parsed = int.tryParse(val) ?? 0;
+                                    setState(
+                                      () => _wipLimit = parsed.clamp(0, 999),
+                                    );
+                                    _syncChanges();
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      UiButton(
+                        onPressed: widget.onCancel,
+                        variant: UiButtonVariant.ghost,
+                        size: UiButtonSize.xs,
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      UiButton(
+                        onPressed: _saveEmbeddedChanges,
+                        variant: UiButtonVariant.primary,
+                        size: UiButtonSize.xs,
+                        child: const Text('Save'),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else ...[
                 Row(
                   children: [
                     Icon(
-                      Icons.view_column_rounded,
-                      color: _payload.headerColor,
-                      size: 22,
+                      LucideIcons.columns3,
+                      color: tokens.textMuted,
+                      size: 20,
                     ),
                     SizedBox(
                       width: shortCompactViewport
@@ -812,7 +1421,7 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                       ),
                     ),
                     UiIconButton(
-                      icon: Icons.close,
+                      icon: LucideIcons.x,
                       tooltip: 'Close Modal',
                       size: UiButtonSize.sm,
                       onPressed: () => Navigator.of(context).pop(),
@@ -853,604 +1462,37 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                     ],
                   ),
                 const SizedBox(height: AppSpacing.sm),
-                const Divider(),
+                const AppDivider(),
                 const SizedBox(
                   height: AppSpacing.sm + AppSpacing.xs + AppSpacing.xxs,
                 ),
-
-                // WIP Limit & Progress Row
-                Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: shortCompactViewport
-                        ? AppSpacing.xs
-                        : AppSpacing.sm,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.panelElevated,
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    border: Border.all(
-                      color: isWipExceeded ? tokens.danger : tokens.panelBorder,
-                    ),
-                  ),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final summary = Row(
-                        children: [
-                          Icon(
-                            isWipExceeded
-                                ? Icons.warning_amber_rounded
-                                : Icons.checklist_rtl_rounded,
-                            size: 16,
-                            color: isWipExceeded
-                                ? tokens.danger
-                                : tokens.success,
-                          ),
-                          const SizedBox(width: AppSpacing.sm),
-                          Expanded(
-                            child: Text(
-                              'Cards: $totalCards${_wipLimit > 0 ? ' / WIP Limit $_wipLimit' : ''} • Completed: $doneCards${totalStoryPoints > 0 ? ' • $totalStoryPoints pts' : ''}',
-                              style: Theme.of(context).textTheme.bodySmall!
-                                  .copyWith(
-                                    color: isWipExceeded
-                                        ? tokens.danger
-                                        : tokens.text,
-                                    fontWeight: isWipExceeded
-                                        ? FontWeight.bold
-                                        : FontWeight.normal,
-                                  ),
-                            ),
-                          ),
-                        ],
-                      );
-                      final limit = Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'WIP Limit: ',
-                            style: Theme.of(context).textTheme.labelSmall!
-                                .copyWith(color: tokens.textMuted),
-                          ),
-                          SizedBox(
-                            width: 60,
-                            child: UiTextField(
-                              controller: _wipLimitController,
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                              ],
-                              onChanged: (val) {
-                                final parsed = int.tryParse(val) ?? 0;
-                                setState(
-                                  () => _wipLimit = parsed.clamp(0, 999),
-                                );
-                                _syncChanges();
-                              },
-                            ),
-                          ),
-                        ],
-                      );
-                      if (shortCompactViewport) {
-                        return Row(
-                          children: [
-                            Expanded(child: summary),
-                            const SizedBox(
-                              width: AppSpacing.xs + AppSpacing.xxs,
-                            ),
-                            limit,
-                          ],
-                        );
-                      }
-                      if (constraints.maxWidth < 520) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            summary,
-                            const SizedBox(
-                              height: AppSpacing.xs + AppSpacing.xxs,
-                            ),
-                            limit,
-                          ],
-                        );
-                      }
-                      return Row(
-                        children: [
-                          Expanded(child: summary),
-                          const SizedBox(width: AppSpacing.sm),
-                          limit,
-                        ],
-                      );
-                    },
-                  ),
-                ),
+                wipSection,
                 const SizedBox(height: AppSpacing.md),
-
-                // Filter Tabs & Batch Add Action
                 filterActions,
                 const SizedBox(height: AppSpacing.md),
-
-                // Add new card input bar
-                UiSurface(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.xs,
-                  ),
-                  color: tokens.panelElevated,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final input = UiTextField(
-                        controller: _newCardTitleController,
-                        onSubmitted: (_) => _addNewCard(),
-                        hint: 'Type card title and press Enter...',
-                      );
-                      final addButton = UiButton(
-                        onPressed: _addNewCard,
-                        variant: UiButtonVariant.primary,
-                        size: UiButtonSize.sm,
-                        child: const Text('Add Card'),
-                      );
-                      if (constraints.maxWidth < 420 && !shortCompactViewport) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.add_task_rounded,
-                                  color: tokens.textMuted,
-                                  size: 18,
-                                ),
-                                const SizedBox(width: AppSpacing.sm),
-                                Expanded(child: input),
-                              ],
-                            ),
-                            const SizedBox(
-                              height: AppSpacing.xs + AppSpacing.xxs,
-                            ),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: addButton,
-                            ),
-                          ],
-                        );
-                      }
-                      return Row(
-                        children: [
-                          Icon(
-                            Icons.add_task_rounded,
-                            color: tokens.textMuted,
-                            size: 18,
-                          ),
-                          const SizedBox(width: AppSpacing.sm),
-                          Expanded(child: input),
-                          const SizedBox(width: AppSpacing.sm),
-                          addButton,
-                        ],
-                      );
-                    },
-                  ),
-                ),
+                addCardInput,
                 const SizedBox(height: AppSpacing.md),
-
-                // Reorderable Card List
-                Expanded(
-                  child: filteredIndices.isEmpty
-                      ? Center(
-                          child: shortCompactViewport
-                              ? Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.inbox_outlined,
-                                      size: AppControlSize.compact,
-                                      color: tokens.textMuted.withValues(
-                                        alpha: 0.2,
-                                      ),
-                                    ),
-                                    const SizedBox(width: AppSpacing.sm),
-                                    Flexible(
-                                      child: Text(
-                                        'No cards found for current filter',
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: tokens.textMuted,
-                                          fontSize: AppTypography.labelSize,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                )
-                              : Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.inbox_outlined,
-                                      size: 42,
-                                      color: tokens.textMuted.withValues(
-                                        alpha: 0.2,
-                                      ),
-                                    ),
-                                    const SizedBox(height: AppSpacing.sm),
-                                    Text(
-                                      'No cards found for current filter',
-                                      style: TextStyle(
-                                        color: tokens.textMuted,
-                                        fontSize: AppTypography.labelSize,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                        )
-                      : ReorderableListView.builder(
-                          itemCount: filteredIndices.length,
-                          onReorderItem: (oldIndex, newIndex) {
-                            setState(() {
-                              final actualOld = filteredIndices[oldIndex];
-                              final actualNew = filteredIndices[newIndex];
-                              final moved = _cards.removeAt(actualOld);
-                              _cards.insert(actualNew, moved);
-                            });
-                            _syncChanges();
-                          },
-                          itemBuilder: (context, index) {
-                            final actualIndex = filteredIndices[index];
-                            final card = _cards[actualIndex];
-
-                            Color priorityColor = tokens.textMuted;
-                            String priorityLabel = '';
-                            switch (card.priority) {
-                              case ColumnCardPriority.high:
-                                priorityColor = tokens.danger;
-                                priorityLabel = 'HIGH';
-                                break;
-                              case ColumnCardPriority.medium:
-                                priorityColor = tokens.warning;
-                                priorityLabel = 'MED';
-                                break;
-                              case ColumnCardPriority.low:
-                                priorityColor = tokens.accent;
-                                priorityLabel = 'LOW';
-                                break;
-                              case ColumnCardPriority.none:
-                                break;
-                            }
-
-                            return Container(
-                              key: ValueKey(card.id),
-                              margin: const EdgeInsets.only(
-                                bottom: AppSpacing.sm,
-                              ),
-                              padding: const EdgeInsets.all(
-                                AppSpacing.sm + AppSpacing.xxs,
-                              ),
-                              decoration: BoxDecoration(
-                                color:
-                                    card.cardColor?.withValues(alpha: 0.15) ??
-                                    tokens.panelElevated,
-                                borderRadius: BorderRadius.circular(
-                                  tokens.controlRadius,
-                                ),
-                                border: Border.all(
-                                  color: card.cardColor ?? tokens.panelBorder,
-                                  width: card.cardColor != null
-                                      ? 1.4
-                                      : AppBorder.thin,
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.drag_indicator,
-                                    color: tokens.textMuted,
-                                    size: 18,
-                                  ),
-                                  const SizedBox(
-                                    width: AppSpacing.xs + AppSpacing.xxs,
-                                  ),
-                                  // Checkbox
-                                  UiCheckbox(
-                                    value: card.isDone,
-                                    semanticsLabel:
-                                        'Mark ${card.title} as done',
-                                    onChange: (_) => _toggleDone(actualIndex),
-                                  ),
-                                  const SizedBox(width: AppSpacing.xs),
-                                  // Card Content & Badges
-                                  Expanded(
-                                    child: GestureDetector(
-                                      onTap: () =>
-                                          _showCardDetailDialog(actualIndex),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              if (card.priority !=
-                                                  ColumnCardPriority.none)
-                                                Container(
-                                                  key: ValueKey(
-                                                    'column-card-priority-${card.id}',
-                                                  ),
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal:
-                                                            AppSpacing.xs,
-                                                        vertical:
-                                                            AppSpacing.xxs,
-                                                      ),
-                                                  margin: const EdgeInsets.only(
-                                                    right: AppSpacing.sm,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: priorityColor
-                                                        .withValues(alpha: 0.2),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          AppRadius.control,
-                                                        ),
-                                                    border: Border.all(
-                                                      color: priorityColor,
-                                                      width: AppBorder.thin,
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    priorityLabel,
-                                                    style: Theme.of(context)
-                                                        .textTheme
-                                                        .labelSmall!
-                                                        .copyWith(
-                                                          color: priorityColor,
-                                                          fontWeight:
-                                                              FontWeight.bold,
-                                                        ),
-                                                  ),
-                                                ),
-                                              Expanded(
-                                                child: Text(
-                                                  card.title,
-                                                  style: TextStyle(
-                                                    color: card.isDone
-                                                        ? tokens.textMuted
-                                                        : tokens.text,
-                                                    fontSize:
-                                                        AppTypography.bodySize,
-                                                    fontWeight: FontWeight.w600,
-                                                    decoration: card.isDone
-                                                        ? TextDecoration
-                                                              .lineThrough
-                                                        : null,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          if (card.description.isNotEmpty) ...[
-                                            const SizedBox(
-                                              height: AppSpacing.xxs,
-                                            ),
-                                            Tooltip(
-                                              message: card.description,
-                                              child: Text(
-                                                card.description,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodySmall!
-                                                    .copyWith(
-                                                      color: tokens.textMuted,
-                                                    ),
-                                              ),
-                                            ),
-                                          ],
-                                          if (card.storyPoints != null ||
-                                              card.tshirtSize != null ||
-                                              (card.statusTag != null &&
-                                                  card.statusTag!.isNotEmpty) ||
-                                              card.tags.isNotEmpty ||
-                                              card.dueDate != null ||
-                                              card.assignee != null) ...[
-                                            const SizedBox(
-                                              height:
-                                                  AppSpacing.xs +
-                                                  AppSpacing.xxs,
-                                            ),
-                                            Wrap(
-                                              spacing: AppSpacing.sm,
-                                              runSpacing: AppSpacing.xs,
-                                              children: [
-                                                if (card.storyPoints != null)
-                                                  UiBadge(
-                                                    '${card.storyPoints} pts',
-                                                    variant: UiBadgeVariant
-                                                        .secondary,
-                                                  ),
-                                                if (card.tshirtSize != null)
-                                                  UiBadge(
-                                                    card.tshirtSize!.label,
-                                                    variant:
-                                                        UiBadgeVariant.outline,
-                                                  ),
-                                                if (card.statusTag != null &&
-                                                    card.statusTag!.isNotEmpty)
-                                                  UiBadge(
-                                                    card.statusTag!,
-                                                    variant: UiBadgeVariant
-                                                        .secondary,
-                                                  ),
-                                                if (card.dueDate != null)
-                                                  Semantics(
-                                                    container: true,
-                                                    label:
-                                                        CreativeStudioLocalizations.of(
-                                                          context,
-                                                        ).columnCardDueDateSemantics(
-                                                          card.dueDate!,
-                                                        ),
-                                                    child: ExcludeSemantics(
-                                                      child: Row(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
-                                                          Icon(
-                                                            Icons.schedule,
-                                                            size: AppIconSize
-                                                                .small,
-                                                            color:
-                                                                tokens.warning,
-                                                          ),
-                                                          const SizedBox(
-                                                            width:
-                                                                AppSpacing.xs,
-                                                          ),
-                                                          Text(
-                                                            card.dueDate!,
-                                                            style: Theme.of(context)
-                                                                .textTheme
-                                                                .bodySmall!
-                                                                .copyWith(
-                                                                  color: tokens
-                                                                      .warning,
-                                                                ),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                if (card.assignee != null)
-                                                  Semantics(
-                                                    container: true,
-                                                    label:
-                                                        CreativeStudioLocalizations.of(
-                                                          context,
-                                                        ).columnCardAssigneeSemantics(
-                                                          card.assignee!,
-                                                        ),
-                                                    child: ExcludeSemantics(
-                                                      child: Row(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
-                                                          Icon(
-                                                            Icons
-                                                                .person_outline,
-                                                            size: AppIconSize
-                                                                .small,
-                                                            color:
-                                                                tokens.accent,
-                                                          ),
-                                                          const SizedBox(
-                                                            width:
-                                                                AppSpacing.xs,
-                                                          ),
-                                                          Flexible(
-                                                            child: ConstrainedBox(
-                                                              constraints:
-                                                                  const BoxConstraints(
-                                                                    maxWidth:
-                                                                        140,
-                                                                  ),
-                                                              child: Text(
-                                                                card.assignee!,
-                                                                style: Theme.of(context)
-                                                                    .textTheme
-                                                                    .bodySmall!
-                                                                    .copyWith(
-                                                                      color: tokens
-                                                                          .accent,
-                                                                    ),
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ...card.tags.map(
-                                                  (tag) => Semantics(
-                                                    container: true,
-                                                    label:
-                                                        CreativeStudioLocalizations.of(
-                                                          context,
-                                                        ).columnCardTagSemantics(
-                                                          tag,
-                                                        ),
-                                                    child: ExcludeSemantics(
-                                                      child: ConstrainedBox(
-                                                        constraints:
-                                                            const BoxConstraints(
-                                                              maxWidth: 120,
-                                                            ),
-                                                        child: Container(
-                                                          padding:
-                                                              const EdgeInsets.symmetric(
-                                                                horizontal:
-                                                                    AppSpacing
-                                                                        .xs,
-                                                                vertical:
-                                                                    AppSpacing
-                                                                        .xxs,
-                                                              ),
-                                                          decoration: BoxDecoration(
-                                                            color: tokens.panel,
-                                                            borderRadius:
-                                                                BorderRadius.circular(
-                                                                  AppRadius
-                                                                      .control,
-                                                                ),
-                                                          ),
-                                                          child: Text(
-                                                            tag,
-                                                            style:
-                                                                Theme.of(
-                                                                      context,
-                                                                    )
-                                                                    .textTheme
-                                                                    .labelSmall!
-                                                                    .copyWith(
-                                                                      color: tokens
-                                                                          .text,
-                                                                    ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  // Edit & Delete
-                                  UiIconButton(
-                                    icon: Icons.edit_outlined,
-                                    tooltip: 'Edit Card Detail',
-                                    onPressed: () =>
-                                        _showCardDetailDialog(actualIndex),
-                                  ),
-                                  UiIconButton(
-                                    icon: Icons.delete_outline,
-                                    tooltip: 'Delete Card',
-                                    variant: UiButtonVariant.destructive,
-                                    onPressed: () => _deleteCard(actualIndex),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                ),
+                if (detailsSection != null) ...[
+                  detailsSection,
+                  const SizedBox(height: AppSpacing.sm),
+                ],
+                Flexible(fit: FlexFit.tight, child: cardListContent),
               ],
-            ),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
+    return widget.embedded
+        ? content
+        : UiDialog(
+            constraints: AppResponsive.dialogConstraints(
+              context,
+              maxWidth: 720,
+              maxHeight: 660,
+            ),
+            builder: (context, style) => content,
+          );
   }
 
   Widget _buildFilterButton(String key, String label) {
@@ -1460,8 +1502,10 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
         setState(() => _filter = key);
         _syncChanges();
       },
-      variant: isSelected ? UiButtonVariant.primary : UiButtonVariant.outline,
-      size: UiButtonSize.sm,
+      variant: widget.embedded
+          ? (isSelected ? UiButtonVariant.secondary : UiButtonVariant.ghost)
+          : (isSelected ? UiButtonVariant.primary : UiButtonVariant.outline),
+      size: widget.embedded ? UiButtonSize.xs : UiButtonSize.sm,
       child: Text(label),
     );
   }

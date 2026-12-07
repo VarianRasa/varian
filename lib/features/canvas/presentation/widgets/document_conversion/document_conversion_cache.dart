@@ -36,7 +36,8 @@ class DocumentPreviewCache {
       }
       data['lastAccessAt'] = DateTime.now().toUtc().toIso8601String();
       await metadata.writeAsString(jsonEncode(data), flush: true);
-      return DocumentConversionResult(pdfPath: pdf.path, fromCache: true);
+      final bytes = Uint8List.fromList(await pdf.readAsBytes());
+      return DocumentConversionResult(pdfBytes: bytes, fromCache: true);
     } catch (_) {
       await _deletePair(key);
       return null;
@@ -73,7 +74,7 @@ class DocumentPreviewCache {
       flush: true,
     );
     await evict();
-    return DocumentConversionResult(pdfPath: pdf.path);
+    return DocumentConversionResult(pdfBytes: Uint8List.fromList(pdfBytes));
   }
 
   Future<void> evict() async {

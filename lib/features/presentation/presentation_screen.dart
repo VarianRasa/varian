@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart' hide Viewport;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -696,7 +697,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
                     borderRadius: BorderRadius.circular(tokens.controlRadius),
                   ),
                   child: UiIconButton(
-                    icon: Icons.close,
+                    icon: shadcn.LucideIcons.x,
                     iconSize: 16,
                     tooltip: 'Close overlay',
                     size: UiButtonSize.lg,
@@ -770,13 +771,13 @@ class _PresentationScreenState extends State<PresentationScreen> {
         title: const SizedBox.shrink(),
         showHeader: false,
         child: UiEmptyState(
-          icon: Icons.slideshow_outlined,
+          icon: shadcn.LucideIcons.squarePlay,
           title: 'No Frames Found for Presentation',
           message:
               'Add Frame containers on the canvas to use Presentation Mode.',
           action: UiButton(
             onPressed: () => Navigator.pop(context),
-            prefix: const Icon(Icons.arrow_back),
+            prefix: const Icon(shadcn.LucideIcons.chevronLeft),
             child: const Text('Return to Canvas'),
           ),
         ),
@@ -1055,8 +1056,8 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 _buildControlButton(
                                   tokens: tokens,
                                   icon: _deviceLandscape
-                                      ? Icons.stay_current_landscape
-                                      : Icons.stay_current_portrait,
+                                      ? shadcn.LucideIcons.tablet
+                                      : shadcn.LucideIcons.smartphone,
                                   tooltip: 'Toggle device orientation',
                                   onPressed: _toggleDeviceOrientation,
                                 ),
@@ -1071,7 +1072,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 const SizedBox(width: AppSpacing.sm),
                                 _buildControlButton(
                                   tokens: tokens,
-                                  icon: Icons.arrow_back,
+                                  icon: shadcn.LucideIcons.chevronLeft,
                                   tooltip: 'Previous Slide (Left Arrow)',
                                   onPressed: _currentFrameIndex > 0
                                       ? _prevSlide
@@ -1079,7 +1080,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 ),
                                 _buildControlButton(
                                   tokens: tokens,
-                                  icon: Icons.arrow_forward,
+                                  icon: shadcn.LucideIcons.chevronRight,
                                   tooltip: 'Next Slide (Right Arrow / Space)',
                                   onPressed:
                                       _currentFrameIndex < _frames.length - 1
@@ -1089,7 +1090,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 const SizedBox(width: AppSpacing.sm),
                                 _buildControlButton(
                                   tokens: tokens,
-                                  icon: Icons.highlight,
+                                  icon: shadcn.LucideIcons.lightbulb,
                                   tooltip: 'Toggle Laser Pointer',
                                   selected: _laserActive,
                                   onPressed: () => setState(() {
@@ -1100,7 +1101,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 const SizedBox(width: AppSpacing.sm),
                                 _buildControlButton(
                                   tokens: tokens,
-                                  icon: Icons.timeline_outlined,
+                                  icon: shadcn.LucideIcons.chartColumn,
                                   tooltip: 'Edit Storyboard Timeline',
                                   onPressed: _editTimeline,
                                 ),
@@ -1111,8 +1112,8 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                   ),
                                   tokens: tokens,
                                   icon: _isRecordingTalktrack
-                                      ? Icons.stop_circle_outlined
-                                      : Icons.fiber_manual_record_outlined,
+                                      ? shadcn.LucideIcons.circleStop
+                                      : shadcn.LucideIcons.circleDot,
                                   tooltip: _isRecordingTalktrack
                                       ? 'Stop Talktrack'
                                       : 'Record Talktrack',
@@ -1128,8 +1129,8 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                     ),
                                     tokens: tokens,
                                     icon: _isPlayingTalktrack
-                                        ? Icons.stop_outlined
-                                        : Icons.play_arrow_outlined,
+                                        ? shadcn.LucideIcons.square
+                                        : shadcn.LucideIcons.play,
                                     tooltip: _isPlayingTalktrack
                                         ? 'Stop Playback'
                                         : 'Play Talktrack',
@@ -1142,7 +1143,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 const SizedBox(width: AppSpacing.sm),
                                 _buildControlButton(
                                   tokens: tokens,
-                                  icon: Icons.close,
+                                  icon: shadcn.LucideIcons.x,
                                   tooltip: 'Exit Presentation (Esc)',
                                   destructive: true,
                                   onPressed: () => Navigator.pop(context),

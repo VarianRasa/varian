@@ -26,6 +26,10 @@ enum CanvasTool {
   parallelogram,
   connector,
   brush,
+  eraser,
+  highlight,
+  laser,
+  zoom,
   pen,
   component,
   comment,
@@ -58,6 +62,7 @@ enum CanvasTool {
   alignmentScale,
   spinnerWheel,
   aiFlowNode,
+  mathNode,
 }
 
 const double minBrushWidth = 1.0;
@@ -110,6 +115,7 @@ class ActiveBrushConfigNotifier extends StateNotifier<BrushConfig> {
   late final Future<void> ready;
   Future<void> _colorWriteQueue = Future<void>.value();
   bool _colorWasSet = false;
+  bool _hasStoredColor = false;
 
   ActiveBrushConfigNotifier() : super(const BrushConfig()) {
     ready = _loadColor();
@@ -137,12 +143,18 @@ class ActiveBrushConfigNotifier extends StateNotifier<BrushConfig> {
   void setSmoothCurves(bool smooth) =>
       state = state.copyWith(smoothCurves: smooth);
 
+  void setThemeDefaultColor(Color color) {
+    if (_colorWasSet || _hasStoredColor || state.color == color) return;
+    state = state.copyWith(color: color);
+  }
+
   Future<void> _loadColor() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (_colorWasSet) return;
       final storedColor = prefs.getInt(_brushColorKey);
       if (storedColor != null) {
+        _hasStoredColor = true;
         state = state.copyWith(color: Color(storedColor));
       }
     } catch (error) {
@@ -227,6 +239,8 @@ class CanvasToolHistoryNotifier
     }
   }
 }
+
+final isToolLockedProvider = StateProvider<bool>((ref) => false);
 
 final activeDiagramShapeProvider = StateProvider<DiagramShapeDefinition>(
   (ref) => DiagramShapeCatalog.resolve('rectangle'),

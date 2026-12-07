@@ -17,6 +17,12 @@ class CrdtDot implements Comparable<CrdtDot> {
     return counter.compareTo(other.counter);
   }
 
+  int compareTimestampTo(CrdtDot other) {
+    final counterOrder = counter.compareTo(other.counter);
+    if (counterOrder != 0) return counterOrder;
+    return actorId.compareTo(other.actorId);
+  }
+
   Map<String, dynamic> toJson() => {'actorId': actorId, 'counter': counter};
 
   factory CrdtDot.fromJson(Map<String, dynamic> json) => CrdtDot(
@@ -42,6 +48,13 @@ class CrdtVersionVector {
     : values = Map.unmodifiable({...values});
 
   int operator [](String actorId) => values[actorId] ?? 0;
+
+  int get nextCounter =>
+      values.values.fold(
+        0,
+        (maximum, counter) => counter > maximum ? counter : maximum,
+      ) +
+      1;
 
   bool satisfies(CrdtVersionVector required) =>
       required.values.entries.every((entry) => this[entry.key] >= entry.value);
@@ -105,9 +118,16 @@ enum CrdtOperationKind {
   strokeUpsert,
   strokeDelete,
   rasterOperation,
+  rasterReset,
+  assetUpsert,
+  assetDelete,
+  tokenUpsert,
+  tokenDelete,
   commentUpsert,
   commentDelete,
   commentReplyInsert,
+  commentReplyUpsert,
+  commentReplyDelete,
   commentReactionSet,
   commentResolveSet,
 }
@@ -168,6 +188,44 @@ class CrdtOperation {
     'field': field,
     'value': value,
   };
+
+  Map<String, dynamic> toPersistenceJson() => {
+    'v': 1,
+    'projectId': projectId,
+    'opId': opId,
+    'dot': dot.toJson(),
+    'dependencies': dependencies.toJson(),
+    'kind': kind.name,
+    'targetId': targetId,
+    'field': field,
+    'value': _persistenceValue(value),
+  };
+
+  static dynamic _persistenceValue(dynamic value) {
+    if (value is Map) {
+      return {
+        for (final entry in value.entries)
+          if (entry.key is String)
+            entry.key as String: _persistenceValue(entry.value),
+      };
+    }
+    if (value is List) {
+      return value.map(_persistenceValue).toList(growable: false);
+    }
+    return value;
+  }
+
+  CrdtOperation withDependencies(CrdtVersionVector nextDependencies) =>
+      CrdtOperation(
+        projectId: projectId,
+        opId: opId,
+        dot: dot,
+        dependencies: nextDependencies,
+        kind: kind,
+        targetId: targetId,
+        field: field,
+        value: value,
+      );
 
   String encode() => jsonEncode(toJson());
 

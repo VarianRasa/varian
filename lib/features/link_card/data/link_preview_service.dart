@@ -58,6 +58,28 @@ class LinkPreviewProxy {
     );
   }
 
+  static Uri? assetUriFor(String supabaseUrl, Uri source) {
+    final endpoint = endpointFor(supabaseUrl);
+    if (endpoint == null) return null;
+    final normalizedSource =
+        normalizeLinkPreviewAssetUri(source.toString()) ?? source;
+    if (normalizedSource.scheme == endpoint.scheme &&
+        normalizedSource.host == endpoint.host &&
+        normalizedSource.port == endpoint.port &&
+        normalizedSource.path == endpoint.path &&
+        normalizedSource.queryParameters.containsKey('asset')) {
+      return normalizedSource;
+    }
+    try {
+      final publicSource = normalizeLinkUrl(normalizedSource.toString());
+      return endpoint.replace(
+        queryParameters: {'asset': publicSource.toString()},
+      );
+    } on LinkUrlValidationException {
+      return null;
+    }
+  }
+
   Future<LinkPreviewMetadata> fetch(String input) async {
     final source = normalizeLinkUrl(input).toString();
     final response = await client

@@ -445,6 +445,7 @@ class AuthReturnPathStore {
 
   static const _key = 'auth_return_path';
   static const _ownerKey = 'auth_return_path_owner';
+  static const _envelopeVersion = 1;
   static Future<void>? _writeQueue;
 
   static Future<T> _enqueue<T>(Future<T> Function() operation) async {
@@ -460,9 +461,9 @@ class AuthReturnPathStore {
   }
 
   /// Stores a sanitized route and, once known, the account that initiated it.
-  /// The owner fence prevents a late account-A cleanup from consuming a path
-  /// saved by account B during a fast account switch. All two-key operations
-  /// are serialized so a replacement save cannot interleave with cleanup.
+  /// The path and owner are written as one JSON value so a process interruption
+  /// cannot expose an ownerless replacement route. Legacy two-key values are
+  /// still read and removed after a successful envelope write.
   static Future<void> save(String? path, {String? ownerAccountId}) {
     return _enqueue(() async {
       final safePath = AuthCallbackParser.safeLocalPath(path);
@@ -471,45 +472,44 @@ class AuthReturnPathStore {
       if (safePath == null) {
         await prefs.remove(_key);
         await prefs.remove(_ownerKey);
-      } else {
-        await prefs.setString(_key, safePath);
-        if (owner == null || owner.isEmpty) {
-          await prefs.remove(_ownerKey);
-        } else {
-          await prefs.setString(_ownerKey, owner);
-        }
+        return;
       }
+      await prefs.setString(
+        _key,
+        jsonEncode({
+          'version': _envelopeVersion,
+          'path': safePath,
+          if (owner != null && owner.isNotEmpty) 'owner': owner,
+        }),
+      );
+      await prefs.remove(_ownerKey);
     });
   }
 
   static Future<String?> consume({String? accountId}) {
     return _enqueue(() async {
       final prefs = await SharedPreferences.getInstance();
-      final owner = prefs.getString(_ownerKey);
+      final saved = _read(prefs);
       final normalizedAccountId = accountId?.trim();
-      if (owner != null &&
-          owner.isNotEmpty &&
+      if (saved.owner != null &&
           normalizedAccountId != null &&
-          normalizedAccountId != owner) {
+          normalizedAccountId != saved.owner) {
         return null;
       }
-      final safePath = AuthCallbackParser.safeLocalPath(prefs.getString(_key));
       await prefs.remove(_key);
       await prefs.remove(_ownerKey);
-      return safePath;
+      return saved.path;
     });
   }
 
   static Future<void> clear({String? expectedOwner}) {
     return _enqueue(() async {
       final prefs = await SharedPreferences.getInstance();
-      final owner = prefs.getString(_ownerKey);
+      final saved = _read(prefs);
       final normalizedExpectedOwner = expectedOwner?.trim();
       if (normalizedExpectedOwner != null &&
           normalizedExpectedOwner.isNotEmpty &&
-          (owner == null ||
-              owner.isEmpty ||
-              owner != normalizedExpectedOwner)) {
+          (saved.owner == null || saved.owner != normalizedExpectedOwner)) {
         // An account-fenced cleanup must never remove an ownerless path that a
         // replacement account may have saved during the switch.
         return;
@@ -527,23 +527,75 @@ class AuthReturnPathStore {
       final safePath = AuthCallbackParser.safeLocalPath(path);
       if (safePath == null) return;
       final prefs = await SharedPreferences.getInstance();
-      final currentPath = AuthCallbackParser.safeLocalPath(
-        prefs.getString(_key),
-      );
-      if (currentPath != safePath) return;
+      final saved = _read(prefs);
+      if (saved.path != safePath) return;
 
-      final owner = prefs.getString(_ownerKey);
       final normalizedExpectedOwner = expectedOwner?.trim();
       if (normalizedExpectedOwner != null &&
           normalizedExpectedOwner.isNotEmpty &&
-          (owner == null ||
-              owner.isEmpty ||
-              owner != normalizedExpectedOwner)) {
+          (saved.owner == null || saved.owner != normalizedExpectedOwner)) {
         return;
       }
       await prefs.remove(_key);
       await prefs.remove(_ownerKey);
     });
+  }
+
+  /// Clears an ownerless route only while the Supabase session is absent.
+  /// The session is checked before and after reading preferences so a late
+  /// sign-out cleanup cannot erase a route saved by a replacement account.
+  static Future<void> clearIfUnauthenticated() {
+    return _enqueue(() async {
+      if (_hasActiveSession()) return;
+      final prefs = await SharedPreferences.getInstance();
+      if (_hasActiveSession()) return;
+      final saved = _read(prefs);
+      if (saved.owner != null && saved.owner!.isNotEmpty) return;
+      if (_hasActiveSession()) return;
+      await prefs.remove(_key);
+      await prefs.remove(_ownerKey);
+    });
+  }
+
+  static bool _hasActiveSession() {
+    try {
+      final client = Supabase.instance.client;
+      return client.auth.currentSession != null ||
+          client.auth.currentUser != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static _AuthReturnPathValue _read(SharedPreferences prefs) {
+    final raw = prefs.getString(_key);
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded['version'] == _envelopeVersion) {
+          final path = AuthCallbackParser.safeLocalPath(
+            decoded['path'] as String?,
+          );
+          final owner = decoded['owner'] as String?;
+          final normalizedOwner = owner?.trim();
+          if (path != null &&
+              (normalizedOwner == null || normalizedOwner.isNotEmpty)) {
+            return _AuthReturnPathValue(
+              path: path,
+              owner: normalizedOwner?.isEmpty == true ? null : normalizedOwner,
+            );
+          }
+        }
+      } catch (_) {
+        // Fall through to the legacy representation and clear on consume.
+      }
+    }
+    return _AuthReturnPathValue(
+      path: AuthCallbackParser.safeLocalPath(raw),
+      owner: prefs.getString(_ownerKey)?.trim().isNotEmpty == true
+          ? prefs.getString(_ownerKey)!.trim()
+          : null,
+    );
   }
 }
 
@@ -584,6 +636,13 @@ class AuthCallbackSnapshot {
 /// Owns callback exchange for the app. Supabase URI detection is disabled so
 /// this coordinator can clear handled URL parameters and render failures
 /// without a duplicate SDK/custom callback race.
+class _AuthReturnPathValue {
+  final String? path;
+  final String? owner;
+
+  const _AuthReturnPathValue({required this.path, required this.owner});
+}
+
 class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
   final SupabaseClient? Function() _clientProvider;
   final Future<void> Function()? _ensureReady;

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:varian/app/theme.dart';
 
 import 'model3d_rendering.dart';
 
@@ -121,7 +122,7 @@ class _Model3DPreviewPaneState extends State<Model3DPreviewPane> {
               checkerDarkColor: checkerDarkColor,
             ),
           ),
-          if (texture != null) texture,
+          ?texture,
           if (snapshot.hasUv)
             CustomPaint(
               painter: _UvLayoutPainter(
@@ -132,39 +133,48 @@ class _Model3DPreviewPaneState extends State<Model3DPreviewPane> {
           if (!snapshot.hasUv)
             Center(
               child: Padding(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(AppSpacing.md),
                 child: Text(
                   'UV layout unavailable',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: widget.mutedColor, fontSize: 10),
+                  style: AppTypography.bodySmall(
+                    context,
+                    color: widget.mutedColor,
+                  ),
                 ),
               ),
             ),
           Positioned(
-            left: 6,
-            right: 6,
-            bottom: 6,
+            left: AppSpacing.xs + AppSpacing.xxs,
+            right: AppSpacing.xs + AppSpacing.xxs,
+            bottom: AppSpacing.xs + AppSpacing.xxs,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: widget.panelColor.withValues(alpha: 0.92),
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 border: Border.all(
                   color: widget.borderColor.withValues(alpha: 0.42),
                 ),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs + AppSpacing.xxs,
+                  vertical: AppSpacing.xs,
+                ),
                 child: Text(
                   snapshot.hasTexture
                       ? '${snapshot.channelLabel} • ${snapshot.textureWidth}×${snapshot.textureHeight}'
                       : '${snapshot.channelLabel} • scalar fallback',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: widget.foregroundColor,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style:
+                      AppTypography.bodySmall(
+                        context,
+                        color: widget.foregroundColor,
+                      ).copyWith(
+                        fontSize: AppTypography.metadataSize,
+                        fontWeight: FontWeight.w600,
+                      ),
                 ),
               ),
             ),
@@ -192,7 +202,7 @@ class _Model3DPreviewPaneState extends State<Model3DPreviewPane> {
       url,
       fit: BoxFit.contain,
       filterQuality: FilterQuality.medium,
-      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
     );
   }
 }

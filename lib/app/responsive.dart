@@ -3,13 +3,19 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'theme.dart';
+
 enum AppWindowClass { compact, medium, expanded, wide }
 
 abstract final class AppBreakpoints {
   static const compact = 600.0;
+  static const compactViewportHeight = 620.0;
   static const medium = 840.0;
   static const expanded = 1180.0;
   static const wide = 1440.0;
+  static const ultraWide = 1600.0;
+  static const compactPanelActions = 360.0;
+  static const compactStatusTabs = 420.0;
 
   const AppBreakpoints._();
 }
@@ -20,9 +26,7 @@ abstract final class AppResponsive {
     if (width < AppBreakpoints.compact) return AppWindowClass.compact;
     if (width < AppBreakpoints.medium) return AppWindowClass.medium;
     if (width < AppBreakpoints.expanded) return AppWindowClass.expanded;
-    return width < AppBreakpoints.wide
-        ? AppWindowClass.expanded
-        : AppWindowClass.wide;
+    return AppWindowClass.wide;
   }
 
   static bool isCompact(BuildContext context) =>
@@ -35,9 +39,6 @@ abstract final class AppResponsive {
       MediaQuery.sizeOf(context).width < AppBreakpoints.medium;
 
   static bool usesTouchLayout(BuildContext context) {
-    final size = MediaQuery.maybeSizeOf(context);
-    if (size != null && size.width <= AppBreakpoints.medium) return true;
-
     return switch (defaultTargetPlatform) {
       TargetPlatform.android ||
       TargetPlatform.iOS ||
@@ -49,16 +50,20 @@ abstract final class AppResponsive {
   static EdgeInsets pagePadding(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final horizontal = width < AppBreakpoints.compact
-        ? 16.0
+        ? AppSpacing.md
         : width < AppBreakpoints.expanded
-        ? 24.0
-        : 32.0;
-    final vertical = width < AppBreakpoints.compact ? 16.0 : 24.0;
+        ? AppSpacing.page
+        : AppSpacing.pageWide;
+    final vertical = width < AppBreakpoints.compact
+        ? AppSpacing.md
+        : AppSpacing.page;
     return EdgeInsets.symmetric(horizontal: horizontal, vertical: vertical);
   }
 
   static EdgeInsets dialogPadding(BuildContext context) => EdgeInsets.all(
-    MediaQuery.sizeOf(context).width < AppBreakpoints.compact ? 16.0 : 20.0,
+    MediaQuery.sizeOf(context).width < AppBreakpoints.compact
+        ? AppSpacing.md
+        : AppSpacing.page,
   );
 
   static double dialogWidth(
@@ -67,7 +72,9 @@ abstract final class AppResponsive {
     double? maxWidth,
   }) {
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final inset = viewportWidth < AppBreakpoints.compact ? 16.0 : 24.0;
+    final inset = viewportWidth < AppBreakpoints.compact
+        ? AppSpacing.md
+        : AppSpacing.page;
     final available = math.max(0.0, viewportWidth - inset * 2);
     return math
         .min(available, math.min(preferred, maxWidth ?? preferred))
@@ -80,7 +87,9 @@ abstract final class AppResponsive {
     double? maxHeight,
   }) {
     final viewportHeight = MediaQuery.sizeOf(context).height;
-    final verticalInset = viewportHeight < 560.0 ? 16.0 : 24.0;
+    final verticalInset = viewportHeight < 560.0
+        ? AppSpacing.md
+        : AppSpacing.page;
     final available = math.max(0.0, viewportHeight - verticalInset * 2);
     return math
         .min(available, math.min(preferred, maxHeight ?? preferred))
@@ -110,13 +119,17 @@ abstract final class AppResponsive {
 
   static double compactPanelWidth(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final horizontalInset = width < AppBreakpoints.compact ? 16.0 : 24.0;
+    final horizontalInset = width < AppBreakpoints.compact
+        ? AppSpacing.md
+        : AppSpacing.page;
     return (width - horizontalInset).clamp(0.0, 420.0).toDouble();
   }
 
   static double compactPanelHeight(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final available = (size.height - 24).clamp(0.0, double.infinity).toDouble();
+    final available = (size.height - AppSpacing.page)
+        .clamp(0.0, double.infinity)
+        .toDouble();
     final preferred = size.width < AppBreakpoints.compact
         ? size.height * 0.52
         : size.height * 0.46;

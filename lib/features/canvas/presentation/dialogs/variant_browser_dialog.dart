@@ -1,13 +1,14 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
 
+import '../../../../app/responsive.dart';
 import '../../../../app/theme.dart';
-import '../../../../app/widgets/forui_primitives.dart';
-import '../../../../domain/models/node.dart';
-import '../../../../domain/models/node_payload.dart';
-import '../../utils/canvas_image_cache.dart';
+import '../../../../app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 
 /// Browses the direct AI lineage of a canvas node and compares two image
 /// variants without changing the canvas selection until the user confirms.
@@ -16,12 +17,14 @@ class VariantBrowserDialog extends StatefulWidget {
   final List<CanvasNode> nodes;
   final ValueChanged<String> onSelectNode;
   final bool readOnly;
+  final CanvasImageCache? imageCache;
 
   const VariantBrowserDialog({
     required this.anchorNode,
     required this.nodes,
     required this.onSelectNode,
     this.readOnly = false,
+    this.imageCache,
     super.key,
   });
 
@@ -83,48 +86,49 @@ class _VariantBrowserDialogState extends State<VariantBrowserDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
     final imageCount = _members
         .where((node) => node.type == NodeType.image)
         .length;
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.82;
+    final maxHeight = AppResponsive.dialogHeight(
+      context,
+      preferred: MediaQuery.sizeOf(context).height * 0.82,
+    );
 
-    return FDialog(
+    return UiDialog(
       semanticsLabel: 'Variant browser',
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 760,
+        maxHeight: maxHeight,
+      ),
       builder: (context, style) => ConstrainedBox(
         constraints: BoxConstraints(maxWidth: 760, maxHeight: maxHeight),
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: AppResponsive.dialogPadding(context),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.account_tree_outlined, color: tokens.accent),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text('VARIANT BROWSER', style: style.titleTextStyle),
-                  ),
-                  UiBadge('$imageCount images'),
-                ],
+              AppDialogHeader(
+                title: 'VARIANT BROWSER',
+                subtitle:
+                    'Choose a result or compare two image variants before applying it.',
+                icon: LucideIcons.gitBranch,
+                trailing: UiBadge('$imageCount images'),
               ),
-              const SizedBox(height: 6),
-              Text(
-                'Choose a result or compare two image variants before applying it.',
-                style: TextStyle(color: tokens.textMuted, fontSize: 12),
-              ),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.md),
               Flexible(
                 child: ListView.separated(
                   itemCount: _members.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: AppSpacing.sm),
                   itemBuilder: (context, index) {
                     final node = _members[index];
                     final isSelected = node.id == _selectedId;
                     final isCompared = _compareIds.contains(node.id);
                     return _VariantRow(
                       node: node,
+                      imageCache: widget.imageCache,
                       selected: isSelected,
                       compared: isCompared,
                       compareEnabled: node.type == NodeType.image,
@@ -135,23 +139,25 @@ class _VariantBrowserDialogState extends State<VariantBrowserDialog> {
                 ),
               ),
               if (_compareIds.length == 2) ...[
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.lg),
                 _ComparePanel(
                   first: _nodeById(_compareIds[0]),
                   second: _nodeById(_compareIds[1]),
+                  imageCache: widget.imageCache,
                 ),
               ],
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              const SizedBox(height: AppSpacing.lg),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
                 children: [
                   UiButton(
-                    variant: FButtonVariant.ghost,
+                    variant: UiButtonVariant.ghost,
                     onPressed: () => Navigator.pop(context),
                     child: const Text('Close'),
                   ),
                   if (!widget.readOnly) ...[
-                    const SizedBox(width: 8),
                     UiButton(
                       key: const ValueKey('variant-select-action'),
                       onPressed: _members.any((node) => node.id == _selectedId)
@@ -160,7 +166,7 @@ class _VariantBrowserDialogState extends State<VariantBrowserDialog> {
                               Navigator.pop(context);
                             }
                           : null,
-                      prefix: const Icon(Icons.check, size: 16),
+                      prefix: const Icon(LucideIcons.check, size: 16),
                       child: const Text('Use selected variant'),
                     ),
                   ],
@@ -176,6 +182,7 @@ class _VariantBrowserDialogState extends State<VariantBrowserDialog> {
 
 class _VariantRow extends StatelessWidget {
   final CanvasNode node;
+  final CanvasImageCache? imageCache;
   final bool selected;
   final bool compared;
   final bool compareEnabled;
@@ -184,6 +191,7 @@ class _VariantRow extends StatelessWidget {
 
   const _VariantRow({
     required this.node,
+    this.imageCache,
     required this.selected,
     required this.compared,
     required this.compareEnabled,
@@ -193,7 +201,7 @@ class _VariantRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final label = node.name?.trim().isNotEmpty == true
         ? node.name!.trim()
         : '${node.type.name} ${node.id.substring(0, 4)}';
@@ -207,43 +215,53 @@ class _VariantRow extends StatelessWidget {
       container: true,
       label: '$label, $typeLabel${selected ? ', selected' : ''}',
       child: Material(
+        key: ValueKey('variant-row-surface-${node.id}'),
         color: selected
             ? tokens.accent.withValues(alpha: 0.12)
             : tokens.panelElevated,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
+        borderRadius: const BorderRadius.all(
+          Radius.circular(AppRadius.control),
+        ),
+        child: UiPressable(
           key: ValueKey('variant-row-${node.id}'),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: const BorderRadius.all(
+            Radius.circular(AppRadius.control),
+          ),
           onTap: onSelect,
           child: Padding(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(AppSpacing.sm),
             child: Row(
               children: [
-                _VariantThumbnail(node: node),
-                const SizedBox(width: 10),
+                _VariantThumbnail(node: node, imageCache: imageCache),
+                const SizedBox(width: AppSpacing.sm + AppSpacing.xxs),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: tokens.text,
-                          fontWeight: FontWeight.w600,
+                      Tooltip(
+                        message: label,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.text,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: AppSpacing.xs),
                       Text(
                         typeLabel,
-                        style: TextStyle(color: tokens.textMuted, fontSize: 11),
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                          color: tokens.textMuted,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 if (compareEnabled)
-                  FCheckbox(
+                  UiCheckbox(
                     key: ValueKey('compare-checkbox-${node.id}'),
                     value: compared,
                     semanticsLabel: 'Compare $label',
@@ -261,42 +279,53 @@ class _VariantRow extends StatelessWidget {
 class _ComparePanel extends StatelessWidget {
   final CanvasNode? first;
   final CanvasNode? second;
+  final CanvasImageCache? imageCache;
 
-  const _ComparePanel({required this.first, required this.second});
+  const _ComparePanel({
+    required this.first,
+    required this.second,
+    this.imageCache,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     return Container(
-      padding: const EdgeInsets.all(10),
+      key: const ValueKey('variant-compare-panel'),
+      padding: const EdgeInsets.all(AppSpacing.sm + AppSpacing.xxs),
       decoration: BoxDecoration(
         color: tokens.panelElevated,
-        border: Border.all(color: tokens.panelBorder),
-        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        borderRadius: BorderRadius.circular(AppRadius.panel),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             'SIDE-BY-SIDE COMPARE',
-            style: TextStyle(
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(
               color: tokens.text,
-              fontSize: 11,
               fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
+              letterSpacing: AppTypography.overlineTracking,
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: AppSpacing.xs),
           Text(
             '2 of 2 images selected',
-            style: TextStyle(color: tokens.textMuted, fontSize: 11),
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppSpacing.xs),
           Row(
             children: [
-              Expanded(child: _CompareImage(node: first)),
-              const SizedBox(width: 8),
-              Expanded(child: _CompareImage(node: second)),
+              Expanded(
+                child: _CompareImage(node: first, imageCache: imageCache),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: _CompareImage(node: second, imageCache: imageCache),
+              ),
             ],
           ),
         ],
@@ -307,21 +336,31 @@ class _ComparePanel extends StatelessWidget {
 
 class _CompareImage extends StatelessWidget {
   final CanvasNode? node;
+  final CanvasImageCache? imageCache;
 
-  const _CompareImage({required this.node});
+  const _CompareImage({required this.node, this.imageCache});
 
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 110,
-    child: _VariantThumbnail(node: node, expanded: true),
+    child: _VariantThumbnail(
+      node: node,
+      expanded: true,
+      imageCache: imageCache,
+    ),
   );
 }
 
 class _VariantThumbnail extends StatefulWidget {
   final CanvasNode? node;
   final bool expanded;
+  final CanvasImageCache? imageCache;
 
-  const _VariantThumbnail({required this.node, this.expanded = false});
+  const _VariantThumbnail({
+    required this.node,
+    this.expanded = false,
+    this.imageCache,
+  });
 
   @override
   State<_VariantThumbnail> createState() => _VariantThumbnailState();
@@ -330,22 +369,31 @@ class _VariantThumbnail extends StatefulWidget {
 class _VariantThumbnailState extends State<_VariantThumbnail> {
   ui.Image? _image;
 
+  CanvasImageCache get _cache => widget.imageCache ?? CanvasImageCache.instance;
+
   @override
   void initState() {
     super.initState();
-    CanvasImageCache.instance.addListener(_handleCacheUpdate);
+    _cache.addListener(_handleCacheUpdate);
     _load();
   }
 
   @override
   void didUpdateWidget(covariant _VariantThumbnail oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.node?.id != widget.node?.id) _load();
+    if (oldWidget.imageCache != widget.imageCache ||
+        _sourceKeyForNode(oldWidget.node) != _sourceKeyForNode(widget.node)) {
+      final oldCache = oldWidget.imageCache ?? CanvasImageCache.instance;
+      oldCache.removeListener(_handleCacheUpdate);
+      _cache.addListener(_handleCacheUpdate);
+      _image = null;
+      _load();
+    }
   }
 
   @override
   void dispose() {
-    CanvasImageCache.instance.removeListener(_handleCacheUpdate);
+    _cache.removeListener(_handleCacheUpdate);
     super.dispose();
   }
 
@@ -359,22 +407,33 @@ class _VariantThumbnailState extends State<_VariantThumbnail> {
     final node = widget.node;
     if (node?.payload is! ImagePayload) return;
     final payload = node!.payload as ImagePayload;
-    _image = CanvasImageCache.instance.getImage(_sourceKey(payload));
-    CanvasImageCache.instance.requestImage(
+    _image = _cache.getImage(_sourceKey(payload));
+    _cache.requestImage(
+      storagePath: payload.storagePath,
       localPath: payload.localPath,
       url: payload.url,
+      imageArtifactReference: payload.imageArtifactReference,
     );
   }
 
   ui.Image? _cachedImage() {
     final node = widget.node;
     if (node?.payload is! ImagePayload) return null;
-    return CanvasImageCache.instance.getImage(
-      _sourceKey(node!.payload as ImagePayload),
-    );
+    return _cache.getImage(_sourceKey(node!.payload as ImagePayload));
+  }
+
+  String? _sourceKeyForNode(CanvasNode? node) {
+    if (node?.payload is! ImagePayload) return null;
+    return _sourceKey(node!.payload as ImagePayload);
   }
 
   String? _sourceKey(ImagePayload payload) {
+    final artifactReference = payload.imageArtifactReference?.trim();
+    if (artifactReference != null && artifactReference.isNotEmpty) {
+      return artifactReference;
+    }
+    final storagePath = payload.storagePath?.trim();
+    if (storagePath != null && storagePath.isNotEmpty) return storagePath;
     final localPath = payload.localPath?.trim();
     if (localPath != null && localPath.isNotEmpty) return localPath;
     return payload.url?.trim();
@@ -382,7 +441,7 @@ class _VariantThumbnailState extends State<_VariantThumbnail> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final node = widget.node;
     final label = node?.type == NodeType.image ? 'Image preview' : 'No preview';
     return Semantics(
@@ -393,15 +452,15 @@ class _VariantThumbnailState extends State<_VariantThumbnail> {
         height: widget.expanded ? double.infinity : 56,
         decoration: BoxDecoration(
           color: tokens.canvas,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: tokens.panelBorder),
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
         ),
         clipBehavior: Clip.antiAlias,
         child: _image == null
             ? Icon(
                 node?.type == NodeType.image
-                    ? Icons.image_outlined
-                    : Icons.insert_drive_file_outlined,
+                    ? LucideIcons.image
+                    : LucideIcons.file,
                 color: tokens.textMuted,
                 size: widget.expanded ? 30 : 22,
               )

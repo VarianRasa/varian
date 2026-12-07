@@ -1,24 +1,65 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 import '../../../../data/remote/supabase_service.dart';
+import '../../../domain/utils/mime_signature.dart';
+export '../../../domain/utils/mime_signature.dart'
+    show assetBytesMatchMimeSignature;
+
+Future<Uint8List?> readPlatformFileBytes(
+  PlatformFile file, {
+  required int maxBytes,
+}) async {
+  if (maxBytes <= 0) return null;
+  final declaredLength = await file.length();
+  if (declaredLength <= 0 || declaredLength > maxBytes) return null;
+
+  final builder = BytesBuilder(copy: false);
+  var total = 0;
+  try {
+    await for (final chunk in file.readAsByteStream()) {
+      if (chunk.isEmpty) continue;
+      total += chunk.length;
+      if (total > maxBytes) return null;
+      builder.add(chunk);
+    }
+  } catch (_) {
+    return null;
+  }
+  if (total == 0) return null;
+  return builder.takeBytes();
+}
 
 class AssetPickerResult {
   final String name;
   final String? path;
   final String? remoteUrl;
+  final String? storagePath;
+
+  /// Allows the library service to clean up only paths created by this picker.
+  final bool storagePathOwned;
   final Uint8List? bytes;
   final int? size;
   final String? extension;
+  final String? errorMessage;
 
   AssetPickerResult({
     required this.name,
     this.path,
     this.remoteUrl,
+    this.storagePath,
+    this.storagePathOwned = false,
     this.bytes,
     this.size,
     this.extension,
-  });
+    this.errorMessage,
+  }) {
+    if (size != null && size! < 0) {
+      throw ArgumentError.value(size, 'size', 'File size cannot be negative.');
+    }
+  }
 
   String get formattedSize {
     final bytesCount = size ?? bytes?.lengthInBytes ?? 0;
@@ -43,13 +84,40 @@ class AssetPickerResult {
     return 'FILE';
   }
 
+  String get detectedMimeType {
+    final mimeName = extension?.trim().isNotEmpty == true && !name.contains('.')
+        ? '$name.$extension'
+        : name;
+    return inferAssetMimeType(mimeName);
+  }
+
+  /// Returns only stable metadata that can cross a durable boundary.
+  ///
+  /// Picker paths, provider URLs, and preview data URLs are runtime values.
+  /// Callers that need a durable local copy must materialize [bytes] through
+  /// the appropriate owned artifact store first.
+  String? get durableReference {
+    final storage = storagePath?.trim();
+    if (storage != null &&
+        storage.isNotEmpty &&
+        storage == storagePath &&
+        !storage.contains('?') &&
+        !storage.contains('#') &&
+        !storage.contains('\\')) {
+      return storagePath;
+    }
+    return null;
+  }
+
   String? get previewUrl {
     if (remoteUrl != null && remoteUrl!.isNotEmpty) {
       return remoteUrl;
     }
+    if (path != null && path!.isNotEmpty) return path;
     if (bytes != null && bytes!.isNotEmpty) {
       final base64Str = base64Encode(bytes!);
-      return 'data:image/png;base64,$base64Str';
+      final mimeType = detectedMimeType;
+      return 'data:$mimeType;base64,$base64Str';
     }
     return path;
   }
@@ -81,12 +149,16 @@ const _assetMimeTypes = {
   'html': 'text/html',
   'htm': 'text/html',
   'png': 'image/png',
+  'svg': 'image/svg+xml',
+  'bmp': 'image/bmp',
   'jpg': 'image/jpeg',
   'jpeg': 'image/jpeg',
   'webp': 'image/webp',
   'gif': 'image/gif',
   'mp4': 'video/mp4',
   'webm': 'video/webm',
+  'avi': 'video/x-msvideo',
+  'mkv': 'video/x-matroska',
   'mov': 'video/quicktime',
   'mp3': 'audio/mpeg',
   'wav': 'audio/wav',
@@ -94,6 +166,8 @@ const _assetMimeTypes = {
   'aac': 'audio/aac',
   'ogg': 'audio/ogg',
   'flac': 'audio/flac',
+  'glb': 'model/gltf-binary',
+  'gltf': 'model/gltf+json',
 };
 
 String inferAssetMimeType(
@@ -105,19 +179,39 @@ String inferAssetMimeType(
   return _assetMimeTypes[fileName.substring(dot + 1).toLowerCase()] ?? fallback;
 }
 
+String safeAssetStorageSegment(String value, {String fallback = 'asset'}) {
+  final normalized = value
+      .trim()
+      .replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_')
+      .replaceAll(RegExp(r'^\.+|\.+$'), '');
+  if (normalized.isEmpty) return fallback;
+  final end = normalized.length > 120 ? 120 : normalized.length;
+  return normalized.substring(0, end);
+}
+
 class AssetService {
+  static const _uuid = Uuid();
+  static const _managedStorageFolders = {
+    'images',
+    'files',
+    'audio',
+    'video',
+    'library',
+  };
+
   final SupabaseSyncService? syncService;
 
   AssetService([this.syncService]);
 
-  Future<Uint8List?> _extractBytes(PlatformFile file) async {
-    try {
-      final bytes = await file.readAsBytes();
-      return bytes.isEmpty ? null : bytes;
-    } catch (err) {
-      debugPrint('[AssetService] Failed to read picked file bytes: $err');
-      return null;
+  Future<Uint8List?> _extractBytes(
+    PlatformFile file, {
+    int maxBytes = 512 * 1024 * 1024,
+  }) async {
+    final bytes = await readPlatformFileBytes(file, maxBytes: maxBytes);
+    if (bytes == null) {
+      debugPrint('[AssetService] Failed to read picked file bytes.');
     }
+    return bytes;
   }
 
   String? _extension(PlatformFile file) {
@@ -129,7 +223,22 @@ class AssetService {
   Future<List<PlatformFile>?> _pickFiles({
     required FileType type,
     List<String>? allowedExtensions,
-  }) => FilePicker.pickFiles(type: type, allowedExtensions: allowedExtensions);
+    bool allowMultiple = false,
+  }) async {
+    if (allowMultiple) {
+      // file_picker v12 exposes multi-selection through pickFiles; its
+      // platform interface no longer accepts an allowMultiple argument.
+      return FilePicker.pickFiles(
+        type: type,
+        allowedExtensions: allowedExtensions,
+      );
+    }
+    final file = await FilePicker.pickFile(
+      type: type,
+      allowedExtensions: allowedExtensions,
+    );
+    return file == null ? null : [file];
+  }
 
   Future<int?> _size(PlatformFile file) async {
     try {
@@ -146,14 +255,22 @@ class AssetService {
   Future<AssetPickerResult> _result(
     PlatformFile file, {
     String? remoteUrl,
+    String? storagePath,
+    bool storagePathOwned = false,
     Uint8List? bytes,
+    int? size,
+    String? errorMessage,
+    bool includePath = true,
   }) async => AssetPickerResult(
     name: file.name,
-    path: kIsWeb ? (remoteUrl ?? '') : (remoteUrl ?? _path(file)),
+    path: includePath && !kIsWeb ? _path(file) : null,
     remoteUrl: remoteUrl,
+    storagePath: storagePath,
+    storagePathOwned: storagePathOwned,
     bytes: bytes,
-    size: await _size(file),
+    size: size ?? await _size(file),
     extension: _extension(file),
+    errorMessage: errorMessage,
   );
 
   Future<AssetPickerResult?> _pickAsset({
@@ -162,27 +279,200 @@ class AssetService {
     required String folder,
     required String fallbackMimeType,
     String? projectId,
+    String? storageFolder,
+    void Function(int completed, int total)? onProgress,
   }) async {
+    final results = await _pickAssets(
+      type: type,
+      allowedExtensions: allowedExtensions,
+      folder: folder,
+      fallbackMimeType: fallbackMimeType,
+      projectId: projectId,
+      storageFolder: storageFolder,
+      onProgress: onProgress,
+    );
+    if (results.isEmpty) return null;
+    final result = results.first;
+    if (result.errorMessage != null &&
+        result.durableReference == null &&
+        (result.bytes == null || result.bytes!.isEmpty)) {
+      return null;
+    }
+    return result;
+  }
+
+  Future<List<AssetPickerResult>> _pickAssets({
+    required FileType type,
+    List<String>? allowedExtensions,
+    required String folder,
+    required String fallbackMimeType,
+    String? projectId,
+    String? storageFolder,
+    bool allowMultiple = false,
+    void Function(int completed, int total)? onProgress,
+  }) async {
+    final normalizedStorageFolder = storageFolder?.trim().toLowerCase();
+    if (normalizedStorageFolder != null &&
+        (storageFolder != normalizedStorageFolder ||
+            !_managedStorageFolders.contains(normalizedStorageFolder))) {
+      throw ArgumentError.value(
+        storageFolder,
+        'storageFolder',
+        'Asset uploads must use a managed Storage namespace.',
+      );
+    }
+    final normalizedProjectId = projectId?.trim();
+    if (normalizedProjectId != null &&
+        (normalizedProjectId.isEmpty ||
+            projectId != normalizedProjectId ||
+            safeAssetStorageSegment(normalizedProjectId, fallback: '') !=
+                normalizedProjectId)) {
+      throw ArgumentError.value(
+        projectId,
+        'projectId',
+        'Asset uploads require a path-safe project identifier.',
+      );
+    }
+    final expectedUserId = syncService?.currentUserId;
     final files = await _pickFiles(
       type: type,
       allowedExtensions: allowedExtensions,
+      allowMultiple: allowMultiple,
     );
-    if (files == null || files.isEmpty) return null;
+    if (files == null || files.isEmpty) return const [];
 
-    final file = files.first;
-    final bytes = await _extractBytes(file);
-    String? remoteUrl;
-    if (syncService != null && syncService!.isConfigured && bytes != null) {
-      final path =
-          '${projectId ?? 'global'}/$folder/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
-      remoteUrl = await syncService!.uploadAsset(
-        bucket: 'assets',
-        path: path,
-        bytes: bytes,
-        contentType: inferAssetMimeType(file.name, fallback: fallbackMimeType),
-      );
+    var cloudUploadAuthorized = false;
+    var cloudAuthorizationFailed = false;
+    if (syncService?.isConfigured == true && normalizedProjectId != null) {
+      if (expectedUserId != null && expectedUserId.isNotEmpty) {
+        try {
+          await syncService!.verifyProjectOwnership(
+            normalizedProjectId,
+            expectedUserId: expectedUserId,
+          );
+          cloudUploadAuthorized = true;
+        } catch (_) {
+          // Keep the picked bytes locally when cloud ownership is not verified.
+          cloudAuthorizationFailed = true;
+        }
+      } else {
+        cloudAuthorizationFailed = true;
+      }
     }
-    return _result(file, remoteUrl: remoteUrl, bytes: bytes);
+
+    final results = <AssetPickerResult>[];
+    if (cloudAuthorizationFailed) {
+      debugPrint('[AssetService] Project ownership was not verified.');
+    }
+    for (var index = 0; index < files.length; index++) {
+      final file = files[index];
+      final fileSize = await _size(file);
+      if (fileSize != null && fileSize > 512 * 1024 * 1024) {
+        results.add(
+          await _result(
+            file,
+            size: fileSize,
+            errorMessage: 'File exceeds the 512 MB upload limit.',
+            includePath: false,
+          ),
+        );
+        onProgress?.call(index + 1, files.length);
+        continue;
+      }
+      final bytes = await readPlatformFileBytes(
+        file,
+        maxBytes: 512 * 1024 * 1024,
+      );
+      String? readError;
+      if (bytes == null) {
+        readError = fileSize == null || fileSize <= 0
+            ? 'File could not be read.'
+            : 'File is empty or exceeds the 512 MB upload limit.';
+      }
+      if (readError != null || bytes == null) {
+        results.add(
+          await _result(
+            file,
+            size: fileSize,
+            errorMessage: readError ?? 'File is empty.',
+            includePath: false,
+          ),
+        );
+        onProgress?.call(index + 1, files.length);
+        continue;
+      }
+      if (bytes.lengthInBytes > 512 * 1024 * 1024) {
+        results.add(
+          await _result(
+            file,
+            size: bytes.lengthInBytes,
+            errorMessage: 'File exceeds the 512 MB upload limit.',
+            includePath: false,
+          ),
+        );
+        onProgress?.call(index + 1, files.length);
+        continue;
+      }
+      final mimeType = inferAssetMimeType(
+        file.name,
+        fallback: fallbackMimeType,
+      );
+      if (!assetBytesMatchMimeSignature(bytes, mimeType)) {
+        results.add(
+          await _result(
+            file,
+            size: bytes.lengthInBytes,
+            errorMessage: 'File contents do not match its MIME type.',
+            includePath: false,
+          ),
+        );
+        onProgress?.call(index + 1, files.length);
+        continue;
+      }
+      String? storagePath;
+      String? errorMessage = cloudAuthorizationFailed
+          ? 'Cloud upload skipped because project ownership could not be verified.'
+          : null;
+      if (cloudUploadAuthorized &&
+          syncService != null &&
+          normalizedProjectId != null &&
+          expectedUserId != null) {
+        final candidatePath =
+            '${safeAssetStorageSegment(normalizedProjectId, fallback: 'global')}/${normalizedStorageFolder ?? folder}/${_uuid.v4()}_${safeAssetStorageSegment(file.name)}';
+        try {
+          final uploadedPath = await syncService!.uploadAssetForProjectEditor(
+            bucket: 'assets',
+            path: candidatePath,
+            bytes: bytes,
+            contentType: mimeType,
+            upsert: false,
+            expectedUserId: expectedUserId,
+          );
+          if (uploadedPath?.trim() == candidatePath) {
+            storagePath = uploadedPath;
+          } else {
+            errorMessage =
+                'Cloud upload failed; kept an offline copy when possible.';
+          }
+        } catch (error) {
+          debugPrint('[AssetService] Cloud upload failed: $error');
+          errorMessage =
+              'Cloud upload failed; kept an offline copy when possible.';
+        }
+      }
+      results.add(
+        await _result(
+          file,
+          remoteUrl: null,
+          storagePath: storagePath,
+          storagePathOwned: storagePath != null,
+          bytes: bytes,
+          errorMessage: errorMessage,
+        ),
+      );
+      onProgress?.call(index + 1, files.length);
+    }
+    return results;
   }
 
   Future<AssetPickerResult?> pickImage({String? projectId}) => _pickAsset(
@@ -193,11 +483,42 @@ class AssetService {
     projectId: projectId,
   );
 
-  Future<AssetPickerResult?> pickAnyFile({String? projectId}) => _pickAsset(
+  Future<List<AssetPickerResult>> pickImages({
+    String? projectId,
+    void Function(int completed, int total)? onProgress,
+  }) => _pickAssets(
+    type: FileType.custom,
+    allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
+    folder: 'images',
+    fallbackMimeType: 'image/png',
+    projectId: projectId,
+    allowMultiple: true,
+    onProgress: onProgress,
+  );
+
+  Future<AssetPickerResult?> pickAnyFile({
+    String? projectId,
+    String storageFolder = 'files',
+  }) => _pickAsset(
     type: FileType.any,
     folder: 'files',
     fallbackMimeType: 'application/octet-stream',
     projectId: projectId,
+    storageFolder: storageFolder,
+  );
+
+  Future<List<AssetPickerResult>> pickAnyFiles({
+    String? projectId,
+    String storageFolder = 'library',
+    void Function(int completed, int total)? onProgress,
+  }) => _pickAssets(
+    type: FileType.any,
+    folder: 'files',
+    fallbackMimeType: 'application/octet-stream',
+    projectId: projectId,
+    storageFolder: storageFolder,
+    allowMultiple: true,
+    onProgress: onProgress,
   );
 
   Future<AssetPickerResult?> pickGlb() async {
@@ -207,7 +528,15 @@ class AssetService {
     );
     if (files == null || files.isEmpty) return null;
     final file = files.first;
-    return _result(file, bytes: await _extractBytes(file));
+    final size = await _size(file);
+    if (size != null && size > 512 * 1024 * 1024) return null;
+    final bytes = await _extractBytes(file, maxBytes: 512 * 1024 * 1024);
+    if (bytes == null ||
+        bytes.lengthInBytes > 512 * 1024 * 1024 ||
+        !assetBytesMatchMimeSignature(bytes, 'model/gltf-binary')) {
+      return null;
+    }
+    return _result(file, bytes: bytes, size: bytes.lengthInBytes);
   }
 
   Future<AssetPickerResult?> pickVideo({String? projectId}) => _pickAsset(

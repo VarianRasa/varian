@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:uuid/uuid.dart';
+
+import '../../../domain/models/durable_asset_reference.dart';
 import 'video_media_validation.dart';
 import 'video_provider.dart';
 
@@ -36,6 +39,7 @@ class VideoArtifact {
 
 abstract interface class VideoArtifactStore {
   Future<VideoArtifact> save(Uint8List bytes, {String fileName});
+  Future<VideoArtifact?> hydrate(String reference, {String? fileName});
   Future<bool> exists(VideoArtifact artifact);
   Future<Uint8List?> read(VideoArtifact artifact);
   Future<void> dispose(VideoArtifact artifact);
@@ -43,7 +47,7 @@ abstract interface class VideoArtifactStore {
 
 class MemoryVideoArtifactStore implements VideoArtifactStore {
   final Map<String, Uint8List> _items = {};
-  int _nextId = 0;
+  final Set<VideoArtifact> _disposedHandles = Set<VideoArtifact>.identity();
 
   @override
   Future<VideoArtifact> save(
@@ -52,34 +56,50 @@ class MemoryVideoArtifactStore implements VideoArtifactStore {
   }) async {
     validateVideoArtifactBytes(bytes);
     final safeName = sanitizeVideoFileName(fileName);
-    final path = 'memory://${_nextId++}/$safeName';
-    _items[path] = Uint8List.fromList(bytes);
+    final reference = 'varian-video://${const Uuid().v4()}';
+    _items[reference] = Uint8List.fromList(bytes);
     return VideoArtifact(
-      path: path,
-      reference: path,
+      path: reference,
+      reference: reference,
       bytes: Uint8List.fromList(bytes),
       fileName: safeName,
     );
   }
 
   @override
+  Future<VideoArtifact?> hydrate(String reference, {String? fileName}) async {
+    final normalized = validVideoArtifactReference(reference);
+    if (normalized == null || !_items.containsKey(normalized)) return null;
+    return VideoArtifact(
+      path: normalized,
+      reference: normalized,
+      fileName: sanitizeVideoFileName(fileName ?? 'video.mp4'),
+    );
+  }
+
+  @override
   Future<bool> exists(VideoArtifact artifact) async {
+    final reference = validVideoArtifactReference(artifact.reference);
+    if (reference != null && _items.containsKey(reference)) return true;
     if (artifact.path == null) return artifact.bytes?.isNotEmpty == true;
     return _items.containsKey(artifact.path);
   }
 
   @override
   Future<Uint8List?> read(VideoArtifact artifact) async {
+    if (_disposedHandles.contains(artifact)) return null;
     final path = artifact.path;
     if (path != null && _items[path] != null) {
       return Uint8List.fromList(_items[path]!);
     }
-    return artifact.bytes == null ? null : Uint8List.fromList(artifact.bytes!);
+    return null;
   }
 
   @override
   Future<void> dispose(VideoArtifact artifact) async {
-    if (artifact.path != null) _items.remove(artifact.path);
+    _disposedHandles.add(artifact);
+    // A hydrated handle can point at a document-referenced durable artifact.
+    // Releasing that handle must not delete the source bytes.
   }
 }
 

@@ -142,7 +142,7 @@ class CrdtTextSequence {
     if (atom == null) return;
     if (atom.deleted &&
         atom.deleteDot != null &&
-        atom.deleteDot!.compareTo(deleteDot) >= 0) {
+        atom.deleteDot!.compareTimestampTo(deleteDot) >= 0) {
       return;
     }
     _atoms[target.key] = atom.copyWith(deleted: true, deleteDot: deleteDot);
@@ -157,7 +157,7 @@ class CrdtTextSequence {
     final atom = _atoms[target.key];
     if (atom == null) return;
     final current = atom.formats[key];
-    if (current != null && current.dot.compareTo(dot) >= 0) return;
+    if (current != null && current.dot.compareTimestampTo(dot) >= 0) return;
     _atoms[target.key] = atom.copyWith(
       formats: {
         ...atom.formats,
@@ -201,14 +201,18 @@ class CrdtTextSequence {
     }
 
     final ordered = <CrdtTextAtom>[];
-    void visit(CrdtDot? parent) {
-      for (final child in children[parent?.key] ?? const <CrdtTextAtom>[]) {
-        ordered.add(child);
-        visit(child.id);
+    final pending = <CrdtTextAtom>[];
+    for (final root in (children[null] ?? const <CrdtTextAtom>[]).reversed) {
+      pending.add(root);
+    }
+    while (pending.isNotEmpty) {
+      final atom = pending.removeLast();
+      ordered.add(atom);
+      for (final child
+          in (children[atom.id.key] ?? const <CrdtTextAtom>[]).reversed) {
+        pending.add(child);
       }
     }
-
-    visit(null);
     return ordered;
   }
 }

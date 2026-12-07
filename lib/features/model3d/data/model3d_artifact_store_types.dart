@@ -1,5 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:uuid/uuid.dart';
+
+import '../../../domain/models/durable_asset_reference.dart';
 import 'model3d_validation.dart';
 
 class Model3DArtifact {
@@ -24,6 +27,7 @@ class Model3DArtifact {
 
 abstract interface class Model3DArtifactStore {
   Future<Model3DArtifact> save(Uint8List bytes, {String fileName});
+  Future<Model3DArtifact?> hydrate(String reference, {String? fileName});
   Future<bool> exists(Model3DArtifact artifact);
   Future<Uint8List?> read(Model3DArtifact artifact);
   Future<void> dispose(Model3DArtifact artifact);
@@ -31,7 +35,7 @@ abstract interface class Model3DArtifactStore {
 
 class MemoryModel3DArtifactStore implements Model3DArtifactStore {
   final Map<String, Uint8List> _items = {};
-  int _nextId = 0;
+  final Set<Model3DArtifact> _disposedHandles = Set<Model3DArtifact>.identity();
 
   @override
   Future<Model3DArtifact> save(
@@ -40,13 +44,27 @@ class MemoryModel3DArtifactStore implements Model3DArtifactStore {
   }) async {
     validateGlbBytes(bytes);
     final safeName = sanitizeModel3DFileName(fileName);
-    final path = 'memory://${_nextId++}/$safeName';
-    _items[path] = Uint8List.fromList(bytes);
+    final reference = 'varian-model3d://${const Uuid().v4()}';
+    _items[reference] = Uint8List.fromList(bytes);
     return Model3DArtifact(
-      path: path,
-      reference: path,
+      path: reference,
+      reference: reference,
       bytes: Uint8List.fromList(bytes),
       fileName: safeName,
+    );
+  }
+
+  @override
+  Future<Model3DArtifact?> hydrate(String reference, {String? fileName}) async {
+    final normalized = validModel3DArtifactReference(reference);
+    if (normalized == null) return null;
+    final bytes = _items[normalized];
+    if (bytes == null) return null;
+    return Model3DArtifact(
+      path: normalized,
+      reference: normalized,
+      bytes: Uint8List.fromList(bytes),
+      fileName: fileName ?? 'model.glb',
     );
   }
 
@@ -59,6 +77,7 @@ class MemoryModel3DArtifactStore implements Model3DArtifactStore {
 
   @override
   Future<Uint8List?> read(Model3DArtifact artifact) async {
+    if (_disposedHandles.contains(artifact)) return null;
     final path = artifact.path;
     final bytes = path == null ? null : _items[path];
     if (bytes != null) return Uint8List.fromList(bytes);
@@ -67,6 +86,8 @@ class MemoryModel3DArtifactStore implements Model3DArtifactStore {
 
   @override
   Future<void> dispose(Model3DArtifact artifact) async {
-    if (artifact.path != null) _items.remove(artifact.path);
+    _disposedHandles.add(artifact);
+    // Model references are durable document data. Releasing a hydrated handle
+    // must not delete bytes that a reopened document still needs.
   }
 }

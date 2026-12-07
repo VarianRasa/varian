@@ -7,6 +7,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/document_conversion/document_conversion_cache.dart';
 import 'package:varian/features/canvas/presentation/widgets/document_conversion/document_conversion_models.dart';
 import 'package:varian/features/canvas/presentation/widgets/document_conversion/document_source_resolver.dart';
+import 'package:varian/features/canvas/presentation/widgets/file_preview/transient_file_source_resolver.dart';
 
 DocumentConversionService createDocumentConversionService() =>
     IoDocumentConversionService();
@@ -17,13 +18,19 @@ class IoDocumentConversionService implements DocumentConversionService {
   final Duration timeout;
 
   @override
-  Future<DocumentConversionResult> convertToPdf(FilePayload payload) async {
+  Future<DocumentConversionResult> convertToPdf(
+    FilePayload payload, {
+    TransientFileSourceResolver? sourceResolver,
+  }) async {
     final source = await resolveDocumentSource(
       payload,
-      readLocal: (path) async {
-        final file = File(path);
-        return await file.exists() ? file.readAsBytes() : null;
-      },
+      sourceResolver: sourceResolver,
+      readLocal: sourceResolver == null
+          ? (path) async {
+              final file = File(path);
+              return await file.exists() ? file.readAsBytes() : null;
+            }
+          : null,
     );
     final cacheRoot = Directory(
       p.join(
@@ -90,7 +97,7 @@ class IoDocumentConversionService implements DocumentConversionService {
         );
       }
       final bytes = Uint8List.fromList(await pdf.readAsBytes());
-      return cache.store(
+      return await cache.store(
         key: key,
         pdfBytes: bytes,
         extension: source.extension,

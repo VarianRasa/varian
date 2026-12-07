@@ -104,9 +104,14 @@ final class ProjectDurableDatabase extends GeneratedDatabase {
 /// stale autosave, recovery write, or queue retry unable to land in another
 /// project record.
 final class DurableProjectStore {
-  DurableProjectStore({ProjectDurableDatabase? database})
-    : _database = database ?? ProjectDurableDatabase(_openConnection());
+  DurableProjectStore({
+    ProjectDurableDatabase? database,
+    this.beforeSnapshotWrite,
+  }) : _database = database ?? ProjectDurableDatabase(_openConnection());
 
+  /// Optional fault-injection seam used by lifecycle tests to hold a durable
+  /// transaction open. Production stores leave it null.
+  final Future<void> Function()? beforeSnapshotWrite;
   final ProjectDurableDatabase _database;
   Future<void>? _ready;
   bool _closed = false;
@@ -143,14 +148,80 @@ final class DurableProjectStore {
     final raw = await readDocument(projectId);
     if (raw == null) return null;
     try {
-      return CanvasDocument.fromJson(jsonDecode(raw));
+      return _decodeDocumentForProject(raw, projectId);
     } catch (error) {
       final recovery = await readRecovery(projectId);
       if (recovery == null) rethrow;
       try {
-        return CanvasDocument.fromJson(jsonDecode(recovery));
+        return _decodeDocumentForProject(recovery, projectId);
       } catch (_) {
         Error.throwWithStackTrace(error, StackTrace.current);
+      }
+    }
+  }
+
+  CanvasDocument _decodeDocumentForProject(String payload, String projectId) {
+    final decoded = jsonDecode(payload);
+    if (decoded is! Map) {
+      throw const FormatException('Durable document payload is not an object.');
+    }
+    final document = CanvasDocument.fromJson(
+      Map<String, dynamic>.from(decoded),
+    );
+    if (document.projectId != projectId) {
+      throw const FormatException('Durable document project mismatch.');
+    }
+    return document;
+  }
+
+  /// Validates the identity field when a raw compatibility payload has one.
+  ///
+  /// The low-level write APIs still accept legacy or intentionally opaque JSON
+  /// so migration can preserve bytes. Typed save APIs and all document reads
+  /// perform full [CanvasDocument] decoding and reject mismatched projects.
+  void _validateDocumentPayload(String payload, String projectId) {
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is! Map) return;
+      final embeddedProjectId = decoded['projectId'];
+      if (embeddedProjectId is String && embeddedProjectId != projectId) {
+        throw const FormatException('Durable document project mismatch.');
+      }
+    } on FormatException catch (error) {
+      if (error.message.contains('project mismatch')) rethrow;
+      // Preserve malformed legacy bytes for the recovery reader.
+    }
+  }
+
+  void _validateRecoveryPayload(String payload, String projectId) {
+    _validateDocumentPayload(payload, projectId);
+  }
+
+  void _validateSnapshotRecords(
+    Iterable<DocumentSnapshotRecord> records,
+    String projectId,
+  ) {
+    for (final record in records) {
+      if (record.document.projectId != projectId) {
+        throw StateError(
+          'Durable snapshot ${record.id} belongs to another project.',
+        );
+      }
+    }
+  }
+
+  void _validateSnapshotJson(String payload, String projectId) {
+    final decoded = jsonDecode(payload);
+    // Raw compatibility callers may store an opaque object. Typed history
+    // methods validate every DocumentSnapshotRecord before reaching this seam.
+    if (decoded is! List) return;
+    for (final value in decoded) {
+      if (value is! Map) continue;
+      final document = value['document'];
+      if (document is! Map) continue;
+      final embeddedProjectId = document['projectId'];
+      if (embeddedProjectId is String && embeddedProjectId != projectId) {
+        throw const FormatException('Durable snapshot project mismatch.');
       }
     }
   }
@@ -162,15 +233,33 @@ final class DurableProjectStore {
     final normalized = navigation == null
         ? document
         : document.copyWith(navigation: navigation.toJson());
-    final encoded = jsonEncode(normalized.toJson());
+    final encoded = jsonEncode(normalized.toPersistenceJson());
+    var recoveryJson = encoded;
+
+    // Keep the last validated primary document as the recovery point. Using
+    // the incoming payload for both records makes recovery useless when the
+    // new write is corrupt or only partially serialized by a caller.
+    final previousJson = await readDocument(normalized.projectId);
+    if (previousJson != null) {
+      try {
+        final previous = _decodeDocumentForProject(
+          previousJson,
+          normalized.projectId,
+        );
+        recoveryJson = jsonEncode(previous.toPersistenceJson());
+      } catch (_) {
+        // A malformed legacy primary must not replace a valid recovery point.
+      }
+    }
+
     await writeProjectSnapshot(
       projectId: normalized.projectId,
       documentJson: encoded,
-      recoveryJson: encoded,
+      recoveryJson: recoveryJson,
       documentSchemaVersion: normalized.schemaVersion,
       recoverySchemaVersion: normalized.schemaVersion,
       viewportJson: jsonEncode(normalized.viewport.toJson()),
-      assetIndexJson: jsonEncode(normalized.assets.toJson()),
+      assetIndexJson: jsonEncode(normalized.assets.toPersistenceJson()),
     );
   }
 
@@ -179,11 +268,13 @@ final class DurableProjectStore {
     if (raw == null || raw.isEmpty) return const [];
     final decoded = jsonDecode(raw);
     if (decoded is! List) return const [];
-    return [
+    final records = [
       for (final item in decoded)
         if (item is Map)
           DocumentSnapshotRecord.fromJson(Map<String, dynamic>.from(item)),
     ];
+    _validateSnapshotRecords(records, projectId);
+    return records;
   }
 
   Future<void> saveHistory(
@@ -191,10 +282,13 @@ final class DurableProjectStore {
     Iterable<DocumentSnapshotRecord> records,
   ) async {
     final bounded = records.toList(growable: false);
+    _validateSnapshotRecords(bounded, projectId);
     await writeHistory(
       projectId: projectId,
       historyJson: jsonEncode(
-        bounded.map((record) => record.toJson()).toList(growable: false),
+        bounded
+            .map((record) => record.toPersistenceJson())
+            .toList(growable: false),
       ),
     );
   }
@@ -206,21 +300,27 @@ final class DurableProjectStore {
     if (raw == null || raw.isEmpty) return const [];
     final decoded = jsonDecode(raw);
     if (decoded is! List) return const [];
-    return [
+    final records = [
       for (final item in decoded)
         if (item is Map)
           DocumentSnapshotRecord.fromJson(Map<String, dynamic>.from(item)),
     ];
+    _validateSnapshotRecords(records, projectId);
+    return records;
   }
 
   Future<void> saveAutoCheckpoints(
     String projectId,
     Iterable<DocumentSnapshotRecord> records,
   ) async {
+    final bounded = records.toList(growable: false);
+    _validateSnapshotRecords(bounded, projectId);
     await writeAutoCheckpoint(
       projectId: projectId,
       checkpointJson: jsonEncode(
-        records.map((record) => record.toJson()).toList(growable: false),
+        bounded
+            .map((record) => record.toPersistenceJson())
+            .toList(growable: false),
       ),
     );
   }
@@ -229,12 +329,15 @@ final class DurableProjectStore {
     required String projectId,
     required String documentJson,
     int schemaVersion = 1,
-  }) => _put(
-    projectId: projectId,
-    kind: DurableProjectRecordKind.document,
-    payload: documentJson,
-    schemaVersion: schemaVersion,
-  );
+  }) {
+    _validateDocumentPayload(documentJson, projectId);
+    return _put(
+      projectId: projectId,
+      kind: DurableProjectRecordKind.document,
+      payload: documentJson,
+      schemaVersion: schemaVersion,
+    );
+  }
 
   Future<String?> readDocument(String projectId) =>
       _get(projectId: projectId, kind: DurableProjectRecordKind.document);
@@ -253,6 +356,8 @@ final class DurableProjectStore {
     String? assetIndexJson,
   }) async {
     _validateProjectId(projectId);
+    _validateDocumentPayload(documentJson, projectId);
+    _validateRecoveryPayload(recoveryJson, projectId);
     if (documentJson.isEmpty) {
       throw ArgumentError.value(
         documentJson,
@@ -268,6 +373,7 @@ final class DurableProjectStore {
       );
     }
     await _ensureReady();
+    await beforeSnapshotWrite?.call();
     await _database.transaction(() async {
       await _putUnlocked(
         projectId: projectId,
@@ -304,12 +410,15 @@ final class DurableProjectStore {
     required String projectId,
     required String recoveryJson,
     int schemaVersion = 1,
-  }) => _put(
-    projectId: projectId,
-    kind: DurableProjectRecordKind.recovery,
-    payload: recoveryJson,
-    schemaVersion: schemaVersion,
-  );
+  }) {
+    _validateRecoveryPayload(recoveryJson, projectId);
+    return _put(
+      projectId: projectId,
+      kind: DurableProjectRecordKind.recovery,
+      payload: recoveryJson,
+      schemaVersion: schemaVersion,
+    );
+  }
 
   Future<String?> readRecovery(String projectId) =>
       _get(projectId: projectId, kind: DurableProjectRecordKind.recovery);
@@ -318,12 +427,15 @@ final class DurableProjectStore {
     required String projectId,
     required String historyJson,
     int schemaVersion = 1,
-  }) => _put(
-    projectId: projectId,
-    kind: DurableProjectRecordKind.history,
-    payload: historyJson,
-    schemaVersion: schemaVersion,
-  );
+  }) {
+    _validateSnapshotJson(historyJson, projectId);
+    return _put(
+      projectId: projectId,
+      kind: DurableProjectRecordKind.history,
+      payload: historyJson,
+      schemaVersion: schemaVersion,
+    );
+  }
 
   Future<String?> readHistory(String projectId) =>
       _get(projectId: projectId, kind: DurableProjectRecordKind.history);
@@ -332,12 +444,15 @@ final class DurableProjectStore {
     required String projectId,
     required String checkpointJson,
     int schemaVersion = 1,
-  }) => _put(
-    projectId: projectId,
-    kind: DurableProjectRecordKind.autoCheckpoint,
-    payload: checkpointJson,
-    schemaVersion: schemaVersion,
-  );
+  }) {
+    _validateSnapshotJson(checkpointJson, projectId);
+    return _put(
+      projectId: projectId,
+      kind: DurableProjectRecordKind.autoCheckpoint,
+      payload: checkpointJson,
+      schemaVersion: schemaVersion,
+    );
+  }
 
   Future<String?> readAutoCheckpoint(String projectId) =>
       _get(projectId: projectId, kind: DurableProjectRecordKind.autoCheckpoint);
@@ -383,9 +498,10 @@ final class DurableProjectStore {
       for (final value in decoded) {
         if (value is! Map) continue;
         try {
-          items.add(
-            AssetLibraryItem.fromJson(Map<String, dynamic>.from(value)),
+          final item = AssetLibraryItem.fromJson(
+            Map<String, dynamic>.from(value),
           );
+          if (item.scopeId == projectId) items.add(item);
         } catch (_) {
           // Ignore one malformed catalog item and recover the rest.
         }
@@ -429,22 +545,66 @@ final class DurableProjectStore {
     required String projectId,
     required String queueJson,
     int schemaVersion = 1,
+    String? accountId,
+    int? generation,
   }) => _put(
     projectId: projectId,
     kind: DurableProjectRecordKind.collaborationQueue,
     payload: queueJson,
     schemaVersion: schemaVersion,
+    recordKey: _collaborationQueueRecordKey(
+      accountId: accountId,
+      generation: generation,
+    ),
   );
 
-  Future<String?> readCollaborationQueue(String projectId) => _get(
+  Future<String?> readCollaborationQueue(
+    String projectId, {
+    String? accountId,
+    int? generation,
+  }) => _get(
     projectId: projectId,
     kind: DurableProjectRecordKind.collaborationQueue,
+    recordKey: _collaborationQueueRecordKey(
+      accountId: accountId,
+      generation: generation,
+    ),
   );
 
-  Future<void> clearCollaborationQueue(String projectId) => deleteRecord(
+  Future<void> clearCollaborationQueue(
+    String projectId, {
+    String? accountId,
+    int? generation,
+  }) => deleteRecord(
     projectId: projectId,
     kind: DurableProjectRecordKind.collaborationQueue,
+    recordKey: _collaborationQueueRecordKey(
+      accountId: accountId,
+      generation: generation,
+    ),
   );
+
+  static String _collaborationQueueRecordKey({
+    String? accountId,
+    int? generation,
+  }) {
+    final owner = accountId?.trim();
+    if ((owner == null || owner.isEmpty) && generation == null) {
+      return 'default';
+    }
+    if (generation == null || generation < 0) {
+      throw ArgumentError.value(
+        generation,
+        'generation',
+        'A non-negative queue generation is required for scoped queues.',
+      );
+    }
+    final normalizedOwner = owner == null || owner.isEmpty
+        ? 'anonymous'
+        : owner;
+    final encodedOwner = base64Url.encode(utf8.encode(normalizedOwner));
+    return 'collaboration:$encodedOwner:$generation';
+  }
 
   Future<void> clearAutoCheckpoints(String projectId) => deleteRecord(
     projectId: projectId,
@@ -459,17 +619,43 @@ final class DurableProjectStore {
   Future<void> deleteRecord({
     required String projectId,
     required DurableProjectRecordKind kind,
+    String recordKey = 'default',
   }) async {
     _validateProjectId(projectId);
+    _validateRecordKey(recordKey);
     await _ensureReady();
     await _database.transaction(() async {
       await _database.customStatement(
         '''
         DELETE FROM project_records
-        WHERE project_id = ? AND record_kind = ? AND record_key = 'default'
+        WHERE project_id = ? AND record_kind = ? AND record_key = ?
         ''',
-        [projectId, kind.wireName],
+        [projectId, kind.wireName, recordKey],
       );
+    });
+  }
+
+  Future<void> purgeProject(String projectId) => purgeProjects([projectId]);
+
+  /// Removes every durable record owned by [projectIds] in one transaction.
+  ///
+  /// Migration state is intentionally retained: it belongs to the local
+  /// migration ledger rather than to a project record, and removing it would
+  /// make a later legacy migration ambiguous.
+  Future<void> purgeProjects(Iterable<String> projectIds) async {
+    final ids = projectIds.toSet();
+    if (ids.isEmpty) return;
+    for (final projectId in ids) {
+      _validateProjectId(projectId);
+    }
+    await _ensureReady();
+    await _database.transaction(() async {
+      for (final projectId in ids) {
+        await _database.customStatement(
+          'DELETE FROM project_records WHERE project_id = ?',
+          [projectId],
+        );
+      }
     });
   }
 
@@ -539,15 +725,22 @@ final class DurableProjectStore {
     }
     try {
       await _database.transaction(() async {
-        await _putUnlocked(
-          projectId: projectId,
-          kind: kind,
-          payload: legacy,
-          schemaVersion: schemaVersion,
-        );
-        final verified = await _getUnlocked(projectId: projectId, kind: kind);
-        if (verified != legacy) {
-          throw StateError('Durable migration verification failed.');
+        // The legacy read happens before this transaction so it cannot block
+        // the first local frame. A newer autosave may therefore win the race
+        // while the migration is waiting for its source value. Re-check inside
+        // the write transaction and never overwrite an existing durable row.
+        final current = await _getUnlocked(projectId: projectId, kind: kind);
+        if (current == null) {
+          await _putUnlocked(
+            projectId: projectId,
+            kind: kind,
+            payload: legacy,
+            schemaVersion: schemaVersion,
+          );
+          final verified = await _getUnlocked(projectId: projectId, kind: kind);
+          if (verified != legacy) {
+            throw StateError('Durable migration verification failed.');
+          }
         }
         await _database.customStatement(
           '''
@@ -571,8 +764,10 @@ final class DurableProjectStore {
     required DurableProjectRecordKind kind,
     required String payload,
     required int schemaVersion,
+    String recordKey = 'default',
   }) async {
     _validateProjectId(projectId);
+    _validateRecordKey(recordKey);
     if (payload.isEmpty) {
       throw ArgumentError.value(
         payload,
@@ -594,6 +789,7 @@ final class DurableProjectStore {
         kind: kind,
         payload: payload,
         schemaVersion: schemaVersion,
+        recordKey: recordKey,
       ),
     );
   }
@@ -603,12 +799,13 @@ final class DurableProjectStore {
     required DurableProjectRecordKind kind,
     required String payload,
     required int schemaVersion,
+    String recordKey = 'default',
   }) async {
     await _database.customStatement(
       '''
       INSERT INTO project_records
         (project_id, record_kind, record_key, payload, schema_version, updated_at)
-      VALUES (?, ?, 'default', ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(project_id, record_kind, record_key) DO UPDATE SET
         payload = excluded.payload,
         schema_version = excluded.schema_version,
@@ -617,6 +814,7 @@ final class DurableProjectStore {
       [
         projectId,
         kind.wireName,
+        recordKey,
         payload,
         schemaVersion,
         DateTime.now().toUtc().millisecondsSinceEpoch,
@@ -627,25 +825,30 @@ final class DurableProjectStore {
   Future<String?> _get({
     required String projectId,
     required DurableProjectRecordKind kind,
+    String recordKey = 'default',
   }) async {
     _validateProjectId(projectId);
+    _validateRecordKey(recordKey);
     await _ensureReady();
-    return _getUnlocked(projectId: projectId, kind: kind);
+    return _getUnlocked(projectId: projectId, kind: kind, recordKey: recordKey);
   }
 
   Future<String?> _getUnlocked({
     required String projectId,
     required DurableProjectRecordKind kind,
+    String recordKey = 'default',
   }) async {
+    _validateRecordKey(recordKey);
     final rows = await _database
         .customSelect(
           '''
       SELECT payload FROM project_records
-      WHERE project_id = ? AND record_kind = ? AND record_key = 'default'
+      WHERE project_id = ? AND record_kind = ? AND record_key = ?
       ''',
           variables: [
             Variable.withString(projectId),
             Variable.withString(kind.wireName),
+            Variable.withString(recordKey),
           ],
         )
         .get();
@@ -675,6 +878,12 @@ final class DurableProjectStore {
         'migrationId',
         'Migration ID is required.',
       );
+    }
+  }
+
+  static void _validateRecordKey(String value) {
+    if (value.isEmpty || value.length > 200 || value != value.trim()) {
+      throw ArgumentError.value(value, 'recordKey', 'Record key is invalid.');
     }
   }
 }

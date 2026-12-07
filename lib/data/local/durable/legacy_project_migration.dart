@@ -36,14 +36,14 @@ final class LegacyProjectMigration {
         migrationId: 'document-$projectId-v1',
         projectId: projectId,
         kind: DurableProjectRecordKind.document,
-        readLegacy: () async => jsonEncode(document.toJson()),
+        readLegacy: () async => jsonEncode(document.toPersistenceJson()),
         verify: _isJsonObject,
       );
       await store.migrateLegacyRecord(
         migrationId: 'recovery-$projectId-v1',
         projectId: projectId,
         kind: DurableProjectRecordKind.recovery,
-        readLegacy: () async => jsonEncode(document.toJson()),
+        readLegacy: () async => jsonEncode(document.toPersistenceJson()),
         verify: _isJsonObject,
       );
     }
@@ -99,7 +99,9 @@ final class LegacyProjectMigration {
   static String? _encodeRecords(List<DocumentSnapshotRecord> records) =>
       records.isEmpty
       ? null
-      : jsonEncode(records.map((record) => record.toJson()).toList());
+      : jsonEncode(
+          records.map((record) => record.toPersistenceJson()).toList(),
+        );
 
   static bool _isJsonObject(String payload) {
     try {

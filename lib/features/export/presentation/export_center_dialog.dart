@@ -1,9 +1,12 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
 
-import '../../../app/widgets/forui_primitives.dart';
-import '../data/export_file_saver.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/theme.dart';
+
+import '../../../app/widgets/ui_primitives.dart';
 import '../export_presets.dart';
+import '../data/export_file_saver.dart';
 import 'export_preset_chooser.dart';
 
 export '../data/export_file_saver.dart' show ExportSaveOutcome;
@@ -52,35 +55,38 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => FDialog(
+  Widget build(BuildContext context) => UiDialog(
     semanticsLabel: 'Export canvas',
-    constraints: const BoxConstraints(minWidth: 280, maxWidth: 560),
+    constraints: AppResponsive.dialogConstraints(
+      context,
+      maxWidth: 560,
+      maxHeight: 700,
+    ),
     builder: (context, style) => SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
+      padding: AppResponsive.dialogPadding(context),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Text('EXPORT CENTER', style: style.titleTextStyle),
+                child: AppPageHeader(
+                  title: 'EXPORT CENTER',
+                  subtitle: 'Choose what to export and how to format it.',
+                ),
               ),
               UiIconButton(
-                icon: Icons.close,
+                icon: LucideIcons.x,
                 tooltip: 'Close export center',
                 onPressed: _isSaving ? null : () => Navigator.pop(context),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          const Text('Choose what to export and how to format it.'),
-          const SizedBox(height: 20),
-          const Text(
-            'Export target',
-            style: TextStyle(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppSpacing.lg),
+          const UiSectionHeader(title: 'Export target'),
+          const SizedBox(height: AppSpacing.sm),
           _TargetOption(
             target: ExportTarget.currentCanvas,
             label: 'Current canvas',
@@ -109,7 +115,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
             enabled: widget.hasSelectedFrame && !_isSaving,
             onChanged: _selectTarget,
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.lg),
           ExportPresetChooser(
             selected: _selectedPreset,
             label: 'Export format',
@@ -121,33 +127,36 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
             }),
           ),
           if (_errorMessage case final message?) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.md),
             Semantics(
               liveRegion: true,
               child: Text(
                 message,
-                style: TextStyle(color: context.theme.colors.error),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: context.appTokens.danger,
+                ),
               ),
             ),
           ],
-          const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          const SizedBox(height: AppSpacing.pageWide),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
             children: [
               UiButton(
                 onPressed: _isSaving
                     ? null
                     : () => Navigator.pop(context, ExportSaveOutcome.canceled),
-                variant: FButtonVariant.ghost,
+                variant: UiButtonVariant.ghost,
                 semanticsLabel: 'Cancel export',
                 child: const Text('Cancel'),
               ),
-              const SizedBox(width: 8),
               UiButton(
                 onPressed: _isSaving ? null : _handleExport,
                 prefix: _isSaving
-                    ? const FCircularProgress(semanticsLabel: 'Saving export')
-                    : const Icon(Icons.save_outlined),
+                    ? const UiProgressIndicator(semanticsLabel: 'Saving export')
+                    : const Icon(LucideIcons.save),
                 semanticsLabel: _isSaving ? 'Saving export' : 'Save export',
                 child: Text(_isSaving ? 'Saving...' : 'Save'),
               ),
@@ -216,8 +225,8 @@ class _TargetOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: FRadio(
+    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+    child: UiRadioChoice(
       value: selected == target,
       enabled: enabled,
       semanticsLabel: label,

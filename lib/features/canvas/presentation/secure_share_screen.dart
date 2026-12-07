@@ -1,13 +1,13 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
 
 import '../../../app/responsive.dart';
 import '../../../app/supabase_bootstrap.dart';
 import '../../../app/theme.dart';
-import '../../../app/widgets/forui_primitives.dart';
+import '../../../app/widgets/ui_primitives.dart';
 import '../../../data/remote/supabase_service.dart';
 import '../../publishing/domain/published_snapshot.dart';
 import '../state/autosave_controller.dart';
@@ -20,6 +20,8 @@ typedef SharedCanvasReader =
       required String token,
       String? passwordDigest,
     });
+
+final sharedCanvasReaderProvider = Provider<SharedCanvasReader?>((ref) => null);
 
 class SecureShareScreen extends ConsumerStatefulWidget {
   final String projectId;
@@ -154,77 +156,156 @@ class _SecureShareScreenState extends ConsumerState<SecureShareScreen> {
       : 'Enter the password provided by the canvas owner.';
 
   Widget _buildPasswordGate(BuildContext context) {
-    final tokens = context.theme.appTokens;
-    return Scaffold(
-      backgroundColor: tokens.canvas,
-      body: SafeArea(
+    final tokens = context.appTokens;
+    return UiPageScaffold(
+      title: const SizedBox.shrink(),
+      showHeader: false,
+      child: SafeArea(
         child: SingleChildScrollView(
           padding: AppResponsive.pagePadding(context),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: UiSurface(
-                padding: EdgeInsets.all(
-                  AppResponsive.isCompact(context) ? 20 : 24,
-                ),
-                child: AutofillGroup(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Icon(Icons.lock_outline, size: 40, color: tokens.accent),
-                      const SizedBox(height: 16),
-                      Text(
-                        _passwordTitle(),
-                        textAlign: TextAlign.center,
-                        style: context.theme.typography.display.sm.copyWith(
-                          color: tokens.text,
-                          fontWeight: FontWeight.w700,
+              child: AppStaggeredEntrance(
+                child: UiSurface(
+                  padding: EdgeInsets.all(
+                    AppResponsive.isCompact(context)
+                        ? AppSpacing.pageWide
+                        : AppSpacing.xl,
+                  ),
+                  child: AutofillGroup(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: tokens.panel,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: tokens.panelBorder,
+                                width: AppBorder.thin,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              LucideIcons.lock,
+                              size: 22,
+                              color: tokens.text,
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _passwordDescription(),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: tokens.textMuted),
-                      ),
-                      const SizedBox(height: 20),
-                      UiTextField(
-                        key: const ValueKey('secure-share-password'),
-                        controller: _passwordController,
-                        label: 'Password',
-                        prefix: const Icon(Icons.password_outlined),
-                        autofocus: true,
-                        obscureText: true,
-                        enabled: !_loading,
-                        textInputAction: TextInputAction.done,
-                        autofillHints: const [AutofillHints.password],
-                        onSubmitted: (_) {
-                          if (!_loading) unawaited(_submitPassword());
-                        },
-                      ),
-                      if (_passwordErrorMessage != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          _passwordErrorMessage!,
-                          style: TextStyle(color: tokens.danger),
+                        const SizedBox(height: AppSpacing.md),
+                        AppPageHeader(
+                          title: _passwordTitle(),
+                          subtitle: _passwordDescription(),
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                        ),
+                        const SizedBox(height: AppSpacing.pageWide),
+                        UiTextField(
+                          key: const ValueKey('secure-share-password'),
+                          controller: _passwordController,
+                          label: 'Password',
+                          prefix: const Icon(LucideIcons.lock),
+                          autofocus: true,
+                          obscureText: true,
+                          enabled: !_loading,
+                          textInputAction: TextInputAction.done,
+                          autofillHints: const [AutofillHints.password],
+                          onSubmitted: (_) {
+                            if (!_loading) unawaited(_submitPassword());
+                          },
+                        ),
+                        if (_passwordErrorMessage != null) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          Text(
+                            _passwordErrorMessage!,
+                            style: TextStyle(color: tokens.danger),
+                          ),
+                        ],
+                        const SizedBox(height: AppSpacing.lg),
+                        UiButton(
+                          key: const ValueKey('secure-share-password-submit'),
+                          onPressed: _loading ? null : _submitPassword,
+                          mainAxisSize: MainAxisSize.max,
+                          prefix: _loading
+                              ? const UiProgressIndicator(
+                                  semanticsLabel: 'Opening shared canvas',
+                                  size: 18,
+                                )
+                              : const Icon(LucideIcons.lockOpen),
+                          child: const Text('Open canvas'),
                         ),
                       ],
-                      const SizedBox(height: 16),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildError(BuildContext context, {String? message}) {
+    final tokens = context.appTokens;
+    final resolvedMessage =
+        message ??
+        _errorMessage ??
+        'This canvas share link is invalid, expired, or revoked.';
+    return UiPageScaffold(
+      title: const SizedBox.shrink(),
+      showHeader: false,
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: AppResponsive.pagePadding(context),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: AppStaggeredEntrance(
+                child: UiSurface(
+                  padding: AppResponsive.dialogPadding(context),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: tokens.panel,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: tokens.panelBorder,
+                            width: AppBorder.thin,
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          LucideIcons.link,
+                          size: 22,
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        resolvedMessage,
+                        textAlign: TextAlign.center,
+                        style: AppTypography.body(context, color: tokens.text),
+                      ),
+                      const AppDivider(
+                        variant: AppDividerVariant.small,
+                        alignment: Alignment.center,
+                        padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+                      ),
                       UiButton(
-                        key: const ValueKey('secure-share-password-submit'),
-                        onPressed: _loading ? null : _submitPassword,
-                        mainAxisSize: MainAxisSize.max,
-                        prefix: _loading
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.lock_open_outlined),
-                        child: const Text('Open canvas'),
+                        key: const ValueKey('secure-share-retry'),
+                        onPressed: _loading ? null : _load,
+                        prefix: const Icon(LucideIcons.refreshCw, size: 16),
+                        child: const Text('Try again'),
                       ),
                     ],
                   ),
@@ -237,67 +318,30 @@ class _SecureShareScreenState extends ConsumerState<SecureShareScreen> {
     );
   }
 
-  Widget _buildError(BuildContext context, {String? message}) {
-    final tokens = context.theme.appTokens;
-    final resolvedMessage =
-        message ??
-        _errorMessage ??
-        'This canvas share link is invalid, expired, or revoked.';
-    return Scaffold(
-      backgroundColor: tokens.canvas,
-      body: Center(
-        child: Padding(
-          padding: AppResponsive.pagePadding(context),
-          child: UiSurface(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.link_off_outlined, size: 40, color: tokens.accent),
-                  const SizedBox(height: 16),
-                  Text(
-                    resolvedMessage,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: tokens.text),
-                  ),
-                  const SizedBox(height: 16),
-                  UiButton(
-                    key: const ValueKey('secure-share-retry'),
-                    onPressed: _loading ? null : _load,
-                    prefix: const Icon(Icons.refresh, size: 16),
-                    child: const Text('Try again'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildWatermark(SharedCanvasData shared) {
+  Widget _buildWatermark(BuildContext context, SharedCanvasData shared) {
     if (!shared.watermarkEnabled) return const SizedBox.shrink();
+    final tokens = context.appTokens;
     return IgnorePointer(
       child: Center(
         child: Transform.rotate(
           angle: -0.35,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(12),
+              color: Theme.of(
+                context,
+              ).colorScheme.scrim.withValues(alpha: AppOpacity.subtleBackdrop),
+              borderRadius: BorderRadius.circular(AppRadius.dialog),
             ),
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.xl + AppSpacing.lg,
+                vertical: AppSpacing.lg,
+              ),
               child: Text(
                 'PUBLISHED PREVIEW',
-                style: TextStyle(
-                  color: Colors.black54,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 2,
+                style: AppTypography.watermark(
+                  context,
+                  color: tokens.text.withValues(alpha: AppOpacity.watermark),
                 ),
               ),
             ),
@@ -310,7 +354,11 @@ class _SecureShareScreenState extends ConsumerState<SecureShareScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading && _shared == null && !_requiresPassword) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const UiPageScaffold(
+        title: SizedBox.shrink(),
+        showHeader: false,
+        child: UiLoadingState(label: 'Loading shared canvas'),
+      );
     }
     final shared = _shared;
     if (shared == null) {
@@ -336,7 +384,7 @@ class _SecureShareScreenState extends ConsumerState<SecureShareScreen> {
           initialDocument: shared.document,
           initialComments: shared.comments,
         ),
-        _buildWatermark(shared),
+        _buildWatermark(context, shared),
       ],
     );
   }

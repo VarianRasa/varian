@@ -4,12 +4,38 @@ import 'node_payload.dart';
 
 enum BrushType {
   ink,
+  gPen,
+  maruPen,
+  fudeBrush,
   marker,
   airbrush,
   highlighter,
   calligraphy,
   pencil,
+  oilPastel,
+  watercolor,
+  screentone,
+  specialPen,
   eraser,
+}
+
+extension BrushTypeDisplay on BrushType {
+  String get displayLabel => switch (this) {
+    BrushType.ink => 'Ink Pen',
+    BrushType.gPen => 'G-Pen (Manga)',
+    BrushType.maruPen => 'Maru-Pen (Fine Line)',
+    BrushType.fudeBrush => 'Fude Brush',
+    BrushType.marker => 'Marker',
+    BrushType.airbrush => 'Soft Airbrush',
+    BrushType.highlighter => 'Highlighter',
+    BrushType.calligraphy => 'Calligraphy',
+    BrushType.pencil => 'Rough Pencil',
+    BrushType.oilPastel => 'Oil Pastel',
+    BrushType.watercolor => 'Watercolor Wash',
+    BrushType.screentone => 'Screen Tone',
+    BrushType.specialPen => 'Special Pen',
+    BrushType.eraser => 'Eraser',
+  };
 }
 
 enum EraserMode { stroke, segment }

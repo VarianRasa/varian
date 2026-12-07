@@ -1,10 +1,11 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
 
 import '../../../app/theme.dart';
-import '../../../app/widgets/forui_primitives.dart';
+import '../../../app/widgets/ui_primitives.dart';
 import '../../../domain/models/model3d_payload.dart';
+import '../../../domain/models/model3d_studio.dart';
 import '../../../domain/models/node.dart';
 import '../../canvas/state/document_nodes_provider.dart';
 
@@ -25,7 +26,7 @@ class Model3DInspectorControls extends ConsumerWidget {
   });
 
   List<int> _wireframeColors(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final colors = <int>[
       tokens.text.toARGB32(),
       tokens.textMuted.toARGB32(),
@@ -48,7 +49,7 @@ class Model3DInspectorControls extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final source = payload.artifactReference?.trim().isNotEmpty == true
         ? 'Local artifact'
         : payload.modelUrl?.trim().isNotEmpty == true
@@ -58,7 +59,7 @@ class Model3DInspectorControls extends ConsumerWidget {
         : 'Unavailable';
 
     Widget metadataRow(String label, String value) => Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -66,15 +67,17 @@ class Model3DInspectorControls extends ConsumerWidget {
             width: 72,
             child: Text(
               label,
-              style: TextStyle(color: tokens.textMuted, fontSize: 11),
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
             ),
           ),
           Expanded(
             child: Text(
               value,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: tokens.text, fontSize: 11),
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall!.copyWith(color: tokens.text),
             ),
           ),
         ],
@@ -85,86 +88,89 @@ class Model3DInspectorControls extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const UiSectionHeader(title: 'GLB MODEL'),
-        const SizedBox(height: 8),
-        metadataRow('File', payload.displayName),
-        metadataRow('Size', payload.fileSizeText),
-        metadataRow('Source', source),
-        if (payload.sourceError?.trim().isNotEmpty == true)
-          Padding(
-            padding: const EdgeInsets.only(top: 2, bottom: 8),
-            child: Text(
-              payload.sourceError!,
-              style: TextStyle(color: tokens.danger, fontSize: 11),
-            ),
-          ),
-        _switchRow(
-          context,
-          label: 'Auto-rotate preview',
-          value: payload.autoRotate,
-          onChanged: (value) =>
-              _update(ref, payload.copyWith(autoRotate: value)),
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: UiButton(
-                onPressed: onReset,
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.max,
-                prefix: const Icon(Icons.center_focus_strong, size: 15),
-                child: const Flexible(
+        const SizedBox(height: AppSpacing.sm),
+        UiSurface(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              metadataRow('File', payload.displayName),
+              metadataRow('Size', payload.fileSizeText),
+              metadataRow('Source', source),
+              if (payload.sourceError?.trim().isNotEmpty == true)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
                   child: Text(
-                    'Reset view',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    payload.sourceError!,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelSmall!.copyWith(color: tokens.danger),
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: UiButton(
-                onPressed: onRetry,
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.max,
-                prefix: const Icon(Icons.refresh, size: 15),
-                child: const Flexible(
-                  child: Text(
-                    'Retry preview',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          width: double.infinity,
-          child: UiButton(
-            onPressed: onReplace,
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.max,
-            prefix: const Icon(Icons.upload_file_outlined, size: 15),
-            child: const Flexible(
-              child: Text(
-                'Replace GLB',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
+            ],
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: AppSpacing.sm),
+        UiSurface(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _switchRow(
+                context,
+                label: 'Auto-rotate preview',
+                value: payload.autoRotate,
+                onChanged: (value) =>
+                    _update(ref, payload.copyWith(autoRotate: value)),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: UiButton(
+                      onPressed: onReset,
+                      variant: UiButtonVariant.outline,
+                      size: UiButtonSize.sm,
+                      mainAxisSize: MainAxisSize.max,
+                      prefix: const Icon(LucideIcons.crosshair, size: 15),
+                      child: const Flexible(child: Text('Reset view')),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: UiButton(
+                      onPressed: onRetry,
+                      variant: UiButtonVariant.outline,
+                      size: UiButtonSize.sm,
+                      mainAxisSize: MainAxisSize.max,
+                      prefix: const Icon(LucideIcons.refreshCw, size: 15),
+                      child: const Flexible(child: Text('Retry preview')),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              SizedBox(
+                width: double.infinity,
+                child: UiButton(
+                  onPressed: onReplace,
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  mainAxisSize: MainAxisSize.max,
+                  prefix: const Icon(LucideIcons.fileUp, size: 15),
+                  child: const Flexible(child: Text('Replace GLB')),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+            ],
+          ),
+        ),
         _buildWireframeSection(context, ref),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppSpacing.md),
         _buildViewportSection(context, ref),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppSpacing.md),
+        _buildStudioSection(context, ref),
+        const SizedBox(height: AppSpacing.md),
         _buildChoiceSection(
           context,
           ref,
@@ -172,21 +178,21 @@ class Model3DInspectorControls extends ConsumerWidget {
           choices: [
             _Choice(
               'Final Render',
-              Icons.lens_outlined,
+              LucideIcons.circle,
               payload.inspectorSelection ==
                   Model3DInspectorSelection.finalRender,
               () => _select(ref, Model3DInspectorSelection.finalRender),
             ),
             _Choice(
               'No Post-Processing',
-              Icons.lens_blur_outlined,
+              LucideIcons.circle,
               payload.inspectorSelection ==
                   Model3DInspectorSelection.noPostProcessing,
               () => _select(ref, Model3DInspectorSelection.noPostProcessing),
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppSpacing.md),
         _buildChoiceSection(
           context,
           ref,
@@ -195,72 +201,72 @@ class Model3DInspectorControls extends ConsumerWidget {
             _materialChoice(
               ref,
               'Base Color',
-              Icons.invert_colors_outlined,
+              LucideIcons.paintbrush,
               Model3DMaterialChannel.baseColor,
             ),
             _materialChoice(
               ref,
               'Metalness',
-              Icons.bolt_outlined,
+              LucideIcons.zap,
               Model3DMaterialChannel.metalness,
             ),
             _materialChoice(
               ref,
               'Roughness',
-              Icons.grain,
+              LucideIcons.grip,
               Model3DMaterialChannel.roughness,
             ),
             _materialChoice(
               ref,
               'Normal Map',
-              Icons.explore_outlined,
+              LucideIcons.compass,
               Model3DMaterialChannel.normalMap,
             ),
             _materialChoice(
               ref,
               'AO map',
-              Icons.blur_linear,
+              LucideIcons.grip,
               Model3DMaterialChannel.aoMap,
             ),
             _materialChoice(
               ref,
               'Cavity',
-              Icons.filter_b_and_w_outlined,
+              LucideIcons.palette,
               Model3DMaterialChannel.cavity,
             ),
             _materialChoice(
               ref,
               'Opacity',
-              Icons.opacity,
+              LucideIcons.droplet,
               Model3DMaterialChannel.opacity,
             ),
             _materialChoice(
               ref,
               'Specular F0',
-              Icons.circle_outlined,
+              LucideIcons.circle,
               Model3DMaterialChannel.specularF0,
             ),
             _materialChoice(
               ref,
               'Clear Coat',
-              Icons.layers_outlined,
+              LucideIcons.layers,
               Model3DMaterialChannel.clearCoat,
             ),
             _materialChoice(
               ref,
               'Clear Coat Roughness',
-              Icons.grain,
+              LucideIcons.grip,
               Model3DMaterialChannel.clearCoatRoughness,
             ),
             _materialChoice(
               ref,
               'Clear Coat Normal Map',
-              Icons.explore_outlined,
+              LucideIcons.compass,
               Model3DMaterialChannel.clearCoatNormalMap,
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppSpacing.md),
         _buildChoiceSection(
           context,
           ref,
@@ -269,30 +275,38 @@ class Model3DInspectorControls extends ConsumerWidget {
             _geometryChoice(
               ref,
               'Matcap',
-              Icons.lens_outlined,
+              LucideIcons.circle,
               Model3DGeometryMode.matcap,
             ),
             _geometryChoice(
               ref,
               'Matcap+Surface',
-              Icons.lens_blur_outlined,
+              LucideIcons.circle,
               Model3DGeometryMode.matcapSurface,
             ),
             _geometryChoice(
               ref,
               'Wireframe',
-              Icons.square_outlined,
+              LucideIcons.square,
               Model3DGeometryMode.wireframe,
             ),
+            if (payload.inspectorSelection ==
+                Model3DInspectorSelection.wireframe)
+              _Choice(
+                'Disable wireframe',
+                LucideIcons.x,
+                false,
+                () => _select(ref, Model3DInspectorSelection.finalRender),
+              ),
             _geometryChoice(
               ref,
               'Vertex Normals',
-              Icons.open_in_full,
+              LucideIcons.maximize2,
               Model3DGeometryMode.vertexNormals,
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: AppSpacing.md),
         _buildChoiceSection(
           context,
           ref,
@@ -300,7 +314,7 @@ class Model3DInspectorControls extends ConsumerWidget {
           choices: [
             _Choice(
               'UV Checker',
-              Icons.grid_4x4,
+              LucideIcons.grid3x3,
               payload.inspectorSelection == Model3DInspectorSelection.uvChecker,
               () => _select(ref, Model3DInspectorSelection.uvChecker),
             ),
@@ -310,28 +324,218 @@ class Model3DInspectorControls extends ConsumerWidget {
     );
   }
 
+  Widget _buildStudioSection(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    final activeBookmark = payload.cameraBookmarks
+        .where((bookmark) => bookmark.id == payload.activeCameraBookmarkId)
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const UiSectionHeader(title: '3D STUDIO'),
+        const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+        Row(
+          children: [
+            Expanded(
+              child: UiSelect<Model3DLightingPreset>(
+                items: {
+                  for (final preset in Model3DLightingPreset.values)
+                    _lightingLabel(preset): preset,
+                },
+                value: payload.lightingPreset,
+                onChanged: (value) {
+                  if (value != null) {
+                    _update(ref, payload.copyWith(lightingPreset: value));
+                  }
+                },
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            UiButton(
+              variant: UiButtonVariant.outline,
+              size: UiButtonSize.sm,
+              prefix: const Icon(LucideIcons.plus, size: 14),
+              onPressed: () {
+                final id = 'camera-${DateTime.now().microsecondsSinceEpoch}';
+                final next = payload
+                    .upsertCameraBookmark(
+                      Model3DCameraBookmark(
+                        id: id,
+                        label: 'View ${payload.cameraBookmarks.length + 1}',
+                      ),
+                    )
+                    .copyWith(activeCameraBookmarkId: id);
+                _update(ref, next);
+              },
+              child: const Text('Camera'),
+            ),
+          ],
+        ),
+        if (payload.cameraBookmarks.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+          Row(
+            children: [
+              Expanded(
+                child: UiSelect<String>(
+                  hint: 'Select camera bookmark',
+                  items: {
+                    for (final bookmark in payload.cameraBookmarks)
+                      bookmark.label: bookmark.id,
+                  },
+                  value: activeBookmark?.id,
+                  onChanged: (value) => _update(
+                    ref,
+                    payload.copyWith(activeCameraBookmarkId: value),
+                  ),
+                ),
+              ),
+              UiIconButton(
+                icon: LucideIcons.trash2,
+                tooltip: 'Remove camera bookmark',
+                onPressed: activeBookmark == null
+                    ? null
+                    : () => _update(
+                        ref,
+                        payload.removeCameraBookmark(activeBookmark.id),
+                      ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: AppSpacing.sm),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                payload.annotations.isEmpty
+                    ? 'No annotations'
+                    : '${payload.annotations.length} annotation(s)',
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+              ),
+            ),
+            UiButton(
+              variant: UiButtonVariant.ghost,
+              size: UiButtonSize.sm,
+              prefix: const Icon(LucideIcons.messageSquareText, size: 14),
+              onPressed: () {
+                final id =
+                    'annotation-${DateTime.now().microsecondsSinceEpoch}';
+                _update(
+                  ref,
+                  payload.upsertAnnotation(
+                    Model3DAnnotation(
+                      id: id,
+                      label: 'Note ${payload.annotations.length + 1}',
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Add note'),
+            ),
+          ],
+        ),
+        for (final annotation in payload.annotations.take(4))
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(
+                  LucideIcons.mapPin,
+                  size: 16,
+                  color: Color(annotation.colorArgb),
+                ),
+                const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(annotation.label),
+                      Text(
+                        annotation.text.isEmpty
+                            ? 'No annotation text'
+                            : annotation.text,
+                        style: AppTypography.bodySmall(
+                          context,
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                UiIconButton(
+                  icon: LucideIcons.x,
+                  tooltip: 'Remove annotation',
+                  onPressed: () =>
+                      _update(ref, payload.removeAnnotation(annotation.id)),
+                ),
+              ],
+            ),
+          ),
+        SizedBox(
+          width: double.infinity,
+          child: UiButton(
+            variant: UiButtonVariant.outline,
+            size: UiButtonSize.sm,
+            mainAxisSize: MainAxisSize.max,
+            prefix: const Icon(LucideIcons.camera, size: 14),
+            onPressed: () {
+              final id = 'snapshot-${DateTime.now().microsecondsSinceEpoch}';
+              _update(
+                ref,
+                payload.upsertSnapshot(
+                  Model3DSnapshot(
+                    id: id,
+                    label: 'Snapshot ${payload.snapshots.length + 1}',
+                    cameraBookmarkId: payload.activeCameraBookmarkId,
+                    createdAt: DateTime.now().toUtc().toIso8601String(),
+                  ),
+                ),
+              );
+            },
+            child: const Flexible(child: Text('Save snapshot metadata')),
+          ),
+        ),
+        if (payload.snapshots.isNotEmpty)
+          Text(
+            '${payload.snapshots.length} snapshot(s) recorded',
+            style: AppTypography.bodySmall(context, color: tokens.textMuted),
+          ),
+        if (payload.diagnostics.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.sm),
+          for (final message in payload.diagnostics)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
+              child: Text(
+                message,
+                style: AppTypography.bodySmall(context, color: tokens.warning),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  String _lightingLabel(Model3DLightingPreset preset) => switch (preset) {
+    Model3DLightingPreset.studio => 'Studio lighting',
+    Model3DLightingPreset.neutral => 'Neutral lighting',
+    Model3DLightingPreset.dramatic => 'Dramatic lighting',
+    Model3DLightingPreset.flat => 'Flat lighting',
+  };
+
   Widget _buildWireframeSection(BuildContext context, WidgetRef ref) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const UiSectionHeader(title: 'WIREFRAME (5)'),
-        const SizedBox(height: 6),
+        const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
         Wrap(
-          spacing: 4,
-          runSpacing: 4,
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
           children: [
-            _swatchButton(
-              context,
-              label: 'Disable wireframe',
-              color: Colors.transparent,
-              // This action clears wireframe; the active global mode is shown
-              // by the matching choice button in the Render section.
-              selected: false,
-              icon: Icons.close,
-              onPressed: () =>
-                  _select(ref, Model3DInspectorSelection.finalRender),
-            ),
             for (final color in _wireframeColors(context))
               _swatchButton(
                 context,
@@ -349,17 +553,20 @@ class Model3DInspectorControls extends ConsumerWidget {
               ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: AppSpacing.sm),
         Row(
           children: [
             Expanded(
               child: Text(
                 payload.doubleSided ? 'Double Sided' : 'Single Sided',
-                style: TextStyle(color: tokens.text, fontSize: 12),
+                style: Theme.of(
+                  context,
+                ).textTheme.labelMedium!.copyWith(color: tokens.text),
               ),
             ),
-            FSwitch(
+            UiSwitch(
               value: payload.doubleSided,
+              semanticsLabel: 'Double-sided model',
               onChange: (value) =>
                   _update(ref, payload.copyWith(doubleSided: value)),
             ),
@@ -374,7 +581,7 @@ class Model3DInspectorControls extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const UiSectionHeader(title: 'VIEWPORT'),
-        const SizedBox(height: 6),
+        const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
         Row(
           children: [
             for (final choice in [
@@ -384,30 +591,24 @@ class Model3DInspectorControls extends ConsumerWidget {
             ])
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 4),
+                  padding: const EdgeInsets.only(right: AppSpacing.xs),
                   child: UiButton(
                     onPressed: () => _update(
                       ref,
                       payload.copyWith(viewportMode: choice.mode),
                     ),
                     variant: payload.viewportMode == choice.mode
-                        ? FButtonVariant.primary
-                        : FButtonVariant.ghost,
-                    size: FButtonSizeVariant.sm,
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.ghost,
+                    size: UiButtonSize.sm,
                     mainAxisSize: MainAxisSize.max,
-                    child: Flexible(
-                      child: Text(
-                        choice.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
+                    child: Flexible(child: Text(choice.label)),
                   ),
                 ),
               ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
         _switchRow(
           context,
           label: 'Transparent background',
@@ -499,28 +700,26 @@ class Model3DInspectorControls extends ConsumerWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       UiSectionHeader(title: title),
-      const SizedBox(height: 4),
+      const SizedBox(height: AppSpacing.xs),
       for (final choice in choices) _choiceButton(context, choice),
     ],
   );
 
   Widget _choiceButton(BuildContext context, _Choice choice) => Padding(
-    padding: const EdgeInsets.only(bottom: 2),
+    padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
     child: UiButton(
       onPressed: choice.onPressed,
-      variant: choice.selected ? FButtonVariant.primary : FButtonVariant.ghost,
-      size: FButtonSizeVariant.sm,
+      variant: choice.selected
+          ? UiButtonVariant.primary
+          : UiButtonVariant.ghost,
+      size: UiButtonSize.sm,
       mainAxisSize: MainAxisSize.max,
       prefix: Icon(choice.icon, size: 16),
       semanticsLabel: choice.label,
       child: Flexible(
         child: Align(
           alignment: Alignment.centerLeft,
-          child: Text(
-            choice.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          child: Text(choice.label),
         ),
       ),
     ),
@@ -532,16 +731,18 @@ class Model3DInspectorControls extends ConsumerWidget {
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     return Row(
       children: [
         Expanded(
           child: Text(
             label,
-            style: TextStyle(color: tokens.text, fontSize: 12),
+            style: Theme.of(
+              context,
+            ).textTheme.labelMedium!.copyWith(color: tokens.text),
           ),
         ),
-        FSwitch(value: value, onChange: onChanged),
+        UiSwitch(value: value, semanticsLabel: label, onChange: onChanged),
       ],
     );
   }
@@ -554,11 +755,11 @@ class Model3DInspectorControls extends ConsumerWidget {
     required VoidCallback onPressed,
     IconData? icon,
   }) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     return UiButton(
       onPressed: onPressed,
-      variant: selected ? FButtonVariant.primary : FButtonVariant.ghost,
-      size: FButtonSizeVariant.sm,
+      variant: selected ? UiButtonVariant.primary : UiButtonVariant.ghost,
+      size: UiButtonSize.sm,
       semanticsLabel: label,
       child: SizedBox(
         width: 20,
@@ -566,7 +767,7 @@ class Model3DInspectorControls extends ConsumerWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: color,
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: BorderRadius.circular(AppRadius.control),
             border: Border.all(
               color: selected ? tokens.accentForeground : tokens.panelBorder,
             ),

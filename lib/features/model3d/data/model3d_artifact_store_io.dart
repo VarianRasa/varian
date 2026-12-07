@@ -3,7 +3,9 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../../domain/models/durable_asset_reference.dart';
 import 'model3d_artifact_store_types.dart';
 import 'model3d_validation.dart';
 
@@ -15,14 +17,11 @@ const _nativeArtifactFolder = 'varian-models3d';
 Future<Model3DArtifact?> hydratePlatformModel3DArtifact(
   String reference,
 ) async {
-  if (reference.startsWith('memory://')) return null;
-  final artifact = Model3DArtifact(
-    path: reference,
-    reference: reference,
-    fileName: sanitizeModel3DFileName(reference),
-  );
+  final validReference = validModel3DArtifactReference(reference);
+  if (validReference == null) return null;
   final store = NativeModel3DArtifactStore();
-  return await store.exists(artifact) ? artifact : null;
+  final artifact = await store._artifactForReference(validReference);
+  return artifact == null || !await store.exists(artifact) ? null : artifact;
 }
 
 Future<bool> isPlatformModel3DArtifactPathAllowed(String path) =>
@@ -66,32 +65,42 @@ class NativeModel3DArtifactStore implements Model3DArtifactStore {
     final folder = Directory(p.join(directory.path, _nativeArtifactFolder));
     await folder.create(recursive: true);
     final safeName = sanitizeModel3DFileName(fileName);
-    final file = File(
-      p.join(folder.path, '${DateTime.now().microsecondsSinceEpoch}_$safeName'),
-    );
+    final id = const Uuid().v4();
+    final file = File(p.join(folder.path, '${id}_$safeName'));
     await file.writeAsBytes(bytes, flush: true);
     return Model3DArtifact(
       path: file.path,
-      reference: file.path,
+      reference: 'varian-model3d://$id',
       fileName: safeName,
     );
   }
 
   @override
+  Future<Model3DArtifact?> hydrate(String reference, {String? fileName}) async {
+    final validReference = validModel3DArtifactReference(reference);
+    if (validReference == null) return null;
+    final artifact = await _artifactForReference(validReference);
+    if (artifact == null || !await exists(artifact)) return null;
+    return fileName == null
+        ? artifact
+        : Model3DArtifact(
+            path: artifact.path,
+            reference: artifact.reference,
+            fileName: sanitizeModel3DFileName(fileName),
+          );
+  }
+
+  @override
   Future<bool> exists(Model3DArtifact artifact) async {
-    final path = artifact.path;
-    if (path == null || path.isEmpty) return false;
-    final file = File(path);
-    if (!await _isOwnedArtifactFile(file)) return false;
+    final file = await _resolveOwnedArtifact(artifact);
+    if (file == null || !await file.exists()) return false;
     return await file.length() > 0;
   }
 
   @override
   Future<Uint8List?> read(Model3DArtifact artifact) async {
-    final path = artifact.path;
-    if (path == null || path.isEmpty) return null;
-    final file = File(path);
-    if (!await _isOwnedArtifactFile(file)) return null;
+    final file = await _resolveOwnedArtifact(artifact);
+    if (file == null || !await file.exists()) return null;
     final bytes = await file.readAsBytes();
     validateGlbBytes(bytes);
     return bytes;
@@ -100,5 +109,36 @@ class NativeModel3DArtifactStore implements Model3DArtifactStore {
   @override
   Future<void> dispose(Model3DArtifact artifact) async {
     // Model artifacts remain available to reopened and duplicated documents.
+  }
+
+  Future<Model3DArtifact?> _artifactForReference(String reference) async {
+    final id = Uri.parse(reference).host;
+    final directory = await getApplicationSupportDirectory();
+    final folder = Directory(p.join(directory.path, _nativeArtifactFolder));
+    if (!await folder.exists()) return null;
+    final files = await folder.list(followLinks: false).where((entity) {
+      return entity is File && p.basename(entity.path).startsWith('${id}_');
+    }).toList();
+    if (files.isEmpty) return null;
+    final file = files.first as File;
+    return Model3DArtifact(
+      path: file.path,
+      reference: reference,
+      fileName: sanitizeModel3DFileName(
+        p.basename(file.path).substring(id.length + 1),
+      ),
+    );
+  }
+
+  Future<File?> _resolveOwnedArtifact(Model3DArtifact artifact) async {
+    final reference = validModel3DArtifactReference(artifact.reference);
+    if (reference != null) {
+      final hydrated = await _artifactForReference(reference);
+      if (hydrated != null) return File(hydrated.path!);
+    }
+    final path = artifact.path;
+    if (path == null || path.isEmpty) return null;
+    final file = File(path);
+    return await _isOwnedArtifactFile(file) ? file : null;
   }
 }

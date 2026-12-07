@@ -1,34 +1,36 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/runtime_environment.dart';
 import 'package:varian/app/localization/app_localizations.dart';
 import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/desktop_window_title_bar.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/widgets/varian_logo.dart';
 import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/data/local/durable/project_session.dart';
 import 'package:varian/data/remote/supabase_service.dart';
+import 'package:varian/domain/models/cloud_project_deletion.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/features/home/presentation/widgets/backend_settings_dialog.dart';
 import 'package:varian/features/home/presentation/widgets/collaboration_profile_dialog.dart';
-import 'package:varian/features/import/presentation/import_dialog.dart';
 import 'package:varian/features/templates/data/diagram_templates.dart';
 import 'package:varian/features/templates/domain/project_template.dart';
 import 'package:varian/features/templates/presentation/template_picker_dialog.dart';
 import 'package:varian/features/templates/presentation/project_template_wizard_dialog.dart';
 import 'package:varian/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:varian/features/onboarding/state/onboarding_provider.dart';
-import '../../canvas/state/open_document_tabs_provider.dart';
-import '../../canvas/state/autosave_controller.dart';
 import '../../auth/state/auth_provider.dart';
 import '../../auth/state/auth_recovery.dart';
+import '../../canvas/state/autosave_controller.dart';
+import '../../capture/presentation/capture_inbox_panel.dart';
 import '../state/home_provider.dart';
+import 'widgets/cloud_project_deletion_dialog.dart';
 import 'widgets/home_library_widgets.dart';
 import 'widgets/project_card.dart';
 import 'widgets/project_grid_layout.dart';
@@ -47,6 +49,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _query = '';
   ProjectSort _sort = ProjectSort.lastModified;
   bool _firstFrameReady = false;
+  String? _cloudDeletionStatusAccountId;
+  final Map<String, CloudProjectDeletionResult> _cloudDeletionStatuses = {};
 
   @override
   void initState() {
@@ -93,139 +97,193 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ? loadedProjects
         : const AsyncValue<List<LocalProjectMetadata>>.loading();
     final selectedStatus = ref.watch(homeProjectStatusProvider);
-    final tokens = context.theme.appTokens;
-    final compactHeader = MediaQuery.sizeOf(context).width < 640;
+    final user = ref.watch(authUserProvider).asData?.value;
+    final signedIn = isSignedInUser(user);
+    if (_cloudDeletionStatusAccountId != user?.id) {
+      _cloudDeletionStatusAccountId = user?.id;
+      _cloudDeletionStatuses.clear();
+    }
+    final localizations = CreativeStudioLocalizations.of(context);
+    final tokens = context.appTokens;
+    final compactHeader = AppResponsive.isNarrow(context);
 
-    return DesktopWindowTitleBar(
-      onCreateProject: (tabContext) => _createNewProject(tabContext),
-      onSelectDocument: (tabContext, tab) =>
-          _openProject(tabContext, tab.projectId, tab.name),
-      onCloseDocument: _closeDocumentTab,
-      child: UiPageScaffold(
-        title: Semantics(
-          label: 'Creative Workstation',
-          child: compactHeader
-              ? const VarianBrandMark(size: 24)
-              : Row(
-                  children: [
-                    const VarianBrandMark(size: 26),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Text(
-                        'CREATIVE WORKSTATION',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.theme.typography.body.sm.copyWith(
-                          color: tokens.text,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.5,
-                        ),
+    return UiPageScaffold(
+      title: Semantics(
+        label: 'Creative Workstation',
+        child: compactHeader
+            ? const VarianBrandMark(size: 24)
+            : Row(
+                children: [
+                  const VarianBrandMark(size: 26),
+                  const SizedBox(width: AppSpacing.sm),
+                  Flexible(
+                    child: Text(
+                      'CREATIVE WORKSTATION',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: AppTypography.desktopBrandTracking,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
+              ),
+      ),
+      actions: [
+        UiIconButton(
+          icon: LucideIcons.refreshCw,
+          tooltip: localizations.homeRefreshProjects,
+          onPressed: () =>
+              ref.read(homeProjectsProvider.notifier).loadProjects(),
         ),
-        actions: [
+        const WorkspaceHelpButton(),
+        const UiThemeModeButton(),
+        if (compactHeader)
+          UiMenuButton<String>(
+            buttonKey: const ValueKey('home-more-actions'),
+            tooltip: localizations.homeMoreActions,
+            icon: LucideIcons.ellipsis,
+            items: [
+              if (signedIn)
+                UiMenuAction<String>(
+                  value: 'join',
+                  label: localizations.homeJoinCollaborationRoom,
+                  icon: LucideIcons.users,
+                ),
+              UiMenuAction<String>(
+                value: 'backend',
+                label: localizations.homeBackendIntegrations,
+                icon: LucideIcons.settings,
+              ),
+              if (signedIn)
+                UiMenuAction<String>(
+                  value: 'profile',
+                  label: localizations.homeEditCollaborationProfile,
+                  icon: LucideIcons.circleUser,
+                ),
+              UiMenuAction<String>(
+                value: 'auth',
+                label: !signedIn
+                    ? localizations.homeSignInToCollaborate
+                    : localizations.homeSignOut,
+                icon: !signedIn ? LucideIcons.logOut : LucideIcons.logOut,
+              ),
+            ],
+            onSelected: (action) {
+              switch (action) {
+                case 'join':
+                  if (signedIn) _joinRoom(context);
+                case 'backend':
+                  showUiDialog(
+                    context: context,
+                    builder: (_) => const BackendSettingsDialog(),
+                  );
+                case 'profile':
+                  if (signedIn) showCollaborationProfileDialog(context);
+                case 'auth':
+                  if (!signedIn) {
+                    context.push('/auth');
+                  } else {
+                    unawaited(_signOut(context));
+                  }
+              }
+            },
+          )
+        else ...[
+          if (signedIn)
+            UiIconButton(
+              icon: LucideIcons.users,
+              tooltip: localizations.homeJoinCollaborationRoom,
+              onPressed: () => _joinRoom(context),
+            ),
           UiIconButton(
-            icon: Icons.refresh,
-            tooltip: 'Refresh projects',
-            onPressed: () =>
-                ref.read(homeProjectsProvider.notifier).loadProjects(),
-          ),
-          const WorkspaceHelpButton(),
-          UiIconButton(
-            icon: Icons.meeting_room_outlined,
-            tooltip: 'Join collaboration room',
-            onPressed: () => _joinRoom(context),
-          ),
-          const UiThemeModeButton(),
-          UiIconButton(
-            icon: Icons.settings_ethernet,
-            tooltip: 'Backend integrations',
+            icon: LucideIcons.settings,
+            tooltip: localizations.homeBackendIntegrations,
             onPressed: () => showUiDialog(
               context: context,
               builder: (_) => const BackendSettingsDialog(),
             ),
           ),
-          Consumer(
-            builder: (context, ref, _) {
-              final user = ref.watch(authUserProvider).asData?.value;
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (user != null)
-                    UiIconButton(
-                      icon: Icons.account_circle_outlined,
-                      tooltip: 'Edit collaboration profile',
-                      onPressed: () => showCollaborationProfileDialog(context),
-                    ),
-                  UiIconButton(
-                    icon: user == null ? Icons.login : Icons.logout,
-                    tooltip: user == null
-                        ? 'Sign in to collaborate'
-                        : 'Sign out',
-                    onPressed: user == null
-                        ? () => context.push('/auth')
-                        : () async {
-                            try {
-                              await ref.read(authServiceProvider).signOut();
-                            } catch (error) {
-                              if (!context.mounted) return;
-                              showUiToast(
-                                context,
-                                AuthService.friendlyError(error),
-                                variant: UiToastVariant.error,
-                              );
-                            }
-                          },
-                  ),
-                ],
-              );
-            },
+          if (signedIn)
+            UiIconButton(
+              icon: LucideIcons.circleUser,
+              tooltip: localizations.homeEditCollaborationProfile,
+              onPressed: () => showCollaborationProfileDialog(context),
+            ),
+          UiIconButton(
+            icon: !signedIn ? LucideIcons.logOut : LucideIcons.logOut,
+            tooltip: !signedIn
+                ? localizations.homeSignInToCollaborate
+                : localizations.homeSignOut,
+            onPressed: !signedIn
+                ? () => context.push('/auth')
+                : () => unawaited(_signOut(context)),
           ),
         ],
-        child: projectsAsync.when(
-          loading: () => const UiLoadingState(),
-          error: (err, _) => _buildLoadError(context, err),
-          data: (projects) => _buildLibrary(context, projects, selectedStatus),
-        ),
+      ],
+      child: projectsAsync.when(
+        loading: () => const UiLoadingState(),
+        error: (err, _) => _buildLoadError(context, err),
+        data: (projects) =>
+            _buildLibrary(context, projects, selectedStatus, user),
       ),
     );
   }
 
   Widget _buildLoadError(BuildContext context, Object _) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final copy = CreativeStudioLocalizations.of(context);
     return Center(
-      child: UiSurface(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.cloud_off_outlined, color: tokens.danger, size: 32),
-            const SizedBox(height: 12),
-            Text(
-              copy.projectLibraryUnavailable,
-              style: context.theme.typography.body.md.copyWith(
-                fontWeight: FontWeight.w700,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: UiSurface(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: tokens.danger.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  LucideIcons.cloud,
+                  color: tokens.danger,
+                  size: AppControlSize.compact,
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              copy.projectLibraryUnavailableDescription,
-              style: context.theme.typography.body.sm.copyWith(
-                color: tokens.textMuted,
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                copy.projectLibraryUnavailable,
+                textAlign: TextAlign.center,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.w500),
               ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            UiButton(
-              onPressed: () =>
-                  ref.read(homeProjectsProvider.notifier).loadProjects(),
-              prefix: const Icon(Icons.refresh_outlined),
-              child: Text(copy.retry),
-            ),
-          ],
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                copy.projectLibraryUnavailableDescription,
+                style: AppTypography.body(context, color: tokens.textMuted),
+                textAlign: TextAlign.center,
+              ),
+              const AppDivider(
+                variant: AppDividerVariant.small,
+                alignment: Alignment.center,
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+              ),
+              UiButton(
+                onPressed: () =>
+                    ref.read(homeProjectsProvider.notifier).loadProjects(),
+                prefix: const Icon(LucideIcons.refreshCw),
+                child: Text(copy.retry),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -235,27 +293,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     BuildContext context,
     List<LocalProjectMetadata> projects,
     ProjectStatus selectedStatus,
+    User? user,
   ) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < AppBreakpoints.medium;
         final pagePadding = AppResponsive.pagePadding(context);
-        return SingleChildScrollView(
-          padding: pagePadding.copyWith(bottom: 18),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: AppBreakpoints.wide),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildIntro(context, compact),
-                  const SizedBox(height: 18),
-                  _buildSummary(context, projects),
-                  const SizedBox(height: 16),
-                  _buildToolbar(context, compact),
-                  const SizedBox(height: 14),
-                  _buildStatusTabs(context, projects, selectedStatus),
-                ],
+        return AppScrollFade(
+          child: SingleChildScrollView(
+            padding: pagePadding.copyWith(bottom: AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: AppBreakpoints.wide,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const AppStaggeredEntrance(
+                      index: 0,
+                      child: CaptureInboxPanel(initiallyExpanded: false),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    AppStaggeredEntrance(
+                      index: 1,
+                      child: _buildIntro(context, compact),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    AppStaggeredEntrance(
+                      index: 2,
+                      child: _buildToolbar(context, compact),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    AppStaggeredEntrance(
+                      index: 3,
+                      child: _buildStatusTabs(
+                        context,
+                        projects,
+                        selectedStatus,
+                        user,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -265,55 +345,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _buildIntro(BuildContext context, bool compact) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final title = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Project library',
-          style: context.theme.typography.display.lg.copyWith(
+          CreativeStudioLocalizations.of(context).homeProjectLibraryTitle,
+          style: Theme.of(context).textTheme.headlineSmall!.copyWith(
             color: tokens.text,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.2,
+            fontWeight: FontWeight.w600,
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: AppSpacing.xs),
         Text(
-          'Your canvas projects, in one place.',
-          style: context.theme.typography.body.sm.copyWith(
-            color: tokens.textMuted,
-          ),
+          CreativeStudioLocalizations.of(context).homeProjectLibraryDescription,
+          style: AppTypography.body(context, color: tokens.textMuted),
         ),
+        const SizedBox(height: AppSpacing.md),
+        const AppDivider(variant: AppDividerVariant.small),
       ],
     );
 
     final actions = Wrap(
-      spacing: 8,
-      runSpacing: 8,
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.sm,
       alignment: compact ? WrapAlignment.start : WrapAlignment.end,
       children: [
         UiButton(
           onPressed: () => _showTemplatePicker(context),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.sm,
-          prefix: const Icon(Icons.account_tree_outlined),
-          child: const Text('TEMPLATE'),
-        ),
-        UiButton(
-          onPressed: () => showUiDialog(
-            context: context,
-            builder: (_) => const ImportDialog(),
+          variant: UiButtonVariant.outline,
+          size: UiButtonSize.sm,
+          prefix: const Icon(LucideIcons.gitBranch),
+          child: Text(
+            CreativeStudioLocalizations.of(context).homeTemplateAction,
           ),
-          variant: FButtonVariant.outline,
-          size: FButtonSizeVariant.sm,
-          prefix: const Icon(Icons.input_outlined),
-          child: const Text('IMPORT'),
         ),
         UiButton(
           onPressed: () => _createNewProject(context),
-          size: FButtonSizeVariant.sm,
-          prefix: const Icon(Icons.add),
-          child: const Text('NEW DOCUMENT'),
+          size: UiButtonSize.sm,
+          prefix: const Icon(LucideIcons.plus),
+          child: Text(
+            CreativeStudioLocalizations.of(context).homeNewDocumentAction,
+          ),
         ),
       ],
     );
@@ -321,7 +394,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (compact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [title, const SizedBox(height: 16), actions],
+        children: [
+          title,
+          const SizedBox(height: AppSpacing.md),
+          actions,
+        ],
       );
     }
 
@@ -329,33 +406,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Expanded(child: title),
-        const SizedBox(width: 20),
+        const SizedBox(width: AppSpacing.md),
         actions,
-      ],
-    );
-  }
-
-  Widget _buildSummary(
-    BuildContext context,
-    List<LocalProjectMetadata> projects,
-  ) {
-    return ProjectSummaryStrip(
-      metrics: [
-        ProjectSummaryMetric(
-          label: 'Active docs',
-          count: _countFor(projects, ProjectStatus.active),
-          icon: Icons.folder_open_outlined,
-        ),
-        ProjectSummaryMetric(
-          label: 'Archived docs',
-          count: _countFor(projects, ProjectStatus.archived),
-          icon: Icons.archive_outlined,
-        ),
-        ProjectSummaryMetric(
-          label: 'In trash',
-          count: _countFor(projects, ProjectStatus.trashed),
-          icon: Icons.delete_outline,
-        ),
       ],
     );
   }
@@ -364,21 +416,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final search = UiTextField(
       key: const ValueKey('project-search-field'),
       controller: _searchController,
-      label: 'Search documents',
-      hint: 'Search by document name',
-      prefix: const Icon(Icons.search_outlined),
+      label: CreativeStudioLocalizations.of(context).homeSearchLabel,
+      hint: CreativeStudioLocalizations.of(context).homeSearchHint,
+      prefix: const Icon(LucideIcons.search),
       clearable: true,
       onChanged: (value) => setState(() => _query = value),
     );
     final sort = UiSelect<ProjectSort>(
       key: const ValueKey('project-sort-select'),
-      items: const {
-        'Last modified': ProjectSort.lastModified,
-        'Name': ProjectSort.name,
-        'Created': ProjectSort.created,
+      items: {
+        CreativeStudioLocalizations.of(context).homeSortLastModified:
+            ProjectSort.lastModified,
+        CreativeStudioLocalizations.of(context).homeSortName: ProjectSort.name,
+        CreativeStudioLocalizations.of(context).homeSortCreated:
+            ProjectSort.created,
       },
       value: _sort,
-      label: 'Sort by',
+      label: CreativeStudioLocalizations.of(context).homeSortLabel,
       onChanged: (value) {
         if (value != null) setState(() => _sort = value);
       },
@@ -386,35 +440,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final clear = UiButton(
       key: const ValueKey('clear-project-filters'),
       onPressed: _clearFilters,
-      variant: FButtonVariant.ghost,
-      size: FButtonSizeVariant.sm,
-      prefix: const Icon(Icons.filter_alt_off_outlined),
-      child: const Text('CLEAR FILTERS'),
+      variant: UiButtonVariant.ghost,
+      size: UiButtonSize.sm,
+      prefix: const Icon(LucideIcons.listFilter),
+      child: Text(CreativeStudioLocalizations.of(context).homeClearFilters),
     );
 
-    if (compact) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          search,
-          const SizedBox(height: 12),
-          sort,
-          if (_hasFilters) ...[
-            const SizedBox(height: 4),
-            Align(alignment: Alignment.centerLeft, child: clear),
-          ],
-        ],
-      );
-    }
+    final content = compact
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              search,
+              const SizedBox(height: AppSpacing.sm),
+              sort,
+              if (_hasFilters) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Align(alignment: Alignment.centerLeft, child: clear),
+              ],
+            ],
+          )
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(child: search),
+              const SizedBox(width: AppSpacing.sm),
+              SizedBox(width: 168, child: sort),
+              if (_hasFilters) ...[const SizedBox(width: AppSpacing.xs), clear],
+            ],
+          );
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(child: search),
-        const SizedBox(width: 12),
-        SizedBox(width: 190, child: sort),
-        if (_hasFilters) ...[const SizedBox(width: 4), clear],
-      ],
+    return UiSurface(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      child: content,
     );
   }
 
@@ -422,31 +479,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     BuildContext context,
     List<LocalProjectMetadata> projects,
     ProjectStatus selectedStatus,
+    User? user,
   ) {
-    final compact = MediaQuery.sizeOf(context).width < 420;
+    final compact =
+        MediaQuery.sizeOf(context).width < AppBreakpoints.compactStatusTabs;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildBulkActionBar(context, projects, selectedStatus),
-        const SizedBox(height: 10),
-        FTabs(
+        const SizedBox(height: AppSpacing.md),
+        UiTabs(
           key: const ValueKey('project-status-tabs'),
-          control: FTabControl.lifted(
-            index: ProjectStatus.values.indexOf(selectedStatus),
-            onChange: (index) =>
-                ref.read(homeProjectStatusProvider.notifier).state =
-                    ProjectStatus.values[index],
-          ),
+          index: ProjectStatus.values.indexOf(selectedStatus),
+          onChanged: (index) =>
+              ref.read(homeProjectStatusProvider.notifier).state =
+                  ProjectStatus.values[index],
           scrollable: true,
-          children: [
+          tabs: [
             for (final status in ProjectStatus.values)
-              FTabEntry(
+              UiTabEntry(
                 label: ProjectStatusTabLabel(
                   label: _statusLabel(status),
                   count: _countFor(projects, status),
                   compact: compact,
                 ),
-                child: _buildProjectCollection(context, projects, status),
+                child: _buildProjectCollection(context, projects, status, user),
               ),
           ],
         ),
@@ -475,12 +532,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         onPressed: () =>
             _confirmBulkAction(context, statusProjects, permanent: permanent),
-        variant: FButtonVariant.destructive,
-        size: FButtonSizeVariant.sm,
-        prefix: Icon(
-          permanent ? Icons.delete_forever_outlined : Icons.delete_outline,
+        variant: UiButtonVariant.destructive,
+        size: UiButtonSize.sm,
+        prefix: Icon(permanent ? LucideIcons.trash : LucideIcons.trash2),
+        child: Text(
+          permanent
+              ? CreativeStudioLocalizations.of(context).homeEmptyTrashAction
+              : CreativeStudioLocalizations.of(
+                  context,
+                ).homeMoveAllToTrashAction,
         ),
-        child: Text(permanent ? 'EMPTY TRASH' : 'MOVE ALL TO TRASH'),
       ),
     );
   }
@@ -509,17 +570,247 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     await _runProjectAction(
       context,
       () async {
-        for (final id in ids) {
-          if (permanent) {
-            await notifier.purgeProject(id);
-          } else {
-            await notifier.deleteProject(id);
-          }
+        if (permanent) {
+          await notifier.purgeProjects(ids);
+        } else {
+          await notifier.moveProjectsToTrash(ids);
         }
       },
       successMessage: permanent
-          ? '${projects.length} documents permanently deleted.'
-          : '${projects.length} documents moved to Trash.',
+          ? CreativeStudioLocalizations.of(
+              context,
+            ).homeEmptyTrashSuccess(projects.length)
+          : CreativeStudioLocalizations.of(
+              context,
+            ).homeMoveDocumentsToTrashSuccess(projects.length),
+    );
+  }
+
+  bool _canAdoptProject(LocalProjectMetadata project, User? user) =>
+      user != null &&
+      !user.isAnonymous &&
+      project.cloudOwnerId == null &&
+      !project.cloudDeletionDetached &&
+      !project.isCollaborationRoom &&
+      project.status != ProjectStatus.trashed;
+
+  Future<void> _confirmAdoptProject(
+    BuildContext context,
+    LocalProjectMetadata project,
+  ) async {
+    final copy = CreativeStudioLocalizations.of(context);
+    String? confirmedAccountId;
+    final confirmed = await showUiDialog<bool>(
+      context: context,
+      builder: (dialogContext) => UiDialog(
+        semanticsLabel: copy.homeProjectAdoptTitle,
+        builder: (context, style) => Padding(
+          padding: AppResponsive.dialogPadding(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(copy.homeProjectAdoptTitle, style: style.titleTextStyle),
+              const SizedBox(height: AppSpacing.md),
+              Text(copy.homeProjectAdoptDescription(project.name)),
+              const SizedBox(height: AppSpacing.lg),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  UiButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    variant: UiButtonVariant.ghost,
+                    child: Text(copy.cancel.toUpperCase()),
+                  ),
+                  UiButton(
+                    onPressed: () {
+                      final client = ref.read(supabaseClientProvider);
+                      confirmedAccountId =
+                          client?.auth.currentUser?.id ??
+                          client?.auth.currentSession?.user.id;
+                      Navigator.of(dialogContext).pop(true);
+                    },
+                    prefix: const Icon(LucideIcons.cloudUpload),
+                    child: Text(copy.homeProjectAdoptConfirm),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!context.mounted || confirmed != true) return;
+
+    final accountId = confirmedAccountId;
+    final confirmedUser = ref.read(authUserProvider).asData?.value;
+    if (accountId == null ||
+        confirmedUser?.id != accountId ||
+        confirmedUser?.isAnonymous != false) {
+      showUiToast(
+        context,
+        copy.homeProjectAdoptRequiresSignIn,
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+
+    await _runProjectAction(
+      context,
+      () => ref
+          .read(homeProjectsProvider.notifier)
+          .adoptProjectToCloud(project.id, expectedAccountId: accountId),
+      successMessage: copy.homeProjectAdoptSuccess,
+      failureMessage: copy.homeProjectAdoptFailure,
+    );
+  }
+
+  bool _cloudAccountIsCurrent(String accountId) {
+    final client = ref.read(supabaseClientProvider);
+    final sessionUser =
+        client?.auth.currentUser ?? client?.auth.currentSession?.user;
+    final profileUser = ref.read(authUserProvider).asData?.value;
+    return sessionUser?.id == accountId &&
+        sessionUser?.isAnonymous == false &&
+        profileUser?.id == accountId &&
+        profileUser?.isAnonymous == false;
+  }
+
+  void _rememberCloudDeletionStatus(
+    String projectId,
+    CloudProjectDeletionResult result,
+  ) {
+    if (!mounted) return;
+    setState(() => _cloudDeletionStatuses[projectId] = result);
+  }
+
+  Future<void> _manageCloudProjectDeletion(
+    BuildContext context,
+    LocalProjectMetadata project,
+    String accountId,
+  ) async {
+    final copy = CreativeStudioLocalizations.of(context);
+    if (project.cloudOwnerId != accountId ||
+        project.isCollaborationRoom ||
+        !_cloudAccountIsCurrent(accountId)) {
+      showUiToast(
+        context,
+        copy.homeProjectCloudDeletionSignIn,
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+
+    final sync = ref.read(supabaseSyncServiceProvider);
+    CloudProjectDeletionResult? result;
+    try {
+      result = await sync.getOwnedProjectDeletionStatus(
+        project.id,
+        expectedUserId: accountId,
+      );
+    } catch (_) {
+      if (context.mounted) {
+        showUiToast(
+          context,
+          copy.homeProjectCloudDeletionError,
+          variant: UiToastVariant.error,
+        );
+      }
+      return;
+    }
+    if (!context.mounted) return;
+
+    if (result == null) {
+      final confirmed = await showUiDialog<bool>(
+        context: context,
+        builder: (dialogContext) => CloudProjectDeletionConfirmationDialog(
+          projectName: project.name,
+          onCancel: () => Navigator.of(dialogContext).pop(false),
+          onConfirm: () => Navigator.of(dialogContext).pop(true),
+        ),
+      );
+      if (!context.mounted || confirmed != true) return;
+      if (project.cloudOwnerId != accountId ||
+          !_cloudAccountIsCurrent(accountId)) {
+        showUiToast(
+          context,
+          copy.homeProjectCloudDeletionSignIn,
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+      try {
+        result = await sync.deleteOwnedProject(
+          project.id,
+          expectedUserId: accountId,
+        );
+      } catch (_) {
+        try {
+          result = await sync.getOwnedProjectDeletionStatus(
+            project.id,
+            expectedUserId: accountId,
+          );
+        } catch (_) {
+          result = null;
+        }
+        if (result == null) {
+          if (context.mounted) {
+            showUiToast(
+              context,
+              copy.homeProjectCloudDeletionError,
+              variant: UiToastVariant.error,
+            );
+          }
+          return;
+        }
+      }
+    }
+
+    if (!context.mounted) return;
+    final deletionResult = result;
+    if (deletionResult.status == CloudProjectDeletionStatus.complete) {
+      try {
+        await ref
+            .read(homeProjectsProvider.notifier)
+            .detachDeletedCloudProject(
+              projectId: project.id,
+              expectedAccountId: accountId,
+            );
+      } catch (_) {
+        if (context.mounted) {
+          showUiToast(
+            context,
+            copy.homeProjectCloudDeletionError,
+            variant: UiToastVariant.error,
+          );
+        }
+      }
+    }
+    if (!context.mounted) return;
+    _rememberCloudDeletionStatus(project.id, deletionResult);
+    await showUiDialog<void>(
+      context: context,
+      builder: (_) => CloudProjectDeletionStatusDialog(
+        initialResult: deletionResult,
+        loadStatus: () => sync.getOwnedProjectDeletionStatus(
+          project.id,
+          expectedUserId: accountId,
+        ),
+        retry: (jobId) => sync.retryOwnedProjectDeletion(
+          jobId: jobId,
+          expectedUserId: accountId,
+        ),
+        onStatusChanged: (updated) =>
+            _rememberCloudDeletionStatus(project.id, updated),
+        onCompleted: () => ref
+            .read(homeProjectsProvider.notifier)
+            .detachDeletedCloudProject(
+              projectId: project.id,
+              expectedAccountId: accountId,
+            ),
+      ),
     );
   }
 
@@ -527,7 +818,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     BuildContext context,
     List<LocalProjectMetadata> projects,
     ProjectStatus status,
+    User? user,
   ) {
+    final durableStore = ref.watch(durableProjectStoreProvider);
     final statusProjects = projects
         .where((project) => project.status == status)
         .toList(growable: false);
@@ -535,23 +828,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     if (visibleProjects.isEmpty) {
       if (statusProjects.isNotEmpty && _query.trim().isNotEmpty) {
-        return SizedBox(
-          height: 260,
+        return ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 260),
           child: UiEmptyState(
-            icon: Icons.search_off_outlined,
-            title: 'NO MATCHES',
-            message: 'No documents match "${_query.trim()}" in this view.',
+            icon: LucideIcons.search,
+            title: CreativeStudioLocalizations.of(context).homeNoMatchesTitle,
+            message: CreativeStudioLocalizations.of(
+              context,
+            ).homeNoMatchesMessage(_query.trim()),
             action: UiButton(
               onPressed: _clearSearch,
-              variant: FButtonVariant.outline,
-              prefix: const Icon(Icons.close),
-              child: const Text('CLEAR SEARCH'),
+              variant: UiButtonVariant.outline,
+              prefix: const Icon(LucideIcons.x),
+              child: Text(
+                CreativeStudioLocalizations.of(context).homeClearSearch,
+              ),
             ),
           ),
         );
       }
-      return SizedBox(
-        height: 260,
+      return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 260),
         child: _buildStatusEmptyState(context, status),
       );
     }
@@ -562,55 +859,110 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (!hasUsableProjectGridWidth(availableWidth)) {
           return const SizedBox.shrink();
         }
-        final cardHeight = availableWidth < AppBreakpoints.compact
+        final baseCardHeight = availableWidth < AppBreakpoints.compact
             ? 196.0
             : 214.0;
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final scaledTextExtra = textScale > 1 ? (textScale - 1) * 60 : 0.0;
+        final cardHeight = baseCardHeight + scaledTextExtra;
         return GridView.builder(
           key: ValueKey('project-grid-${status.name}'),
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.only(top: 8, bottom: 20),
+          padding: const EdgeInsets.only(
+            top: AppSpacing.sm,
+            bottom: AppSpacing.pageWide,
+          ),
           gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
             maxCrossAxisExtent: 320,
             mainAxisExtent: cardHeight,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
+            mainAxisSpacing: AppSpacing.md,
+            crossAxisSpacing: AppSpacing.md,
           ),
           itemCount: visibleProjects.length,
           itemBuilder: (context, index) {
             final project = visibleProjects[index];
             final notifier = ref.read(homeProjectsProvider.notifier);
+            final canDeleteFromCloud =
+                user != null &&
+                !user.isAnonymous &&
+                project.cloudOwnerId == user.id &&
+                !project.isCollaborationRoom;
+            final cloudDeletionStatus = _cloudDeletionStatuses[project.id];
             return ProjectCard(
               key: ValueKey(project.id),
               project: project,
+              durableStore: durableStore,
               onTap: () => _openProject(context, project.id, project.name),
               onDelete: () => _confirmDelete(context, project),
+              onAdopt:
+                  _canAdoptProject(
+                        project,
+                        ref.watch(authUserProvider).asData?.value,
+                      ) &&
+                      ref
+                              .watch(
+                                homeProjectAdoptionEligibilityProvider(
+                                  project.id,
+                                ),
+                              )
+                              .asData
+                              ?.value ==
+                          true
+                  ? () => _confirmAdoptProject(context, project)
+                  : null,
+              onCloudDelete: canDeleteFromCloud
+                  ? () => _manageCloudProjectDeletion(context, project, user.id)
+                  : null,
+              cloudDeletionStatusLabel:
+                  canDeleteFromCloud && cloudDeletionStatus != null
+                  ? CreativeStudioLocalizations.of(
+                      context,
+                    ).homeProjectCloudDeletionLabel(
+                      cloudDeletionStatus.status.name,
+                    )
+                  : null,
+              cloudDeletionFailed:
+                  cloudDeletionStatus?.status ==
+                  CloudProjectDeletionStatus.failed,
               onRename: (newName) => _runProjectAction(
                 context,
                 () => notifier.renameProject(project.id, newName),
-                successMessage: 'Document renamed.',
+                successMessage: CreativeStudioLocalizations.of(
+                  context,
+                ).homeDocumentRenamedSuccess,
               ),
               onTogglePinned: () => _runProjectAction(
                 context,
                 () => notifier.togglePinned(project.id),
                 successMessage: project.isPinned
-                    ? 'Document unpinned.'
-                    : 'Document pinned.',
+                    ? CreativeStudioLocalizations.of(
+                        context,
+                      ).homeDocumentUnpinnedSuccess
+                    : CreativeStudioLocalizations.of(
+                        context,
+                      ).homeDocumentPinnedSuccess,
               ),
               onArchive: () => _runProjectAction(
                 context,
                 () => notifier.archiveProject(project.id),
-                successMessage: 'Document archived.',
+                successMessage: CreativeStudioLocalizations.of(
+                  context,
+                ).homeDocumentArchivedSuccess,
               ),
               onRestore: () => _runProjectAction(
                 context,
                 () => notifier.restoreProject(project.id),
-                successMessage: 'Document restored.',
+                successMessage: CreativeStudioLocalizations.of(
+                  context,
+                ).homeDocumentRestoredSuccess,
               ),
               onDuplicate: () => _runProjectAction(
                 context,
                 () => notifier.duplicateProject(project.id),
-                successMessage: 'Document duplicated.',
+                successMessage: CreativeStudioLocalizations.of(
+                  context,
+                ).homeDocumentDuplicatedSuccess,
               ),
               onPurge: () => _confirmDelete(context, project, permanent: true),
             );
@@ -626,35 +978,45 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       case ProjectStatus.active:
         action = Wrap(
           alignment: WrapAlignment.center,
-          spacing: 8,
-          runSpacing: 8,
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
           children: [
             UiButton(
               onPressed: () => _createNewProject(context),
-              prefix: const Icon(Icons.add),
-              child: const Text('NEW DOCUMENT'),
+              prefix: const Icon(LucideIcons.plus),
+              child: Text(
+                CreativeStudioLocalizations.of(context).homeNewDocumentAction,
+              ),
             ),
             UiButton(
               onPressed: () => _createFlowchartProject(context),
-              variant: FButtonVariant.outline,
-              prefix: const Icon(Icons.account_tree_outlined),
-              child: const Text('USE TEMPLATE'),
+              variant: UiButtonVariant.outline,
+              prefix: const Icon(LucideIcons.gitBranch),
+              child: Text(
+                CreativeStudioLocalizations.of(context).homeUseTemplateAction,
+              ),
             ),
           ],
         );
       case ProjectStatus.archived:
         action = UiButton(
           onPressed: () => _setStatus(ProjectStatus.active),
-          variant: FButtonVariant.outline,
-          prefix: const Icon(Icons.folder_open_outlined),
-          child: const Text('VIEW ACTIVE DOCUMENTS'),
+          variant: UiButtonVariant.outline,
+          prefix: const Icon(LucideIcons.folderOpen),
+          child: Text(
+            CreativeStudioLocalizations.of(
+              context,
+            ).homeViewActiveDocumentsAction,
+          ),
         );
       case ProjectStatus.trashed:
         action = UiButton(
           onPressed: () => _setStatus(ProjectStatus.active),
-          variant: FButtonVariant.outline,
-          prefix: const Icon(Icons.arrow_back_outlined),
-          child: const Text('BACK TO LIBRARY'),
+          variant: UiButtonVariant.outline,
+          prefix: const Icon(LucideIcons.chevronLeft),
+          child: Text(
+            CreativeStudioLocalizations.of(context).homeBackToLibraryAction,
+          ),
         );
     }
 
@@ -713,37 +1075,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _countFor(List<LocalProjectMetadata> projects, ProjectStatus status) =>
       projects.where((project) => project.status == status).length;
 
-  String _statusLabel(ProjectStatus status) => switch (status) {
-    ProjectStatus.active => 'Active',
-    ProjectStatus.archived => 'Archived',
-    ProjectStatus.trashed => 'Trash',
-  };
+  String _statusLabel(ProjectStatus status) {
+    final copy = CreativeStudioLocalizations.of(context);
+    return switch (status) {
+      ProjectStatus.active => copy.homeStatusActive,
+      ProjectStatus.archived => copy.homeStatusArchived,
+      ProjectStatus.trashed => copy.homeStatusTrash,
+    };
+  }
 
   IconData _statusIcon(ProjectStatus status) => switch (status) {
-    ProjectStatus.active => Icons.dashboard_customize_outlined,
-    ProjectStatus.archived => Icons.archive_outlined,
-    ProjectStatus.trashed => Icons.delete_outline,
+    ProjectStatus.active => LucideIcons.layoutGrid,
+    ProjectStatus.archived => LucideIcons.archive,
+    ProjectStatus.trashed => LucideIcons.trash2,
   };
 
-  String _emptyTitle(ProjectStatus status) => switch (status) {
-    ProjectStatus.active => 'NO ACTIVE DOCUMENTS',
-    ProjectStatus.archived => 'ARCHIVE EMPTY',
-    ProjectStatus.trashed => 'TRASH IS EMPTY',
-  };
+  String _emptyTitle(ProjectStatus status) {
+    final copy = CreativeStudioLocalizations.of(context);
+    return switch (status) {
+      ProjectStatus.active => copy.homeNoActiveDocumentsTitle,
+      ProjectStatus.archived => copy.homeArchiveEmptyTitle,
+      ProjectStatus.trashed => copy.homeTrashEmptyTitle,
+    };
+  }
 
-  String _emptyMessage(ProjectStatus status) => switch (status) {
-    ProjectStatus.active =>
-      'Start with a blank canvas or use a template to shape your next idea.',
-    ProjectStatus.archived =>
-      'Archived documents stay here until you are ready to bring them back.',
-    ProjectStatus.trashed =>
-      'Deleted documents can be restored from here before they are permanently removed.',
-  };
+  String _emptyMessage(ProjectStatus status) {
+    final copy = CreativeStudioLocalizations.of(context);
+    return switch (status) {
+      ProjectStatus.active => copy.homeNoActiveDocumentsMessage,
+      ProjectStatus.archived => copy.homeArchivedDocumentsMessage,
+      ProjectStatus.trashed => copy.homeTrashedDocumentsMessage,
+    };
+  }
 
   Future<void> _runProjectAction(
     BuildContext context,
     Future<void> Function() action, {
     String? successMessage,
+    String? failureMessage,
   }) async {
     try {
       await action();
@@ -754,7 +1123,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (context.mounted) {
         showUiToast(
           context,
-          CreativeStudioLocalizations.of(context).projectActionUnavailable,
+          failureMessage ??
+              CreativeStudioLocalizations.of(context).projectActionUnavailable,
           variant: UiToastVariant.error,
         );
       }
@@ -784,8 +1154,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ? () => notifier.purgeProject(project.id)
           : () => notifier.deleteProject(project.id),
       successMessage: permanent
-          ? 'Document permanently deleted.'
-          : 'Document moved to Trash.',
+          ? CreativeStudioLocalizations.of(
+              context,
+            ).homeDocumentPermanentlyDeletedSuccess
+          : CreativeStudioLocalizations.of(context).homeDocumentDeletedSuccess,
     );
   }
 
@@ -813,6 +1185,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           variant: UiToastVariant.error,
         );
       }
+    }
+  }
+
+  Future<void> _signOut(BuildContext context) async {
+    try {
+      await ref.read(authServiceProvider).signOut();
+    } catch (error) {
+      if (!context.mounted) return;
+      showUiToast(
+        context,
+        AuthService.friendlyError(error),
+        variant: UiToastVariant.error,
+      );
     }
   }
 
@@ -922,28 +1307,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       }
     }
-  }
-
-  Future<void> _closeDocumentTab(
-    BuildContext context,
-    OpenDocumentTab tab,
-    OpenDocumentTab? replacement,
-    bool active,
-  ) async {
-    await ref.read(openDocumentTabsProvider.notifier).close(tab.projectId);
-    if (!active || !context.mounted) return;
-
-    if (replacement == null) {
-      await Navigator.of(context).maybePop();
-      return;
-    }
-
-    await _openProject(
-      context,
-      replacement.projectId,
-      replacement.name,
-      replaceCurrent: true,
-    );
   }
 
   Future<void> _openProject(

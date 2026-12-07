@@ -1,4 +1,6 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:math';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:varian/app/theme.dart';
@@ -17,10 +19,14 @@ import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
 import 'package:varian/features/charts/presentation/chart_canvas_painter.dart';
 import 'package:varian/features/canvas/domain/code_block_highlighter.dart';
 import 'package:varian/features/canvas/domain/text_on_path.dart';
+import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
+import 'package:varian/features/canvas/domain/frame_projection.dart';
+import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import '../../utils/brush_path_smoother.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
+import 'arrowhead_painter.dart';
 
 class NodePainter {
   static final Expando<Map<String, String>> _workspacePreviewReferences =
@@ -46,16 +52,50 @@ class NodePainter {
     CanvasNode? textPathNode,
     DesignTokenSet? designTokens,
     CanvasImageCache? imageCache,
+    List<CanvasNode> frameAncestors = const [],
+    int nestedDepth = 0,
   }) {
     final cache = imageCache ?? CanvasImageCache.instance;
     if (!node.visible) return;
 
     canvas.save();
-    canvas.translate(node.x, node.y);
-    if (node.rotation != 0.0) {
-      canvas.translate(node.width / 2, node.height / 2);
-      canvas.rotate(node.rotation);
-      canvas.translate(-node.width / 2, -node.height / 2);
+    if (node.type == NodeType.frame && node.payload is FramePayload) {
+      final framePayload = node.payload as FramePayload;
+      final transform = framePayload.transform3d ?? const Frame3DTransform();
+      if (transform.rotationX != 0 ||
+          transform.rotationY != 0 ||
+          transform.perspective != 0 ||
+          FrameProjection.hasSpatialAncestors(frameAncestors)) {
+        FrameProjection.applyMatrix(
+          canvas,
+          FrameProjection.canvasMatrixForFrame(node, frameAncestors, transform),
+        );
+      } else {
+        canvas.translate(node.x, node.y);
+        if (node.rotation != 0.0) {
+          canvas.translate(node.width / 2, node.height / 2);
+          canvas.rotate(node.rotation);
+          canvas.translate(-node.width / 2, -node.height / 2);
+        }
+      }
+    } else if (FrameProjection.hasSpatialAncestors(frameAncestors)) {
+      FrameProjection.applyMatrix(
+        canvas,
+        FrameProjection.canvasMatrixForAncestors(frameAncestors),
+      );
+      canvas.translate(node.x, node.y);
+      if (node.rotation != 0) {
+        canvas.translate(node.width / 2, node.height / 2);
+        canvas.rotate(node.rotation);
+        canvas.translate(-node.width / 2, -node.height / 2);
+      }
+    } else {
+      canvas.translate(node.x, node.y);
+      if (node.rotation != 0.0) {
+        canvas.translate(node.width / 2, node.height / 2);
+        canvas.rotate(node.rotation);
+        canvas.translate(-node.width / 2, -node.height / 2);
+      }
     }
 
     final double effectiveOpacity = node.opacity.clamp(0.0, 1.0);
@@ -121,6 +161,7 @@ class NodePainter {
           node,
           designTokens: designTokens,
           renderTokens: renderTokens,
+          imageCache: cache,
         );
         break;
       case NodeType.drawingPaper:
@@ -160,16 +201,16 @@ class NodePainter {
         _paintAnnotatedImage(canvas, node);
         break;
       case NodeType.columnContainer:
-        _paintColumnContainer(canvas, node);
+        _paintColumnContainer(canvas, node, renderTokens);
         break;
       case NodeType.nestedBoard:
-        _paintNestedBoard(canvas, node);
+        _paintNestedBoard(canvas, node, renderTokens, nestedDepth: nestedDepth);
         break;
       case NodeType.tableGrid:
-        _paintTableGrid(canvas, node);
+        _paintTableGrid(canvas, node, renderTokens);
         break;
       case NodeType.todoList:
-        _paintTodoList(canvas, node);
+        _paintTodoList(canvas, node, renderTokens);
         break;
       case NodeType.chart:
         ChartCanvasPainter.paint(
@@ -209,16 +250,19 @@ class NodePainter {
         _paintTimeline(canvas, node);
         break;
       case NodeType.poll:
-        _paintPoll(canvas, node);
+        _paintPoll(canvas, node, renderTokens);
         break;
       case NodeType.alignmentScale:
-        _paintAlignmentScale(canvas, node);
+        _paintAlignmentScale(canvas, node, renderTokens);
         break;
       case NodeType.spinnerWheel:
-        _paintSpinnerWheel(canvas, node);
+        _paintSpinnerWheel(canvas, node, renderTokens);
         break;
       case NodeType.aiFlowNode:
         _paintAiFlowNode(canvas, node);
+        break;
+      case NodeType.mathNode:
+        // Interactive Math workflow nodes are rendered live by MathNodeOverlay.
         break;
       case NodeType.mindMapNode:
         _paintMindMapNode(canvas, node, renderTokens);
@@ -522,11 +566,11 @@ class NodePainter {
         ..color = payload.stroke
         ..style = PaintingStyle.stroke
         ..strokeWidth = payload.strokeWidth
-        ..strokeCap = payload.strokeCap == VectorStrokeCap.butt
-            ? StrokeCap.butt
-            : (payload.strokeCap == VectorStrokeCap.square
-                  ? StrokeCap.square
-                  : StrokeCap.round)
+        // A square cap is flat but flush with the path endpoint. StrokeCap.square
+        // extends beyond it by half the stroke width, creating a visible nub.
+        ..strokeCap = payload.strokeCap == VectorStrokeCap.round
+            ? StrokeCap.round
+            : StrokeCap.butt
         ..strokeJoin = payload.strokeJoin == VectorStrokeJoin.miter
             ? StrokeJoin.miter
             : (payload.strokeJoin == VectorStrokeJoin.bevel
@@ -646,6 +690,7 @@ class NodePainter {
     CanvasNode node, {
     DesignTokenSet? designTokens,
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    CanvasImageCache? imageCache,
   }) {
     final payload = node.payload is ComponentPayload
         ? node.payload as ComponentPayload
@@ -687,17 +732,16 @@ class NodePainter {
             : (payload.isMaster
                   ? const Color(0xFF9333EA)
                   : const Color(0xFF38BDF8)));
-    final isBlueprintWhite = borderColor.computeLuminance() > 0.7;
     final borderPaint = Paint()
       ..color = borderColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = payload.borderWidth > 0 ? payload.borderWidth : 1.5;
     canvas.drawRRect(rrect, borderPaint);
 
-    // Header Badge with Figma-style Symbol: ❖ (Master) vs ◇ (Instance)
+    // Keep the canvas mark compact; the component name stays in the inspector.
     if (payload.showBadge) {
       final badgeBg = RRect.fromRectAndCorners(
-        Rect.fromLTWH(0, 0, min(node.width, 140.0), 22),
+        Rect.fromLTWH(0, 0, min(node.width, 22.0), 22),
         topLeft: Radius.circular(payload.cornerRadius),
         bottomRight: const Radius.circular(6),
       );
@@ -706,64 +750,77 @@ class NodePainter {
         Paint()..color = borderColor.withValues(alpha: 0.22),
       );
 
-      final badgeSymbol = payload.isMaster ? '❖' : '◇';
-      final badgeSpan = TextSpan(
-        children: [
-          TextSpan(
-            text: '$badgeSymbol ',
-            style: TextStyle(
-              color: borderColor,
-              fontSize: 11.0,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          TextSpan(
-            text: payload.componentName,
-            style: TextStyle(
-              color: isBlueprintWhite
-                  ? Colors.white
-                  : (payload.isMaster
-                        ? const Color(0xFFE9D5FF)
-                        : const Color(0xFFBAE6FD)),
-              fontSize: 10.5,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
-      );
       final badgePainter = TextPainter(
-        text: badgeSpan,
+        text: TextSpan(
+          text: String.fromCharCode(payload.isMaster ? 0x2756 : 0x25C7),
+          style: TextStyle(
+            color: borderColor,
+            fontSize: 11.0,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
-        ellipsis: '..',
-      )..layout(maxWidth: max(10, node.width - 12));
+      )..layout(maxWidth: max(10, node.width - 8));
       badgePainter.paint(canvas, const Offset(6, 4));
+
+      if (payload.readyForDev && node.width >= 56) {
+        const devColor = Color(0xFF10B981);
+        const badgeWidth = 28.0;
+        final devBg = RRect.fromRectAndCorners(
+          Rect.fromLTWH(node.width - badgeWidth, 0, badgeWidth, 20),
+          topRight: Radius.circular(payload.cornerRadius),
+          bottomLeft: const Radius.circular(6),
+        );
+        canvas.drawRRect(
+          devBg,
+          Paint()..color = devColor.withValues(alpha: 0.2),
+        );
+        final devPainter = TextPainter(
+          text: const TextSpan(
+            text: '</>',
+            style: TextStyle(
+              color: devColor,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout(maxWidth: badgeWidth);
+        devPainter.paint(
+          canvas,
+          Offset(
+            node.width - badgeWidth + (badgeWidth - devPainter.width) / 2,
+            4,
+          ),
+        );
+      }
     }
 
-    // Render actual graphics of template children shapes & text (Figma-engine render)
+    // Render each template child through the same painter as a canvas node.
     if (payload.templateChildren.isNotEmpty) {
       canvas.save();
-      // Clip to component bounding box to prevent visual overflow
-      canvas.clipRRect(rrect);
+      if (payload.clipContent) {
+        // Clip to component bounding box to prevent visual overflow
+        canvas.clipRRect(rrect);
+      }
 
       for (final child in payload.templateChildren) {
-        if (!child.visible) continue;
-
         final effectiveChild = _resolveComponentChild(
           child,
           payload,
           designTokens: designTokens,
         );
+        if (!effectiveChild.visible) continue;
 
-        canvas.save();
-        canvas.translate(effectiveChild.x, effectiveChild.y);
-        _paintChildShape(
+        NodePainter.paint(
           canvas,
           effectiveChild,
           designTokens: designTokens,
           renderTokens: renderTokens,
+          imageCache: imageCache,
         );
-        canvas.restore();
       }
 
       for (final slot in payload.slots) {
@@ -773,25 +830,25 @@ class NodePainter {
           continue;
         }
         for (final child in slotChildren) {
-          if (!child.visible) continue;
           final effectiveChild = _resolveComponentChild(
             child,
             payload,
             designTokens: designTokens,
           );
+          if (!effectiveChild.visible) continue;
           canvas.save();
           canvas.clipRect(
             Rect.fromLTWH(slot.x, slot.y, slot.width, slot.height),
           );
-          canvas.translate(
-            slot.x + effectiveChild.x,
-            slot.y + effectiveChild.y,
-          );
-          _paintChildShape(
+          NodePainter.paint(
             canvas,
-            effectiveChild,
+            effectiveChild.copyWith(
+              x: slot.x + effectiveChild.x,
+              y: slot.y + effectiveChild.y,
+            ),
             designTokens: designTokens,
             renderTokens: renderTokens,
+            imageCache: imageCache,
           );
           canvas.restore();
         }
@@ -823,25 +880,6 @@ class NodePainter {
           }
         }
       }
-    }
-
-    // Bottom subtitle hint
-    if (node.height > 60) {
-      final hintSpan = TextSpan(
-        text: payload.isMaster
-            ? 'Master Component • Double-click'
-            : 'Instance (Linked) • Double-click',
-        style: TextStyle(
-          color: borderColor.withValues(alpha: 0.7),
-          fontSize: 8.5,
-          fontStyle: FontStyle.italic,
-        ),
-      );
-      final hintPainter = TextPainter(
-        text: hintSpan,
-        textDirection: TextDirection.ltr,
-      )..layout();
-      hintPainter.paint(canvas, Offset(10, max(20.0, node.height - 16)));
     }
   }
 
@@ -997,140 +1035,15 @@ class NodePainter {
     }
   }
 
-  static void _paintChildShape(
-    Canvas canvas,
-    CanvasNode node, {
-    DesignTokenSet? designTokens,
-    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
-  }) {
-    switch (node.type) {
-      case NodeType.rectangle:
-        _paintRectangle(canvas, node);
-        break;
-      case NodeType.ellipse:
-        _paintEllipse(canvas, node);
-        break;
-      case NodeType.diamond:
-        _paintDiamond(canvas, node);
-        break;
-      case NodeType.cylinder:
-        _paintCylinder(canvas, node);
-        break;
-      case NodeType.parallelogram:
-        _paintParallelogram(canvas, node);
-        break;
-      case NodeType.text:
-        _paintText(canvas, node);
-        break;
-      case NodeType.frame:
-        _paintFrame(canvas, node);
-        break;
-      case NodeType.component:
-        _paintComponent(
-          canvas,
-          node,
-          designTokens: designTokens,
-          renderTokens: renderTokens,
-        );
-        break;
-      case NodeType.chart:
-        ChartCanvasPainter.paint(
-          canvas,
-          node,
-          node.payload is ChartPayload
-              ? node.payload as ChartPayload
-              : ChartPayload(),
-          tokens: renderTokens,
-        );
-        break;
-      default:
-        final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-        canvas.drawRect(rect, Paint()..color = const Color(0xFF334155));
-    }
-  }
-
   static CanvasNode _resolveComponentChild(
     CanvasNode child,
     ComponentPayload component, {
     DesignTokenSet? designTokens,
-  }) {
-    var resolvedNode = child;
-    final childPayload = child.payload;
-    if (childPayload is TextPayload) {
-      final targets = <String>{
-        child.id.toLowerCase(),
-        if (child.name != null) child.name!.toLowerCase(),
-        'label',
-        'text',
-        'content',
-      };
-      for (final property in component.properties) {
-        if (!targets.contains(property.id.toLowerCase()) &&
-            !targets.contains(property.name.toLowerCase())) {
-          continue;
-        }
-        final value = component.resolvedPropertyValue(
-          property.id,
-          designTokens: designTokens,
-        );
-        if (value != null) {
-          resolvedNode = resolvedNode.copyWith(
-            payload: childPayload.copyWith(text: value.toString()),
-          );
-        }
-        break;
-      }
-      final color = _resolveComponentColor(
-        component,
-        '${child.id}.color',
-        designTokens,
-      );
-      if (color != null && resolvedNode.payload is TextPayload) {
-        resolvedNode = resolvedNode.copyWith(
-          payload: (resolvedNode.payload as TextPayload).copyWith(color: color),
-        );
-      }
-    } else if (childPayload is ShapePayload) {
-      final fill = _resolveComponentColor(
-        component,
-        '${child.id}.fill',
-        designTokens,
-      );
-      final stroke = _resolveComponentColor(
-        component,
-        '${child.id}.stroke',
-        designTokens,
-      );
-      final label = component.resolvedTargetValue(
-        '${child.id}.label',
-        designTokens: designTokens,
-      );
-      final nextShape = childPayload.copyWith(
-        fill: fill,
-        stroke: stroke,
-        label: label?.toString(),
-      );
-      resolvedNode = resolvedNode.copyWith(payload: nextShape);
-    }
-
-    final opacity = _resolveComponentNumber(
-      component,
-      '${child.id}.opacity',
-      designTokens,
-    );
-    final visible = _resolveComponentBool(
-      component,
-      '${child.id}.visible',
-      designTokens,
-    );
-    if (opacity != null || visible != null) {
-      resolvedNode = resolvedNode.copyWith(
-        opacity: opacity?.clamp(0.0, 1.0),
-        visible: visible,
-      );
-    }
-    return resolvedNode;
-  }
+  }) => ComponentInstanceFactory.resolveChildForRendering(
+    child,
+    component,
+    designTokens: designTokens,
+  );
 
   static Color? _resolveComponentColor(
     ComponentPayload component,
@@ -1142,36 +1055,6 @@ class NodePainter {
       designTokens: designTokens,
     );
     return _colorFromValue(value);
-  }
-
-  static double? _resolveComponentNumber(
-    ComponentPayload component,
-    String target,
-    DesignTokenSet? designTokens,
-  ) {
-    final value = component.resolvedTargetValue(
-      target,
-      designTokens: designTokens,
-    );
-    if (value is num) return value.toDouble();
-    return double.tryParse(value?.toString() ?? '');
-  }
-
-  static bool? _resolveComponentBool(
-    ComponentPayload component,
-    String target,
-    DesignTokenSet? designTokens,
-  ) {
-    final value = component.resolvedTargetValue(
-      target,
-      designTokens: designTokens,
-    );
-    if (value is bool) return value;
-    if (value is String) {
-      if (value.toLowerCase() == 'true') return true;
-      if (value.toLowerCase() == 'false') return false;
-    }
-    return null;
   }
 
   static Color? _colorFromValue(Object? value) {
@@ -1201,6 +1084,627 @@ class NodePainter {
     labelPainter.paint(canvas, Offset(slot.x + 4, slot.y + 4));
   }
 
+  static bool _isSingleDotStroke(List<Offset> points) {
+    if (points.length <= 1) return true;
+    final first = points.first;
+    for (int i = 1; i < points.length; i++) {
+      if ((points[i] - first).distance >= 0.5) return false;
+    }
+    return true;
+  }
+
+  static void _paintTaperedPath(
+    Canvas canvas,
+    Path path, {
+    required double maxWidth,
+    required double minWidth,
+    required Color color,
+    double taperPower = 0.8,
+  }) {
+    final fillPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color
+      ..style = PaintingStyle.fill;
+    for (final metric in path.computeMetrics()) {
+      if (metric.length <= 0.0) continue;
+      final steps = (metric.length / max(2.5, maxWidth * 0.35)).ceil().clamp(
+        16,
+        160,
+      );
+      final leftEdge = <Offset>[];
+      final rightEdge = <Offset>[];
+      Offset? firstPos;
+      Offset? lastPos;
+      double firstRadius = minWidth / 2.0;
+      double lastRadius = minWidth / 2.0;
+
+      for (int i = 0; i <= steps; i++) {
+        final t = i / steps;
+        final tangent = metric.getTangentForOffset(metric.length * t);
+        if (tangent == null) continue;
+        final pos = tangent.position;
+        final dir = tangent.vector;
+        final len = dir.distance;
+        final normal = len > 1e-6
+            ? Offset(-dir.dy / len, dir.dx / len)
+            : const Offset(0, 1);
+        final env = pow(sin(t * pi), taperPower).toDouble();
+        final radius = max(
+          0.35,
+          (minWidth + (maxWidth - minWidth) * env) / 2.0,
+        );
+        if (firstPos == null) {
+          firstPos = pos;
+          firstRadius = radius;
+        }
+        lastPos = pos;
+        lastRadius = radius;
+        leftEdge.add(pos + normal * radius);
+        rightEdge.add(pos - normal * radius);
+      }
+
+      if (leftEdge.length >= 2) {
+        final ribbon = Path()..moveTo(leftEdge.first.dx, leftEdge.first.dy);
+        for (int i = 1; i < leftEdge.length; i++) {
+          ribbon.lineTo(leftEdge[i].dx, leftEdge[i].dy);
+        }
+        for (int i = rightEdge.length - 1; i >= 0; i--) {
+          ribbon.lineTo(rightEdge[i].dx, rightEdge[i].dy);
+        }
+        ribbon.close();
+        canvas.drawPath(ribbon, fillPaint);
+      }
+      if (firstPos != null) {
+        canvas.drawCircle(firstPos, firstRadius, fillPaint);
+      }
+      if (lastPos != null) {
+        canvas.drawCircle(lastPos, lastRadius, fillPaint);
+      }
+    }
+  }
+
+  static void _paintGrainyPath(
+    Canvas canvas,
+    Path path, {
+    required double strokeWidth,
+    required Color color,
+  }) {
+    final grainPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color
+      ..style = PaintingStyle.fill;
+    final spread = max(1.6, strokeWidth * 0.52);
+    final grainRadius = max(0.65, strokeWidth * 0.16);
+    for (final metric in path.computeMetrics()) {
+      if (metric.length <= 0.0) continue;
+      final steps = (metric.length / max(1.8, strokeWidth * 0.28)).ceil().clamp(
+        8,
+        220,
+      );
+      for (int i = 0; i <= steps; i++) {
+        final t = i / steps;
+        final tangent = metric.getTangentForOffset(metric.length * t);
+        if (tangent == null) continue;
+        final p = tangent.position;
+        final seed = (p.dx.round() * 31 + p.dy.round() * 17 + i * 13).abs();
+        final jx = ((seed % 11) / 5.0 - 1.0) * spread;
+        final jy = (((seed ~/ 11) % 11) / 5.0 - 1.0) * spread;
+        canvas.drawCircle(
+          p + Offset(jx, jy),
+          (seed % 3 == 0) ? grainRadius * 1.25 : grainRadius * 0.78,
+          grainPaint,
+        );
+        if (seed % 2 == 0) {
+          canvas.drawCircle(
+            p - Offset(jx * 0.7, jy * 0.7),
+            grainRadius * 0.65,
+            grainPaint,
+          );
+        }
+      }
+    }
+  }
+
+  static void _paintCalligraphyNibPath(
+    Canvas canvas,
+    Path path, {
+    required double strokeWidth,
+    required Color color,
+  }) {
+    final nibPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color
+      ..style = PaintingStyle.fill;
+    final nibLength = max(3.0, strokeWidth * 1.55);
+    final nibThickness = max(1.0, strokeWidth * 0.32);
+    final stepSize = max(0.9, nibThickness * 0.45);
+    for (final metric in path.computeMetrics()) {
+      if (metric.length <= 0.0) continue;
+      final steps = (metric.length / stepSize).ceil().clamp(10, 260);
+      for (int i = 0; i <= steps; i++) {
+        final t = i / steps;
+        final tangent = metric.getTangentForOffset(metric.length * t);
+        if (tangent == null) continue;
+        final p = tangent.position;
+        canvas.save();
+        canvas.translate(p.dx, p.dy);
+        canvas.rotate(-pi / 4);
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: nibLength,
+            height: nibThickness,
+          ),
+          nibPaint,
+        );
+        canvas.restore();
+      }
+    }
+  }
+
+  static void _paintScreentonePath(
+    Canvas canvas,
+    Path path, {
+    required double strokeWidth,
+    required Color color,
+  }) {
+    final dotPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color
+      ..style = PaintingStyle.fill;
+    final spacing = max(3.5, strokeWidth * 0.65);
+    final dotRadius = max(0.85, strokeWidth * 0.2);
+    final rowOffset = max(1.8, strokeWidth * 0.42);
+    for (final metric in path.computeMetrics()) {
+      if (metric.length <= 0.0) continue;
+      final steps = (metric.length / spacing).ceil().clamp(1, 240);
+      for (int i = 0; i <= steps; i++) {
+        final t = i / steps;
+        final tangent = metric.getTangentForOffset(metric.length * t);
+        if (tangent == null) continue;
+        final p = tangent.position;
+        final dir = tangent.vector;
+        final len = dir.distance;
+        final normal = len > 1e-6
+            ? Offset(-dir.dy / len, dir.dx / len)
+            : const Offset(0, 1);
+        canvas.drawCircle(p, dotRadius * 1.05, dotPaint);
+        if (i.isEven) {
+          canvas.drawCircle(p + normal * rowOffset, dotRadius * 0.85, dotPaint);
+          canvas.drawCircle(p - normal * rowOffset, dotRadius * 0.85, dotPaint);
+        }
+      }
+    }
+  }
+
+  /// Paints a single-point brush dab matching the active [brushType] geometry.
+  static void paintBrushDot(
+    Canvas canvas, {
+    required Offset center,
+    required BrushType brushType,
+    required Paint strokePaint,
+    required double safeScale,
+  }) {
+    final fillPaint = Paint()
+      ..isAntiAlias = true
+      ..color = strokePaint.color
+      ..maskFilter = strokePaint.maskFilter
+      ..style = PaintingStyle.fill;
+    final diameter = max(1.0, strokePaint.strokeWidth);
+
+    switch (brushType) {
+      case BrushType.marker:
+      case BrushType.highlighter:
+        canvas.drawRect(
+          Rect.fromCenter(center: center, width: diameter, height: diameter),
+          fillPaint,
+        );
+        break;
+      case BrushType.calligraphy:
+      case BrushType.fudeBrush:
+        canvas.save();
+        canvas.translate(center.dx, center.dy);
+        canvas.rotate(-pi / 4);
+        final nibWidth = diameter + 3.0 * safeScale;
+        final nibHeight = max(1.5 * safeScale, diameter * 0.48);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset.zero,
+              width: nibWidth,
+              height: nibHeight,
+            ),
+            Radius.circular(nibHeight * 0.35),
+          ),
+          fillPaint,
+        );
+        canvas.restore();
+        break;
+      case BrushType.watercolor:
+        final outer = Paint()
+          ..isAntiAlias = true
+          ..color = strokePaint.color.withValues(
+            alpha: (strokePaint.color.a * 0.72).clamp(0.0, 1.0),
+          )
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (diameter * 0.25).clamp(0.6, 24.0).toDouble(),
+          )
+          ..style = PaintingStyle.fill;
+        canvas.drawCircle(center, diameter * 0.65, outer);
+        canvas.drawCircle(center, diameter * 0.42, fillPaint);
+        break;
+      case BrushType.oilPastel:
+        canvas.drawCircle(center, diameter * 0.5, fillPaint);
+        final wax = Paint()
+          ..isAntiAlias = true
+          ..color = strokePaint.color.withValues(
+            alpha: (strokePaint.color.a * 0.65).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.fill;
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: center + Offset(diameter * 0.14, -diameter * 0.12),
+            width: diameter * 0.55,
+            height: diameter * 0.45,
+          ),
+          wax,
+        );
+        break;
+      case BrushType.screentone:
+        final dotR = max(0.9 * safeScale, diameter * 0.2);
+        final spread = max(2.0 * safeScale, diameter * 0.42);
+        canvas.drawCircle(center, dotR * 1.1, fillPaint);
+        canvas.drawCircle(center + Offset(-spread, 0), dotR * 0.85, fillPaint);
+        canvas.drawCircle(center + Offset(spread, 0), dotR * 0.85, fillPaint);
+        canvas.drawCircle(center + Offset(0, -spread), dotR * 0.85, fillPaint);
+        canvas.drawCircle(center + Offset(0, spread), dotR * 0.85, fillPaint);
+        break;
+      case BrushType.specialPen:
+        canvas.drawCircle(center, diameter * 0.45, fillPaint);
+        final ring = Paint()
+          ..isAntiAlias = true
+          ..color = strokePaint.color.withValues(
+            alpha: (strokePaint.color.a * 0.45).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(0.8, safeScale);
+        canvas.drawCircle(center, diameter * 0.75, ring);
+        break;
+      case BrushType.ink:
+      case BrushType.gPen:
+      case BrushType.maruPen:
+      case BrushType.airbrush:
+      case BrushType.pencil:
+        canvas.drawCircle(center, diameter / 2.0, fillPaint);
+        break;
+      case BrushType.eraser:
+        break;
+    }
+  }
+
+  /// Renders a brush stroke (or single-point dot) in scaled device coordinates.
+  /// Shared between committed [NodePainter._paintDrawing] and live preview in
+  /// [CanvasPainter._paintActiveBrushStroke].
+  static void paintBrushStroke(
+    Canvas canvas, {
+    required List<Offset> points,
+    required BrushType brushType,
+    required Color strokeColor,
+    required double strokeWidth,
+    required double opacity,
+    required bool isSmoothed,
+    required double safeScale,
+  }) {
+    if (points.isEmpty || brushType == BrushType.eraser) return;
+
+    final paint = Paint()
+      ..isAntiAlias = true
+      ..strokeWidth = strokeWidth * safeScale
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    switch (brushType) {
+      case BrushType.ink:
+      case BrushType.gPen:
+        paint.color = strokeColor.withValues(alpha: opacity);
+        break;
+      case BrushType.maruPen:
+        paint.color = strokeColor.withValues(alpha: opacity);
+        paint.strokeWidth = max(0.8, strokeWidth * 0.65 * safeScale);
+        break;
+      case BrushType.fudeBrush:
+        paint.color = strokeColor.withValues(alpha: opacity);
+        paint.strokeWidth = strokeWidth * 1.45 * safeScale;
+        break;
+      case BrushType.marker:
+        paint.color = strokeColor.withValues(
+          alpha: (opacity * 0.55).clamp(0.0, 1.0),
+        );
+        paint.strokeCap = StrokeCap.square;
+        break;
+      case BrushType.airbrush:
+        paint.color = strokeColor.withValues(
+          alpha: (opacity * 0.4).clamp(0.0, 1.0),
+        );
+        paint.maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (strokeWidth * 0.5 * safeScale).clamp(0.5, 48.0).toDouble(),
+        );
+        break;
+      case BrushType.highlighter:
+        paint.color = strokeColor.withValues(
+          alpha: (opacity * 0.4).clamp(0.0, 1.0),
+        );
+        paint.strokeCap = StrokeCap.square;
+        paint.strokeWidth = strokeWidth * 2.5 * safeScale;
+        break;
+      case BrushType.calligraphy:
+        paint.color = strokeColor.withValues(alpha: opacity);
+        paint.strokeCap = StrokeCap.butt;
+        break;
+      case BrushType.pencil:
+        paint.color = strokeColor.withValues(
+          alpha: (opacity * 0.7).clamp(0.0, 1.0),
+        );
+        paint.maskFilter = MaskFilter.blur(
+          BlurStyle.solid,
+          (0.4 * safeScale).clamp(0.3, 6.0).toDouble(),
+        );
+        paint.strokeWidth = strokeWidth * 0.8 * safeScale;
+        break;
+      case BrushType.oilPastel:
+        paint.color = strokeColor.withValues(
+          alpha: (opacity * 0.72).clamp(0.0, 1.0),
+        );
+        paint.strokeWidth = strokeWidth * 1.25 * safeScale;
+        break;
+      case BrushType.watercolor:
+        paint.color = strokeColor.withValues(
+          alpha: (opacity * 0.30).clamp(0.0, 1.0),
+        );
+        paint.strokeWidth = strokeWidth * 1.8 * safeScale;
+        paint.maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (strokeWidth * 0.35 * safeScale).clamp(0.5, 32.0).toDouble(),
+        );
+        break;
+      case BrushType.screentone:
+        paint.color = strokeColor.withValues(
+          alpha: (opacity * 0.88).clamp(0.0, 1.0),
+        );
+        paint.strokeWidth = strokeWidth * 1.2 * safeScale;
+        break;
+      case BrushType.specialPen:
+        paint.color = strokeColor.withValues(alpha: opacity);
+        paint.strokeWidth = max(1.0, strokeWidth * 0.85 * safeScale);
+        break;
+      case BrushType.eraser:
+        return;
+    }
+
+    if (_isSingleDotStroke(points)) {
+      paintBrushDot(
+        canvas,
+        center: points.first * safeScale,
+        brushType: brushType,
+        strokePaint: paint,
+        safeScale: safeScale,
+      );
+      return;
+    }
+
+    final basePath = isSmoothed
+        ? BrushPathSmoother.buildSmoothPath(
+            points,
+            simplificationTolerance:
+                BrushPathSmoother.defaultToleranceForStroke(strokeWidth),
+          )
+        : BrushPathSmoother.buildLinearPath(points);
+    final scaledPath = safeScale == 1.0
+        ? basePath
+        : basePath.transform(
+            Matrix4.diagonal3Values(safeScale, safeScale, 1.0).storage,
+          );
+
+    switch (brushType) {
+      case BrushType.gPen:
+        _paintTaperedPath(
+          canvas,
+          scaledPath,
+          maxWidth: strokeWidth * 1.15 * safeScale,
+          minWidth: max(0.7, strokeWidth * 0.22 * safeScale),
+          color: paint.color,
+          taperPower: 0.65,
+        );
+        break;
+      case BrushType.maruPen:
+        _paintTaperedPath(
+          canvas,
+          scaledPath,
+          maxWidth: max(1.0, strokeWidth * 0.48 * safeScale),
+          minWidth: max(0.45, strokeWidth * 0.14 * safeScale),
+          color: paint.color,
+          taperPower: 0.85,
+        );
+        break;
+      case BrushType.fudeBrush:
+        _paintTaperedPath(
+          canvas,
+          scaledPath,
+          maxWidth: strokeWidth * 1.65 * safeScale,
+          minWidth: max(0.6, strokeWidth * 0.14 * safeScale),
+          color: paint.color,
+          taperPower: 1.2,
+        );
+        final dryTip = Paint()
+          ..isAntiAlias = true
+          ..color = paint.color.withValues(
+            alpha: (paint.color.a * 0.42).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(0.8, strokeWidth * 0.22 * safeScale)
+          ..strokeCap = StrokeCap.round;
+        canvas.drawPath(
+          scaledPath.shift(
+            Offset(
+              strokeWidth * 0.30 * safeScale,
+              strokeWidth * 0.38 * safeScale,
+            ),
+          ),
+          dryTip,
+        );
+        canvas.drawPath(
+          scaledPath.shift(
+            Offset(
+              -strokeWidth * 0.18 * safeScale,
+              -strokeWidth * 0.24 * safeScale,
+            ),
+          ),
+          dryTip..strokeWidth = max(0.6, strokeWidth * 0.14 * safeScale),
+        );
+        break;
+      case BrushType.calligraphy:
+        _paintCalligraphyNibPath(
+          canvas,
+          scaledPath,
+          strokeWidth: strokeWidth * safeScale,
+          color: paint.color,
+        );
+        break;
+      case BrushType.airbrush:
+        final outerSpray = Paint()
+          ..isAntiAlias = true
+          ..color = strokeColor.withValues(
+            alpha: (opacity * 0.34).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth * 1.85 * safeScale
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (strokeWidth * 0.55 * safeScale).clamp(1.5, 48.0).toDouble(),
+          );
+        final innerSpray = Paint()
+          ..isAntiAlias = true
+          ..color = strokeColor.withValues(
+            alpha: (opacity * 0.28).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth * 0.9 * safeScale
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (strokeWidth * 0.28 * safeScale).clamp(0.8, 24.0).toDouble(),
+          );
+        canvas.drawPath(scaledPath, outerSpray);
+        canvas.drawPath(scaledPath, innerSpray);
+        break;
+      case BrushType.pencil:
+        final pencilCore = Paint()
+          ..isAntiAlias = true
+          ..color = strokeColor.withValues(
+            alpha: (opacity * 0.62).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(1.0, strokeWidth * 0.68 * safeScale)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round;
+        canvas.drawPath(scaledPath, pencilCore);
+        _paintGrainyPath(
+          canvas,
+          scaledPath,
+          strokeWidth: strokeWidth * safeScale,
+          color: strokeColor.withValues(
+            alpha: (opacity * 0.52).clamp(0.0, 1.0),
+          ),
+        );
+        break;
+      case BrushType.oilPastel:
+        canvas.drawPath(
+          scaledPath,
+          paint
+            ..strokeCap = StrokeCap.square
+            ..strokeJoin = StrokeJoin.bevel,
+        );
+        final wax = Paint()
+          ..isAntiAlias = true
+          ..color = strokeColor.withValues(
+            alpha: (opacity * 0.48).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(1.0, strokeWidth * 0.42 * safeScale)
+          ..strokeCap = StrokeCap.square;
+        final shift = strokeWidth * 0.34 * safeScale;
+        final dash = max(4.0, strokeWidth * 0.9 * safeScale);
+        final gap = max(2.0, strokeWidth * 0.45 * safeScale);
+        for (final offset in [Offset(0, -shift), Offset(shift * 0.45, shift)]) {
+          final shifted = scaledPath.shift(offset);
+          for (final metric in shifted.computeMetrics()) {
+            var dist = offset.dy < 0 ? 0.0 : dash * 0.45;
+            while (dist < metric.length) {
+              final next = min(dist + dash, metric.length);
+              canvas.drawPath(metric.extractPath(dist, next), wax);
+              dist += dash + gap;
+            }
+          }
+        }
+        break;
+      case BrushType.watercolor:
+        canvas.drawPath(scaledPath, paint);
+        final innerBloom = Paint()
+          ..isAntiAlias = true
+          ..color = strokeColor.withValues(
+            alpha: (opacity * 0.32).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth * 1.05 * safeScale
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (strokeWidth * 0.16 * safeScale).clamp(0.4, 16.0).toDouble(),
+          );
+        canvas.drawPath(
+          scaledPath.shift(Offset(0, strokeWidth * 0.15 * safeScale)),
+          innerBloom,
+        );
+        break;
+      case BrushType.screentone:
+        _paintScreentonePath(
+          canvas,
+          scaledPath,
+          strokeWidth: strokeWidth * safeScale,
+          color: paint.color,
+        );
+        break;
+      case BrushType.specialPen:
+        canvas.drawPath(scaledPath, paint);
+        final accent = Paint()
+          ..isAntiAlias = true
+          ..color = strokeColor.withValues(
+            alpha: (opacity * 0.45).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(0.7, strokeWidth * 0.32 * safeScale)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round;
+        final gap = max(1.8 * safeScale, strokeWidth * 0.65 * safeScale);
+        canvas.drawPath(scaledPath.shift(Offset(0, -gap)), accent);
+        canvas.drawPath(scaledPath.shift(Offset(0, gap)), accent);
+        break;
+      case BrushType.ink:
+      case BrushType.marker:
+      case BrushType.highlighter:
+      case BrushType.eraser:
+        canvas.drawPath(scaledPath, paint);
+        break;
+    }
+  }
+
   static void _paintDrawing(Canvas canvas, CanvasNode node) {
     final payload = node.payload as DrawingPayload;
     if (payload.points.isEmpty) return;
@@ -1212,71 +1716,18 @@ class NodePainter {
     );
     final safeScale = scale.isFinite && scale > 0 ? scale : 1.0;
 
-    final paint = Paint()
-      ..isAntiAlias = true
-      ..strokeWidth = payload.strokeWidth * safeScale
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-
-    switch (payload.brushType) {
-      case BrushType.ink:
-        paint.color = payload.strokeColor.withValues(alpha: payload.opacity);
-        break;
-      case BrushType.marker:
-        paint.color = payload.strokeColor.withValues(
-          alpha: (payload.opacity * 0.55).clamp(0.0, 1.0),
-        );
-        paint.strokeCap = StrokeCap.square;
-        break;
-      case BrushType.airbrush:
-        paint.color = payload.strokeColor.withValues(
-          alpha: (payload.opacity * 0.4).clamp(0.0, 1.0),
-        );
-        paint.maskFilter = MaskFilter.blur(
-          BlurStyle.normal,
-          (payload.strokeWidth * 0.5 * safeScale).clamp(0.5, 48.0).toDouble(),
-        );
-        break;
-      case BrushType.highlighter:
-        paint.color = payload.strokeColor.withValues(
-          alpha: (payload.opacity * 0.4).clamp(0.0, 1.0),
-        );
-        paint.strokeCap = StrokeCap.square;
-        paint.strokeWidth = payload.strokeWidth * 2.5 * safeScale;
-        break;
-      case BrushType.calligraphy:
-        paint.color = payload.strokeColor.withValues(alpha: payload.opacity);
-        paint.strokeCap = StrokeCap.butt;
-        break;
-      case BrushType.pencil:
-        paint.color = payload.strokeColor.withValues(
-          alpha: (payload.opacity * 0.7).clamp(0.0, 1.0),
-        );
-        paint.maskFilter = MaskFilter.blur(
-          BlurStyle.solid,
-          (0.4 * safeScale).clamp(0.3, 6.0).toDouble(),
-        );
-        paint.strokeWidth = payload.strokeWidth * 0.8 * safeScale;
-        break;
-      case BrushType.eraser:
-        return;
+    void drawGeometry() {
+      paintBrushStroke(
+        canvas,
+        points: payload.points,
+        brushType: payload.brushType,
+        strokeColor: payload.strokeColor,
+        strokeWidth: payload.strokeWidth,
+        opacity: payload.opacity,
+        isSmoothed: payload.isSmoothed,
+        safeScale: safeScale,
+      );
     }
-
-    final basePath = payload.isSmoothed
-        ? BrushPathSmoother.buildSmoothPath(
-            payload.points,
-            simplificationTolerance:
-                BrushPathSmoother.defaultToleranceForStroke(
-                  payload.strokeWidth,
-                ),
-          )
-        : BrushPathSmoother.buildLinearPath(payload.points);
-    final scaledPath = safeScale == 1.0
-        ? basePath
-        : basePath.transform(
-            Matrix4.diagonal3Values(safeScale, safeScale, 1.0).storage,
-          );
 
     canvas.save();
     if (safeScale != 1.0) {
@@ -1291,7 +1742,7 @@ class NodePainter {
         0,
         node.width * safeScale,
         node.height * safeScale,
-      ).inflate(max(8.0, payload.strokeWidth * 3.0 * safeScale));
+      ).inflate(max(12.0, payload.strokeWidth * 3.5 * safeScale));
       final clipBounds = canvas.getLocalClipBounds();
       final layerRect = clipBounds.isEmpty
           ? fullLayerRect
@@ -1299,16 +1750,11 @@ class NodePainter {
       if (!layerRect.isEmpty) {
         canvas.saveLayer(layerRect, Paint());
 
-        if (payload.brushType == BrushType.calligraphy) {
-          final ribbonOffset = Offset(1.5 * safeScale, 1.5 * safeScale);
-          canvas.drawPath(scaledPath.shift(-ribbonOffset), paint);
-          canvas.drawPath(scaledPath, paint);
-          canvas.drawPath(scaledPath.shift(ribbonOffset), paint);
-        } else {
-          canvas.drawPath(scaledPath, paint);
-        }
+        drawGeometry();
 
-        final clearPaint = Paint()..blendMode = BlendMode.clear;
+        final clearPaint = Paint()
+          ..isAntiAlias = true
+          ..blendMode = BlendMode.clear;
         for (final cut in payload.cutouts) {
           canvas.drawCircle(
             cut.position * safeScale,
@@ -1320,14 +1766,7 @@ class NodePainter {
         canvas.restore();
       }
     } else {
-      if (payload.brushType == BrushType.calligraphy) {
-        final ribbonOffset = Offset(1.5 * safeScale, 1.5 * safeScale);
-        canvas.drawPath(scaledPath.shift(-ribbonOffset), paint);
-        canvas.drawPath(scaledPath, paint);
-        canvas.drawPath(scaledPath.shift(ribbonOffset), paint);
-      } else {
-        canvas.drawPath(scaledPath, paint);
-      }
+      drawGeometry();
     }
 
     canvas.restore();
@@ -1355,10 +1794,13 @@ class NodePainter {
       return false;
     }
 
-    final definition = DiagramShapeCatalog.resolve(shapeId);
-    final path = definition.buildPath(
+    final path = DiagramShapeCatalog.buildEditablePath(
+      shapeId,
       Size(node.width, node.height),
       cornerRadius: payload.cornerRadius,
+      polygonSides: payload.polygonSides,
+      starPointCount: payload.starPointCount,
+      starInnerRadiusRatio: payload.starInnerRadiusRatio,
     );
     if (payload.hasShadow && payload.shadowBlur > 0) {
       canvas.drawPath(
@@ -1382,6 +1824,15 @@ class NodePainter {
       }
       canvas.drawPath(path, fillPaint);
     }
+    if (payload.patternFill) {
+      _paintPatternFill(
+        canvas,
+        path,
+        Offset.zero & Size(node.width, node.height),
+        payload.fill.a > 0 ? payload.fill : payload.stroke,
+        payload.fillOpacity,
+      );
+    }
 
     if (payload.strokeWidth > 0 && payload.stroke.a > 0) {
       final strokePaint = Paint()
@@ -1389,17 +1840,13 @@ class NodePainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = payload.strokeWidth
         ..strokeJoin = StrokeJoin.round;
-      if (payload.strokeStyle == StrokeStyle.solid) {
-        canvas.drawPath(path, strokePaint);
-      } else {
-        _drawDashedPath(
-          canvas,
-          path,
-          strokePaint,
-          dashWidth: payload.strokeStyle == StrokeStyle.dotted ? 2 : 6,
-          dashSpace: payload.strokeStyle == StrokeStyle.dotted ? 3 : 4,
-        );
-      }
+      _paintStyledPath(
+        canvas,
+        path,
+        strokePaint,
+        payload.strokeStyle,
+        seed: node.id.hashCode,
+      );
     }
 
     _paintShapeLabel(canvas, node, payload);
@@ -1412,23 +1859,26 @@ class NodePainter {
     ShapePayload payload,
   ) {
     if (payload.label.isEmpty) return;
+    final maxW = max(0.0, node.width - 16.0);
     final textPainter = TextPainter(
       text: TextSpan(
         text: payload.label,
-        style: TextStyle(
-          color: payload.labelColor,
+        style: _resolveTextStyle(
+          fontFamily: payload.labelFontFamily,
           fontSize: payload.labelFontSize,
           fontWeight: FontWeight.w500,
+          fontStyle: FontStyle.normal,
+          color: payload.labelColor,
         ),
       ),
-      textAlign: TextAlign.center,
+      textAlign: payload.labelTextAlign,
       textDirection: TextDirection.ltr,
-    )..layout(maxWidth: max(0.0, node.width - 16.0));
+    )..layout(minWidth: maxW, maxWidth: maxW);
     textPainter.paint(
       canvas,
       Offset(
-        (node.width - textPainter.width) / 2,
-        (node.height - textPainter.height) / 2,
+        8.0,
+        ((node.height - textPainter.height) / 2).clamp(0.0, node.height),
       ),
     );
   }
@@ -1495,6 +1945,16 @@ class NodePainter {
       fillPaint.color = effectiveFillColor;
     }
     canvas.drawRRect(rrect, fillPaint);
+    final rectPath = Path()..addRRect(rrect);
+    if (payload.patternFill) {
+      _paintPatternFill(
+        canvas,
+        rectPath,
+        rect,
+        payload.fill.a > 0 ? payload.fill : payload.stroke,
+        payload.fillOpacity,
+      );
+    }
 
     // Stroke
     if (payload.strokeWidth > 0) {
@@ -1502,40 +1962,17 @@ class NodePainter {
         ..color = payload.stroke
         ..style = PaintingStyle.stroke
         ..strokeWidth = payload.strokeWidth;
-
-      if (payload.strokeStyle == StrokeStyle.dashed) {
-        final path = Path()..addRRect(rrect);
-        _drawDashedPath(canvas, path, strokePaint, dashWidth: 6, dashSpace: 4);
-      } else if (payload.strokeStyle == StrokeStyle.dotted) {
-        final path = Path()..addRRect(rrect);
-        _drawDashedPath(canvas, path, strokePaint, dashWidth: 2, dashSpace: 3);
-      } else {
-        canvas.drawRRect(rrect, strokePaint);
-      }
+      _paintStyledPath(
+        canvas,
+        rectPath,
+        strokePaint,
+        payload.strokeStyle,
+        seed: node.id.hashCode,
+      );
     }
 
     // Embedded Text Label (if present)
-    if (payload.label.isNotEmpty) {
-      final textSpan = TextSpan(
-        text: payload.label,
-        style: TextStyle(
-          color: payload.labelColor,
-          fontSize: payload.labelFontSize,
-          fontWeight: FontWeight.w500,
-        ),
-      );
-      final tp = TextPainter(
-        text: textSpan,
-        textAlign: TextAlign.center,
-        textDirection: TextDirection.ltr,
-      )..layout(maxWidth: max(0.0, node.width - 16.0));
-
-      final textOffset = Offset(
-        (node.width - tp.width) / 2,
-        (node.height - tp.height) / 2,
-      );
-      tp.paint(canvas, textOffset);
-    }
+    _paintShapeLabel(canvas, node, payload);
   }
 
   static void _paintEllipse(Canvas canvas, CanvasNode node) {
@@ -1610,39 +2047,31 @@ class NodePainter {
         break;
     }
     canvas.drawPath(path, fillPaint);
+    if (payload.patternFill) {
+      _paintPatternFill(
+        canvas,
+        path,
+        Offset.zero & Size(node.width, node.height),
+        payload.fill.a > 0 ? payload.fill : payload.stroke,
+        payload.fillOpacity,
+      );
+    }
 
     if (payload.strokeWidth > 0) {
       final strokePaint = Paint()
         ..color = payload.stroke
         ..style = PaintingStyle.stroke
         ..strokeWidth = payload.strokeWidth;
-      if (payload.strokeStyle == StrokeStyle.dashed) {
-        _drawDashedPath(canvas, path, strokePaint, dashWidth: 6, dashSpace: 4);
-      } else if (payload.strokeStyle == StrokeStyle.dotted) {
-        _drawDashedPath(canvas, path, strokePaint, dashWidth: 2, dashSpace: 3);
-      } else {
-        canvas.drawPath(path, strokePaint);
-      }
-    }
-
-    if (payload.label.isNotEmpty) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: payload.label,
-          style: TextStyle(
-            color: payload.labelColor,
-            fontSize: payload.labelFontSize,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-        textAlign: TextAlign.center,
-        textDirection: TextDirection.ltr,
-      )..layout(maxWidth: max(0.0, node.width - 16.0));
-      tp.paint(
+      _paintStyledPath(
         canvas,
-        Offset((node.width - tp.width) / 2, (node.height - tp.height) / 2),
+        path,
+        strokePaint,
+        payload.strokeStyle,
+        seed: node.id.hashCode,
       );
     }
+
+    _paintShapeLabel(canvas, node, payload);
   }
 
   static void _paintLine(Canvas canvas, CanvasNode node) {
@@ -1677,29 +2106,28 @@ class NodePainter {
       payload.endYRatio * node.height,
     );
 
-    final path = Path();
-    if (payload.lineRouting == LineRouting.orthogonal) {
-      final midX = (pStart.dx + pEnd.dx) / 2;
-      path.moveTo(pStart.dx, pStart.dy);
-      path.lineTo(midX, pStart.dy);
-      path.lineTo(midX, pEnd.dy);
-      path.lineTo(pEnd.dx, pEnd.dy);
-    } else if (payload.lineRouting == LineRouting.curved) {
-      final midX = (pStart.dx + pEnd.dx) / 2;
-      final midY = (pStart.dy + pEnd.dy) / 2;
-      final dx = pEnd.dx - pStart.dx;
-      final dy = pEnd.dy - pStart.dy;
-      final depth = payload.curveDepth;
-      final perpX = -dy * depth;
-      final perpY = dx * depth;
-      path.moveTo(pStart.dx, pStart.dy);
-      path.quadraticBezierTo(midX + perpX, midY + perpY, pEnd.dx, pEnd.dy);
-    } else {
-      path.moveTo(pStart.dx, pStart.dy);
-      path.lineTo(pEnd.dx, pEnd.dy);
-    }
+    final path = CanvasNodeHitGeometry.pathForNode(node) ?? Path();
 
-    if (payload.hasShadow && payload.shadowBlur > 0) {
+    final startM = payload.startMarker;
+    final endM = payload.endMarker != LineMarker.none
+        ? payload.endMarker
+        : (isArrowDefault ? LineMarker.arrow : LineMarker.none);
+    final markerInset = ArrowheadPainter.shaftInsetForStrokeWidth(
+      strokePaint.strokeWidth,
+    );
+    final startHasDirectionalMarker =
+        startM == LineMarker.arrow || startM == LineMarker.diamond;
+    final endHasDirectionalMarker =
+        endM == LineMarker.arrow || endM == LineMarker.diamond;
+    final shaftPath = ArrowheadPainter.trimShaft(
+      path,
+      startInset: startHasDirectionalMarker ? markerInset : 0,
+      endInset: endHasDirectionalMarker ? markerInset : 0,
+    );
+
+    if (payload.strokeWidth > 0 &&
+        payload.hasShadow &&
+        payload.shadowBlur > 0) {
       final shadowPaint = Paint()
         ..color = payload.shadowColor
         ..style = PaintingStyle.stroke
@@ -1707,48 +2135,37 @@ class NodePainter {
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, payload.shadowBlur);
       canvas.save();
       canvas.translate(payload.shadowOffsetX, payload.shadowOffsetY);
-      canvas.drawPath(path, shadowPaint);
+      canvas.drawPath(shaftPath, shadowPaint);
       canvas.restore();
     }
 
-    if (payload.strokeStyle == StrokeStyle.dashed) {
-      _drawDashedPath(canvas, path, strokePaint, dashWidth: 6, dashSpace: 4);
-    } else if (payload.strokeStyle == StrokeStyle.dotted) {
-      _drawDashedPath(canvas, path, strokePaint, dashWidth: 2, dashSpace: 3);
+    if (payload.strokeWidth <= 0) {
+      // The label remains visible when the line stroke is disabled.
     } else {
-      canvas.drawPath(path, strokePaint);
+      _paintStyledPath(
+        canvas,
+        shaftPath,
+        strokePaint,
+        payload.strokeStyle,
+        seed: node.id.hashCode,
+      );
     }
 
-    // Determine markers
-    final startM = payload.startMarker;
-    final endM = payload.endMarker != LineMarker.none
-        ? payload.endMarker
-        : (isArrowDefault ? LineMarker.arrow : LineMarker.none);
-
     void drawMarker(Offset tip, double angle, LineMarker marker) {
-      if (marker == LineMarker.none) return;
+      if (marker == LineMarker.none || payload.strokeWidth <= 0) return;
       final markerSize = max(8.0, payload.strokeWidth * 3.5);
       final fillPaint = Paint()
         ..color = payload.stroke
         ..style = PaintingStyle.fill;
 
       if (marker == LineMarker.arrow) {
-        final arrowP = Path()
-          ..moveTo(tip.dx, tip.dy)
-          ..lineTo(
-            tip.dx - markerSize * cos(angle - pi / 6.5),
-            tip.dy - markerSize * sin(angle - pi / 6.5),
-          )
-          ..lineTo(
-            tip.dx - markerSize * 0.75 * cos(angle),
-            tip.dy - markerSize * 0.75 * sin(angle),
-          )
-          ..lineTo(
-            tip.dx - markerSize * cos(angle + pi / 6.5),
-            tip.dy - markerSize * sin(angle + pi / 6.5),
-          )
-          ..close();
-        canvas.drawPath(arrowP, fillPaint);
+        ArrowheadPainter.paint(
+          canvas,
+          tip: tip,
+          angle: angle,
+          color: payload.stroke,
+          strokeWidth: payload.strokeWidth,
+        );
       } else if (marker == LineMarker.circle) {
         canvas.drawCircle(tip, markerSize * 0.4, fillPaint);
       } else if (marker == LineMarker.diamond) {
@@ -1776,24 +2193,34 @@ class NodePainter {
     double endAngle;
 
     if (payload.lineRouting == LineRouting.curved) {
-      final midX = (pStart.dx + pEnd.dx) / 2;
-      final midY = (pStart.dy + pEnd.dy) / 2;
-      final dx = pEnd.dx - pStart.dx;
-      final dy = pEnd.dy - pStart.dy;
-      final depth = payload.curveDepth;
-      final cx = midX - dy * depth;
-      final cy = midY + dx * depth;
+      final control = CanvasNodeHitGeometry.lineCurveControlPoint(
+        pStart,
+        pEnd,
+        payload.curveDepth,
+        curveTangentOffset: payload.curveTangentOffset,
+      );
+      final cx = control.dx;
+      final cy = control.dy;
 
       // Start tangent is from control point to start point: atan2(pStart.dy - cy, pStart.dx - cx)
       startAngle = atan2(pStart.dy - cy, pStart.dx - cx);
       // End tangent is from control point to end point: atan2(pEnd.dy - cy, pEnd.dx - cx)
       endAngle = atan2(pEnd.dy - cy, pEnd.dx - cx);
     } else if (payload.lineRouting == LineRouting.orthogonal) {
-      final midX = (pStart.dx + pEnd.dx) / 2;
-      // Start segment is horizontal towards midX
-      startAngle = atan2(0, pStart.dx - midX);
-      // End segment is horizontal from midX to pEnd.dx
-      endAngle = atan2(0, pEnd.dx - midX);
+      final route = CanvasNodeHitGeometry.orthogonalRoutePoints(node);
+      if (route.length >= 2) {
+        startAngle = atan2(
+          route.first.dy - route[1].dy,
+          route.first.dx - route[1].dx,
+        );
+        endAngle = atan2(
+          route.last.dy - route[route.length - 2].dy,
+          route.last.dx - route[route.length - 2].dx,
+        );
+      } else {
+        startAngle = 0;
+        endAngle = 0;
+      }
     } else {
       final lineAngle = atan2(pEnd.dy - pStart.dy, pEnd.dx - pStart.dx);
       startAngle = lineAngle + pi;
@@ -1803,43 +2230,33 @@ class NodePainter {
     drawMarker(pStart, startAngle, startM);
     drawMarker(pEnd, endAngle, endM);
 
-    // Embedded label on line
     if (payload.label.isNotEmpty) {
-      final labelPainter = TextPainter(
-        text: TextSpan(
-          text: payload.label,
-          style: TextStyle(
-            color: payload.labelColor,
-            fontSize: payload.labelFontSize,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-
-      final mid = Offset((pStart.dx + pEnd.dx) / 2, (pStart.dy + pEnd.dy) / 2);
-      final bgRect = Rect.fromCenter(
-        center: mid,
-        width: labelPainter.width + 12,
-        height: labelPainter.height + 6,
-      );
-
-      final bgPaint = Paint()..color = const Color(0xFF1E293B);
-      final borderPaint = Paint()
-        ..color = payload.stroke.withValues(alpha: 0.5)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0;
-
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(bgRect, const Radius.circular(4)),
-        bgPaint,
-      );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(bgRect, const Radius.circular(4)),
-        borderPaint,
-      );
-      labelPainter.paint(canvas, Offset(bgRect.left + 6, bgRect.top + 3));
+      _paintLineLabel(canvas, path, payload);
     }
+  }
+
+  static void _paintLineLabel(Canvas canvas, Path path, ShapePayload payload) {
+    final anchor = TextOnPathLayout.horizontalAnchor(
+      path: path,
+      position: payload.labelPosition,
+      normalOffset: payload.labelOffset,
+    );
+    if (anchor == null) return;
+    final style = TextStyle(
+      color: payload.labelColor,
+      fontSize: payload.labelFontSize,
+      fontWeight: FontWeight.w600,
+    );
+    final painter = TextPainter(
+      text: TextSpan(text: payload.label.replaceAll('\n', ' '), style: style),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    painter.paint(
+      canvas,
+      anchor - Offset(painter.width / 2, painter.height / 2),
+    );
   }
 
   static void _paintStickyNote(Canvas canvas, CanvasNode node) {
@@ -2144,7 +2561,7 @@ class NodePainter {
     final payload = node.payload as TextPayload;
 
     if (payload.textPathNodeId != null && textPathNode != null) {
-      _paintTextOnPath(canvas, node, payload, textPathNode);
+      _paintTextOnPath(canvas, node, textPathNode);
       return;
     }
 
@@ -2182,12 +2599,15 @@ class NodePainter {
     }
 
     final List<Shadow> shadows = [];
-    if (payload.shadowColor != null && payload.shadowBlurRadius > 0) {
+    final shadowBlurRadius = payload.shadowBlurRadius.isFinite
+        ? payload.shadowBlurRadius.clamp(0.0, 1000.0).toDouble()
+        : 0.0;
+    if (payload.shadowColor != null && shadowBlurRadius > 0) {
       shadows.add(
         Shadow(
           color: payload.shadowColor!,
           offset: payload.shadowOffset,
-          blurRadius: payload.shadowBlurRadius,
+          blurRadius: shadowBlurRadius,
         ),
       );
     }
@@ -2319,12 +2739,47 @@ class NodePainter {
   static void _paintTextOnPath(
     Canvas canvas,
     CanvasNode node,
-    TextPayload payload,
     CanvasNode pathNode,
   ) {
-    final pathPayload = pathNode.payload;
-    if (pathPayload is! VectorPathPayload) return;
+    final placements = textPathGlyphPlacements(node, pathNode);
+    if (placements.isEmpty) return;
 
+    canvas.save();
+    canvas.translate(pathNode.x - node.x, pathNode.y - node.y);
+    if (pathNode.rotation != 0.0) {
+      canvas.translate(pathNode.width / 2, pathNode.height / 2);
+      canvas.rotate(pathNode.rotation);
+      canvas.translate(-pathNode.width / 2, -pathNode.height / 2);
+    }
+    for (final placement in placements) {
+      final painter = TextPainter(
+        text: TextSpan(text: placement.glyph, style: placement.style),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      canvas.save();
+      canvas.translate(placement.position.dx, placement.position.dy);
+      canvas.rotate(placement.angle);
+      painter.paint(
+        canvas,
+        Offset(-placement.width / 2, -placement.height / 2),
+      );
+      canvas.restore();
+    }
+    canvas.restore();
+  }
+
+  /// Returns the glyph geometry used to paint text attached to a vector path.
+  /// Hit testing uses the same placements so selection and dragging follow the
+  /// visible glyphs instead of the text node's unrelated rectangular bounds.
+  static List<TextPathGlyphPlacement> textPathGlyphPlacements(
+    CanvasNode node,
+    CanvasNode pathNode,
+  ) {
+    final payload = node.payload;
+    final pathPayload = pathNode.payload;
+    if (payload is! TextPayload || pathPayload is! VectorPathPayload) {
+      return const [];
+    }
     final style = _resolveTextStyle(
       fontFamily: payload.fontFamily,
       fontSize: payload.fontSize,
@@ -2404,41 +2859,97 @@ class NodePainter {
     } else {
       textBuffer.write(_transformText(payload.text, payload.textTransform));
     }
-    final text = textBuffer.toString();
-    final path = pathPayload.toPath();
-    final placements = TextOnPathLayout.layout(
-      text: text,
-      path: path,
+    return TextOnPathLayout.layout(
+      text: textBuffer.toString(),
+      path: pathPayload.toPath(),
       style: style,
       glyphStyles: hasRichBlocks ? glyphStyles : null,
       alignment: payload.textPathAlignment,
       offset: payload.textPathOffset,
+      normalOffset: payload.textPathNormalOffset,
       reversed: payload.textPathReversed,
     );
-    if (placements.isEmpty) return;
+  }
 
-    canvas.save();
-    canvas.translate(pathNode.x - node.x, pathNode.y - node.y);
-    if (pathNode.rotation != 0.0) {
-      canvas.translate(pathNode.width / 2, pathNode.height / 2);
-      canvas.rotate(pathNode.rotation);
-      canvas.translate(-pathNode.width / 2, -pathNode.height / 2);
+  /// Returns a draggable pin and its path anchor in vector-path local space.
+  static ({Offset pathPoint, Offset handlePoint})? textPathLabelHandleGeometry(
+    CanvasNode textNode,
+    CanvasNode pathNode,
+  ) {
+    if (textNode.payload is! TextPayload ||
+        pathNode.payload is! VectorPathPayload) {
+      return null;
     }
-    for (final placement in placements) {
-      final painter = TextPainter(
-        text: TextSpan(text: placement.glyph, style: placement.style),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      canvas.save();
-      canvas.translate(placement.position.dx, placement.position.dy);
-      canvas.rotate(placement.angle);
-      painter.paint(
-        canvas,
-        Offset(-placement.width / 2, -placement.height / 2),
-      );
-      canvas.restore();
+    final payload = textNode.payload as TextPayload;
+    final placements = textPathGlyphPlacements(textNode, pathNode);
+    if (placements.isEmpty) return null;
+
+    ui.PathMetric? metric;
+    for (final candidate
+        in (pathNode.payload as VectorPathPayload).toPath().computeMetrics()) {
+      if (metric == null || candidate.length > metric.length) {
+        metric = candidate;
+      }
     }
-    canvas.restore();
+    if (metric == null || metric.length <= 0) return null;
+
+    final totalWidth = placements.fold<double>(
+      0.0,
+      (sum, placement) => sum + placement.width,
+    );
+    final alignmentOffset = switch (payload.textPathAlignment) {
+      TextPathAlignment.start => 0.0,
+      TextPathAlignment.center => (metric.length - totalWidth) / 2,
+      TextPathAlignment.end => metric.length - totalWidth,
+    };
+    final requestedOffset = payload.textPathOffset.isFinite
+        ? payload.textPathOffset
+        : 0.0;
+    final cursor = (requestedOffset + alignmentOffset)
+        .clamp(-totalWidth, metric.length)
+        .toDouble();
+    final firstPlacement = placements.first;
+    final firstCenterDistance = payload.textPathReversed
+        ? metric.length - cursor - firstPlacement.width / 2
+        : cursor + firstPlacement.width / 2;
+    final pinDistance =
+        (firstCenterDistance +
+                (payload.textPathReversed ? 1.0 : -1.0) *
+                    (firstPlacement.width / 2 + 8.0))
+            .clamp(0.0, metric.length)
+            .toDouble();
+    final tangent = metric.getTangentForOffset(pinDistance);
+    if (tangent == null) return null;
+
+    final normal = Offset(-sin(tangent.angle), cos(tangent.angle));
+    return (
+      pathPoint: tangent.position,
+      handlePoint: tangent.position + normal * payload.textPathNormalOffset,
+    );
+  }
+
+  /// Maps a vector-path local point into the linked text node's local space.
+  static Offset textPathPointToNodeLocal(
+    CanvasNode textNode,
+    CanvasNode pathNode,
+    Offset pathPoint,
+  ) {
+    final rotation = pathNode.rotation;
+    var rotatedPoint = pathPoint;
+    if (rotation.isFinite && rotation != 0.0) {
+      final center = Offset(pathNode.width / 2, pathNode.height / 2);
+      final delta = pathPoint - center;
+      final cosine = cos(rotation);
+      final sine = sin(rotation);
+      rotatedPoint =
+          center +
+          Offset(
+            delta.dx * cosine - delta.dy * sine,
+            delta.dx * sine + delta.dy * cosine,
+          );
+    }
+    return rotatedPoint +
+        Offset(pathNode.x - textNode.x, pathNode.y - textNode.y);
   }
 
   static List<InlineSpan> _parseInlineMarkdown(
@@ -2971,19 +3482,28 @@ class NodePainter {
         break;
     }
     canvas.drawPath(path, fillPaint);
+    if (payload.patternFill) {
+      _paintPatternFill(
+        canvas,
+        path,
+        Offset.zero & Size(node.width, node.height),
+        payload.fill.a > 0 ? payload.fill : payload.stroke,
+        payload.fillOpacity,
+      );
+    }
 
     if (payload.strokeWidth > 0) {
       final strokePaint = Paint()
         ..color = payload.stroke
         ..style = PaintingStyle.stroke
         ..strokeWidth = payload.strokeWidth;
-      if (payload.strokeStyle == StrokeStyle.dashed) {
-        _drawDashedPath(canvas, path, strokePaint, dashWidth: 6, dashSpace: 4);
-      } else if (payload.strokeStyle == StrokeStyle.dotted) {
-        _drawDashedPath(canvas, path, strokePaint, dashWidth: 2, dashSpace: 3);
-      } else {
-        canvas.drawPath(path, strokePaint);
-      }
+      _paintStyledPath(
+        canvas,
+        path,
+        strokePaint,
+        payload.strokeStyle,
+        seed: node.id.hashCode,
+      );
     }
 
     if (payload.label.isNotEmpty) {
@@ -3135,18 +3655,13 @@ class NodePainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = payload.strokeWidth;
 
-      final isDashed = payload.strokeStyle == StrokeStyle.dashed;
-      final isDotted = payload.strokeStyle == StrokeStyle.dotted;
-
-      void drawStrokePath(Path p) {
-        if (isDashed) {
-          _drawDashedPath(canvas, p, strokePaint, dashWidth: 6, dashSpace: 4);
-        } else if (isDotted) {
-          _drawDashedPath(canvas, p, strokePaint, dashWidth: 2, dashSpace: 3);
-        } else {
-          canvas.drawPath(p, strokePaint);
-        }
-      }
+      void drawStrokePath(Path p) => _paintStyledPath(
+        canvas,
+        p,
+        strokePaint,
+        payload.strokeStyle,
+        seed: node.id.hashCode,
+      );
 
       final leftLine = Path()
         ..moveTo(0, capHeight / 2)
@@ -3341,20 +3856,28 @@ class NodePainter {
     }
 
     canvas.drawPath(path, fillPaint);
+    if (payload.patternFill) {
+      _paintPatternFill(
+        canvas,
+        path,
+        bounds,
+        payload.fill.a > 0 ? payload.fill : payload.stroke,
+        payload.fillOpacity,
+      );
+    }
 
     if (payload.strokeWidth > 0) {
       final strokePaint = Paint()
         ..color = payload.stroke
         ..style = PaintingStyle.stroke
         ..strokeWidth = payload.strokeWidth;
-
-      if (payload.strokeStyle == StrokeStyle.dashed) {
-        _drawDashedPath(canvas, path, strokePaint, dashWidth: 6, dashSpace: 4);
-      } else if (payload.strokeStyle == StrokeStyle.dotted) {
-        _drawDashedPath(canvas, path, strokePaint, dashWidth: 2, dashSpace: 3);
-      } else {
-        canvas.drawPath(path, strokePaint);
-      }
+      _paintStyledPath(
+        canvas,
+        path,
+        strokePaint,
+        payload.strokeStyle,
+        seed: node.id.hashCode,
+      );
     }
 
     // Direction/IO Type Badge
@@ -3479,59 +4002,230 @@ class NodePainter {
     textPainter.paint(canvas, const Offset(4, -14));
   }
 
+  static BlendMode _frameBlendMode(String value) => switch (value) {
+    'multiply' => BlendMode.multiply,
+    'screen' => BlendMode.screen,
+    'overlay' => BlendMode.overlay,
+    _ => BlendMode.srcOver,
+  };
+
   static void _paintFrame(Canvas canvas, CanvasNode node) {
     final payload = node.payload as FramePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final rrect = RRect.fromRectAndRadius(
+    final radii =
+        payload.cornerRadii ??
+        FrameCornerRadii(
+          topLeft: payload.cornerRadius,
+          topRight: payload.cornerRadius,
+          bottomRight: payload.cornerRadius,
+          bottomLeft: payload.cornerRadius,
+        );
+    final rrect = RRect.fromRectAndCorners(
       rect,
-      Radius.circular(payload.cornerRadius),
+      topLeft: Radius.circular(radii.topLeft),
+      topRight: Radius.circular(radii.topRight),
+      bottomRight: Radius.circular(radii.bottomRight),
+      bottomLeft: Radius.circular(radii.bottomLeft),
     );
 
-    // Shadow
-    if (payload.hasShadow) {
-      final shadowPaint = Paint()
-        ..color = payload.shadowColor
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, payload.shadowBlur);
-      canvas.drawRRect(rrect.shift(const Offset(0, 4)), shadowPaint);
-    }
-
-    // Background (Solid or Gradient)
-    final bgPaint = Paint()..style = PaintingStyle.fill;
-    if (payload.backgroundGradientEnd != null) {
-      bgPaint.shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [payload.background, payload.backgroundGradientEnd!],
-      ).createShader(rect);
-    } else {
-      bgPaint.color = payload.background;
-    }
-
-    if (payload.cornerRadius > 0) {
-      canvas.drawRRect(rrect, bgPaint);
-    } else {
-      canvas.drawRect(rect, bgPaint);
-    }
-
-    // Border / Stroke
-    final borderPaint = Paint()
-      ..color = payload.borderColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = payload.borderWidth;
-
-    if (payload.isDashedBorder) {
-      final path = Path();
-      if (payload.cornerRadius > 0) {
-        path.addRRect(rrect);
-      } else {
-        path.addRect(rect);
+    // Drop/inner shadow and blur effects are painted in stored order.
+    for (final effect in payload.effectiveEffects) {
+      if (!effect.visible) continue;
+      switch (effect.type) {
+        case FrameEffectType.dropShadow:
+          final effectPaint = Paint()
+            ..color = effect.color.withValues(
+              alpha: effect.opacity.clamp(0.0, 1.0),
+            );
+          if (effect.blurRadius > 0) {
+            effectPaint.maskFilter = MaskFilter.blur(
+              BlurStyle.normal,
+              effect.blurRadius.clamp(0.0, 1000.0),
+            );
+          }
+          canvas.drawRRect(
+            rrect.shift(Offset(effect.offsetX, effect.offsetY)),
+            effectPaint,
+          );
+        case FrameEffectType.innerShadow:
+          final blur = effect.blurRadius.clamp(0.0, 1000.0).toDouble();
+          final shadowRect = rrect.shift(
+            Offset(effect.offsetX, effect.offsetY),
+          );
+          final shadowPaint = Paint()
+            ..color = effect.color.withValues(
+              alpha: effect.opacity.clamp(0.0, 1.0),
+            )
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = math.max(1, blur * 2)
+            ..blendMode = BlendMode.srcOver;
+          if (blur > 0) {
+            shadowPaint.maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
+          }
+          canvas.save();
+          canvas.clipRRect(rrect);
+          canvas.drawRRect(shadowRect, shadowPaint);
+          canvas.restore();
+        case FrameEffectType.layerBlur:
+        case FrameEffectType.backgroundBlur:
+          // CanvasPainter applies layer blur and reports unavailable backdrop blur.
+          break;
       }
-      _drawDashedPath(canvas, path, borderPaint, dashWidth: 6, dashSpace: 4);
-    } else {
-      if (payload.cornerRadius > 0) {
-        canvas.drawRRect(rrect, borderPaint);
+    }
+
+    // Paint fills in stored order; canonical lists retain legacy fallback.
+    for (final fill in payload.effectiveFills) {
+      if (!fill.visible || fill.opacity <= 0) continue;
+      final fillPaint = Paint()
+        ..style = PaintingStyle.fill
+        ..blendMode = _frameBlendMode(fill.blendMode)
+        ..color = fill.color.withValues(alpha: fill.opacity.clamp(0.0, 1.0));
+      if (fill.gradientEnd != null) {
+        fillPaint.shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            fill.color.withValues(alpha: fill.opacity.clamp(0.0, 1.0)),
+            fill.gradientEnd!.withValues(alpha: fill.opacity.clamp(0.0, 1.0)),
+          ],
+        ).createShader(rect);
+      }
+      final hasRoundedCorners =
+          radii.topLeft > 0 ||
+          radii.topRight > 0 ||
+          radii.bottomRight > 0 ||
+          radii.bottomLeft > 0;
+      if (hasRoundedCorners) {
+        canvas.drawRRect(rrect, fillPaint);
       } else {
-        canvas.drawRect(rect, borderPaint);
+        canvas.drawRect(rect, fillPaint);
+      }
+    }
+
+    // Stroke entries are painted after all fills.
+    for (final stroke in payload.effectiveStrokes) {
+      if (!stroke.visible || stroke.opacity <= 0 || stroke.weight <= 0) {
+        continue;
+      }
+      final hasSideWeights =
+          stroke.topWeight != null ||
+          stroke.rightWeight != null ||
+          stroke.bottomWeight != null ||
+          stroke.leftWeight != null;
+      if (hasSideWeights) {
+        final sideWidths = <String, double>{
+          'top': (stroke.topWeight ?? stroke.weight).clamp(0.0, 1000.0),
+          'right': (stroke.rightWeight ?? stroke.weight).clamp(0.0, 1000.0),
+          'bottom': (stroke.bottomWeight ?? stroke.weight).clamp(0.0, 1000.0),
+          'left': (stroke.leftWeight ?? stroke.weight).clamp(0.0, 1000.0),
+        };
+        if (stroke.position == FrameStrokePosition.inside) {
+          canvas.save();
+          canvas.clipRect(rect);
+        }
+        final corners = radii;
+        for (final side in sideWidths.entries) {
+          final width = side.value;
+          if (width <= 0) continue;
+          final edgeOffset = switch (stroke.position) {
+            FrameStrokePosition.inside => width / 2,
+            FrameStrokePosition.center => 0.0,
+            FrameStrokePosition.outside => -width / 2,
+          };
+          final path = Path();
+          switch (side.key) {
+            case 'top':
+              path
+                ..moveTo(corners.topLeft, edgeOffset)
+                ..lineTo(node.width - corners.topRight, edgeOffset);
+            case 'right':
+              path
+                ..moveTo(node.width - edgeOffset, corners.topRight)
+                ..lineTo(
+                  node.width - edgeOffset,
+                  node.height - corners.bottomRight,
+                );
+            case 'bottom':
+              path
+                ..moveTo(
+                  node.width - corners.bottomRight,
+                  node.height - edgeOffset,
+                )
+                ..lineTo(corners.bottomLeft, node.height - edgeOffset);
+            case 'left':
+              path
+                ..moveTo(edgeOffset, node.height - corners.bottomLeft)
+                ..lineTo(edgeOffset, corners.topLeft);
+          }
+          final sidePaint = Paint()
+            ..color = stroke.color.withValues(
+              alpha: stroke.opacity.clamp(0.0, 1.0),
+            )
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = width
+            ..strokeCap = StrokeCap.square
+            ..blendMode = _frameBlendMode(stroke.blendMode);
+          if (stroke.dashPattern.isEmpty) {
+            canvas.drawPath(path, sidePaint);
+          } else {
+            final dashWidth = stroke.dashPattern.first
+                .clamp(0.1, 1000.0)
+                .toDouble();
+            final dashSpace =
+                (stroke.dashPattern.length > 1
+                        ? stroke.dashPattern[1]
+                        : dashWidth)
+                    .clamp(0.1, 1000.0)
+                    .toDouble();
+            _drawDashedPath(
+              canvas,
+              path,
+              sidePaint,
+              dashWidth: dashWidth,
+              dashSpace: dashSpace,
+            );
+          }
+        }
+        if (stroke.position == FrameStrokePosition.inside) canvas.restore();
+        continue;
+      }
+      final strokePaint = Paint()
+        ..color = stroke.color.withValues(alpha: stroke.opacity.clamp(0.0, 1.0))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke.weight
+        ..blendMode = _frameBlendMode(stroke.blendMode);
+      final strokeRect = switch (stroke.position) {
+        FrameStrokePosition.inside => rect.deflate(stroke.weight / 2),
+        FrameStrokePosition.outside => rect.inflate(stroke.weight / 2),
+        FrameStrokePosition.center => rect,
+      };
+      final strokeRadius = switch (stroke.position) {
+        FrameStrokePosition.inside =>
+          (payload.cornerRadius - stroke.weight / 2).clamp(0.0, 10000.0),
+        FrameStrokePosition.outside => payload.cornerRadius + stroke.weight / 2,
+        FrameStrokePosition.center => payload.cornerRadius,
+      };
+      final strokePath = Path()
+        ..addRRect(
+          RRect.fromRectAndRadius(strokeRect, Radius.circular(strokeRadius)),
+        );
+      if (stroke.dashPattern.isNotEmpty) {
+        final dashWidth = stroke.dashPattern.first
+            .clamp(0.1, 1000.0)
+            .toDouble();
+        final dashSpace =
+            (stroke.dashPattern.length > 1 ? stroke.dashPattern[1] : dashWidth)
+                .clamp(0.1, 1000.0)
+                .toDouble();
+        _drawDashedPath(
+          canvas,
+          strokePath,
+          strokePaint,
+          dashWidth: dashWidth,
+          dashSpace: dashSpace,
+        );
+      } else {
+        canvas.drawPath(strokePath, strokePaint);
       }
     }
 
@@ -3693,6 +4387,108 @@ class NodePainter {
         }
       }
     }
+  }
+
+  static void _paintPatternFill(
+    Canvas canvas,
+    Path path,
+    Rect bounds,
+    Color baseColor,
+    double opacity,
+  ) {
+    final hatchColor = baseColor.withValues(
+      alpha: (opacity * 0.42).clamp(0.12, 0.55),
+    );
+    final hatchPaint = Paint()
+      ..color = hatchColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..strokeCap = StrokeCap.round;
+    canvas.save();
+    canvas.clipPath(path);
+    const step = 9.0;
+    final total = bounds.width + bounds.height;
+    for (double d = -bounds.height; d <= total; d += step) {
+      canvas.drawLine(
+        Offset(bounds.left + d, bounds.top),
+        Offset(bounds.left + d - bounds.height, bounds.bottom),
+        hatchPaint,
+      );
+    }
+    canvas.restore();
+  }
+
+  static void _paintStyledPath(
+    Canvas canvas,
+    Path path,
+    Paint paint,
+    StrokeStyle style, {
+    int seed = 0,
+  }) {
+    switch (style) {
+      case StrokeStyle.solid:
+        canvas.drawPath(path, paint);
+        break;
+      case StrokeStyle.dashed:
+        _drawDashedPath(canvas, path, paint, dashWidth: 6, dashSpace: 4);
+        break;
+      case StrokeStyle.dotted:
+        _drawDashedPath(canvas, path, paint, dashWidth: 2, dashSpace: 3);
+        break;
+      case StrokeStyle.draw:
+        final primaryPath = _sketchifyPath(path, seed: seed, amplitude: 1.35);
+        final secondaryPath = _sketchifyPath(
+          path,
+          seed: seed + 17,
+          amplitude: 0.9,
+        );
+        final sketchPaint = Paint()
+          ..color = paint.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = paint.strokeWidth
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round;
+        final overstrokePaint = Paint()
+          ..color = paint.color.withValues(alpha: paint.color.a * 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(0.8, paint.strokeWidth * 0.65)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round;
+        canvas.drawPath(primaryPath, sketchPaint);
+        canvas.drawPath(secondaryPath, overstrokePaint);
+        break;
+    }
+  }
+
+  static Path _sketchifyPath(
+    Path source, {
+    int seed = 0,
+    double amplitude = 1.3,
+  }) {
+    final result = Path();
+    var metricIndex = 0;
+    for (final metric in source.computeMetrics()) {
+      final length = metric.length;
+      if (length <= 0) continue;
+      final steps = max(4, (length / 10.0).ceil()).clamp(4, 180);
+      for (var i = 0; i <= steps; i++) {
+        final dist = (i / steps) * length;
+        final tangent = metric.getTangentForOffset(dist);
+        if (tangent == null) continue;
+        final normal = Offset(-tangent.vector.dy, tangent.vector.dx);
+        final phase = (seed * 0.13) + (metricIndex * 2.1) + (dist * 0.085);
+        final jitter =
+            (sin(phase) * 0.65 + cos(phase * 1.7 + 0.9) * 0.35) * amplitude;
+        final pt = tangent.position + normal * jitter;
+        if (i == 0) {
+          result.moveTo(pt.dx, pt.dy);
+        } else {
+          result.lineTo(pt.dx, pt.dy);
+        }
+      }
+      metricIndex++;
+    }
+    return result;
   }
 
   static void _drawDashedPath(
@@ -5157,14 +5953,16 @@ class NodePainter {
         ..strokeWidth = 1.2,
     );
 
-    // Color sample box
-    final sampleRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, 0, node.width, max(20.0, node.height - 40)),
-      const Radius.circular(6),
+    // Color sample box (top rounded corners only so the card footer sits flush)
+    final sampleRect = RRect.fromRectAndCorners(
+      Rect.fromLTWH(0, 0, node.width, max(20.0, node.height - 42)),
+      topLeft: const Radius.circular(6),
+      topRight: const Radius.circular(6),
     );
     canvas.drawRRect(sampleRect, Paint()..color = payload.color);
 
-    // Label and Hex string
+    // Label and Hex string with safe horizontal ellipsis clipping
+    final maxTextWidth = max(0.0, node.width - 16.0);
     final hexSpan = TextSpan(
       text: payload.colorHex,
       style: const TextStyle(
@@ -5177,8 +5975,10 @@ class NodePainter {
     final hexPainter = TextPainter(
       text: hexSpan,
       textDirection: TextDirection.ltr,
-    )..layout();
-    hexPainter.paint(canvas, Offset(8, node.height - 34));
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: maxTextWidth);
+    hexPainter.paint(canvas, Offset(8, node.height - 35));
 
     final labelSpan = TextSpan(
       text: payload.label,
@@ -5187,7 +5987,9 @@ class NodePainter {
     final labelPainter = TextPainter(
       text: labelSpan,
       textDirection: TextDirection.ltr,
-    )..layout();
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: maxTextWidth);
     labelPainter.paint(canvas, Offset(8, node.height - 18));
   }
 
@@ -5505,170 +6307,450 @@ class NodePainter {
   // INFINITE BOARD - ORGANIZATION NODES RENDERERS
   // -------------------------------------------------------------
 
-  static void _paintColumnContainer(Canvas canvas, CanvasNode node) {
+  static void _paintShadcnCardShell(
+    Canvas canvas,
+    Rect rect,
+    CanvasRenderTokens renderTokens, {
+    bool hasShadow = true,
+    Color? borderColor,
+    double borderWidth = 1.0,
+  }) {
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(renderTokens.panelRadius),
+    );
+    if (hasShadow) {
+      final isDark = renderTokens.cardSurface.computeLuminance() < 0.5;
+      final shadowPaint = Paint()
+        ..color = Colors.black.withValues(alpha: isDark ? 0.22 : 0.06)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0);
+      canvas.drawRRect(rrect.shift(const Offset(0, 1)), shadowPaint);
+    }
+    canvas.drawRRect(rrect, Paint()..color = renderTokens.cardSurface);
+    if (borderWidth > 0) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = borderColor ?? renderTokens.panelBorder
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = borderWidth,
+      );
+    }
+  }
+
+  static void _paintShadcnCheckbox(
+    Canvas canvas,
+    Rect boxRect,
+    bool checked,
+    CanvasRenderTokens renderTokens,
+  ) {
+    final radius = Radius.circular(
+      min(4.0, max(2.0, renderTokens.controlRadius * 0.5)),
+    );
+    final boxRRect = RRect.fromRectAndRadius(boxRect, radius);
+    if (checked) {
+      canvas.drawRRect(boxRRect, Paint()..color = renderTokens.primaryFill);
+      final checkPath = Path()
+        ..moveTo(
+          boxRect.left + boxRect.width * 0.24,
+          boxRect.top + boxRect.height * 0.52,
+        )
+        ..lineTo(
+          boxRect.left + boxRect.width * 0.44,
+          boxRect.top + boxRect.height * 0.72,
+        )
+        ..lineTo(
+          boxRect.left + boxRect.width * 0.78,
+          boxRect.top + boxRect.height * 0.30,
+        );
+      canvas.drawPath(
+        checkPath,
+        Paint()
+          ..color = renderTokens.primaryForeground
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    } else {
+      canvas.drawRRect(boxRRect, Paint()..color = renderTokens.cardSurface);
+      canvas.drawRRect(
+        boxRRect,
+        Paint()
+          ..color = renderTokens.panelBorder
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.25,
+      );
+    }
+  }
+
+  static double _paintCardPillBadge(
+    Canvas canvas,
+    Offset origin, {
+    required String label,
+    required Color foreground,
+    required Color background,
+    required Color borderColor,
+    double fontSize = 8.5,
+    double height = 15.0,
+    double horizontalPadding = 6.0,
+    double maxWidth = 120.0,
+    double? radius,
+    bool tabular = true,
+  }) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          color: foreground,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w600,
+          fontFeatures: tabular ? const [FontFeature.tabularFigures()] : null,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(8.0, maxWidth - horizontalPadding * 2));
+
+    final width = min(maxWidth, painter.width + horizontalPadding * 2);
+    final pillRRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(origin.dx, origin.dy, width, height),
+      Radius.circular(radius ?? height / 2),
+    );
+    canvas.drawRRect(pillRRect, Paint()..color = background);
+    canvas.drawRRect(
+      pillRRect,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+    painter.paint(
+      canvas,
+      Offset(
+        origin.dx + horizontalPadding,
+        origin.dy + (height - painter.height) / 2,
+      ),
+    );
+    return width;
+  }
+
+  static void _paintAlertTriangleIcon(Canvas canvas, Rect bounds, Color color) {
+    final cx = bounds.center.dx;
+    final top = bounds.top + 1.0;
+    final bottom = bounds.bottom - 1.0;
+    final left = bounds.left + 0.8;
+    final right = bounds.right - 0.8;
+    final path = Path()
+      ..moveTo(cx, top)
+      ..lineTo(right, bottom)
+      ..lineTo(left, bottom)
+      ..close();
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(path, paint);
+    canvas.drawLine(
+      Offset(cx, top + bounds.height * 0.34),
+      Offset(cx, bottom - bounds.height * 0.28),
+      paint..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(
+      Offset(cx, bottom - bounds.height * 0.14),
+      0.7,
+      Paint()..color = color,
+    );
+  }
+
+  static void _paintCalendarMicroIcon(Canvas canvas, Rect bounds, Color color) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final body = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        bounds.left + 1,
+        bounds.top + 2,
+        bounds.width - 2,
+        bounds.height - 2.5,
+      ),
+      const Radius.circular(1.5),
+    );
+    canvas.drawRRect(body, paint);
+    canvas.drawLine(
+      Offset(bounds.left + 1, bounds.top + 4.5),
+      Offset(bounds.right - 1, bounds.top + 4.5),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(bounds.left + 3, bounds.top + 0.8),
+      Offset(bounds.left + 3, bounds.top + 2.6),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(bounds.right - 3, bounds.top + 0.8),
+      Offset(bounds.right - 3, bounds.top + 2.6),
+      paint,
+    );
+  }
+
+  static void _paintUserMicroIcon(Canvas canvas, Rect bounds, Color color) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..strokeCap = StrokeCap.round;
+    final cx = bounds.center.dx;
+    canvas.drawCircle(
+      Offset(cx, bounds.top + bounds.height * 0.32),
+      bounds.width * 0.2,
+      paint,
+    );
+    final arcRect = Rect.fromLTWH(
+      bounds.left + 1.2,
+      bounds.top + bounds.height * 0.58,
+      bounds.width - 2.4,
+      bounds.height * 0.5,
+    );
+    canvas.drawArc(arcRect, pi, pi, false, paint);
+  }
+
+  static void _paintLayersIcon(Canvas canvas, Rect bounds, Color color) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final cx = bounds.center.dx;
+    final topPath = Path()
+      ..moveTo(cx, bounds.top + 1)
+      ..lineTo(bounds.right - 1, bounds.top + bounds.height * 0.34)
+      ..lineTo(cx, bounds.top + bounds.height * 0.58)
+      ..lineTo(bounds.left + 1, bounds.top + bounds.height * 0.34)
+      ..close();
+    canvas.drawPath(topPath, paint);
+    final midPath = Path()
+      ..moveTo(bounds.left + 1, bounds.top + bounds.height * 0.56)
+      ..lineTo(cx, bounds.top + bounds.height * 0.78)
+      ..lineTo(bounds.right - 1, bounds.top + bounds.height * 0.56);
+    canvas.drawPath(midPath, paint);
+    final botPath = Path()
+      ..moveTo(bounds.left + 1, bounds.top + bounds.height * 0.76)
+      ..lineTo(cx, bounds.bottom - 1)
+      ..lineTo(bounds.right - 1, bounds.top + bounds.height * 0.76);
+    canvas.drawPath(botPath, paint);
+  }
+
+  static void _paintArrowUpRightIcon(Canvas canvas, Rect bounds, Color color) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawLine(
+      Offset(bounds.left + 1.5, bounds.bottom - 1.5),
+      Offset(bounds.right - 1.5, bounds.top + 1.5),
+      paint,
+    );
+    final head = Path()
+      ..moveTo(bounds.left + bounds.width * 0.38, bounds.top + 1.5)
+      ..lineTo(bounds.right - 1.5, bounds.top + 1.5)
+      ..lineTo(bounds.right - 1.5, bounds.bottom - bounds.height * 0.38);
+    canvas.drawPath(head, paint);
+  }
+
+  static void _paintColumnContainer(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens renderTokens,
+  ) {
     final payload = node.payload as ColumnPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = RRect.fromRectAndRadius(
       rect,
-      Radius.circular(payload.cornerRadius),
+      Radius.circular(renderTokens.panelRadius),
     );
-
-    // Drop Shadow
-    if (payload.hasShadow) {
-      final shadowPaint = Paint()
-        ..color = Colors.black.withValues(alpha: 0.18)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8.0);
-      canvas.drawRRect(rrect.shift(const Offset(0, 4)), shadowPaint);
-    }
-
-    // Column background & border
-    canvas.drawRRect(rrect, Paint()..color = payload.backgroundColor);
-    if (payload.borderWidth > 0) {
-      final isWipExceeded =
-          payload.wipLimit > 0 && payload.cards.length > payload.wipLimit;
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = isWipExceeded
-              ? const Color(0xFFEF4444)
-              : payload.borderColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = isWipExceeded
-              ? payload.borderWidth + 0.8
-              : payload.borderWidth,
-      );
-    }
-
     final totalCards = payload.cards.length;
     final isWipExceeded = payload.wipLimit > 0 && totalCards > payload.wipLimit;
 
-    // Header bar
-    const headerHeight = 38.0;
-    final headerRRect = RRect.fromRectAndCorners(
-      Rect.fromLTWH(0, 0, node.width, headerHeight),
-      topLeft: Radius.circular(payload.cornerRadius),
-      topRight: Radius.circular(payload.cornerRadius),
-    );
-    canvas.drawRRect(
-      headerRRect,
-      Paint()
-        ..color = Color.alphaBlend(
-          payload.headerColor.withValues(alpha: 0.22),
-          payload.backgroundColor,
-        ),
+    _paintShadcnCardShell(
+      canvas,
+      rect,
+      renderTokens,
+      hasShadow: payload.hasShadow,
+      borderColor: isWipExceeded
+          ? renderTokens.danger
+          : renderTokens.panelBorder,
+      borderWidth: isWipExceeded ? 1.4 : 1.0,
     );
 
-    // Header accent left indicator pill
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(8, 10, 3, 18),
-        const Radius.circular(2),
-      ),
-      Paint()..color = payload.headerColor,
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    // Header band
+    const headerHeight = 36.0;
+    final headerBg = isWipExceeded
+        ? Color.alphaBlend(
+            renderTokens.danger.withValues(alpha: 0.10),
+            renderTokens.cardMutedSurface,
+          )
+        : renderTokens.cardMutedSurface;
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, node.width, headerHeight),
+      Paint()..color = headerBg,
+    );
+    canvas.drawLine(
+      const Offset(0, headerHeight),
+      Offset(node.width, headerHeight),
+      Paint()
+        ..color = renderTokens.panelBorder
+        ..strokeWidth = 1.0,
     );
 
     final totalPoints = payload.totalStoryPoints;
-    TextPainter? pointsBadgePainter;
-    double pointsBadgeWidth = 0;
+    final wipLabel = payload.wipLimit > 0
+        ? '$totalCards/${payload.wipLimit}'
+        : '$totalCards';
+
+    // Measure right-side badges first so the title never overlaps them.
+    final countTextPainter = TextPainter(
+      text: TextSpan(
+        text: wipLabel,
+        style: TextStyle(
+          color: isWipExceeded ? renderTokens.danger : renderTokens.textMuted,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final countBadgeWidth = countTextPainter.width + 12.0;
+
+    double pointsBadgeWidth = 0.0;
     if (totalPoints > 0) {
-      pointsBadgePainter = TextPainter(
+      final ptsPainter = TextPainter(
         text: TextSpan(
           text: '$totalPoints pts',
           style: TextStyle(
-            color: payload.headerColor,
-            fontSize: 9.5,
-            fontWeight: FontWeight.w700,
+            color: renderTokens.textMuted,
+            fontSize: 9.0,
+            fontWeight: FontWeight.w600,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
-      pointsBadgeWidth = pointsBadgePainter.width + 12;
+      pointsBadgeWidth = ptsPainter.width + 12.0;
     }
 
     final rightReserved =
-        (isWipExceeded ? 26.0 : 8.0) +
-        (pointsBadgeWidth > 0 ? pointsBadgeWidth + 8.0 : 0.0);
+        10.0 +
+        countBadgeWidth +
+        (pointsBadgeWidth > 0 ? pointsBadgeWidth + 4.0 : 0.0) +
+        (isWipExceeded ? 16.0 : 0.0);
 
-    final wipText = payload.wipLimit > 0 ? '/${payload.wipLimit}' : '';
-    final headerSpan = TextSpan(
-      text: '${payload.headerTitle.toUpperCase()} ($totalCards$wipText)',
-      style: TextStyle(
-        color: payload.headerColor,
-        fontSize: 11,
-        fontWeight: FontWeight.bold,
-        letterSpacing: 0.8,
-      ),
-    );
     final headerPainter = TextPainter(
-      text: headerSpan,
+      text: TextSpan(
+        text: payload.headerTitle.isEmpty ? 'Column' : payload.headerTitle,
+        style: TextStyle(
+          color: renderTokens.text,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
       textDirection: TextDirection.ltr,
       maxLines: 1,
-      ellipsis: '...',
-    )..layout(maxWidth: max(10, node.width - 18 - rightReserved));
-    headerPainter.paint(canvas, const Offset(16, 12));
+      ellipsis: '…',
+    )..layout(maxWidth: max(12.0, node.width - 14.0 - rightReserved));
+    headerPainter.paint(
+      canvas,
+      Offset(12, (headerHeight - headerPainter.height) / 2),
+    );
 
-    if (pointsBadgePainter != null) {
-      final badgeRight = node.width - (isWipExceeded ? 28.0 : 10.0);
-      final badgeLeft = max(16.0, badgeRight - pointsBadgeWidth);
-      final badgeRect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(badgeLeft, 10, badgeRight - badgeLeft, 18),
-        const Radius.circular(9),
-      );
-      canvas.drawRRect(
-        badgeRect,
-        Paint()..color = payload.headerColor.withValues(alpha: 0.16),
-      );
-      canvas.drawRRect(
-        badgeRect,
-        Paint()
-          ..color = payload.headerColor.withValues(alpha: 0.42)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.8,
-      );
-      pointsBadgePainter.paint(
+    double rightCursor = node.width - 10.0;
+    if (isWipExceeded) {
+      rightCursor -= 12.0;
+      _paintAlertTriangleIcon(
         canvas,
-        Offset(badgeLeft + 6, 10 + (18 - pointsBadgePainter.height) / 2),
+        Rect.fromLTWH(rightCursor, (headerHeight - 12.0) / 2, 12.0, 12.0),
+        renderTokens.danger,
       );
+      rightCursor -= 4.0;
     }
 
-    if (isWipExceeded) {
-      const warnSpan = TextSpan(text: '⚠️', style: TextStyle(fontSize: 11));
-      final warnPainter = TextPainter(
-        text: warnSpan,
-        textDirection: TextDirection.ltr,
-      )..layout();
-      warnPainter.paint(canvas, Offset(node.width - 24, 11));
+    rightCursor -= countBadgeWidth;
+    _paintCardPillBadge(
+      canvas,
+      Offset(rightCursor, (headerHeight - 18.0) / 2),
+      label: wipLabel,
+      foreground: isWipExceeded ? renderTokens.danger : renderTokens.text,
+      background: isWipExceeded
+          ? Color.alphaBlend(
+              renderTokens.danger.withValues(alpha: 0.14),
+              renderTokens.cardSurface,
+            )
+          : renderTokens.cardSurface,
+      borderColor: isWipExceeded
+          ? renderTokens.danger.withValues(alpha: 0.5)
+          : renderTokens.panelBorder,
+      fontSize: 9.5,
+      height: 18.0,
+      horizontalPadding: 6.0,
+    );
+
+    if (totalPoints > 0) {
+      rightCursor -= pointsBadgeWidth + 4.0;
+      _paintCardPillBadge(
+        canvas,
+        Offset(rightCursor, (headerHeight - 18.0) / 2),
+        label: '$totalPoints pts',
+        foreground: renderTokens.textMuted,
+        background: renderTokens.cardSurface,
+        borderColor: renderTokens.panelBorder,
+        fontSize: 9.0,
+        height: 18.0,
+        horizontalPadding: 6.0,
+      );
     }
 
     if (payload.isCollapsed) {
-      const collapsedSpan = TextSpan(
-        text: 'Lane Collapsed • Click to open',
-        style: TextStyle(
-          color: Color(0xFF9CA3AF),
-          fontSize: 10,
-          fontStyle: FontStyle.italic,
-        ),
-      );
       final collapsedPainter = TextPainter(
-        text: collapsedSpan,
+        text: TextSpan(
+          text: 'Lane collapsed • Double-click to open',
+          style: TextStyle(color: renderTokens.textMuted, fontSize: 10.5),
+        ),
         textDirection: TextDirection.ltr,
-      )..layout();
-      collapsedPainter.paint(canvas, const Offset(16, 46));
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: max(10.0, node.width - 24.0));
+      collapsedPainter.paint(canvas, const Offset(12, 46));
+      canvas.restore();
       return;
     }
 
-    // Filter cards
     final visibleCards = payload.cards.where((c) {
       if (payload.filterMode == 'active') return !c.isDone;
       if (payload.filterMode == 'done') return c.isDone;
       return true;
     }).toList();
 
-    double curY = 46.0;
+    double curY = 44.0;
+    final itemRadius = min(8.0, renderTokens.controlRadius);
+
     for (int i = 0; i < visibleCards.length; i++) {
       final card = visibleCards[i];
       final hasMetadata =
+          card.priority != ColumnCardPriority.none ||
           card.storyPoints != null ||
           card.tshirtSize != null ||
           (card.statusTag != null && card.statusTag!.isNotEmpty) ||
@@ -5676,24 +6758,22 @@ class NodePainter {
           card.dueDate != null ||
           (card.assignee != null && card.assignee!.isNotEmpty) ||
           card.description.isNotEmpty;
-      final cardHeight = hasMetadata ? 48.0 : 34.0;
+      final cardHeight = hasMetadata ? 50.0 : 34.0;
 
       if (curY + cardHeight > node.height - 8) {
-        // Overflow count
         final remaining = visibleCards.length - i;
         if (remaining > 0) {
-          final overflowSpan = TextSpan(
-            text: '+ $remaining more card${remaining > 1 ? 's' : ''}',
-            style: const TextStyle(
-              color: Color(0xFF9CA3AF),
-              fontSize: 10,
-              fontStyle: FontStyle.italic,
-            ),
-          );
           final overflowPainter = TextPainter(
-            text: overflowSpan,
+            text: TextSpan(
+              text: '+$remaining more card${remaining > 1 ? 's' : ''}',
+              style: TextStyle(
+                color: renderTokens.textMuted,
+                fontSize: 10,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
             textDirection: TextDirection.ltr,
-          )..layout();
+          )..layout(maxWidth: max(10.0, node.width - 24.0));
           overflowPainter.paint(canvas, Offset(12, curY + 2));
         }
         break;
@@ -5701,299 +6781,412 @@ class NodePainter {
 
       final cardRect = RRect.fromRectAndRadius(
         Rect.fromLTWH(8, curY, node.width - 16, cardHeight),
-        const Radius.circular(5),
+        Radius.circular(itemRadius),
       );
-
-      // Card Background
-      final isLightBorder = payload.borderColor.computeLuminance() > 0.7;
-      final cardBgColor =
-          card.cardColor?.withValues(alpha: 0.18) ??
-          (isLightBorder
-              ? payload.borderColor.withValues(alpha: 0.12)
-              : const Color(0xFF232630));
-      canvas.drawRRect(cardRect, Paint()..color = cardBgColor);
-
-      // Card Border / Priority accent left border
-      final cardBorderColor =
-          card.cardColor ??
-          (isLightBorder
-              ? payload.borderColor.withValues(alpha: 0.48)
-              : const Color(0xFF353946));
+      final cardBg = card.cardColor != null
+          ? Color.alphaBlend(
+              card.cardColor!.withValues(alpha: 0.12),
+              renderTokens.panelElevated,
+            )
+          : renderTokens.panelElevated;
+      canvas.drawRRect(cardRect, Paint()..color = cardBg);
       canvas.drawRRect(
         cardRect,
         Paint()
-          ..color = cardBorderColor
+          ..color = card.cardColor != null
+              ? card.cardColor!.withValues(alpha: 0.48)
+              : renderTokens.panelBorder
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.0,
       );
 
-      if (card.priority != ColumnCardPriority.none) {
-        Color pColor = const Color(0xFF9CA3AF);
-        if (card.priority == ColumnCardPriority.high) {
-          pColor = const Color(0xFFEF4444);
-        }
-        if (card.priority == ColumnCardPriority.medium) {
-          pColor = const Color(0xFFF59E0B);
-        }
-        if (card.priority == ColumnCardPriority.low) {
-          pColor = const Color(0xFF3B82F6);
-        }
+      final boxRect = Rect.fromLTWH(16, curY + 9.5, 14, 14);
+      _paintShadcnCheckbox(canvas, boxRect, card.isDone, renderTokens);
 
-        canvas.drawRRect(
-          RRect.fromRectAndCorners(
-            Rect.fromLTWH(8, curY, 3.5, cardHeight),
-            topLeft: const Radius.circular(5),
-            bottomLeft: const Radius.circular(5),
-          ),
-          Paint()..color = pColor,
-        );
-      }
-
-      // Checkbox Box
-      final boxRect = Rect.fromLTWH(16, curY + (hasMetadata ? 9 : 9), 15, 15);
-      final boxRRect = RRect.fromRectAndRadius(
-        boxRect,
-        const Radius.circular(3),
-      );
-      if (card.isDone) {
-        canvas.drawRRect(boxRRect, Paint()..color = payload.headerColor);
-        // Draw Checkmark
-        final checkPath = Path()
-          ..moveTo(boxRect.left + 3.5, boxRect.top + 7.5)
-          ..lineTo(boxRect.left + 6.5, boxRect.top + 11.0)
-          ..lineTo(boxRect.left + 11.5, boxRect.top + 4.0);
-        canvas.drawPath(
-          checkPath,
-          Paint()
-            ..color = Colors.white
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.8
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round,
-        );
-      } else {
-        canvas.drawRRect(
-          boxRRect,
-          Paint()
-            ..color = const Color(0xFF4B5563)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.2,
-        );
-      }
-
-      // Card Title
-      final titleSpan = TextSpan(
-        text: card.title,
-        style: TextStyle(
-          color: card.isDone
-              ? const Color(0xFF6B7280)
-              : const Color(0xFFF3F4F6),
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          decoration: card.isDone ? TextDecoration.lineThrough : null,
-          decorationColor: const Color(0xFF6B7280),
-        ),
-      );
       final titlePainter = TextPainter(
-        text: titleSpan,
+        text: TextSpan(
+          text: card.title.isEmpty ? 'Untitled card' : card.title,
+          style: TextStyle(
+            color: card.isDone ? renderTokens.textMuted : renderTokens.text,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w500,
+            decoration: card.isDone ? TextDecoration.lineThrough : null,
+            decorationColor: renderTokens.textMuted,
+          ),
+        ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
-        ellipsis: '...',
-      )..layout(maxWidth: max(10, node.width - 50));
-      titlePainter.paint(canvas, Offset(36, curY + 8));
+        ellipsis: '…',
+      )..layout(maxWidth: max(10, node.width - 52));
+      titlePainter.paint(canvas, Offset(36, curY + 8.5));
 
-      // Metadata chips (Story Points / T-Shirt / Assignee / Status Tag / Tags / Due Date)
       if (hasMetadata) {
-        final chips = <(String, Color)>[];
+        final chips = <(String label, Color fg, Color bg, Color border)>[];
+        if (card.priority != ColumnCardPriority.none) {
+          final pColor = switch (card.priority) {
+            ColumnCardPriority.high => renderTokens.danger,
+            ColumnCardPriority.medium => renderTokens.warning,
+            ColumnCardPriority.low => renderTokens.semanticInfo,
+            ColumnCardPriority.none => renderTokens.textMuted,
+          };
+          final pLabel = switch (card.priority) {
+            ColumnCardPriority.high => 'High',
+            ColumnCardPriority.medium => 'Med',
+            ColumnCardPriority.low => 'Low',
+            ColumnCardPriority.none => '',
+          };
+          chips.add((
+            pLabel,
+            pColor,
+            Color.alphaBlend(
+              pColor.withValues(alpha: 0.14),
+              renderTokens.cardSurface,
+            ),
+            pColor.withValues(alpha: 0.45),
+          ));
+        }
         if (card.storyPoints != null) {
-          chips.add(('${card.storyPoints} pts', payload.headerColor));
+          chips.add((
+            '${card.storyPoints} pts',
+            renderTokens.textMuted,
+            renderTokens.cardMutedSurface,
+            renderTokens.panelBorder,
+          ));
         }
         if (card.tshirtSize != null) {
-          chips.add((card.tshirtSize!.label, const Color(0xFFA78BFA)));
+          chips.add((
+            card.tshirtSize!.label,
+            renderTokens.textMuted,
+            renderTokens.cardMutedSurface,
+            renderTokens.panelBorder,
+          ));
         }
         if (card.assignee != null && card.assignee!.trim().isNotEmpty) {
           final handle = card.assignee!.trim().replaceFirst(RegExp(r'^@'), '');
-          chips.add(('@$handle', const Color(0xFF38BDF8)));
+          chips.add((
+            '@$handle',
+            renderTokens.text,
+            renderTokens.cardMutedSurface,
+            renderTokens.panelBorder,
+          ));
         }
         if (card.statusTag != null && card.statusTag!.trim().isNotEmpty) {
-          chips.add((card.statusTag!.trim(), const Color(0xFF34D399)));
+          chips.add((
+            card.statusTag!.trim(),
+            renderTokens.success,
+            Color.alphaBlend(
+              renderTokens.success.withValues(alpha: 0.12),
+              renderTokens.cardSurface,
+            ),
+            renderTokens.success.withValues(alpha: 0.42),
+          ));
         } else if (card.tags.isNotEmpty) {
-          chips.add(('#${card.tags.first}', const Color(0xFF9CA3AF)));
+          chips.add((
+            '#${card.tags.first}',
+            renderTokens.textMuted,
+            renderTokens.cardMutedSurface,
+            renderTokens.panelBorder,
+          ));
         }
         if (card.dueDate != null && card.dueDate!.trim().isNotEmpty) {
-          chips.add((card.dueDate!.trim(), const Color(0xFFFBBF24)));
+          chips.add((
+            card.dueDate!.trim(),
+            renderTokens.warning,
+            Color.alphaBlend(
+              renderTokens.warning.withValues(alpha: 0.12),
+              renderTokens.cardSurface,
+            ),
+            renderTokens.warning.withValues(alpha: 0.42),
+          ));
         }
 
         if (chips.isNotEmpty) {
           double chipX = 36.0;
           final maxRight = node.width - 14.0;
           const chipHeight = 15.0;
-          final chipY = curY + 26.0;
+          final chipY = curY + 27.5;
 
-          for (final (label, chipColor) in chips) {
+          for (final (label, fg, bg, border) in chips) {
             final remaining = maxRight - chipX;
-            if (remaining < 18.0) break;
-
-            final chipPainter = TextPainter(
-              text: TextSpan(
-                text: label,
-                style: TextStyle(
-                  color: chipColor,
-                  fontSize: 8.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              textDirection: TextDirection.ltr,
-              maxLines: 1,
-              ellipsis: '…',
-            )..layout(maxWidth: max(8.0, remaining - 8.0));
-
-            final chipWidth = min(remaining, chipPainter.width + 8.0);
-            final chipRRect = RRect.fromRectAndRadius(
-              Rect.fromLTWH(chipX, chipY, chipWidth, chipHeight),
-              const Radius.circular(4),
-            );
-            canvas.drawRRect(
-              chipRRect,
-              Paint()..color = chipColor.withValues(alpha: 0.16),
-            );
-            canvas.drawRRect(
-              chipRRect,
-              Paint()
-                ..color = chipColor.withValues(alpha: 0.4)
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 0.7,
-            );
-            chipPainter.paint(
+            if (remaining < 20.0) break;
+            final w = _paintCardPillBadge(
               canvas,
-              Offset(
-                chipX + 4.0,
-                chipY + (chipHeight - chipPainter.height) / 2,
-              ),
+              Offset(chipX, chipY),
+              label: label,
+              foreground: fg,
+              background: bg,
+              borderColor: border,
+              fontSize: 8.5,
+              height: chipHeight,
+              horizontalPadding: 5.0,
+              maxWidth: remaining,
+              radius: min(4.0, itemRadius * 0.5),
             );
-            chipX += chipWidth + 4.0;
+            chipX += w + 4.0;
           }
         } else if (card.description.isNotEmpty) {
-          final metaSpan = TextSpan(
-            text: card.description.trim(),
-            style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 9.5),
-          );
           final metaPainter = TextPainter(
-            text: metaSpan,
+            text: TextSpan(
+              text: card.description.trim(),
+              style: TextStyle(color: renderTokens.textMuted, fontSize: 9.5),
+            ),
             textDirection: TextDirection.ltr,
             maxLines: 1,
-            ellipsis: '...',
-          )..layout(maxWidth: max(10, node.width - 50));
-          metaPainter.paint(canvas, Offset(36, curY + 26));
+            ellipsis: '…',
+          )..layout(maxWidth: max(10, node.width - 52));
+          metaPainter.paint(canvas, Offset(36, curY + 28));
         }
       }
 
       curY += cardHeight + 6.0;
     }
+    canvas.restore();
   }
 
-  static void _paintNestedBoard(Canvas canvas, CanvasNode node) {
+  /// Computes the `(scale, worldOrigin)` transform that fits [subNodes] and
+  /// [subEdges] centered inside [viewportRect].
+  static ({double scale, Offset worldOrigin}) computeSubBoardFitTransform({
+    required List<CanvasNode> subNodes,
+    List<CanvasEdge> subEdges = const [],
+    required Rect viewportRect,
+    double padding = 10.0,
+    double minScale = 0.08,
+    double maxScale = 0.85,
+  }) {
+    final visibleNodes = subNodes.where((n) => n.visible).toList();
+    if (visibleNodes.isEmpty) {
+      return (scale: 0.65, worldOrigin: Offset.zero);
+    }
+    var minX = visibleNodes.first.x;
+    var minY = visibleNodes.first.y;
+    var maxX = visibleNodes.first.x + visibleNodes.first.width;
+    var maxY = visibleNodes.first.y + visibleNodes.first.height;
+    for (final item in visibleNodes.skip(1)) {
+      minX = min(minX, item.x);
+      minY = min(minY, item.y);
+      maxX = max(maxX, item.x + item.width);
+      maxY = max(maxY, item.y + item.height);
+    }
+    for (final edge in subEdges) {
+      if (edge.sourcePoint != null) {
+        minX = min(minX, edge.sourcePoint!.dx);
+        minY = min(minY, edge.sourcePoint!.dy);
+        maxX = max(maxX, edge.sourcePoint!.dx);
+        maxY = max(maxY, edge.sourcePoint!.dy);
+      }
+      if (edge.targetPoint != null) {
+        minX = min(minX, edge.targetPoint!.dx);
+        minY = min(minY, edge.targetPoint!.dy);
+        maxX = max(maxX, edge.targetPoint!.dx);
+        maxY = max(maxY, edge.targetPoint!.dy);
+      }
+      for (final wp in edge.waypoints) {
+        minX = min(minX, wp.dx);
+        minY = min(minY, wp.dy);
+        maxX = max(maxX, wp.dx);
+        maxY = max(maxY, wp.dy);
+      }
+    }
+
+    final rawW = max(60.0, maxX - minX);
+    final rawH = max(40.0, maxY - minY);
+    final availW = max(12.0, viewportRect.width - padding * 2);
+    final availH = max(12.0, viewportRect.height - padding * 2);
+    final scale = min(availW / rawW, availH / rawH).clamp(minScale, maxScale);
+    final centerWorld = Offset((minX + maxX) / 2, (minY + maxY) / 2);
+    final worldOrigin =
+        centerWorld -
+        Offset(viewportRect.width / 2, viewportRect.height / 2) / scale;
+    return (scale: scale, worldOrigin: worldOrigin);
+  }
+
+  /// Paints sub-board edges and nodes into [viewportRect] using [scale] and
+  /// [worldOrigin].
+  static void paintSubBoardContents(
+    Canvas canvas, {
+    required List<CanvasNode> subNodes,
+    List<CanvasEdge> subEdges = const [],
+    required Rect viewportRect,
+    required double scale,
+    required Offset worldOrigin,
+    required CanvasRenderTokens renderTokens,
+    int nestedDepth = 0,
+  }) {
+    if (nestedDepth >= 2) return;
+    canvas.save();
+    canvas.clipRect(viewportRect);
+    canvas.translate(viewportRect.left, viewportRect.top);
+    canvas.scale(scale, scale);
+    canvas.translate(-worldOrigin.dx, -worldOrigin.dy);
+
+    final nodeById = <String, CanvasNode>{
+      for (final item in subNodes) item.id: item,
+    };
+    for (final edge in subEdges) {
+      final sourceNode = edge.sourceNodeId != null
+          ? nodeById[edge.sourceNodeId!]
+          : null;
+      final targetNode = edge.targetNodeId != null
+          ? nodeById[edge.targetNodeId!]
+          : null;
+      final start = sourceNode != null
+          ? Offset(
+              sourceNode.x + sourceNode.width / 2,
+              sourceNode.y + sourceNode.height / 2,
+            )
+          : edge.sourcePoint;
+      final end = targetNode != null
+          ? Offset(
+              targetNode.x + targetNode.width / 2,
+              targetNode.y + targetNode.height / 2,
+            )
+          : edge.targetPoint;
+      if (start != null && end != null) {
+        final edgePaint = Paint()
+          ..color = edge.strokeColor
+          ..strokeWidth = max(1.2, edge.strokeWidth)
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round;
+        final path = Path()..moveTo(start.dx, start.dy);
+        for (final wp in edge.waypoints) {
+          path.lineTo(wp.dx, wp.dy);
+        }
+        path.lineTo(end.dx, end.dy);
+        canvas.drawPath(path, edgePaint);
+      }
+    }
+
+    for (final subNode in subNodes) {
+      if (!subNode.visible) continue;
+      NodePainter.paint(
+        canvas,
+        subNode,
+        renderTokens: renderTokens,
+        nestedDepth: nestedDepth + 1,
+      );
+    }
+    canvas.restore();
+  }
+
+  static void _paintNestedBoard(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens renderTokens, {
+    int nestedDepth = 0,
+  }) {
     final payload = node.payload is NestedBoardPayload
         ? node.payload as NestedBoardPayload
         : NestedBoardPayload();
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = RRect.fromRectAndRadius(
       rect,
-      Radius.circular(payload.cornerRadius),
+      Radius.circular(renderTokens.panelRadius),
     );
 
-    // Drop Shadow
-    if (payload.hasShadow) {
-      final shadowPaint = Paint()
-        ..color = Colors.black.withValues(alpha: 0.3)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8.0);
-      canvas.drawRRect(rrect.shift(const Offset(0, 4)), shadowPaint);
-    }
-
-    // Board Card Background
-    canvas.drawRRect(rrect, Paint()..color = payload.backgroundColor);
-
-    // Outer Border
-    if (payload.borderWidth > 0) {
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = payload.borderColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = payload.borderWidth,
-      );
-    }
-
-    // Header Accent Bar
-    final headerRect = RRect.fromRectAndCorners(
-      Rect.fromLTWH(0, 0, node.width, 32),
-      topLeft: Radius.circular(payload.cornerRadius),
-      topRight: Radius.circular(payload.cornerRadius),
+    _paintShadcnCardShell(
+      canvas,
+      rect,
+      renderTokens,
+      hasShadow: payload.hasShadow,
     );
-    canvas.drawRRect(
-      headerRect,
+
+    canvas.save();
+    canvas.clipRRect(rrect);
+
+    const headerHeight = 34.0;
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, node.width, headerHeight),
+      Paint()..color = renderTokens.cardMutedSurface,
+    );
+    canvas.drawLine(
+      const Offset(0, headerHeight),
+      Offset(node.width, headerHeight),
       Paint()
-        ..color = Color.alphaBlend(
-          payload.borderColor.withValues(alpha: 0.25),
-          payload.backgroundColor,
-        ),
+        ..color = renderTokens.panelBorder
+        ..strokeWidth = 1.0,
     );
 
-    // Title Span with Emoji Badge
-    final titleSpan = TextSpan(
-      children: [
-        TextSpan(
-          text: '${payload.iconEmoji} ',
-          style: const TextStyle(fontSize: 12),
-        ),
-        TextSpan(
-          text: payload.boardName,
-          style: TextStyle(
-            color: payload.accentColor,
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ],
+    _paintLayersIcon(
+      canvas,
+      const Rect.fromLTWH(10, 10, 14, 14),
+      renderTokens.textMuted,
     );
-    final titlePainter = TextPainter(
-      text: titleSpan,
+
+    final count = payload.subNodes.isNotEmpty
+        ? payload.subNodes.length
+        : payload.childNodeCount;
+    final countLabel = '$count';
+    final countPainter = TextPainter(
+      text: TextSpan(
+        text: countLabel,
+        style: TextStyle(
+          color: renderTokens.textMuted,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
       textDirection: TextDirection.ltr,
       maxLines: 1,
-      ellipsis: '...',
-    )..layout(maxWidth: max(10, node.width - 24));
-    titlePainter.paint(canvas, const Offset(10, 8));
+    )..layout();
+    final countBadgeWidth = countPainter.width + 12.0;
 
-    // Sub-canvas Mini Viewport / Preview Box
-    if (node.height > 80) {
+    final titlePainter = TextPainter(
+      text: TextSpan(
+        text: payload.boardName.isEmpty ? 'Nested Board' : payload.boardName,
+        style: TextStyle(
+          color: renderTokens.text,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(12.0, node.width - 42.0 - countBadgeWidth));
+    titlePainter.paint(
+      canvas,
+      Offset(30, (headerHeight - titlePainter.height) / 2),
+    );
+
+    _paintCardPillBadge(
+      canvas,
+      Offset(node.width - 10.0 - countBadgeWidth, (headerHeight - 18.0) / 2),
+      label: countLabel,
+      foreground: renderTokens.textMuted,
+      background: renderTokens.cardSurface,
+      borderColor: renderTokens.panelBorder,
+      fontSize: 9.5,
+      height: 18.0,
+      horizontalPadding: 6.0,
+    );
+
+    // Sub-canvas mini viewport
+    if (node.height > 84) {
       final previewRect = Rect.fromLTWH(
         10,
-        38,
+        42,
         node.width - 20,
-        node.height - 70,
+        node.height - 74,
       );
+      final previewRadius = min(8.0, renderTokens.controlRadius);
       final previewRRect = RRect.fromRectAndRadius(
         previewRect,
-        const Radius.circular(4),
+        Radius.circular(previewRadius),
       );
 
-      // Dark sub-canvas container
-      canvas.drawRRect(
-        previewRRect,
-        Paint()..color = const Color(0xFF0F172A).withValues(alpha: 0.9),
-      );
+      canvas.drawRRect(previewRRect, Paint()..color = renderTokens.canvas);
       canvas.drawRRect(
         previewRRect,
         Paint()
-          ..color = const Color(0xFF334155)
+          ..color = renderTokens.panelBorder
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 0.8,
+          ..strokeWidth = 1.0,
       );
 
-      // Grid Dots preview inside box
       if (payload.showGridPreview) {
         final dotPaint = Paint()
-          ..color = const Color(0xFF475569).withValues(alpha: 0.35);
+          ..color = renderTokens.canvasGrid.withValues(alpha: 0.75);
         for (
           double gx = previewRect.left + 8;
           gx < previewRect.right - 4;
@@ -6004,67 +7197,40 @@ class NodePainter {
             gy < previewRect.bottom - 4;
             gy += 12
           ) {
-            canvas.drawCircle(Offset(gx, gy), 0.7, dotPaint);
+            canvas.drawCircle(Offset(gx, gy), 0.75, dotPaint);
           }
         }
       }
 
-      // Render mini node thumbnails if subNodes present
-      if (payload.subNodes.isNotEmpty) {
-        for (int i = 0; i < min(payload.subNodes.length, 6); i++) {
-          final subNode = payload.subNodes[i];
-          final double miniX =
-              previewRect.left + 8 + ((i % 3) * ((previewRect.width - 24) / 3));
-          final double miniY =
-              previewRect.top +
-              8 +
-              ((i ~/ 3) * ((previewRect.height - 20) / 2));
-          final double miniW = max(10.0, (previewRect.width - 32) / 3);
-          final double miniH = max(8.0, (previewRect.height - 24) / 2);
-
-          if (miniY + miniH <= previewRect.bottom) {
-            final miniCardRect = RRect.fromRectAndRadius(
-              Rect.fromLTWH(miniX, miniY, miniW, miniH),
-              const Radius.circular(2),
-            );
-            canvas.drawRRect(
-              miniCardRect,
-              Paint()..color = const Color(0xFF1E293B),
-            );
-            canvas.drawRRect(
-              miniCardRect,
-              Paint()
-                ..color = const Color(0xFF64748B)
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 0.5,
-            );
-
-            final miniText = TextPainter(
-              text: TextSpan(
-                text: subNode.name,
-                style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 7),
-              ),
-              textDirection: TextDirection.ltr,
-              maxLines: 1,
-              ellipsis: '..',
-            )..layout(maxWidth: max(4, miniW - 4));
-            miniText.paint(canvas, Offset(miniX + 2, miniY + 2));
-          }
-        }
-      } else {
-        // Placeholder empty state in preview
-        final emptySpan = TextSpan(
-          text: 'Empty Sub-Canvas • Click to Open',
-          style: TextStyle(
-            color: const Color(0xFF64748B).withValues(alpha: 0.8),
-            fontSize: 9,
-            fontStyle: FontStyle.italic,
-          ),
+      if (payload.subNodes.isNotEmpty && nestedDepth < 2) {
+        final fit = computeSubBoardFitTransform(
+          subNodes: payload.subNodes,
+          subEdges: payload.subEdges,
+          viewportRect: previewRect,
         );
+        paintSubBoardContents(
+          canvas,
+          subNodes: payload.subNodes,
+          subEdges: payload.subEdges,
+          viewportRect: previewRect,
+          scale: fit.scale,
+          worldOrigin: fit.worldOrigin,
+          renderTokens: renderTokens,
+          nestedDepth: nestedDepth,
+        );
+      } else if (payload.subNodes.isEmpty) {
         final emptyPainter = TextPainter(
-          text: emptySpan,
+          text: TextSpan(
+            text: payload.description.trim().isNotEmpty
+                ? payload.description.trim()
+                : 'Empty sub-canvas',
+            style: TextStyle(color: renderTokens.textMuted, fontSize: 10),
+          ),
           textDirection: TextDirection.ltr,
-        )..layout();
+          maxLines: 2,
+          textAlign: TextAlign.center,
+          ellipsis: '…',
+        )..layout(maxWidth: max(12.0, previewRect.width - 16.0));
         emptyPainter.paint(
           canvas,
           Offset(
@@ -6075,114 +7241,173 @@ class NodePainter {
       }
     }
 
-    // Bottom Status & Count Line
-    final count = payload.subNodes.isNotEmpty
-        ? payload.subNodes.length
-        : payload.childNodeCount;
-    final tagText = payload.tags.isNotEmpty ? ' • #${payload.tags.first}' : '';
-    final countSpan = TextSpan(
-      children: [
-        TextSpan(
-          text: 'Contains $count items$tagText',
-          style: const TextStyle(color: Color(0xFFC7D2FE), fontSize: 9.5),
+    // Bottom status line
+    final footerY = max(10.0, node.height - 23.0);
+    const openLabel = 'Open';
+    final openPainter = TextPainter(
+      text: TextSpan(
+        text: openLabel,
+        style: TextStyle(
+          color: renderTokens.text,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
         ),
-        const TextSpan(
-          text: ' • Double-click to open ↗',
-          style: TextStyle(
-            color: Color(0xFF818CF8),
-            fontSize: 9.5,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ],
-    );
-    final countPainter = TextPainter(
-      text: countSpan,
+      ),
       textDirection: TextDirection.ltr,
       maxLines: 1,
-      ellipsis: '...',
-    )..layout(maxWidth: max(10, node.width - 20));
-    countPainter.paint(canvas, Offset(10, max(10.0, node.height - 22)));
+    )..layout();
+    final openTotalWidth = openPainter.width + 13.0;
+    final openX = max(10.0, node.width - 10.0 - openTotalWidth);
+    openPainter.paint(canvas, Offset(openX, footerY));
+    _paintArrowUpRightIcon(
+      canvas,
+      Rect.fromLTWH(openX + openPainter.width + 2.0, footerY + 1.5, 9.0, 9.0),
+      renderTokens.text,
+    );
+
+    final tagText = payload.tags.isNotEmpty ? ' • #${payload.tags.first}' : '';
+    final summaryText = '$count item${count == 1 ? '' : 's'}$tagText';
+    final summaryPainter = TextPainter(
+      text: TextSpan(
+        text: summaryText,
+        style: TextStyle(
+          color: renderTokens.textMuted,
+          fontSize: 9.5,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(10.0, openX - 18.0));
+    summaryPainter.paint(canvas, Offset(10, footerY));
+
+    canvas.restore();
   }
 
-  static void _paintTableGrid(Canvas canvas, CanvasNode node) {
+  static void _paintTableGrid(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens renderTokens,
+  ) {
     final payload = node.payload as TablePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = RRect.fromRectAndRadius(
       rect,
-      Radius.circular(payload.cornerRadius),
+      Radius.circular(renderTokens.panelRadius),
     );
 
-    // Drop Shadow
-    if (payload.hasShadow) {
-      final shadowPaint = Paint()
-        ..color = Colors.black.withValues(alpha: 0.18)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8.0);
-      canvas.drawRRect(rrect.shift(const Offset(0, 4)), shadowPaint);
-    }
+    _paintShadcnCardShell(
+      canvas,
+      rect,
+      renderTokens,
+      hasShadow: payload.hasShadow,
+    );
 
-    // Card background
-    canvas.drawRRect(rrect, Paint()..color = payload.backgroundColor);
-    if (payload.borderWidth > 0) {
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = payload.borderColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = payload.borderWidth,
-      );
-    }
+    canvas.save();
+    canvas.clipRRect(rrect);
 
     final colCount = max(1, payload.columns.length);
     final colWidth = node.width / colCount;
+    final hasTitle = payload.name.trim().isNotEmpty;
+    final titleBarHeight = hasTitle ? 24.0 : 0.0;
+    const headerRowHeight = 28.0;
+    const rowHeight = 24.0;
+    const summaryHeight = 24.0;
+
+    final gridLinePaint = Paint()
+      ..color = renderTokens.panelBorder
+      ..strokeWidth = 1.0;
+    final subtleColumnLinePaint = Paint()
+      ..color = renderTokens.panelBorder.withValues(alpha: 0.6)
+      ..strokeWidth = 1.0;
+
+    if (hasTitle) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, node.width, titleBarHeight),
+        Paint()..color = renderTokens.cardSurface,
+      );
+      final titlePainter = TextPainter(
+        text: TextSpan(
+          text: payload.name.trim(),
+          style: TextStyle(
+            color: renderTokens.text,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: max(10.0, node.width - 20.0));
+      titlePainter.paint(
+        canvas,
+        Offset(10, (titleBarHeight - titlePainter.height) / 2),
+      );
+      canvas.drawLine(
+        Offset(0, titleBarHeight),
+        Offset(node.width, titleBarHeight),
+        gridLinePaint,
+      );
+    }
 
     // Header background
-    canvas.drawRRect(
-      RRect.fromRectAndCorners(
-        Rect.fromLTWH(0, 0, node.width, 28),
-        topLeft: Radius.circular(payload.cornerRadius),
-        topRight: Radius.circular(payload.cornerRadius),
-      ),
-      Paint()..color = payload.headerBgColor,
+    final headerTop = titleBarHeight;
+    canvas.drawRect(
+      Rect.fromLTWH(0, headerTop, node.width, headerRowHeight),
+      Paint()..color = renderTokens.cardMutedSurface,
     );
 
-    // Header Column Labels
+    // Header Column Labels & Vertical Dividers
     for (int i = 0; i < colCount; i++) {
-      final textSpan = TextSpan(
-        text: payload.columns[i].toUpperCase(),
-        style: TextStyle(
-          color: payload.headerTextColor,
-          fontSize: 10,
-          fontWeight: FontWeight.bold,
+      if (i > 0) {
+        canvas.drawLine(
+          Offset(i * colWidth, headerTop),
+          Offset(i * colWidth, node.height),
+          subtleColumnLinePaint,
+        );
+      }
+      final colTitle = i < payload.columns.length
+          ? payload.columns[i]
+          : 'Column ${i + 1}';
+      final tp = TextPainter(
+        text: TextSpan(
+          text: colTitle,
+          style: TextStyle(
+            color: renderTokens.textMuted,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+          ),
         ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: max(8.0, colWidth - 16.0));
+      tp.paint(
+        canvas,
+        Offset(i * colWidth + 8, headerTop + (headerRowHeight - tp.height) / 2),
       );
-      final tp = TextPainter(text: textSpan, textDirection: TextDirection.ltr)
-        ..layout(maxWidth: colWidth - 8);
-      tp.paint(canvas, Offset(i * colWidth + 8, 7));
     }
 
     // Data Rows
-    double rowY = 28.0;
-    const rowHeight = 24.0;
-    final linePaint = Paint()
-      ..color = payload.borderColor.withValues(alpha: 0.6)
-      ..strokeWidth = 1;
+    double rowY = headerTop + headerRowHeight;
+    final bottomReserve = payload.showSummaryRow ? summaryHeight : 0.0;
 
     for (int r = 0; r < payload.rows.length; r++) {
-      if (rowY + rowHeight > node.height - (payload.showSummaryRow ? 24 : 0)) {
+      if (rowY + rowHeight > node.height - bottomReserve) {
         break;
       }
 
       final row = payload.rows[r];
-      // Zebra background
       if (r % 2 == 1) {
         canvas.drawRect(
           Rect.fromLTWH(0, rowY, node.width, rowHeight),
-          Paint()..color = payload.zebraColor,
+          Paint()
+            ..color = renderTokens.cardMutedSurface.withValues(alpha: 0.35),
         );
       }
 
-      canvas.drawLine(Offset(0, rowY), Offset(node.width, rowY), linePaint);
+      canvas.drawLine(Offset(0, rowY), Offset(node.width, rowY), gridLinePaint);
       for (int c = 0; c < min(colCount, row.length); c++) {
         final cellType = payload.typeForColumn(c);
         final raw = row[c];
@@ -6197,88 +7422,74 @@ class NodePainter {
               raw.toLowerCase() == 'true' ||
               raw == '1' ||
               raw.toLowerCase() == 'x';
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(boxRect, const Radius.circular(3)),
-            Paint()
-              ..color = checked ? const Color(0xFF10B981) : Colors.transparent
-              ..style = checked ? PaintingStyle.fill : PaintingStyle.stroke
-              ..strokeWidth = 1.2,
-          );
-          if (checked) {
-            final checkPaint = Paint()
-              ..color = Colors.white
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.5;
-            canvas.drawLine(
-              Offset(boxRect.left + 3, boxRect.top + 7),
-              Offset(boxRect.left + 6, boxRect.top + 10),
-              checkPaint,
+          _paintShadcnCheckbox(canvas, boxRect, checked, renderTokens);
+        } else {
+          final isInvalid = !_isValidTableCell(raw, cellType);
+          final isNumeric =
+              cellType == TableCellType.number ||
+              cellType == TableCellType.currency ||
+              cellType == TableCellType.percentage ||
+              cellType == TableCellType.date ||
+              cellType == TableCellType.time ||
+              cellType == TableCellType.formula;
+
+          if (isInvalid) {
+            canvas.drawRect(
+              Rect.fromLTWH(
+                c * colWidth + 1,
+                rowY + 1,
+                colWidth - 2,
+                rowHeight - 2,
+              ),
+              Paint()..color = renderTokens.danger.withValues(alpha: 0.10),
             );
-            canvas.drawLine(
-              Offset(boxRect.left + 6, boxRect.top + 10),
-              Offset(boxRect.left + 11, boxRect.top + 4),
-              checkPaint,
+            _paintAlertTriangleIcon(
+              canvas,
+              Rect.fromLTWH(c * colWidth + 7, rowY + 6.5, 11, 11),
+              renderTokens.danger,
             );
           }
-        } else {
-          final isDark =
-              payload.backgroundColor.computeLuminance() < 0.5 ||
-              payload.backgroundColor.a < 0.5;
-          final isInvalid = !_isValidTableCell(raw, cellType);
 
-          final valSpan = TextSpan(
-            text: isInvalid ? '⚠️ $raw' : display,
-            style: TextStyle(
-              color: isInvalid
-                  ? const Color(0xFFEF4444)
-                  : (isDark
-                        ? const Color(0xFFE5E7EB)
-                        : const Color(0xFF1F2937)),
-              fontSize: 10,
-              fontFamily: cellType == TableCellType.formula
-                  ? 'monospace'
-                  : null,
-              fontWeight: isInvalid ? FontWeight.bold : FontWeight.normal,
-            ),
-          );
+          final textLeft = c * colWidth + (isInvalid ? 21.0 : 8.0);
           final valPainter = TextPainter(
-            text: valSpan,
+            text: TextSpan(
+              text: isInvalid ? raw : display,
+              style: TextStyle(
+                color: isInvalid ? renderTokens.danger : renderTokens.text,
+                fontSize: 10.5,
+                fontFamily: cellType == TableCellType.formula
+                    ? AppTypography.monoFamily
+                    : null,
+                fontFeatures: isNumeric
+                    ? const [FontFeature.tabularFigures()]
+                    : null,
+                fontWeight: isInvalid ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
             textDirection: TextDirection.ltr,
             maxLines: 1,
-            ellipsis: '..',
-          )..layout(maxWidth: colWidth - 8);
-          valPainter.paint(canvas, Offset(c * colWidth + 8, rowY + 5));
-
-          // Draw red underline for invalid cell
-          if (isInvalid) {
-            final errLinePaint = Paint()
-              ..color = const Color(0xFFEF4444)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.0;
-            canvas.drawLine(
-              Offset(c * colWidth + 8, rowY + rowHeight - 2),
-              Offset(
-                c * colWidth + min(colWidth - 8, valPainter.width + 8),
-                rowY + rowHeight - 2,
-              ),
-              errLinePaint,
-            );
-          }
+            ellipsis: '…',
+          )..layout(maxWidth: max(6.0, colWidth - (isInvalid ? 27.0 : 14.0)));
+          valPainter.paint(
+            canvas,
+            Offset(textLeft, rowY + (rowHeight - valPainter.height) / 2),
+          );
         }
       }
       rowY += rowHeight;
     }
 
     // Summary Row
-    if (payload.showSummaryRow && rowY + 24 <= node.height + 1) {
+    if (payload.showSummaryRow && rowY + summaryHeight <= node.height + 1) {
+      final summaryTop = node.height - summaryHeight;
       canvas.drawRect(
-        Rect.fromLTWH(0, node.height - 24, node.width, 24),
-        Paint()..color = payload.headerBgColor,
+        Rect.fromLTWH(0, summaryTop, node.width, summaryHeight),
+        Paint()..color = renderTokens.cardMutedSurface,
       );
       canvas.drawLine(
-        Offset(0, node.height - 24),
-        Offset(node.width, node.height - 24),
-        linePaint,
+        Offset(0, summaryTop),
+        Offset(node.width, summaryTop),
+        gridLinePaint,
       );
 
       for (int c = 0; c < colCount; c++) {
@@ -6297,30 +7508,38 @@ class NodePainter {
             }
           }
           summaryText =
-              '∑ ${sum == sum.roundToDouble() ? sum.toInt() : sum.toStringAsFixed(2)}';
+              'Sum ${sum == sum.roundToDouble() ? sum.toInt() : sum.toStringAsFixed(2)}';
         } else if (c == 0) {
-          summaryText = 'Total: ${payload.rows.length}';
+          summaryText = 'Total ${payload.rows.length}';
         }
 
         if (summaryText.isNotEmpty) {
-          final sumSpan = TextSpan(
-            text: summaryText,
-            style: TextStyle(
-              color: payload.headerTextColor,
-              fontSize: 9.5,
-              fontWeight: FontWeight.bold,
-            ),
-          );
           final sumPainter = TextPainter(
-            text: sumSpan,
+            text: TextSpan(
+              text: summaryText,
+              style: TextStyle(
+                color: renderTokens.text,
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
             textDirection: TextDirection.ltr,
             maxLines: 1,
-            ellipsis: '..',
-          )..layout(maxWidth: colWidth - 8);
-          sumPainter.paint(canvas, Offset(c * colWidth + 8, node.height - 18));
+            ellipsis: '…',
+          )..layout(maxWidth: max(6.0, colWidth - 14.0));
+          sumPainter.paint(
+            canvas,
+            Offset(
+              c * colWidth + 8,
+              summaryTop + (summaryHeight - sumPainter.height) / 2,
+            ),
+          );
         }
       }
     }
+
+    canvas.restore();
   }
 
   static bool _isValidTableCell(String val, TableCellType type) {
@@ -6367,41 +7586,30 @@ class NodePainter {
     }
   }
 
-  static void _paintTodoList(Canvas canvas, CanvasNode node) {
+  static void _paintTodoList(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens renderTokens,
+  ) {
     final payload = node.payload as TodoListPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = RRect.fromRectAndRadius(
       rect,
-      Radius.circular(payload.cornerRadius),
+      Radius.circular(renderTokens.panelRadius),
     );
 
-    // Optional Drop Shadow
-    if (payload.hasShadow) {
-      final shadowPaint = Paint()
-        ..color = Colors.black.withValues(alpha: 0.18)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8.0);
-      canvas.drawRRect(rrect.shift(const Offset(0, 4)), shadowPaint);
-    }
+    _paintShadcnCardShell(
+      canvas,
+      rect,
+      renderTokens,
+      hasShadow: payload.hasShadow,
+    );
 
-    // Card background & border
-    canvas.drawRRect(rrect, Paint()..color = payload.backgroundColor);
-    if (payload.borderWidth > 0) {
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = payload.borderColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = payload.borderWidth,
-      );
-    }
+    canvas.save();
+    canvas.clipRRect(rrect);
 
-    final isDarkCard = payload.backgroundColor.computeLuminance() < 0.5;
-    final primaryTextColor = isDarkCard
-        ? const Color(0xFFF3F4F6)
-        : const Color(0xFF111827);
-    final secondaryTextColor = isDarkCard
-        ? const Color(0xFF9CA3AF)
-        : const Color(0xFF6B7280);
+    final primaryTextColor = renderTokens.text;
+    final secondaryTextColor = renderTokens.textMuted;
 
     // Calculate completed statistics
     final totalItems = payload.items.length;
@@ -6415,34 +7623,52 @@ class NodePainter {
       return true;
     }).toList();
 
-    // 1. Header Title & Count Badge
-    final titleSpan = TextSpan(
-      children: [
-        TextSpan(
-          text: payload.title.isEmpty ? 'To-do List' : payload.title,
+    // 1. Header Title & Count Pill
+    double titleMaxWidth = max(10.0, node.width - 24.0);
+    double countBadgeWidth = 0.0;
+    if (totalItems > 0) {
+      final countLabel = '$completedItems/$totalItems';
+      final countPainter = TextPainter(
+        text: TextSpan(
+          text: countLabel,
           style: TextStyle(
-            color: payload.accentColor,
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
+            color: secondaryTextColor,
+            fontSize: 9.5,
+            fontWeight: FontWeight.w600,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
-        if (totalItems > 0)
-          TextSpan(
-            text: '  ($completedItems/$totalItems)',
-            style: TextStyle(
-              color: secondaryTextColor,
-              fontSize: 10,
-              fontWeight: FontWeight.normal,
-            ),
-          ),
-      ],
-    );
+        textDirection: TextDirection.ltr,
+      )..layout();
+      countBadgeWidth = countPainter.width + 12.0;
+      titleMaxWidth = max(10.0, node.width - 30.0 - countBadgeWidth);
+
+      _paintCardPillBadge(
+        canvas,
+        Offset(node.width - 12.0 - countBadgeWidth, 9),
+        label: countLabel,
+        foreground: secondaryTextColor,
+        background: renderTokens.cardMutedSurface,
+        borderColor: renderTokens.panelBorder,
+        fontSize: 9.5,
+        height: 17.0,
+        horizontalPadding: 6.0,
+      );
+    }
+
     final titlePainter = TextPainter(
-      text: titleSpan,
+      text: TextSpan(
+        text: payload.title.isEmpty ? 'To-do List' : payload.title,
+        style: TextStyle(
+          color: primaryTextColor,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
       textDirection: TextDirection.ltr,
       maxLines: 1,
-      ellipsis: '..',
-    )..layout(maxWidth: max(10, node.width - 24));
+      ellipsis: '…',
+    )..layout(maxWidth: titleMaxWidth);
     titlePainter.paint(canvas, const Offset(12, 10));
 
     double itemY = 28.0;
@@ -6451,22 +7677,17 @@ class NodePainter {
     if (payload.showProgressBar && totalItems > 0) {
       final barWidth = max(10.0, node.width - 24);
       final barRect = Rect.fromLTWH(12, itemY + 2, barWidth, 4);
-      final barBgPaint = Paint()
-        ..color = isDarkCard
-            ? const Color(0xFF374151)
-            : const Color(0xFFE5E7EB);
       canvas.drawRRect(
         RRect.fromRectAndRadius(barRect, const Radius.circular(2)),
-        barBgPaint,
+        Paint()..color = renderTokens.cardMutedSurface,
       );
 
       if (progress > 0) {
         final fillWidth = barWidth * progress.clamp(0.0, 1.0);
         final fillRect = Rect.fromLTWH(12, itemY + 2, fillWidth, 4);
-        final fillPaint = Paint()..color = payload.accentColor;
         canvas.drawRRect(
           RRect.fromRectAndRadius(fillRect, const Radius.circular(2)),
-          fillPaint,
+          Paint()..color = renderTokens.primaryFill,
         );
       }
       itemY += 14.0;
@@ -6488,16 +7709,15 @@ class NodePainter {
       if (itemY + requiredHeight > node.height - 8) {
         final remaining = displayedItems.length - visibleCount;
         if (remaining > 0) {
-          final moreSpan = TextSpan(
-            text: '+$remaining more tasks...',
-            style: TextStyle(
-              color: secondaryTextColor,
-              fontSize: 9,
-              fontStyle: FontStyle.italic,
-            ),
-          );
           final morePainter = TextPainter(
-            text: moreSpan,
+            text: TextSpan(
+              text: '+$remaining more',
+              style: TextStyle(
+                color: secondaryTextColor,
+                fontSize: 9.5,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
             textDirection: TextDirection.ltr,
           )..layout();
           morePainter.paint(canvas, Offset(12, itemY + 2));
@@ -6509,124 +7729,118 @@ class NodePainter {
 
       // Checkbox Box
       final boxRect = Rect.fromLTWH(12, itemY + 3, 14, 14);
-      const boxRadius = Radius.circular(3.5);
-      if (item.isDone) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(boxRect, boxRadius),
-          Paint()..color = payload.accentColor,
-        );
-        // Checkmark tick
-        final checkPath = Path()
-          ..moveTo(15.5, itemY + 10)
-          ..lineTo(18.0, itemY + 13)
-          ..lineTo(22.5, itemY + 7);
-        canvas.drawPath(
-          checkPath,
-          Paint()
-            ..color = payload.accentColor.computeLuminance() > 0.7
-                ? const Color(0xFF1A52A8)
-                : Colors.white
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.6
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round,
-        );
-      } else {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(boxRect, boxRadius),
-          Paint()
-            ..color = isDarkCard
-                ? const Color(0xFF4B5563)
-                : const Color(0xFFD1D5DB)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.3,
-        );
-      }
+      _paintShadcnCheckbox(canvas, boxRect, item.isDone, renderTokens);
 
       // Main Item Text & Strikethrough
-      final itemSpan = TextSpan(
-        text: item.text.isEmpty ? 'Untitled task' : item.text,
-        style: TextStyle(
-          color: item.isDone ? secondaryTextColor : primaryTextColor,
-          fontSize: 11,
-          fontWeight: item.isDone ? FontWeight.normal : FontWeight.w500,
-          decoration: item.isDone ? TextDecoration.lineThrough : null,
-          decorationColor: secondaryTextColor,
-        ),
-      );
       final itemPainter = TextPainter(
-        text: itemSpan,
+        text: TextSpan(
+          text: item.text.isEmpty ? 'Untitled task' : item.text,
+          style: TextStyle(
+            color: item.isDone ? secondaryTextColor : primaryTextColor,
+            fontSize: 11,
+            fontWeight: item.isDone ? FontWeight.w400 : FontWeight.w500,
+            decoration: item.isDone ? TextDecoration.lineThrough : null,
+            decorationColor: secondaryTextColor,
+          ),
+        ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
-        ellipsis: '..',
-      )..layout(maxWidth: max(10, node.width - 40));
+        ellipsis: '…',
+      )..layout(maxWidth: max(10, node.width - 42));
       itemPainter.paint(canvas, Offset(32, itemY + 3));
 
-      // Metadata: Priority, DueDate, Assignee, Tags
+      // Metadata: Priority, DueDate, Assignee, Tags (vector icons, no emojis)
       if (hasMeta) {
         double metaX = 32.0;
         final metaY = itemY + 18.0;
+        final maxMetaRight = node.width - 10.0;
 
-        // Priority Badge
         if (item.priority != TodoPriority.none) {
-          Color pColor = const Color(0xFF6B7280);
-          if (item.priority == TodoPriority.high) {
-            pColor = const Color(0xFFEF4444);
-          }
-          if (item.priority == TodoPriority.medium) {
-            pColor = const Color(0xFFF59E0B);
-          }
-          if (item.priority == TodoPriority.low) {
-            pColor = const Color(0xFF3B82F6);
-          }
-
-          final pSpan = TextSpan(
-            text: item.priority.label.toUpperCase(),
-            style: TextStyle(
-              color: pColor,
-              fontSize: 8,
-              fontWeight: FontWeight.bold,
+          final priorityColor = switch (item.priority) {
+            TodoPriority.high => renderTokens.danger,
+            TodoPriority.medium => renderTokens.warning,
+            TodoPriority.low => renderTokens.semanticInfo,
+            TodoPriority.none => renderTokens.textMuted,
+          };
+          final badgeWidth = _paintCardPillBadge(
+            canvas,
+            Offset(metaX, metaY - 1),
+            label: item.priority.label,
+            foreground: priorityColor,
+            background: Color.alphaBlend(
+              priorityColor.withValues(alpha: 0.14),
+              renderTokens.cardSurface,
             ),
+            borderColor: priorityColor.withValues(alpha: 0.45),
+            fontSize: 8.0,
+            height: 13.0,
+            horizontalPadding: 4.5,
+            maxWidth: max(18.0, maxMetaRight - metaX),
+            radius: min(4.0, renderTokens.controlRadius * 0.5),
+            tabular: false,
           );
-          final pPainter = TextPainter(
-            text: pSpan,
-            textDirection: TextDirection.ltr,
-          )..layout();
-          final badgeRect = Rect.fromLTWH(
-            metaX,
-            metaY - 1,
-            pPainter.width + 6,
-            12,
-          );
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(badgeRect, const Radius.circular(2)),
-            Paint()..color = pColor.withValues(alpha: 0.15),
-          );
-          pPainter.paint(canvas, Offset(metaX + 3, metaY));
-          metaX += pPainter.width + 10;
+          metaX += badgeWidth + 6.0;
         }
 
-        // Due date & Assignee & Tags text
-        final metaParts = <String>[
-          if (item.dueDate != null && item.dueDate!.isNotEmpty)
-            '📅 ${item.dueDate}',
-          if (item.assignee != null && item.assignee!.isNotEmpty)
-            '👤 ${item.assignee}',
-          if (item.tags.isNotEmpty) '#${item.tags.join(" #")}',
-        ];
-
-        if (metaParts.isNotEmpty && metaX < node.width - 20) {
-          final metaSpan = TextSpan(
-            text: metaParts.join('  '),
-            style: TextStyle(color: secondaryTextColor, fontSize: 8.5),
+        if (item.dueDate != null &&
+            item.dueDate!.isNotEmpty &&
+            metaX + 18.0 < maxMetaRight) {
+          _paintCalendarMicroIcon(
+            canvas,
+            Rect.fromLTWH(metaX, metaY + 1.0, 9.0, 9.0),
+            secondaryTextColor,
           );
-          final metaPainter = TextPainter(
-            text: metaSpan,
+          metaX += 11.5;
+          final duePainter = TextPainter(
+            text: TextSpan(
+              text: item.dueDate!,
+              style: TextStyle(
+                color: secondaryTextColor,
+                fontSize: 8.5,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
             textDirection: TextDirection.ltr,
             maxLines: 1,
-            ellipsis: '..',
-          )..layout(maxWidth: max(10, node.width - metaX - 8));
-          metaPainter.paint(canvas, Offset(metaX, metaY));
+            ellipsis: '…',
+          )..layout(maxWidth: max(8.0, maxMetaRight - metaX));
+          duePainter.paint(canvas, Offset(metaX, metaY));
+          metaX += duePainter.width + 6.0;
+        }
+
+        if (item.assignee != null &&
+            item.assignee!.isNotEmpty &&
+            metaX + 18.0 < maxMetaRight) {
+          _paintUserMicroIcon(
+            canvas,
+            Rect.fromLTWH(metaX, metaY + 1.0, 9.0, 9.0),
+            secondaryTextColor,
+          );
+          metaX += 11.5;
+          final assigneePainter = TextPainter(
+            text: TextSpan(
+              text: item.assignee!,
+              style: TextStyle(color: secondaryTextColor, fontSize: 8.5),
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+            ellipsis: '…',
+          )..layout(maxWidth: max(8.0, maxMetaRight - metaX));
+          assigneePainter.paint(canvas, Offset(metaX, metaY));
+          metaX += assigneePainter.width + 6.0;
+        }
+
+        if (item.tags.isNotEmpty && metaX + 14.0 < maxMetaRight) {
+          final tagPainter = TextPainter(
+            text: TextSpan(
+              text: '#${item.tags.join(" #")}',
+              style: TextStyle(color: secondaryTextColor, fontSize: 8.5),
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+            ellipsis: '…',
+          )..layout(maxWidth: max(8.0, maxMetaRight - metaX));
+          tagPainter.paint(canvas, Offset(metaX, metaY));
         }
 
         itemY += 36.0;
@@ -6634,6 +7848,8 @@ class NodePainter {
         itemY += 24.0;
       }
     }
+
+    canvas.restore();
   }
 
   static void _paintDocument(Canvas canvas, CanvasNode node) {
@@ -7084,46 +8300,18 @@ class NodePainter {
     } else {
       canvas.scale(scaleX, scaleY);
 
-      for (final layer in payload.layers) {
+      for (final layer in payload.layers.reversed) {
         if (!_drawingLayerVisible(payload, layer)) continue;
         final layerOpacity = layer.opacity.clamp(0.0, 1.0);
         if (layerOpacity <= 0.0) continue;
 
         for (final stroke in layer.strokes) {
-          if (stroke.points.length < 2) continue;
-
-          final paint = Paint()
-            ..color = stroke.isEraser
-                ? payload.paperColor
-                : stroke.color.withValues(alpha: stroke.opacity * layerOpacity)
-            ..strokeWidth = max(1.0, stroke.size)
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round
-            ..style = PaintingStyle.stroke
-            ..blendMode = stroke.blendMode;
-
-          if (stroke.brush == StudioBrushCategory.bucketFill ||
-              stroke.brush == StudioBrushCategory.lassoFill) {
-            final fillPath = Path();
-            fillPath.moveTo(stroke.points.first.x, stroke.points.first.y);
-            for (int i = 1; i < stroke.points.length; i++) {
-              fillPath.lineTo(stroke.points[i].x, stroke.points[i].y);
-            }
-            fillPath.close();
-            final fPaint = Paint()
-              ..color = stroke.color.withValues(
-                alpha: stroke.opacity * layerOpacity,
-              )
-              ..style = PaintingStyle.fill;
-            canvas.drawPath(fillPath, fPaint);
-          } else {
-            final path = Path();
-            path.moveTo(stroke.points.first.x, stroke.points.first.y);
-            for (int i = 1; i < stroke.points.length; i++) {
-              path.lineTo(stroke.points[i].x, stroke.points[i].y);
-            }
-            canvas.drawPath(path, paint);
-          }
+          DrawingPaperRenderer.paintStudioStroke(
+            canvas,
+            stroke,
+            paperColor: payload.paperColor,
+            layerOpacity: layerOpacity,
+          );
         }
       }
       _paintDrawingPaperOverlays(canvas, payload);
@@ -7486,10 +8674,10 @@ class NodePainter {
 
   static IconData _actionButtonIcon(CanvasActionButtonType type) {
     return switch (type) {
-      CanvasActionButtonType.jumpToFrame => Icons.crop_free,
-      CanvasActionButtonType.jumpToBookmark => Icons.bookmark_outline,
-      CanvasActionButtonType.runCommand => Icons.bolt,
-      CanvasActionButtonType.openUrl => Icons.open_in_new,
+      CanvasActionButtonType.jumpToFrame => LucideIcons.focus,
+      CanvasActionButtonType.jumpToBookmark => LucideIcons.bookmark,
+      CanvasActionButtonType.runCommand => LucideIcons.zap,
+      CanvasActionButtonType.openUrl => LucideIcons.externalLink,
     };
   }
 
@@ -8155,7 +9343,11 @@ class NodePainter {
     );
   }
 
-  static void _paintPoll(Canvas canvas, CanvasNode node) {
+  static void _paintPoll(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens renderTokens,
+  ) {
     final payload = node.payload is PollPayload
         ? node.payload as PollPayload
         : PollPayload();
@@ -8163,9 +9355,29 @@ class NodePainter {
     final height = max(100.0, node.height);
     final rect = Rect.fromLTWH(0, 0, width, height);
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+    final isDark = renderTokens.canvas.computeLuminance() < 0.35;
+    final cardBackground = isDark
+        ? renderTokens.panelElevated
+        : const Color(0xFFFFFFFF);
+    final headerBackground = isDark
+        ? Color.lerp(renderTokens.panelElevated, renderTokens.text, 0.06)!
+        : const Color(0xFFF8FAFC);
+    final badgeBackground = isDark
+        ? renderTokens.panelBorder
+        : const Color(0xFFE2E8F0);
+    final primaryText = isDark ? renderTokens.text : const Color(0xFF0F172A);
+    final secondaryText = isDark
+        ? renderTokens.textMuted
+        : const Color(0xFF475569);
+    final trackColor = isDark
+        ? renderTokens.panelBorder
+        : const Color(0xFFF1F5F9);
+    final cardBorder = isDark
+        ? renderTokens.panelBorder
+        : const Color(0xFFCBD5E1);
 
     // Card background
-    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+    canvas.drawRRect(rrect, Paint()..color = cardBackground);
 
     canvas.save();
     canvas.clipRRect(rrect);
@@ -8174,13 +9386,13 @@ class NodePainter {
     final headerHeight = min(46.0, height * 0.28);
     canvas.drawRect(
       Rect.fromLTWH(0, 0, width, headerHeight),
-      Paint()..color = const Color(0xFFF8FAFC),
+      Paint()..color = headerBackground,
     );
     canvas.drawLine(
       Offset(0, headerHeight),
       Offset(width, headerHeight),
       Paint()
-        ..color = const Color(0xFFE2E8F0)
+        ..color = isDark ? renderTokens.panelBorder : const Color(0xFFE2E8F0)
         ..strokeWidth = 1,
     );
 
@@ -8190,8 +9402,8 @@ class NodePainter {
     final badgeTp = TextPainter(
       text: TextSpan(
         text: badgeText,
-        style: const TextStyle(
-          color: Color(0xFF475569),
+        style: TextStyle(
+          color: secondaryText,
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
         ),
@@ -8209,7 +9421,7 @@ class NodePainter {
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(badgeRect, const Radius.circular(10)),
-      Paint()..color = const Color(0xFFE2E8F0),
+      Paint()..color = badgeBackground,
     );
     badgeTp.paint(
       canvas,
@@ -8221,8 +9433,8 @@ class NodePainter {
     final questionTp = TextPainter(
       text: TextSpan(
         text: payload.question,
-        style: const TextStyle(
-          color: Color(0xFF0F172A),
+        style: TextStyle(
+          color: primaryText,
           fontSize: 13.5,
           fontWeight: FontWeight.w700,
         ),
@@ -8267,13 +9479,14 @@ class NodePainter {
         final fraction = totalVotes > 0 ? votes / totalVotes : 0.0;
         final pct = (fraction * 100).round();
         final accent = barPalette[i % barPalette.length];
+        final isSelected = option.voterIds.isNotEmpty;
 
         // Count & percentage on right
         final statTp = TextPainter(
           text: TextSpan(
             text: '$votes ($pct%)',
-            style: const TextStyle(
-              color: Color(0xFF475569),
+            style: TextStyle(
+              color: secondaryText,
               fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
@@ -8281,12 +9494,17 @@ class NodePainter {
           textDirection: TextDirection.ltr,
           maxLines: 1,
         )..layout();
-        final labelMaxW = max(24.0, barTrackWidth - statTp.width - 10);
+        const indicatorSize = 14.0;
+        const indicatorGap = 7.0;
+        final labelMaxW = max(
+          24.0,
+          barTrackWidth - statTp.width - 10 - indicatorSize - indicatorGap,
+        );
         final labelTp = TextPainter(
           text: TextSpan(
             text: option.label,
-            style: const TextStyle(
-              color: Color(0xFF1E293B),
+            style: TextStyle(
+              color: primaryText,
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
             ),
@@ -8296,7 +9514,71 @@ class NodePainter {
           ellipsis: '…',
         )..layout(maxWidth: labelMaxW);
 
-        labelTp.paint(canvas, Offset(barTrackLeft, y));
+        final indicatorRect = Rect.fromLTWH(
+          barTrackLeft,
+          y + (labelTp.height - indicatorSize) / 2,
+          indicatorSize,
+          indicatorSize,
+        );
+        final indicatorColor = isSelected ? renderTokens.accent : secondaryText;
+        if (payload.allowMultiple) {
+          final checkboxRect = RRect.fromRectAndRadius(
+            indicatorRect,
+            const Radius.circular(3),
+          );
+          canvas.drawRRect(
+            checkboxRect,
+            Paint()..color = isSelected ? indicatorColor : Colors.transparent,
+          );
+          canvas.drawRRect(
+            checkboxRect,
+            Paint()
+              ..color = indicatorColor
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.4,
+          );
+          if (isSelected) {
+            final check = Path()
+              ..moveTo(indicatorRect.left + 3.5, indicatorRect.center.dy)
+              ..lineTo(indicatorRect.left + 6, indicatorRect.bottom - 3.5)
+              ..lineTo(indicatorRect.right - 3, indicatorRect.top + 3.5);
+            canvas.drawPath(
+              check,
+              Paint()
+                ..color = renderTokens.canvas
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 1.6
+                ..strokeCap = StrokeCap.round
+                ..strokeJoin = StrokeJoin.round,
+            );
+          }
+        } else {
+          canvas.drawCircle(
+            indicatorRect.center,
+            indicatorSize / 2,
+            Paint()..color = isSelected ? indicatorColor : Colors.transparent,
+          );
+          canvas.drawCircle(
+            indicatorRect.center,
+            indicatorSize / 2,
+            Paint()
+              ..color = indicatorColor
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.4,
+          );
+          if (isSelected) {
+            canvas.drawCircle(
+              indicatorRect.center,
+              3.3,
+              Paint()..color = renderTokens.canvas,
+            );
+          }
+        }
+
+        labelTp.paint(
+          canvas,
+          Offset(barTrackLeft + indicatorSize + indicatorGap, y),
+        );
         statTp.paint(
           canvas,
           Offset(barTrackLeft + barTrackWidth - statTp.width, y),
@@ -8315,7 +9597,7 @@ class NodePainter {
           trackRect,
           Radius.circular(barH / 2),
         );
-        canvas.drawRRect(trackRRect, Paint()..color = const Color(0xFFF1F5F9));
+        canvas.drawRRect(trackRRect, Paint()..color = trackColor);
 
         if (fraction > 0) {
           final fillW = max(barH, barTrackWidth * fraction);
@@ -8339,23 +9621,112 @@ class NodePainter {
     canvas.drawRRect(
       rrect,
       Paint()
-        ..color = const Color(0xFFCBD5E1)
+        ..color = cardBorder
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );
   }
 
-  static void _paintAlignmentScale(Canvas canvas, CanvasNode node) {
+  static void _paintAlignmentMarker({
+    required Canvas canvas,
+    required double x,
+    required double centerY,
+    required double position,
+    required double markerWidth,
+    required double trackLeft,
+    required double trackRight,
+    required Color markerColor,
+    required Color labelColor,
+    required Color labelBackground,
+    required Color labelBorder,
+  }) {
+    final triangle = Path()
+      ..moveTo(x - markerWidth / 2, centerY - 5)
+      ..lineTo(x + markerWidth / 2, centerY - 5)
+      ..lineTo(x, centerY + 8)
+      ..close();
+    canvas.drawPath(triangle, Paint()..color = markerColor);
+    canvas.drawPath(
+      triangle,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    final percentageTp = TextPainter(
+      text: TextSpan(
+        text: '${(position * 100).round()}%',
+        style: TextStyle(
+          color: labelColor,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final labelWidth = percentageTp.width + 10;
+    final labelHeight = percentageTp.height + 4;
+    final labelLeft = (x - labelWidth / 2)
+        .clamp(trackLeft, max(trackLeft, trackRight - labelWidth))
+        .toDouble();
+    final labelRect = Rect.fromLTWH(
+      labelLeft,
+      centerY - 29,
+      labelWidth,
+      labelHeight,
+    );
+    final badge = RRect.fromRectAndRadius(labelRect, const Radius.circular(4));
+    canvas.drawRRect(badge, Paint()..color = labelBackground);
+    canvas.drawRRect(
+      badge,
+      Paint()
+        ..color = labelBorder
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+    percentageTp.paint(
+      canvas,
+      Offset(labelRect.left + 5, labelRect.center.dy - percentageTp.height / 2),
+    );
+  }
+
+  static void _paintAlignmentScale(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens renderTokens,
+  ) {
     final payload = node.payload is AlignmentScalePayload
         ? node.payload as AlignmentScalePayload
         : AlignmentScalePayload();
+    final activeQuestion = payload.activeQuestion;
     final width = max(160.0, node.width);
     final height = max(100.0, node.height);
     final rect = Rect.fromLTWH(0, 0, width, height);
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+    final isDark = renderTokens.canvas.computeLuminance() < 0.35;
+    final cardBackground = isDark
+        ? renderTokens.panelElevated
+        : const Color(0xFFFFFFFF);
+    final headerBackground = isDark
+        ? Color.lerp(renderTokens.panelElevated, renderTokens.text, 0.06)!
+        : const Color(0xFFF8FAFC);
+    final badgeBackground = isDark
+        ? renderTokens.panelBorder
+        : const Color(0xFFE2E8F0);
+    final primaryText = isDark ? renderTokens.text : const Color(0xFF0F172A);
+    final secondaryText = isDark
+        ? renderTokens.textMuted
+        : const Color(0xFF475569);
+    final cardBorder = isDark
+        ? renderTokens.panelBorder
+        : const Color(0xFFCBD5E1);
 
     // Card background
-    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+    canvas.drawRRect(rrect, Paint()..color = cardBackground);
 
     canvas.save();
     canvas.clipRRect(rrect);
@@ -8364,23 +9735,26 @@ class NodePainter {
     final headerHeight = min(44.0, height * 0.3);
     canvas.drawRect(
       Rect.fromLTWH(0, 0, width, headerHeight),
-      Paint()..color = const Color(0xFFF8FAFC),
+      Paint()..color = headerBackground,
     );
     canvas.drawLine(
       Offset(0, headerHeight),
       Offset(width, headerHeight),
       Paint()
-        ..color = const Color(0xFFE2E8F0)
+        ..color = isDark ? renderTokens.panelBorder : const Color(0xFFE2E8F0)
         ..strokeWidth = 1,
     );
 
-    final count = payload.markersByUser.length;
-    final countLabel = count == 1 ? '1 marker' : '$count markers';
+    final count = activeQuestion.markersByUser.length;
+    final questionIndex = payload.questions.indexOf(activeQuestion) + 1;
+    final countLabel = payload.questions.length == 1
+        ? (count == 1 ? '1 marker' : '$count markers')
+        : 'Q$questionIndex/${payload.questions.length} · $count ${count == 1 ? 'marker' : 'markers'}';
     final countTp = TextPainter(
       text: TextSpan(
         text: countLabel,
-        style: const TextStyle(
-          color: Color(0xFF475569),
+        style: TextStyle(
+          color: secondaryText,
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
         ),
@@ -8397,18 +9771,175 @@ class NodePainter {
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(badgeRect, const Radius.circular(10)),
-      Paint()..color = const Color(0xFFE2E8F0),
+      Paint()..color = badgeBackground,
     );
     countTp.paint(
       canvas,
       Offset(badgeRect.left + 7, badgeRect.center.dy - countTp.height / 2),
     );
 
-    final promptTp = TextPainter(
+    if (payload.questions.length > 1) {
+      final titleTp = TextPainter(
+        text: TextSpan(
+          text: payload.title,
+          style: TextStyle(
+            color: primaryText,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: max(32.0, badgeRect.left - 22));
+      titleTp.paint(canvas, Offset(14, (headerHeight - titleTp.height) / 2));
+
+      final rowTop = headerHeight + 8.0;
+      final contentHeight = max(1.0, height - rowTop - 8.0);
+      final rowHeight = contentHeight / payload.questions.length;
+      const dotPalette = <Color>[
+        Color(0xFF2563EB),
+        Color(0xFF7C3AED),
+        Color(0xFF0D9488),
+        Color(0xFFD97706),
+        Color(0xFFDB2777),
+        Color(0xFF4F46E5),
+      ];
+
+      for (var index = 0; index < payload.questions.length; index++) {
+        final question = payload.questions[index];
+        final top = rowTop + index * rowHeight;
+        final promptTp = TextPainter(
+          text: TextSpan(
+            text: question.prompt,
+            style: TextStyle(
+              color: primaryText,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(maxWidth: max(32.0, width - 120));
+        final questionVotes = question.markersByUser.length;
+        final questionSummary = question.averagePosition == null
+            ? 'No responses'
+            : 'Avg ${(question.averagePosition! * 100).round()}% · $questionVotes ${questionVotes == 1 ? 'marker' : 'markers'}';
+        final summaryTp = TextPainter(
+          text: TextSpan(
+            text: questionSummary,
+            style: TextStyle(
+              color: secondaryText,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(maxWidth: max(40.0, width - promptTp.width - 38));
+        promptTp.paint(canvas, Offset(14, top));
+        summaryTp.paint(canvas, Offset(width - summaryTp.width - 14, top + 1));
+
+        final scaleLeft = 20.0;
+        final scaleRight = max(scaleLeft + 40.0, width - 20.0);
+        final trackTop = top + 20.0;
+        final trackHeight = 8.0;
+        final scaleRect = Rect.fromLTWH(
+          scaleLeft,
+          trackTop,
+          scaleRight - scaleLeft,
+          trackHeight,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(scaleRect, const Radius.circular(4)),
+          Paint()
+            ..shader = const LinearGradient(
+              colors: [Color(0xFFF87171), Color(0xFFFBBF24), Color(0xFF34D399)],
+            ).createShader(scaleRect),
+        );
+        final sortedUsers = question.markersByUser.keys.toList()..sort();
+        for (
+          var markerIndex = 0;
+          markerIndex < sortedUsers.length;
+          markerIndex++
+        ) {
+          final userPosition =
+              question.markersByUser[sortedUsers[markerIndex]]!;
+          final markerX = scaleLeft + userPosition * (scaleRight - scaleLeft);
+          _paintAlignmentMarker(
+            canvas: canvas,
+            x: markerX,
+            centerY: scaleRect.center.dy,
+            position: userPosition,
+            markerWidth: 12,
+            trackLeft: scaleLeft,
+            trackRight: scaleRight,
+            markerColor: dotPalette[markerIndex % dotPalette.length],
+            labelColor: primaryText,
+            labelBackground: cardBackground,
+            labelBorder: cardBorder,
+          );
+        }
+        final labelY = trackTop + trackHeight + 4;
+        final minLabelTp = TextPainter(
+          text: TextSpan(
+            text: question.minLabel,
+            style: TextStyle(
+              color: secondaryText,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(maxWidth: max(30.0, (width - 36) * 0.48));
+        final maxLabelTp = TextPainter(
+          text: TextSpan(
+            text: question.maxLabel,
+            style: TextStyle(
+              color: secondaryText,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(maxWidth: max(30.0, (width - 36) * 0.48));
+        minLabelTp.paint(canvas, Offset(14, labelY));
+        maxLabelTp.paint(canvas, Offset(width - 14 - maxLabelTp.width, labelY));
+        if (index < payload.questions.length - 1) {
+          canvas.drawLine(
+            Offset(14, top + rowHeight - 3),
+            Offset(width - 14, top + rowHeight - 3),
+            Paint()
+              ..color = isDark
+                  ? renderTokens.panelBorder.withValues(alpha: 0.55)
+                  : const Color(0xFFE2E8F0)
+              ..strokeWidth = 0.7,
+          );
+        }
+      }
+
+      canvas.restore();
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = cardBorder
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+      return;
+    }
+
+    final titleTp = TextPainter(
       text: TextSpan(
-        text: payload.prompt,
-        style: const TextStyle(
-          color: Color(0xFF0F172A),
+        text: payload.title,
+        style: TextStyle(
+          color: primaryText,
           fontSize: 13.5,
           fontWeight: FontWeight.w700,
         ),
@@ -8417,7 +9948,22 @@ class NodePainter {
       maxLines: 1,
       ellipsis: '…',
     )..layout(maxWidth: max(32.0, badgeRect.left - 22));
-    promptTp.paint(canvas, Offset(14, (headerHeight - promptTp.height) / 2));
+    titleTp.paint(canvas, Offset(14, (headerHeight - titleTp.height) / 2));
+
+    final questionTp = TextPainter(
+      text: TextSpan(
+        text: activeQuestion.prompt,
+        style: TextStyle(
+          color: primaryText,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: width - 28);
+    questionTp.paint(canvas, Offset(14, headerHeight + 8));
 
     // Gradient horizontal track
     final trackLeft = 20.0;
@@ -8456,6 +10002,69 @@ class NodePainter {
       );
     }
 
+    // Question selector
+    if (payload.questions.length > 1) {
+      final questionIndex = payload.questions.indexOf(activeQuestion) + 1;
+      final selectorLabel = 'Q$questionIndex/${payload.questions.length}';
+      final selectorTp = TextPainter(
+        text: TextSpan(
+          text: selectorLabel,
+          style: TextStyle(
+            color: secondaryText,
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      final selectorRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          (width - selectorTp.width - 20) / 2,
+          trackRect.bottom + 14,
+          selectorTp.width + 20,
+          24,
+        ),
+        const Radius.circular(12),
+      );
+      canvas.drawRRect(selectorRect, Paint()..color = badgeBackground);
+      selectorTp.paint(
+        canvas,
+        Offset(
+          selectorRect.left + 10,
+          selectorRect.center.dy - selectorTp.height / 2,
+        ),
+      );
+      final leftArrow = TextPainter(
+        text: TextSpan(
+          text: '‹',
+          style: TextStyle(color: secondaryText, fontSize: 18),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final rightArrow = TextPainter(
+        text: TextSpan(
+          text: '›',
+          style: TextStyle(color: secondaryText, fontSize: 18),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      leftArrow.paint(
+        canvas,
+        Offset(
+          selectorRect.left - 20,
+          selectorRect.center.dy - leftArrow.height / 2,
+        ),
+      );
+      rightArrow.paint(
+        canvas,
+        Offset(
+          selectorRect.right + 8,
+          selectorRect.center.dy - rightArrow.height / 2,
+        ),
+      );
+    }
+
     // Participant dots
     const dotPalette = <Color>[
       Color(0xFF2563EB),
@@ -8465,25 +10074,27 @@ class NodePainter {
       Color(0xFFDB2777),
       Color(0xFF4F46E5),
     ];
-    final sortedKeys = payload.markersByUser.keys.toList()..sort();
+    final sortedKeys = activeQuestion.markersByUser.keys.toList()..sort();
     for (var i = 0; i < sortedKeys.length; i++) {
-      final pos = payload.markersByUser[sortedKeys[i]]!.clamp(0.0, 1.0);
+      final pos = activeQuestion.markersByUser[sortedKeys[i]]!.clamp(0.0, 1.0);
       final cx = trackLeft + pos * trackWidth;
-      final cy = trackCenterY;
-      final dotColor = dotPalette[i % dotPalette.length];
-      canvas.drawCircle(Offset(cx, cy), 6.5, Paint()..color = dotColor);
-      canvas.drawCircle(
-        Offset(cx, cy),
-        6.5,
-        Paint()
-          ..color = Colors.white
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.8,
+      _paintAlignmentMarker(
+        canvas: canvas,
+        x: cx,
+        centerY: trackCenterY,
+        position: pos,
+        markerWidth: 16,
+        trackLeft: trackLeft,
+        trackRight: trackRight,
+        markerColor: dotPalette[i % dotPalette.length],
+        labelColor: primaryText,
+        labelBackground: cardBackground,
+        labelBorder: cardBorder,
       );
     }
 
     // Average indicator marker (diamond above track)
-    final avg = payload.averagePosition;
+    final avg = activeQuestion.averagePosition;
     if (avg != null) {
       final avgX = trackLeft + avg.clamp(0.0, 1.0) * trackWidth;
       final tipY = trackRect.top - 4;
@@ -8505,8 +10116,8 @@ class NodePainter {
       final avgTp = TextPainter(
         text: TextSpan(
           text: 'Avg ${(avg * 100).round()}%',
-          style: const TextStyle(
-            color: Color(0xFF0F172A),
+          style: TextStyle(
+            color: primaryText,
             fontSize: 10,
             fontWeight: FontWeight.w700,
           ),
@@ -8526,9 +10137,9 @@ class NodePainter {
     final halfWidth = max(24.0, trackWidth * 0.46);
     final minTp = TextPainter(
       text: TextSpan(
-        text: payload.minLabel,
-        style: const TextStyle(
-          color: Color(0xFF64748B),
+        text: activeQuestion.minLabel,
+        style: TextStyle(
+          color: secondaryText,
           fontSize: 11,
           fontWeight: FontWeight.w600,
         ),
@@ -8541,9 +10152,9 @@ class NodePainter {
 
     final maxTp = TextPainter(
       text: TextSpan(
-        text: payload.maxLabel,
-        style: const TextStyle(
-          color: Color(0xFF64748B),
+        text: activeQuestion.maxLabel,
+        style: TextStyle(
+          color: secondaryText,
           fontSize: 11,
           fontWeight: FontWeight.w600,
         ),
@@ -8560,13 +10171,17 @@ class NodePainter {
     canvas.drawRRect(
       rrect,
       Paint()
-        ..color = const Color(0xFFCBD5E1)
+        ..color = cardBorder
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );
   }
 
-  static void _paintSpinnerWheel(Canvas canvas, CanvasNode node) {
+  static void _paintSpinnerWheel(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens renderTokens,
+  ) {
     final payload = node.payload is SpinnerWheelPayload
         ? node.payload as SpinnerWheelPayload
         : SpinnerWheelPayload();
@@ -8575,8 +10190,14 @@ class NodePainter {
     final rect = Rect.fromLTWH(0, 0, width, height);
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(12));
 
-    // Card background
-    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+    final isDark = renderTokens.canvas.computeLuminance() < 0.35;
+    final cardSurface = renderTokens.panelElevated;
+    final headerSurface = isDark
+        ? renderTokens.panelBorder
+        : Color.lerp(renderTokens.panelElevated, renderTokens.text, 0.035)!;
+    final primaryText = renderTokens.text;
+
+    canvas.drawRRect(rrect, Paint()..color = cardSurface);
 
     canvas.save();
     canvas.clipRRect(rrect);
@@ -8585,21 +10206,21 @@ class NodePainter {
     final headerHeight = min(40.0, height * 0.18);
     canvas.drawRect(
       Rect.fromLTWH(0, 0, width, headerHeight),
-      Paint()..color = const Color(0xFFF8FAFC),
+      Paint()..color = headerSurface,
     );
     canvas.drawLine(
       Offset(0, headerHeight),
       Offset(width, headerHeight),
       Paint()
-        ..color = const Color(0xFFE2E8F0)
+        ..color = renderTokens.panelBorder
         ..strokeWidth = 1,
     );
 
     final titleTp = TextPainter(
       text: TextSpan(
         text: payload.title,
-        style: const TextStyle(
-          color: Color(0xFF0F172A),
+        style: TextStyle(
+          color: primaryText,
           fontSize: 13,
           fontWeight: FontWeight.w700,
         ),
@@ -8617,24 +10238,43 @@ class NodePainter {
         payload.selectedIndex != null &&
         payload.selectedIndex! >= 0 &&
         payload.selectedIndex! < payload.segments.length;
+    final statusTp = TextPainter(
+      text: TextSpan(
+        text: hasWinner
+            ? 'Winner selected'
+            : 'Click to spin · Double-click to edit',
+        style: TextStyle(
+          color: renderTokens.textMuted,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: max(24.0, width - 24));
+    statusTp.paint(
+      canvas,
+      Offset((width - statusTp.width) / 2, headerHeight + 3),
+    );
     final bannerReserve = hasWinner ? 40.0 : 12.0;
 
-    final bodyTop = headerHeight + 14;
+    final bodyTop = headerHeight + 22;
     final bodyBottom = max(bodyTop + 24.0, height - bannerReserve);
     final bodyHeight = bodyBottom - bodyTop;
     final radius = max(18.0, min((width - 36) / 2, bodyHeight / 2) - 4);
     final center = Offset(width / 2, bodyTop + bodyHeight / 2);
 
-    const pastelSlices = <Color>[
-      Color(0xFFBFDBFE), // soft blue
-      Color(0xFFFDE68A), // soft amber
-      Color(0xFFA7F3D0), // soft emerald
-      Color(0xFFFBCFE8), // soft pink
-      Color(0xFFDDD6FE), // soft violet
-      Color(0xFFFED7AA), // soft orange
-      Color(0xFFBAE6FD), // soft sky
-      Color(0xFFE9D5FF), // soft purple
-    ];
+    final sliceColors = <Color>[
+      renderTokens.accent,
+      renderTokens.info,
+      renderTokens.success,
+      renderTokens.warning,
+      renderTokens.danger,
+      renderTokens.selection,
+      renderTokens.handle,
+      renderTokens.panelBorder,
+    ].map((color) => Color.lerp(cardSurface, color, 0.7)!).toList();
 
     final segments = payload.segments;
     final sliceCount = segments.length;
@@ -8645,7 +10285,7 @@ class NodePainter {
       for (var i = 0; i < sliceCount; i++) {
         final startAngle = payload.spinAngleRadians + i * sweep;
         final isWinner = hasWinner && payload.selectedIndex == i;
-        final sliceColor = pastelSlices[i % pastelSlices.length];
+        final sliceColor = sliceColors[i % sliceColors.length];
         canvas.drawArc(
           wheelRect,
           startAngle,
@@ -8653,15 +10293,20 @@ class NodePainter {
           true,
           Paint()..color = sliceColor,
         );
+        if (isWinner) {
+          final winnerWash = Paint()
+            ..color = renderTokens.selection.withValues(alpha: 0.18);
+          canvas.drawArc(wheelRect, startAngle, sweep, true, winnerWash);
+        }
         canvas.drawArc(
           wheelRect,
           startAngle,
           sweep,
           true,
           Paint()
-            ..color = isWinner ? const Color(0xFF0F172A) : Colors.white
+            ..color = isWinner ? renderTokens.selection : cardSurface
             ..style = PaintingStyle.stroke
-            ..strokeWidth = isWinner ? 2.2 : 1.5,
+            ..strokeWidth = isWinner ? 3.0 : 2.0,
         );
 
         // Segment label along slice mid-angle
@@ -8676,7 +10321,7 @@ class NodePainter {
           text: TextSpan(
             text: segments[i],
             style: TextStyle(
-              color: const Color(0xFF0F172A),
+              color: const Color(0xFF172033),
               fontSize: radius < 56 ? 8.5 : 10.5,
               fontWeight: isWinner ? FontWeight.w800 : FontWeight.w600,
             ),
@@ -8704,24 +10349,24 @@ class NodePainter {
         center,
         radius,
         Paint()
-          ..color = const Color(0xFF94A3B8)
+          ..color = renderTokens.panelBorder
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.6,
       );
 
-      // Center hub
+      // A restrained visual hub keeps the wheel readable without becoming a button.
       canvas.drawCircle(
         center,
-        max(8.0, radius * 0.14),
-        Paint()..color = Colors.white,
+        max(6.0, radius * 0.09),
+        Paint()..color = cardSurface,
       );
       canvas.drawCircle(
         center,
-        max(8.0, radius * 0.14),
+        max(6.0, radius * 0.09),
         Paint()
-          ..color = const Color(0xFF0F172A)
+          ..color = renderTokens.panelBorder
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.8,
+          ..strokeWidth = 1.4,
       );
 
       // Top pointer triangle pointing down into 12 o'clock
@@ -8732,11 +10377,11 @@ class NodePainter {
         ..lineTo(center.dx - 8, pointerTopY)
         ..lineTo(center.dx + 8, pointerTopY)
         ..close();
-      canvas.drawPath(pointerPath, Paint()..color = const Color(0xFFEF4444));
+      canvas.drawPath(pointerPath, Paint()..color = renderTokens.warning);
       canvas.drawPath(
         pointerPath,
         Paint()
-          ..color = Colors.white
+          ..color = cardSurface
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2,
       );
@@ -8750,19 +10395,25 @@ class NodePainter {
         bannerRect,
         const Radius.circular(8),
       );
-      canvas.drawRRect(bannerRRect, Paint()..color = const Color(0xFFFEF3C7));
+      final winnerSurface = Color.lerp(
+        cardSurface,
+        renderTokens.warning,
+        isDark ? 0.2 : 0.14,
+      )!;
+      final winnerTextColor = renderTokens.text;
+      canvas.drawRRect(bannerRRect, Paint()..color = winnerSurface);
       canvas.drawRRect(
         bannerRRect,
         Paint()
-          ..color = const Color(0xFFF59E0B)
+          ..color = renderTokens.warning
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2,
       );
       final winnerTp = TextPainter(
         text: TextSpan(
           text: winnerText,
-          style: const TextStyle(
-            color: Color(0xFF92400E),
+          style: TextStyle(
+            color: winnerTextColor,
             fontSize: 11.5,
             fontWeight: FontWeight.w700,
           ),
@@ -8786,7 +10437,7 @@ class NodePainter {
     canvas.drawRRect(
       rrect,
       Paint()
-        ..color = const Color(0xFFCBD5E1)
+        ..color = renderTokens.panelBorder
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );

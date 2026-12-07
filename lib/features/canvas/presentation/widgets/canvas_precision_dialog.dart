@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -60,7 +61,7 @@ class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
             children: [
               AppDialogHeader(
                 title: 'Precision settings',
-                icon: Icons.grid_on_outlined,
+                icon: LucideIcons.grid3x3,
                 closeTooltip: 'Close precision settings',
                 onClose: () => Navigator.of(dialogContext).pop(),
               ),
@@ -184,8 +185,8 @@ class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
                                 children: [
                                   Icon(
                                     guide.axis == CanvasGuideAxis.vertical
-                                        ? Icons.vertical_align_center
-                                        : Icons.horizontal_rule,
+                                        ? LucideIcons.arrowUpDown
+                                        : LucideIcons.minus,
                                   ),
                                   const SizedBox(
                                     width: AppSpacing.md - AppSpacing.xxs,
@@ -217,7 +218,7 @@ class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
                                     ),
                                   ),
                                   UiIconButton(
-                                    icon: Icons.delete_outline,
+                                    icon: LucideIcons.trash2,
                                     tooltip: 'Remove guide',
                                     onPressed: guide.locked
                                         ? null
@@ -232,7 +233,7 @@ class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
                         child: UiButton(
                           variant: UiButtonVariant.ghost,
                           onPressed: () => _addGuide(dialogContext, notifier),
-                          prefix: const Icon(Icons.add, size: 16),
+                          prefix: const Icon(LucideIcons.plus, size: 16),
                           child: const Text('Add guide'),
                         ),
                       ),
@@ -313,7 +314,7 @@ class _CanvasGuideEditorDialogState extends State<_CanvasGuideEditorDialog> {
               children: [
                 Expanded(child: Text('Add guide', style: style.titleTextStyle)),
                 UiIconButton(
-                  icon: Icons.close,
+                  icon: LucideIcons.x,
                   tooltip: 'Close add guide',
                   onPressed: () => Navigator.of(dialogContext).pop(),
                 ),
@@ -357,7 +358,7 @@ class _CanvasGuideEditorDialogState extends State<_CanvasGuideEditorDialog> {
                       dialogContext,
                     ).pop((axis: _axis, position: position));
                   },
-                  prefix: const Icon(Icons.add, size: 16),
+                  prefix: const Icon(LucideIcons.plus, size: 16),
                   child: const Text('Add'),
                 ),
               ],

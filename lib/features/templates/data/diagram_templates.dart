@@ -70,6 +70,31 @@ class DiagramTemplates {
       ),
       source: _buildPrimaryButtonSource,
     ),
+    const _TemplateDefinition(
+      metadata: DiagramTemplateMetadata(
+        id: 'moodboard',
+        name: 'Moodboard',
+        description: 'A visual direction board with image slots and notes.',
+      ),
+      source: _buildMoodboardSource,
+    ),
+    const _TemplateDefinition(
+      metadata: DiagramTemplateMetadata(
+        id: 'storyboard',
+        name: 'Storyboard',
+        description: 'A six-shot storyboard with captions and timing notes.',
+      ),
+      source: _buildStoryboardSource,
+    ),
+    const _TemplateDefinition(
+      metadata: DiagramTemplateMetadata(
+        id: 'pitch-deck',
+        name: 'Pitch Deck',
+        description:
+            'A presentation outline with title, problem, solution, and next steps.',
+      ),
+      source: _buildPitchDeckSource,
+    ),
   ];
 
   /// Returns the named templates and kits available for insertion.
@@ -312,5 +337,172 @@ class DiagramTemplates {
       ],
       edges: const [],
     );
+  }
+
+  static _TemplateSource _buildMoodboardSource() {
+    final nodes = <CanvasNode>[
+      CanvasNode(
+        id: 'moodboard_frame',
+        type: NodeType.frame,
+        x: 0,
+        y: 0,
+        width: 1120,
+        height: 760,
+        payload: FramePayload(
+          name: 'Moodboard',
+          background: const Color(0xFF111827),
+          borderColor: const Color(0xFF334155),
+          cornerRadius: 24,
+          hasShadow: true,
+        ),
+      ),
+      CanvasNode(
+        id: 'moodboard_title',
+        type: NodeType.text,
+        x: 48,
+        y: 36,
+        width: 700,
+        height: 54,
+        payload: TextPayload(
+          text: 'Visual direction',
+          fontSize: 32,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+        ),
+      ),
+      CanvasNode(
+        id: 'moodboard_subtitle',
+        type: NodeType.text,
+        x: 50,
+        y: 92,
+        width: 800,
+        height: 32,
+        payload: TextPayload(
+          text: 'Collect references, colors, materials, and language.',
+          fontSize: 16,
+          color: const Color(0xFFCBD5E1),
+        ),
+      ),
+      for (var index = 0; index < 4; index++)
+        CanvasNode(
+          id: 'moodboard_image_$index',
+          type: NodeType.image,
+          x: 52 + (index % 2) * 500,
+          y: 160 + (index ~/ 2) * 240,
+          width: 440,
+          height: 200,
+          payload: ImagePayload(
+            caption: 'Drop reference image ${index + 1}',
+            cornerRadius: 18,
+            strokeColor: const Color(0xFF475569),
+            strokeWidth: 1,
+          ),
+        ),
+      CanvasNode(
+        id: 'moodboard_note',
+        type: NodeType.stickyNote,
+        x: 830,
+        y: 36,
+        width: 240,
+        height: 100,
+        payload: StickyNotePayload(
+          text: 'Add a short creative brief here.',
+          backgroundColor: const Color(0xFFFDE68A),
+        ),
+      ),
+    ];
+    return (nodes: nodes, edges: const []);
+  }
+
+  static _TemplateSource _buildStoryboardSource() {
+    final nodes = <CanvasNode>[
+      CanvasNode(
+        id: 'storyboard_title',
+        type: NodeType.text,
+        x: 0,
+        y: 0,
+        width: 700,
+        height: 48,
+        payload: TextPayload(
+          text: 'Storyboard',
+          fontSize: 32,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+        ),
+      ),
+      for (var index = 0; index < 6; index++)
+        CanvasNode(
+          id: 'storyboard_shot_$index',
+          type: NodeType.frame,
+          x: (index % 3) * 380,
+          y: 90 + (index ~/ 3) * 280,
+          width: 340,
+          height: 230,
+          payload: FramePayload(
+            name: 'Shot ${index + 1}',
+            background: const Color(0xFF1E293B),
+            borderColor: const Color(0xFF475569),
+            cornerRadius: 16,
+            clipContent: true,
+          ),
+        ),
+      for (var index = 0; index < 6; index++)
+        CanvasNode(
+          id: 'storyboard_caption_$index',
+          type: NodeType.text,
+          x: (index % 3) * 380 + 16,
+          y: 330 + (index ~/ 3) * 280,
+          width: 310,
+          height: 36,
+          payload: TextPayload(
+            text: 'Describe action, camera, and duration.',
+            fontSize: 13,
+            color: const Color(0xFFCBD5E1),
+          ),
+        ),
+    ];
+    return (nodes: nodes, edges: const []);
+  }
+
+  static _TemplateSource _buildPitchDeckSource() {
+    const slideNames = ['Title', 'Problem', 'Solution', 'Proof', 'Next steps'];
+    final nodes = <CanvasNode>[
+      for (var index = 0; index < slideNames.length; index++)
+        CanvasNode(
+          id: 'pitch_slide_$index',
+          type: NodeType.frame,
+          x: (index % 2) * 620,
+          y: (index ~/ 2) * 400,
+          width: 560,
+          height: 320,
+          payload: FramePayload(
+            name: 'Slide ${index + 1} — ${slideNames[index]}',
+            background: index == 0
+                ? const Color(0xFF312E81)
+                : const Color(0xFF0F172A),
+            borderColor: const Color(0xFF6366F1),
+            cornerRadius: 20,
+            hasShadow: true,
+          ),
+        ),
+      for (var index = 0; index < slideNames.length; index++)
+        CanvasNode(
+          id: 'pitch_copy_$index',
+          type: NodeType.text,
+          x: (index % 2) * 620 + 32,
+          y: (index ~/ 2) * 400 + 38,
+          width: 480,
+          height: 190,
+          payload: TextPayload(
+            text: index == 0
+                ? 'Company / project name\nOne-line promise'
+                : 'Add the key message for ${slideNames[index].toLowerCase()}.',
+            fontSize: index == 0 ? 28 : 22,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+    ];
+    return (nodes: nodes, edges: const []);
   }
 }

@@ -1,8 +1,8 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
 
 import '../../../app/theme.dart';
-import '../../../app/widgets/forui_primitives.dart';
+import '../../../app/widgets/ui_primitives.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../domain/link_url_policy.dart';
@@ -99,21 +99,21 @@ class _LinkCardInspectorState extends State<LinkCardInspector> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final hostname = Uri.tryParse(_payload.url)?.host ?? '';
     final statusError = _payload.previewStatus == LinkPreviewStatus.error;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const UiSectionHeader(title: 'LINK CARD'),
-        const SizedBox(height: 8),
+        const SizedBox(height: AppSpacing.sm),
         UiTextField(
           controller: _titleController,
           label: 'Title',
           hint: 'Link title',
           onChanged: _onTitleChanged,
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: AppSpacing.sm),
         UiTextField(
           key: const Key('link-inspector-url'),
           controller: _urlController,
@@ -122,7 +122,7 @@ class _LinkCardInspectorState extends State<LinkCardInspector> {
           onSubmitted: (_) => _submitUrl(),
           description: _error,
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: AppSpacing.sm),
         UiTextField(
           controller: _descriptionController,
           label: 'Description',
@@ -131,42 +131,51 @@ class _LinkCardInspectorState extends State<LinkCardInspector> {
           maxLines: 3,
           onChanged: _onDescriptionChanged,
         ),
-        const SizedBox(height: 8),
-        Text(
-          hostname.isEmpty ? 'No URL' : hostname,
-          style: TextStyle(color: tokens.textMuted, fontSize: 11),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          statusError
-              ? _payload.previewError ?? 'Preview error'
-              : _payload.previewStatus.name,
-          style: TextStyle(
-            color: statusError ? tokens.danger : tokens.textMuted,
-            fontSize: 11,
+        const SizedBox(height: AppSpacing.sm),
+        UiSurface(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                hostname.isEmpty ? 'No URL' : hostname,
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                statusError
+                    ? _payload.previewError ?? 'Preview error'
+                    : _payload.previewStatus.name,
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                  color: statusError ? tokens.danger : tokens.textMuted,
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
         Wrap(
-          spacing: 6,
-          runSpacing: 6,
+          spacing: AppSpacing.xs + AppSpacing.xxs,
+          runSpacing: AppSpacing.xs + AppSpacing.xxs,
           children: [
             UiButton(
               onPressed: _payload.url.isEmpty ? null : widget.onRefresh,
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.sm,
-              prefix: const Icon(Icons.refresh),
+              variant: UiButtonVariant.outline,
+              size: UiButtonSize.sm,
+              prefix: const Icon(LucideIcons.refreshCw),
               child: const Text('Refresh'),
             ),
             UiButton(
               onPressed: _payload.url.isEmpty ? null : widget.onOpenInApp,
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.sm,
-              prefix: const Icon(Icons.visibility),
+              variant: UiButtonVariant.outline,
+              size: UiButtonSize.sm,
+              prefix: const Icon(LucideIcons.eye),
               child: const Text('Open'),
             ),
             UiIconButton(
-              icon: Icons.open_in_new,
+              icon: LucideIcons.externalLink,
               tooltip: 'Open in browser',
               onPressed: _payload.url.isEmpty ? null : widget.onOpenExternal,
             ),

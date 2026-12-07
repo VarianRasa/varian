@@ -12,7 +12,11 @@ alter table public.canvas_snapshots
 
 alter table public.comments
   add column if not exists updated_at timestamptz not null default now(),
-  add column if not exists updated_by uuid;
+  add column if not exists updated_by uuid,
+  -- Collaboration snapshots include these review fields before the dedicated
+  -- metadata migrations run later in the migration sequence.
+  add column if not exists feedback_thread_id text,
+  add column if not exists edited_at timestamptz;
 
 create table if not exists public.workspace_members (
   project_id text not null references public.projects(id) on delete cascade,
@@ -419,15 +423,18 @@ as $$
     where s.project_id = p_project_id
       and public.can_read_project(p_project_id)
   )
-  select current_snapshot.snapshot, null::jsonb
-  from current_snapshot
-  union all
-  select null::jsonb, o.operation_json
-  from public.canvas_crdt_operations o
-  where o.project_id = p_project_id
-    and public.can_read_project(p_project_id)
-    and coalesce((p_version_vector ->> o.actor_id)::bigint, 0) < o.actor_counter
-  order by operation is null desc, operation;
+  select delta.snapshot, delta.operation
+  from (
+    select current_snapshot.snapshot, null::jsonb as operation, 0 as sort_order
+    from current_snapshot
+    union all
+    select null::jsonb as snapshot, o.operation_json as operation, 1 as sort_order
+    from public.canvas_crdt_operations o
+    where o.project_id = p_project_id
+      and public.can_read_project(p_project_id)
+      and coalesce((p_version_vector ->> o.actor_id)::bigint, 0) < o.actor_counter
+  ) as delta
+  order by delta.sort_order, delta.operation;
 $$;
 
 grant execute on function public.get_canvas_crdt_delta(text, jsonb)
@@ -614,6 +621,7 @@ begin
           select jsonb_agg(
             jsonb_build_object(
               'id', comment.id,
+              'feedbackThreadId', comment.feedback_thread_id,
               'nodeId', comment.node_id,
               'authorId', comment.author_id,
               'authorName', comment.author_name,
@@ -622,10 +630,11 @@ begin
               'y', comment.y,
               'resolved', comment.resolved,
               'createdAt', comment.created_at,
-              'replies', comment.replies,
-              'mentions', comment.mentions,
-              'reactions', comment.reactions
-            ) order by comment.created_at
+              'editedAt', comment.edited_at,
+               'replies', comment.replies,
+               'mentions', comment.mentions,
+               'reactions', comment.reactions
+             ) order by comment.created_at
           )
           from public.comments comment
           where comment.project_id = valid_share.id

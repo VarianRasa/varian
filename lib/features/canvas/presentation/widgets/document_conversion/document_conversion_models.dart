@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/file_preview/transient_file_source_resolver.dart';
 
 enum DocumentConversionFailureCode {
   missingSource,
@@ -22,15 +25,18 @@ class DocumentConversionFailure implements Exception {
 }
 
 abstract interface class DocumentConversionService {
-  Future<DocumentConversionResult> convertToPdf(FilePayload payload);
+  Future<DocumentConversionResult> convertToPdf(
+    FilePayload payload, {
+    TransientFileSourceResolver? sourceResolver,
+  });
 }
 
 class DocumentConversionResult {
   const DocumentConversionResult({
-    required this.pdfPath,
+    required this.pdfBytes,
     this.fromCache = false,
   });
 
-  final String pdfPath;
+  final Uint8List pdfBytes;
   final bool fromCache;
 }

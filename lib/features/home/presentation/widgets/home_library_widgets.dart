@@ -2,107 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
+import 'package:varian/app/localization/app_localizations.dart';
+import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import '../../../../data/local/local_storage_service.dart';
 import '../../../onboarding/presentation/onboarding_dialog.dart';
 import '../../../onboarding/state/onboarding_provider.dart';
-
-class ProjectSummaryMetric {
-  final String label;
-  final int count;
-  final IconData icon;
-
-  const ProjectSummaryMetric({
-    required this.label,
-    required this.count,
-    required this.icon,
-  });
-}
-
-class ProjectSummaryStrip extends StatelessWidget {
-  final List<ProjectSummaryMetric> metrics;
-
-  const ProjectSummaryStrip({required this.metrics, super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final content = constraints.maxWidth < 560
-            ? Wrap(
-                spacing: 20,
-                runSpacing: 10,
-                children: [
-                  for (final metric in metrics) _SummaryMetric(metric: metric),
-                ],
-              )
-            : Row(
-                children: [
-                  for (var index = 0; index < metrics.length; index++) ...[
-                    if (index > 0)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: SizedBox(
-                          height: 28,
-                          child: VerticalDivider(
-                            width: 1,
-                            color: tokens.panelBorder,
-                          ),
-                        ),
-                      ),
-                    Expanded(child: _SummaryMetric(metric: metrics[index])),
-                  ],
-                ],
-              );
-
-        return UiSurface(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          child: content,
-        );
-      },
-    );
-  }
-}
-
-class _SummaryMetric extends StatelessWidget {
-  final ProjectSummaryMetric metric;
-
-  const _SummaryMetric({required this.metric});
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
-    return Semantics(
-      label: '${metric.label}: ${metric.count}',
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(metric.icon, size: 16, color: tokens.textMuted),
-          const SizedBox(width: 8),
-          Text(
-            '${metric.count}',
-            style: context.theme.typography.body.sm.copyWith(
-              color: tokens.text,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            metric.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.theme.typography.body.xs.copyWith(
-              color: tokens.textMuted,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 class WorkspaceHelpButton extends ConsumerWidget {
   const WorkspaceHelpButton({super.key});
@@ -113,85 +20,128 @@ class WorkspaceHelpButton extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => FPopover(
-    key: const ValueKey('workspace-help-popover'),
-    constraints: const FPortalConstraints(maxWidth: 320),
-    popoverAnchor: Alignment.topRight,
-    childAnchor: Alignment.bottomRight,
-    semanticsLabel: 'Workspace quick help',
-    barrierSemanticsLabel: 'Close workspace quick help',
-    popoverBuilder: (context, controller) {
-      final tokens = context.theme.appTokens;
-      return UiSurface(
-        color: tokens.panelElevated,
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.lightbulb_outline, size: 18, color: tokens.accent),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Quick start',
-                    style: context.theme.typography.body.sm.copyWith(
-                      color: tokens.text,
-                      fontWeight: FontWeight.w800,
-                    ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final controller = MenuController();
+    final copy = CreativeStudioLocalizations.of(context);
+    final menuMaxHeight =
+        (AppResponsive.dialogHeight(context, preferred: 560) -
+                AppControlSize.regular -
+                AppSpacing.sm)
+            .clamp(0.0, AppOverlaySize.menuMaxHeight)
+            .toDouble();
+    return MenuAnchor(
+      key: const ValueKey('workspace-help-popover'),
+      controller: controller,
+      style: MenuStyle(
+        backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        shadowColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(0),
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        side: const WidgetStatePropertyAll(BorderSide.none),
+        maximumSize: WidgetStatePropertyAll(Size(336, menuMaxHeight)),
+      ),
+      menuChildren: [
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 320, maxHeight: menuMaxHeight),
+          child: SingleChildScrollView(
+            key: const ValueKey('workspace-help-scroll-view'),
+            primary: false,
+            child: Builder(
+              builder: (context) {
+                final tokens = context.appTokens;
+                return UiSurface(
+                  color: tokens.panelElevated,
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: AppControlSize.extraSmall,
+                            height: AppControlSize.extraSmall,
+                            decoration: BoxDecoration(
+                              color: tokens.panel,
+                              borderRadius: BorderRadius.circular(
+                                tokens.controlRadius,
+                              ),
+                              border: Border.all(
+                                color: tokens.panelBorder,
+                                width: AppBorder.thin,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              LucideIcons.lightbulb,
+                              size: AppIconSize.regular,
+                              color: tokens.text,
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              copy.workspaceQuickStart,
+                              style: Theme.of(context).textTheme.titleSmall!
+                                  .copyWith(
+                                    color: tokens.text,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                          UiIconButton(
+                            icon: LucideIcons.x,
+                            tooltip: copy.workspaceHelpClose,
+                            size: UiButtonSize.sm,
+                            onPressed: controller.close,
+                          ),
+                        ],
+                      ),
+                      const AppDivider(
+                        variant: AppDividerVariant.small,
+                        padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                      ),
+                      _HelpStep(number: '1', text: copy.workspaceHelpStepOne),
+                      const SizedBox(height: AppSpacing.sm),
+                      _HelpStep(number: '2', text: copy.workspaceHelpStepTwo),
+                      const SizedBox(height: AppSpacing.sm),
+                      _HelpStep(number: '3', text: copy.workspaceHelpStepThree),
+                      const SizedBox(height: AppSpacing.sm),
+                      _HelpStep(number: '4', text: copy.workspaceHelpStepFour),
+                      const SizedBox(height: AppSpacing.md),
+                      UiButton(
+                        key: const ValueKey('resume-onboarding-button'),
+                        onPressed: () {
+                          controller.close();
+                          unawaited(_resumeOnboarding(context, ref));
+                        },
+                        variant: UiButtonVariant.outline,
+                        prefix: const Icon(LucideIcons.bookOpen),
+                        child: Text(copy.workspaceResumeGuide),
+                      ),
+                    ],
                   ),
-                ),
-                UiIconButton(
-                  icon: Icons.close,
-                  tooltip: 'Close quick help',
-                  size: FButtonSizeVariant.sm,
-                  onPressed: () => controller.hide(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            const _HelpStep(
-              number: '1',
-              text: 'Create a blank canvas or start from a template.',
-            ),
-            const SizedBox(height: 8),
-            const _HelpStep(
-              number: '2',
-              text: 'Add nodes, media, and connections to shape your idea.',
-            ),
-            const SizedBox(height: 8),
-            const _HelpStep(
-              number: '3',
-              text: 'Changes save automatically. Open a card to continue.',
-            ),
-            const SizedBox(height: 8),
-            const _HelpStep(
-              number: '4',
-              text: 'Use Share or Publish when your canvas is ready.',
-            ),
-            const SizedBox(height: 14),
-            UiButton(
-              key: const ValueKey('resume-onboarding-button'),
-              onPressed: () {
-                controller.hide();
-                unawaited(_resumeOnboarding(context, ref));
+                );
               },
-              variant: FButtonVariant.outline,
-              prefix: const Icon(Icons.school_outlined),
-              child: const Text('RESUME GUIDE'),
             ),
-          ],
+          ),
         ),
-      );
-    },
-    builder: (context, controller, _) => UiIconButton(
-      key: const ValueKey('workspace-help-button'),
-      icon: Icons.help_outline,
-      tooltip: 'Workspace help',
-      onPressed: () => controller.toggle(),
-    ),
-  );
+      ],
+      builder: (context, controller, child) => UiIconButton(
+        key: const ValueKey('workspace-help-button'),
+        icon: LucideIcons.circleHelp,
+        tooltip: copy.workspaceHelpLabel,
+        onPressed: () {
+          if (controller.isOpen) {
+            controller.close();
+          } else {
+            controller.open();
+          }
+        },
+      ),
+    );
+  }
 }
 
 class _HelpStep extends StatelessWidget {
@@ -202,7 +152,7 @@ class _HelpStep extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -217,7 +167,7 @@ class _HelpStep extends StatelessWidget {
             child: Center(
               child: Text(
                 number,
-                style: context.theme.typography.body.xs.copyWith(
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(
                   color: tokens.text,
                   fontWeight: FontWeight.w800,
                 ),
@@ -225,11 +175,11 @@ class _HelpStep extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: AppSpacing.sm),
         Expanded(
           child: Text(
             text,
-            style: context.theme.typography.body.xs.copyWith(
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(
               color: tokens.textMuted,
               height: 1.35,
             ),
@@ -266,7 +216,8 @@ class _BulkProjectActionDialogState extends State<BulkProjectActionDialog> {
 
   bool get _canConfirm =>
       !widget.permanent ||
-      _confirmationController.text.trim().toUpperCase() == 'DELETE';
+      _confirmationController.text.trim().toUpperCase() ==
+          CreativeStudioLocalizations.of(context).homeDeleteConfirmationWord;
 
   @override
   void initState() {
@@ -281,106 +232,141 @@ class _BulkProjectActionDialogState extends State<BulkProjectActionDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => FDialog(
-    constraints: const BoxConstraints(minWidth: 0, maxWidth: 460),
-    semanticsLabel: widget.permanent
-        ? 'Confirm empty trash'
-        : 'Confirm moving all documents to trash',
-    builder: (context, style) {
-      final tokens = context.theme.appTokens;
-      final title = widget.permanent
-          ? 'Delete all permanently?'
-          : 'Move all to Trash?';
-      final description = widget.permanent
-          ? 'This permanently removes ${widget.count} documents and their local history. This action cannot be undone.'
-          : 'This moves ${widget.count} ${_statusLabel(widget.status).toLowerCase()} documents to Trash. You can restore them later.';
+  Widget build(BuildContext context) {
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final maxHeight =
+        (AppResponsive.dialogHeight(context, preferred: 560) - keyboardInset)
+            .clamp(0.0, 560.0)
+            .toDouble();
+    return UiDialog(
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 460,
+        maxHeight: maxHeight,
+      ),
+      semanticsLabel: widget.permanent
+          ? CreativeStudioLocalizations.of(
+              context,
+            ).homeConfirmEmptyTrashSemanticsLabel
+          : CreativeStudioLocalizations.of(
+              context,
+            ).homeConfirmMoveAllToTrashSemanticsLabel,
+      builder: (context, style) => ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 460, maxHeight: maxHeight),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: AppResponsive.dialogPadding(context),
+            child: Builder(
+              builder: (context) {
+                final tokens = context.appTokens;
+                final copy = CreativeStudioLocalizations.of(context);
+                final title = widget.permanent
+                    ? copy.homeDeleteAllPermanentlyTitle
+                    : copy.homeMoveAllToTrashTitle;
+                final description = widget.permanent
+                    ? copy.homeDeleteAllPermanentlyDescription(widget.count)
+                    : copy.homeMoveAllToTrashDescription(
+                        widget.count,
+                        _statusLabel(widget.status),
+                      );
 
-      return Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: tokens.accentSoft,
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(9),
-                    child: Icon(
-                      widget.permanent
-                          ? Icons.delete_forever_outlined
-                          : Icons.delete_outline,
-                      color: tokens.danger,
-                      size: 20,
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: tokens.accentSoft,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppSpacing.sm),
+                            child: Icon(
+                              widget.permanent
+                                  ? LucideIcons.trash
+                                  : LucideIcons.trash2,
+                              color: tokens.danger,
+                              size: AppIconSize.large,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: Text(title, style: style.titleTextStyle),
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(child: Text(title, style: style.titleTextStyle)),
-              ],
+                    const SizedBox(height: AppSpacing.md),
+                    Text(
+                      description,
+                      style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                        color: tokens.textMuted,
+                        height: 1.4,
+                      ),
+                    ),
+                    if (widget.permanent) ...[
+                      const SizedBox(height: AppSpacing.lg),
+                      UiTextField(
+                        key: const ValueKey('bulk-delete-confirmation'),
+                        controller: _confirmationController,
+                        label: copy.homeDeleteConfirmationLabel(
+                          copy.homeDeleteConfirmationWord,
+                        ),
+                        hint: copy.homeDeleteConfirmationHint,
+                        autofocus: true,
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.xl),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: [
+                        UiButton(
+                          onPressed: widget.onCancel,
+                          variant: UiButtonVariant.ghost,
+                          child: Text(copy.cancel.toUpperCase()),
+                        ),
+                        UiButton(
+                          onPressed: _canConfirm ? widget.onConfirm : null,
+                          variant: UiButtonVariant.destructive,
+                          prefix: Icon(
+                            widget.permanent
+                                ? LucideIcons.trash
+                                : LucideIcons.trash2,
+                          ),
+                          child: Text(
+                            widget.permanent
+                                ? copy.homeDeleteAllPermanentlyAction
+                                : copy.homeMoveAllToTrashConfirmAction,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              },
             ),
-            const SizedBox(height: 14),
-            Text(
-              description,
-              style: context.theme.typography.body.sm.copyWith(
-                color: tokens.textMuted,
-                height: 1.4,
-              ),
-            ),
-            if (widget.permanent) ...[
-              const SizedBox(height: 16),
-              UiTextField(
-                key: const ValueKey('bulk-delete-confirmation'),
-                controller: _confirmationController,
-                label: 'Type DELETE to confirm',
-                hint: 'DELETE',
-                autofocus: true,
-                onChanged: (_) => setState(() {}),
-              ),
-            ],
-            const SizedBox(height: 20),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                UiButton(
-                  onPressed: widget.onCancel,
-                  variant: FButtonVariant.ghost,
-                  child: const Text('CANCEL'),
-                ),
-                UiButton(
-                  onPressed: _canConfirm ? widget.onConfirm : null,
-                  variant: FButtonVariant.destructive,
-                  prefix: Icon(
-                    widget.permanent
-                        ? Icons.delete_forever_outlined
-                        : Icons.delete_outline,
-                  ),
-                  child: Text(
-                    widget.permanent
-                        ? 'DELETE ALL PERMANENTLY'
-                        : 'MOVE ALL TO TRASH',
-                  ),
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 
-  String _statusLabel(ProjectStatus status) => switch (status) {
-    ProjectStatus.active => 'active',
-    ProjectStatus.archived => 'archived',
-    ProjectStatus.trashed => 'trashed',
-  };
+  String _statusLabel(ProjectStatus status) {
+    final copy = CreativeStudioLocalizations.of(context);
+    return switch (status) {
+      ProjectStatus.active => copy.homeStatusActive.toLowerCase(),
+      ProjectStatus.archived => copy.homeStatusArchived.toLowerCase(),
+      ProjectStatus.trashed => copy.homeStatusTrash.toLowerCase(),
+    };
+  }
 }
 
 class ProjectStatusTabLabel extends StatelessWidget {
@@ -397,15 +383,17 @@ class ProjectStatusTabLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: '$label, $count documents',
+    label: CreativeStudioLocalizations.of(
+      context,
+    ).homeStatusSemanticsLabel(label, count),
     child: compact
         ? Text(label)
         : Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(label),
-              const SizedBox(width: 8),
-              UiBadge('$count', variant: FBadgeVariant.secondary),
+              const SizedBox(width: AppSpacing.sm),
+              UiBadge('$count', variant: UiBadgeVariant.secondary),
             ],
           ),
   );
@@ -426,92 +414,133 @@ class DeleteProjectDialog extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => FDialog(
-    constraints: const BoxConstraints(minWidth: 0, maxWidth: 440),
-    semanticsLabel: permanent
-        ? 'Confirm permanent document deletion'
-        : 'Confirm moving document to trash',
-    builder: (context, style) {
-      final tokens = context.theme.appTokens;
-      return Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: tokens.accentSoft,
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(9),
-                    child: Icon(
-                      permanent
-                          ? Icons.delete_forever_outlined
-                          : Icons.delete_outline,
-                      color: tokens.danger,
-                      size: 20,
+  Widget build(BuildContext context) {
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final maxHeight =
+        (AppResponsive.dialogHeight(context, preferred: 520) - keyboardInset)
+            .clamp(0.0, 520.0)
+            .toDouble();
+    return UiDialog(
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 440,
+        maxHeight: maxHeight,
+      ),
+      semanticsLabel: permanent
+          ? CreativeStudioLocalizations.of(
+              context,
+            ).homeConfirmPermanentDocumentDeleteSemanticsLabel
+          : CreativeStudioLocalizations.of(
+              context,
+            ).homeConfirmMoveDocumentToTrashSemanticsLabel,
+      builder: (context, style) => ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 440, maxHeight: maxHeight),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: AppResponsive.dialogPadding(context),
+            child: Builder(
+              builder: (context) {
+                final tokens = context.appTokens;
+                final copy = CreativeStudioLocalizations.of(context);
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: tokens.accentSoft,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppSpacing.sm),
+                            child: Icon(
+                              permanent
+                                  ? LucideIcons.trash
+                                  : LucideIcons.trash2,
+                              color: tokens.danger,
+                              size: AppIconSize.large,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: Text(
+                            permanent
+                                ? copy.homeDeleteDocumentPermanentlyTitle
+                                : copy.homeMoveDocumentToTrashTitle,
+                            style: style.titleTextStyle,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    permanent ? 'Delete permanently?' : 'Move to Trash?',
-                    style: style.titleTextStyle,
-                  ),
-                ),
-              ],
+                    const SizedBox(height: AppSpacing.lg),
+                    Text(
+                      '“${project.name}”',
+                      style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      permanent
+                          ? copy.homeDeleteDocumentPermanentlyDescription
+                          : copy.homeMoveDocumentToTrashDescription,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+                    ),
+                    const SizedBox(height: AppSpacing.xl),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final cancelButton = UiButton(
+                          onPressed: onCancel,
+                          variant: UiButtonVariant.ghost,
+                          child: Text(copy.cancel.toUpperCase()),
+                        );
+                        final confirmButton = UiButton(
+                          onPressed: onConfirm,
+                          variant: UiButtonVariant.destructive,
+                          prefix: Icon(
+                            permanent ? LucideIcons.trash : LucideIcons.trash2,
+                          ),
+                          child: Text(
+                            permanent
+                                ? copy.homeDeleteDocumentPermanentlyAction
+                                : copy.homeMoveDocumentToTrashAction,
+                          ),
+                        );
+                        if (constraints.maxWidth < 460) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              cancelButton,
+                              const SizedBox(height: AppSpacing.sm),
+                              confirmButton,
+                            ],
+                          );
+                        }
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            cancelButton,
+                            const SizedBox(width: AppSpacing.sm),
+                            confirmButton,
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                );
+              },
             ),
-            const SizedBox(height: 16),
-            Text(
-              '“${project.name}”',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: context.theme.typography.body.md.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              permanent
-                  ? 'This removes the document and its local history. This action cannot be undone.'
-                  : 'The document will move to Trash. You can restore it later from the Trash tab.',
-              style: context.theme.typography.body.sm.copyWith(
-                color: tokens.textMuted,
-              ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                UiButton(
-                  onPressed: onCancel,
-                  variant: FButtonVariant.ghost,
-                  child: const Text('CANCEL'),
-                ),
-                const SizedBox(width: 8),
-                UiButton(
-                  onPressed: onConfirm,
-                  variant: FButtonVariant.destructive,
-                  prefix: Icon(
-                    permanent
-                        ? Icons.delete_forever_outlined
-                        : Icons.delete_outline,
-                  ),
-                  child: Text(
-                    permanent ? 'DELETE PERMANENTLY' : 'MOVE TO TRASH',
-                  ),
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }

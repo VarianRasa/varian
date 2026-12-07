@@ -215,35 +215,613 @@ class DrawingPaperRenderer {
     double layerOpacity,
     DrawingPaperPayload payload,
   ) {
-    if (stroke.points.length < 2) return;
-    final paint = Paint()
-      ..color = stroke.isEraser
-          ? payload.paperColor
-          : stroke.color.withValues(
-              alpha: stroke.opacity * layerOpacity.clamp(0.0, 1.0),
-            )
-      ..strokeWidth = math.max(1.0, stroke.size)
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke
-      ..blendMode = stroke.blendMode;
-    final path = Path()..moveTo(stroke.points.first.x, stroke.points.first.y);
-    for (int i = 1; i < stroke.points.length; i++) {
-      path.lineTo(stroke.points[i].x, stroke.points[i].y);
-    }
+    paintStudioStroke(
+      canvas,
+      stroke,
+      paperColor: payload.paperColor,
+      layerOpacity: layerOpacity,
+    );
+  }
+
+  /// Renders a [DrawingStroke] with authentic per-brush geometry, taper, grain,
+  /// wash, or halftone characteristics. Shared by both committed layers
+  /// ([DrawingPaperRenderer]) and live drawing preview ([StudioCanvasPainter]).
+  static void paintStudioStroke(
+    Canvas canvas,
+    DrawingStroke stroke, {
+    required Color paperColor,
+    required double layerOpacity,
+  }) {
+    if (stroke.points.isEmpty) return;
+
+    final clampedLayerOpacity = layerOpacity.clamp(0.0, 1.0).toDouble();
+    final baseAlpha = (stroke.opacity * clampedLayerOpacity)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final baseColor = stroke.isEraser
+        ? paperColor
+        : stroke.color.withValues(alpha: baseAlpha);
+    final size = math.max(1.0, stroke.size);
+
     if (stroke.brush == StudioBrushCategory.bucketFill ||
         stroke.brush == StudioBrushCategory.lassoFill) {
-      final fill = Path.from(path)..close();
+      if (stroke.points.length < 2) return;
+      final fill = Path()..moveTo(stroke.points.first.x, stroke.points.first.y);
+      for (int i = 1; i < stroke.points.length; i++) {
+        fill.lineTo(stroke.points[i].x, stroke.points[i].y);
+      }
+      fill.close();
       canvas.drawPath(
         fill,
         Paint()
-          ..color = stroke.color.withValues(
-            alpha: stroke.opacity * layerOpacity.clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.fill,
+          ..isAntiAlias = true
+          ..color = baseColor
+          ..style = PaintingStyle.fill
+          ..blendMode = stroke.blendMode,
       );
+      return;
+    }
+
+    // Handle single-point tap/dot cleanly.
+    final isSingleDot =
+        stroke.points.length == 1 ||
+        stroke.points.every(
+          (p) => (p.offset - stroke.points.first.offset).distance < 0.5,
+        );
+    if (isSingleDot) {
+      _paintStudioDot(
+        canvas,
+        center: stroke.points.first.offset,
+        brush: stroke.brush,
+        color: baseColor,
+        size: size,
+        blendMode: stroke.blendMode,
+        isEraser: stroke.isEraser,
+      );
+      return;
+    }
+
+    // Build smooth quadratic Bezier path through midpoints.
+    final path = Path()..moveTo(stroke.points.first.x, stroke.points.first.y);
+    if (stroke.points.length == 2) {
+      path.lineTo(stroke.points.last.x, stroke.points.last.y);
     } else {
-      canvas.drawPath(path, paint);
+      for (int i = 0; i < stroke.points.length - 1; i++) {
+        final p0 = stroke.points[i];
+        final p1 = stroke.points[i + 1];
+        final midX = (p0.x + p1.x) / 2.0;
+        final midY = (p0.y + p1.y) / 2.0;
+        path.quadraticBezierTo(p0.x, p0.y, midX, midY);
+      }
+      path.lineTo(stroke.points.last.x, stroke.points.last.y);
+    }
+
+    if (stroke.isEraser) {
+      final erasePaint = Paint()
+        ..isAntiAlias = true
+        ..color = paperColor
+        ..strokeWidth = stroke.brush == StudioBrushCategory.eraserSoft
+            ? size * 1.35
+            : size
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke
+        ..blendMode = stroke.blendMode;
+      if (stroke.brush == StudioBrushCategory.eraserSoft) {
+        erasePaint.maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (size * 0.45).clamp(1.5, 36.0).toDouble(),
+        );
+      }
+      canvas.drawPath(path, erasePaint);
+      return;
+    }
+
+    switch (stroke.brush) {
+      case StudioBrushCategory.gPen:
+        _paintTaperedStudioPath(
+          canvas,
+          path,
+          maxWidth: size * 1.18,
+          minWidth: math.max(0.7, size * 0.2),
+          color: baseColor,
+          blendMode: stroke.blendMode,
+          taperPower: 0.65,
+        );
+        return;
+
+      case StudioBrushCategory.maruPen:
+        _paintTaperedStudioPath(
+          canvas,
+          path,
+          maxWidth: math.max(1.0, size * 0.48),
+          minWidth: math.max(0.45, size * 0.14),
+          color: baseColor,
+          blendMode: stroke.blendMode,
+          taperPower: 0.85,
+        );
+        return;
+
+      case StudioBrushCategory.fudeBrush:
+        _paintTaperedStudioPath(
+          canvas,
+          path,
+          maxWidth: size * 1.65,
+          minWidth: math.max(0.6, size * 0.14),
+          color: baseColor,
+          blendMode: stroke.blendMode,
+          taperPower: 1.2,
+        );
+        final dryPaint = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.42).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(0.8, size * 0.22)
+          ..strokeCap = StrokeCap.round
+          ..blendMode = stroke.blendMode;
+        canvas.drawPath(path.shift(Offset(size * 0.30, size * 0.38)), dryPaint);
+        canvas.drawPath(
+          path.shift(Offset(-size * 0.18, -size * 0.24)),
+          dryPaint..strokeWidth = math.max(0.6, size * 0.14),
+        );
+        return;
+
+      case StudioBrushCategory.marker:
+        final markerPaint = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.62).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = size * 1.35
+          ..strokeCap = StrokeCap.square
+          ..strokeJoin = StrokeJoin.bevel
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode;
+        canvas.drawPath(path, markerPaint);
+        return;
+
+      case StudioBrushCategory.airbrush:
+        final outerSpray = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.34).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = size * 1.9
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (size * 0.55).clamp(2.0, 48.0).toDouble(),
+          );
+        final innerSpray = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.28).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = size * 0.9
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (size * 0.28).clamp(1.0, 24.0).toDouble(),
+          );
+        canvas.drawPath(path, outerSpray);
+        canvas.drawPath(path, innerSpray);
+        return;
+
+      case StudioBrushCategory.pencilRough:
+        final core = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.62).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = math.max(1.0, size * 0.68)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode;
+        canvas.drawPath(path, core);
+        _paintGrainyStudioPath(
+          canvas,
+          path,
+          size: size,
+          color: baseColor.withValues(
+            alpha: (baseColor.a * 0.52).clamp(0.0, 1.0),
+          ),
+          blendMode: stroke.blendMode,
+        );
+        return;
+
+      case StudioBrushCategory.oilPastel:
+        final basePastel = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.72).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = size * 1.25
+          ..strokeCap = StrokeCap.square
+          ..strokeJoin = StrokeJoin.bevel
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode;
+        canvas.drawPath(path, basePastel);
+        _paintOilPastelRibbons(
+          canvas,
+          path,
+          size: size,
+          color: baseColor,
+          blendMode: stroke.blendMode,
+        );
+        return;
+
+      case StudioBrushCategory.watercolor:
+        final outerWash = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.22).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = size * 2.0
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (size * 0.42).clamp(1.2, 34.0).toDouble(),
+          );
+        final innerWash = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.28).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = size * 1.15
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (size * 0.18).clamp(0.6, 16.0).toDouble(),
+          );
+        canvas.drawPath(path, outerWash);
+        canvas.drawPath(path.shift(Offset(0, size * 0.16)), innerWash);
+        return;
+
+      case StudioBrushCategory.screentoneBrush:
+        _paintScreentoneStudioPath(
+          canvas,
+          path,
+          size: size,
+          color: baseColor.withValues(
+            alpha: (baseColor.a * 0.88).clamp(0.0, 1.0),
+          ),
+          blendMode: stroke.blendMode,
+        );
+        return;
+
+      case StudioBrushCategory.specialPen:
+        final mainPen = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor
+          ..strokeWidth = math.max(1.0, size * 0.8)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode;
+        final accent = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.46).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = math.max(0.7, size * 0.28)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode;
+        final gap = math.max(2.0, size * 0.62);
+        canvas.drawPath(path, mainPen);
+        canvas.drawPath(path.shift(Offset(0, -gap)), accent);
+        canvas.drawPath(path.shift(Offset(0, gap)), accent);
+        return;
+
+      case StudioBrushCategory.smudge:
+      case StudioBrushCategory.blurTool:
+        final softTool = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor.withValues(
+            alpha: (baseColor.a * 0.35).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = size * 1.25
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode
+          ..maskFilter = MaskFilter.blur(
+            BlurStyle.normal,
+            (size * 0.4).clamp(1.2, 28.0).toDouble(),
+          );
+        canvas.drawPath(path, softTool);
+        return;
+
+      case StudioBrushCategory.inkPen:
+      case StudioBrushCategory.eraserHard:
+      case StudioBrushCategory.eraserSoft:
+      case StudioBrushCategory.eraserVector:
+      case StudioBrushCategory.bucketFill:
+      case StudioBrushCategory.lassoFill:
+        final inkPaint = Paint()
+          ..isAntiAlias = true
+          ..color = baseColor
+          ..strokeWidth = size
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke
+          ..blendMode = stroke.blendMode;
+        canvas.drawPath(path, inkPaint);
+        return;
+    }
+  }
+
+  static void _paintStudioDot(
+    Canvas canvas, {
+    required Offset center,
+    required StudioBrushCategory brush,
+    required Color color,
+    required double size,
+    required BlendMode blendMode,
+    required bool isEraser,
+  }) {
+    final fillPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color
+      ..style = PaintingStyle.fill
+      ..blendMode = blendMode;
+    if (isEraser) {
+      if (brush == StudioBrushCategory.eraserSoft) {
+        fillPaint.maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (size * 0.45).clamp(1.5, 36.0).toDouble(),
+        );
+      }
+      canvas.drawCircle(center, size / 2.0, fillPaint);
+      return;
+    }
+    switch (brush) {
+      case StudioBrushCategory.marker:
+        fillPaint.color = color.withValues(
+          alpha: (color.a * 0.62).clamp(0.0, 1.0),
+        );
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: center,
+            width: size * 1.35,
+            height: size * 1.35,
+          ),
+          fillPaint,
+        );
+        return;
+      case StudioBrushCategory.airbrush:
+        fillPaint.color = color.withValues(
+          alpha: (color.a * 0.42).clamp(0.0, 1.0),
+        );
+        fillPaint.maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (size * 0.55).clamp(2.0, 48.0).toDouble(),
+        );
+        canvas.drawCircle(center, size * 0.9, fillPaint);
+        return;
+      case StudioBrushCategory.watercolor:
+        fillPaint.color = color.withValues(
+          alpha: (color.a * 0.26).clamp(0.0, 1.0),
+        );
+        fillPaint.maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          (size * 0.35).clamp(1.0, 32.0).toDouble(),
+        );
+        canvas.drawCircle(center, size * 0.95, fillPaint);
+        return;
+      case StudioBrushCategory.screentoneBrush:
+        final r = math.max(0.9, size * 0.2);
+        final d = math.max(2.2, size * 0.44);
+        canvas.drawCircle(center, r * 1.1, fillPaint);
+        canvas.drawCircle(center + Offset(-d, 0), r * 0.85, fillPaint);
+        canvas.drawCircle(center + Offset(d, 0), r * 0.85, fillPaint);
+        canvas.drawCircle(center + Offset(0, -d), r * 0.85, fillPaint);
+        canvas.drawCircle(center + Offset(0, d), r * 0.85, fillPaint);
+        return;
+      case StudioBrushCategory.maruPen:
+        canvas.drawCircle(center, math.max(0.6, size * 0.28), fillPaint);
+        return;
+      default:
+        canvas.drawCircle(center, size / 2.0, fillPaint);
+        return;
+    }
+  }
+
+  static void _paintTaperedStudioPath(
+    Canvas canvas,
+    Path path, {
+    required double maxWidth,
+    required double minWidth,
+    required Color color,
+    required BlendMode blendMode,
+    double taperPower = 0.75,
+  }) {
+    final fillPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color
+      ..style = PaintingStyle.fill
+      ..blendMode = blendMode;
+    for (final metric in path.computeMetrics()) {
+      if (metric.length <= 0.0) continue;
+      final steps = (metric.length / math.max(2.5, maxWidth * 0.35))
+          .ceil()
+          .clamp(16, 160);
+      final leftEdge = <Offset>[];
+      final rightEdge = <Offset>[];
+      Offset? firstPos;
+      Offset? lastPos;
+      double firstRadius = minWidth / 2.0;
+      double lastRadius = minWidth / 2.0;
+
+      for (int i = 0; i <= steps; i++) {
+        final t = i / steps;
+        final tangent = metric.getTangentForOffset(metric.length * t);
+        if (tangent == null) continue;
+        final pos = tangent.position;
+        final dir = tangent.vector;
+        final len = dir.distance;
+        final normal = len > 1e-6
+            ? Offset(-dir.dy / len, dir.dx / len)
+            : const Offset(0, 1);
+        final env = math.pow(math.sin(t * math.pi), taperPower).toDouble();
+        final radius = math.max(
+          0.35,
+          (minWidth + (maxWidth - minWidth) * env) / 2.0,
+        );
+        if (firstPos == null) {
+          firstPos = pos;
+          firstRadius = radius;
+        }
+        lastPos = pos;
+        lastRadius = radius;
+        leftEdge.add(pos + normal * radius);
+        rightEdge.add(pos - normal * radius);
+      }
+
+      if (leftEdge.length >= 2) {
+        final ribbon = Path()..moveTo(leftEdge.first.dx, leftEdge.first.dy);
+        for (int i = 1; i < leftEdge.length; i++) {
+          ribbon.lineTo(leftEdge[i].dx, leftEdge[i].dy);
+        }
+        for (int i = rightEdge.length - 1; i >= 0; i--) {
+          ribbon.lineTo(rightEdge[i].dx, rightEdge[i].dy);
+        }
+        ribbon.close();
+        canvas.drawPath(ribbon, fillPaint);
+      }
+      if (firstPos != null) {
+        canvas.drawCircle(firstPos, firstRadius, fillPaint);
+      }
+      if (lastPos != null) {
+        canvas.drawCircle(lastPos, lastRadius, fillPaint);
+      }
+    }
+  }
+
+  static void _paintGrainyStudioPath(
+    Canvas canvas,
+    Path path, {
+    required double size,
+    required Color color,
+    required BlendMode blendMode,
+  }) {
+    final grainPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color
+      ..style = PaintingStyle.fill
+      ..blendMode = blendMode;
+    final spread = math.max(1.6, size * 0.52);
+    final grainRadius = math.max(0.65, size * 0.16);
+    for (final metric in path.computeMetrics()) {
+      if (metric.length <= 0.0) continue;
+      final steps = (metric.length / math.max(1.8, size * 0.28)).ceil().clamp(
+        8,
+        600,
+      );
+      for (int i = 0; i <= steps; i++) {
+        final t = i / steps;
+        final tangent = metric.getTangentForOffset(metric.length * t);
+        if (tangent == null) continue;
+        final p = tangent.position;
+        final seed = (p.dx.round() * 31 + p.dy.round() * 17 + i * 13).abs();
+        final jx = ((seed % 11) / 5.0 - 1.0) * spread;
+        final jy = (((seed ~/ 11) % 11) / 5.0 - 1.0) * spread;
+        canvas.drawCircle(
+          p + Offset(jx, jy),
+          (seed % 3 == 0) ? grainRadius * 1.25 : grainRadius * 0.78,
+          grainPaint,
+        );
+        if (seed % 2 == 0) {
+          canvas.drawCircle(
+            p - Offset(jx * 0.7, jy * 0.7),
+            grainRadius * 0.65,
+            grainPaint,
+          );
+        }
+      }
+    }
+  }
+
+  static void _paintOilPastelRibbons(
+    Canvas canvas,
+    Path path, {
+    required double size,
+    required Color color,
+    required BlendMode blendMode,
+  }) {
+    final streakPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color.withValues(alpha: (color.a * 0.48).clamp(0.0, 1.0))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.0, size * 0.42)
+      ..strokeCap = StrokeCap.square
+      ..blendMode = blendMode;
+    final shift = size * 0.34;
+    final dash = math.max(4.0, size * 0.9);
+    final gap = math.max(2.0, size * 0.45);
+    for (final offset in [Offset(0, -shift), Offset(shift * 0.45, shift)]) {
+      final shifted = path.shift(offset);
+      for (final metric in shifted.computeMetrics()) {
+        var dist = offset.dy < 0 ? 0.0 : dash * 0.45;
+        while (dist < metric.length) {
+          final next = math.min(dist + dash, metric.length);
+          canvas.drawPath(metric.extractPath(dist, next), streakPaint);
+          dist += dash + gap;
+        }
+      }
+    }
+  }
+
+  static void _paintScreentoneStudioPath(
+    Canvas canvas,
+    Path path, {
+    required double size,
+    required Color color,
+    required BlendMode blendMode,
+  }) {
+    final dotPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color
+      ..style = PaintingStyle.fill
+      ..blendMode = blendMode;
+    final spacing = math.max(3.5, size * 0.58);
+    final dotRadius = math.max(0.9, size * 0.19);
+    final rowOffset = math.max(2.0, size * 0.42);
+    for (final metric in path.computeMetrics()) {
+      if (metric.length <= 0.0) continue;
+      final steps = (metric.length / spacing).ceil().clamp(1, 700);
+      for (int i = 0; i <= steps; i++) {
+        final t = i / steps;
+        final tangent = metric.getTangentForOffset(metric.length * t);
+        if (tangent == null) continue;
+        final p = tangent.position;
+        final dir = tangent.vector;
+        final len = dir.distance;
+        final normal = len > 1e-6
+            ? Offset(-dir.dy / len, dir.dx / len)
+            : const Offset(0, 1);
+        canvas.drawCircle(p, dotRadius * 1.05, dotPaint);
+        if (i.isEven) {
+          canvas.drawCircle(p + normal * rowOffset, dotRadius * 0.85, dotPaint);
+          canvas.drawCircle(p - normal * rowOffset, dotRadius * 0.85, dotPaint);
+        }
+      }
     }
   }
 
@@ -403,6 +981,39 @@ class DrawingPaperRenderer {
     double? maxDimension = defaultPreviewMaxDimension,
   }) async {
     final hasEmbeddedPages = payload.studioPages.isNotEmpty;
+    final hasAnyRasterOps = hasEmbeddedPages
+        ? workspacePages(
+            payload,
+          ).any((page) => page.payload.rasterOperations.isNotEmpty)
+        : payload.rasterOperations.isNotEmpty;
+
+    if (!hasAnyRasterOps) {
+      final bounds = hasEmbeddedPages
+          ? workspaceBounds(payload)
+          : Rect.fromLTWH(0, 0, payload.pixelWidth, payload.pixelHeight);
+      final largestDimension = math.max(bounds.width, bounds.height);
+      final scale = maxDimension != null && largestDimension > maxDimension
+          ? maxDimension / largestDimension
+          : 1.0;
+      final outWidth = math.max(1, (bounds.width * scale).round());
+      final outHeight = math.max(1, (bounds.height * scale).round());
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      paintWorkspaceVectorContent(
+        canvas,
+        payload,
+        bounds: bounds,
+        scaleX: scale,
+        scaleY: scale,
+      );
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(outWidth, outHeight);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      picture.dispose();
+      return bytes?.buffer.asUint8List();
+    }
+
     final preview = hasEmbeddedPages
         ? buildWorkspacePreview(payload, maxDimension: maxDimension)
         : buildRasterPreview(payload, maxDimension: maxDimension);

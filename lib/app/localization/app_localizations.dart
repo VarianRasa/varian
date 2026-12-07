@@ -13,6 +13,12 @@ class CreativeStudioLocalizations {
 
   String get appTitle =>
       isIndonesian ? 'Creative Canvas Studio' : 'Creative Canvas Studio';
+  String columnCardDueDateSemantics(String value) =>
+      isIndonesian ? 'Tanggal jatuh tempo: $value' : 'Due date: $value';
+  String columnCardAssigneeSemantics(String value) =>
+      isIndonesian ? 'Ditugaskan kepada: $value' : 'Assignee: $value';
+  String columnCardTagSemantics(String value) =>
+      isIndonesian ? 'Label: $value' : 'Tag: $value';
   String get importTitle =>
       isIndonesian ? 'Impor diagram / dokumen' : 'Import diagram / document';
   String get exportTitle => isIndonesian ? 'Ekspor' : 'Export';
@@ -57,6 +63,345 @@ class CreativeStudioLocalizations {
   String get projectActionUnavailable => isIndonesian
       ? 'Aksi proyek tidak tersedia sekarang. Coba lagi.'
       : 'This project action is unavailable right now. Try again.';
+  String get homeRefreshProjects =>
+      isIndonesian ? 'Muat ulang proyek' : 'Refresh projects';
+  String get homeJoinCollaborationRoom =>
+      isIndonesian ? 'Gabung ke ruang kolaborasi' : 'Join collaboration room';
+  String get homeBackendIntegrations =>
+      isIndonesian ? 'Integrasi backend' : 'Backend integrations';
+  String get homeEditCollaborationProfile =>
+      isIndonesian ? 'Edit profil kolaborasi' : 'Edit collaboration profile';
+  String get homeSignInToCollaborate =>
+      isIndonesian ? 'Masuk untuk berkolaborasi' : 'Sign in to collaborate';
+  String get homeSignOut => isIndonesian ? 'Keluar' : 'Sign out';
+  String get homeMoreActions => isIndonesian ? 'Aksi lainnya' : 'More actions';
+  String get homeProjectLibraryTitle =>
+      isIndonesian ? 'Pustaka proyek' : 'Project library';
+  String get homeProjectLibraryDescription => isIndonesian
+      ? 'Semua proyek canvas Anda di satu tempat.'
+      : 'Your canvas projects, in one place.';
+  String get homeTemplateAction => isIndonesian ? 'TEMPLATE' : 'TEMPLATE';
+  String get homeNewDocumentAction =>
+      isIndonesian ? 'DOKUMEN BARU' : 'NEW DOCUMENT';
+  String get homeSearchLabel =>
+      isIndonesian ? 'Cari dokumen' : 'Search documents';
+  String get homeSearchHint => isIndonesian
+      ? 'Cari berdasarkan nama dokumen'
+      : 'Search by document name';
+  String get homeSortLabel => isIndonesian ? 'Urutkan' : 'Sort by';
+  String get homeSortLastModified =>
+      isIndonesian ? 'Perubahan terbaru' : 'Last modified';
+  String get homeSortName => isIndonesian ? 'Nama' : 'Name';
+  String get homeSortCreated => isIndonesian ? 'Dibuat' : 'Created';
+  String get homeClearFilters =>
+      isIndonesian ? 'HAPUS FILTER' : 'CLEAR FILTERS';
+  String get homeEmptyTrashAction =>
+      isIndonesian ? 'KOSONGKAN SAMPAH' : 'EMPTY TRASH';
+  String get homeMoveAllToTrashAction =>
+      isIndonesian ? 'PINDAHKAN SEMUA KE SAMPAH' : 'MOVE ALL TO TRASH';
+  String get homeNoMatchesTitle =>
+      isIndonesian ? 'TIDAK ADA HASIL' : 'NO MATCHES';
+  String homeNoMatchesMessage(String query) => isIndonesian
+      ? 'Tidak ada dokumen yang cocok dengan "$query" di tampilan ini.'
+      : 'No documents match "$query" in this view.';
+  String get homeClearSearch =>
+      isIndonesian ? 'HAPUS PENCARIAN' : 'CLEAR SEARCH';
+  String get homeStatusActive => isIndonesian ? 'Aktif' : 'Active';
+  String get homeStatusArchived => isIndonesian ? 'Arsip' : 'Archived';
+  String get homeStatusTrash => isIndonesian ? 'Sampah' : 'Trash';
+  String get homeNoActiveDocumentsTitle =>
+      isIndonesian ? 'BELUM ADA DOKUMEN AKTIF' : 'NO ACTIVE DOCUMENTS';
+  String get homeArchiveEmptyTitle =>
+      isIndonesian ? 'ARSIP KOSONG' : 'ARCHIVE EMPTY';
+  String get homeTrashEmptyTitle =>
+      isIndonesian ? 'SAMPAH KOSONG' : 'TRASH IS EMPTY';
+  String get homeNoActiveDocumentsMessage => isIndonesian
+      ? 'Mulai dengan canvas kosong atau gunakan template untuk membentuk ide berikutnya.'
+      : 'Start with a blank canvas or use a template to shape your next idea.';
+  String get homeArchivedDocumentsMessage => isIndonesian
+      ? 'Dokumen yang diarsipkan tetap di sini sampai Anda siap memulihkannya.'
+      : 'Archived documents stay here until you are ready to bring them back.';
+  String get homeTrashedDocumentsMessage => isIndonesian
+      ? 'Dokumen yang dihapus dapat dipulihkan dari sini sebelum dihapus permanen.'
+      : 'Deleted documents can be restored from here before they are permanently removed.';
+  String get homeUseTemplateAction =>
+      isIndonesian ? 'GUNAKAN TEMPLATE' : 'USE TEMPLATE';
+  String get homeViewActiveDocumentsAction =>
+      isIndonesian ? 'LIHAT DOKUMEN AKTIF' : 'VIEW ACTIVE DOCUMENTS';
+  String get homeBackToLibraryAction =>
+      isIndonesian ? 'KEMBALI KE PUSTAKA' : 'BACK TO LIBRARY';
+  String get homeRefreshTooltip => homeRefreshProjects;
+  String homeStatusSemanticsLabel(String status, int count) =>
+      isIndonesian ? '$status, $count dokumen' : '$status, $count documents';
+  String homeMoveDocumentsToTrashSuccess(int count) => isIndonesian
+      ? '$count dokumen dipindahkan ke Sampah di perangkat ini.'
+      : '$count documents moved to this device’s Trash.';
+  String homeEmptyTrashSuccess(int count) => isIndonesian
+      ? '$count dokumen lokal dihapus permanen.'
+      : '$count local documents permanently deleted.';
+  String get homeDocumentRenamedSuccess =>
+      isIndonesian ? 'Nama dokumen diubah.' : 'Document renamed.';
+  String get homeDocumentUnpinnedSuccess =>
+      isIndonesian ? 'Sematan dokumen dilepas.' : 'Document unpinned.';
+  String get homeDocumentPinnedSuccess =>
+      isIndonesian ? 'Dokumen disematkan.' : 'Document pinned.';
+  String get homeDocumentArchivedSuccess =>
+      isIndonesian ? 'Dokumen diarsipkan.' : 'Document archived.';
+  String get homeDocumentRestoredSuccess =>
+      isIndonesian ? 'Dokumen dipulihkan.' : 'Document restored.';
+  String get homeDocumentDuplicatedSuccess =>
+      isIndonesian ? 'Dokumen diduplikasi.' : 'Document duplicated.';
+  String get homeDocumentDeletedSuccess => isIndonesian
+      ? 'Dokumen dipindahkan ke Sampah.'
+      : 'Document moved to Trash.';
+  String get homeDocumentPermanentlyDeletedSuccess => isIndonesian
+      ? 'Dokumen dihapus permanen.'
+      : 'Document permanently deleted.';
+
+  String homeOpenDocumentSemanticsLabel(String name) =>
+      isIndonesian ? 'Buka dokumen $name' : 'Open document $name';
+  String get homeProjectActionsTooltip =>
+      isIndonesian ? 'Aksi proyek' : 'Project actions';
+  String get homeProjectPinAction => isIndonesian ? 'Sematkan' : 'Pin';
+  String get homeProjectUnpinAction => isIndonesian ? 'Lepas sematan' : 'Unpin';
+  String get homeProjectRenameAction => isIndonesian ? 'Ubah nama' : 'Rename';
+  String get homeProjectDuplicateAction =>
+      isIndonesian ? 'Duplikat' : 'Duplicate';
+  String get homeProjectRestoreAction => isIndonesian ? 'Pulihkan' : 'Restore';
+  String get homeProjectDeletePermanentlyAction =>
+      isIndonesian ? 'Hapus permanen' : 'Delete permanently';
+  String get homeProjectDeleteAction => isIndonesian ? 'Hapus' : 'Delete';
+  String get homeProjectArchiveAction => isIndonesian ? 'Arsipkan' : 'Archive';
+  String get homeProjectAdoptAction =>
+      isIndonesian ? 'Adopsi ke cloud' : 'Adopt to cloud';
+  String get homeProjectAdoptTitle =>
+      isIndonesian ? 'Adopsi proyek ke cloud?' : 'Adopt project to cloud?';
+  String homeProjectAdoptDescription(String name) => isIndonesian
+      ? '“$name” akan diunggah dan dimiliki oleh akun cloud yang sedang masuk. Salinan lokal tetap tersedia.'
+      : '“$name” will be uploaded and owned by the signed-in cloud account. Your local copy remains available.';
+  String get homeProjectAdoptConfirm =>
+      isIndonesian ? 'ADOPSI KE CLOUD' : 'ADOPT TO CLOUD';
+  String get homeProjectAdoptSuccess =>
+      isIndonesian ? 'Proyek diadopsi ke cloud.' : 'Project adopted to cloud.';
+  String get homeProjectAdoptFailure => isIndonesian
+      ? 'Proyek tidak dapat diadopsi. Data lokal tetap aman; periksa akun dan coba lagi.'
+      : 'Project could not be adopted. Local data is safe; verify the account and retry.';
+  String get homeProjectAdoptRequiresSignIn => isIndonesian
+      ? 'Masuk ke akun cloud sebelum mengadopsi proyek.'
+      : 'Sign in to a cloud account before adopting a project.';
+  String get homeProjectDeleteFromCloudAction =>
+      isIndonesian ? 'Hapus dari cloud' : 'Delete from cloud';
+  String get homeProjectDeleteFromCloudTitle =>
+      isIndonesian ? 'Hapus proyek cloud?' : 'Delete cloud project?';
+  String homeProjectDeleteFromCloudDescription(String name) => isIndonesian
+      ? '“$name” akan dihapus dari cloud. Lampiran Notes dipindahkan ke ruang pribadi lebih dulu. Salinan lokal tetap tersimpan di perangkat ini, termasuk jika penghapusan cloud gagal.'
+      : '“$name” will be deleted from the cloud. Notes attachments are rehomed to private scope first. The local copy stays on this device, including if cloud deletion fails.';
+  String get homeProjectDeleteFromCloudConfirm =>
+      isIndonesian ? 'HAPUS DARI CLOUD' : 'DELETE FROM CLOUD';
+  String get homeProjectCloudDeletionTitle =>
+      isIndonesian ? 'Status penghapusan cloud' : 'Cloud deletion status';
+  String homeProjectCloudDeletionLabel(String status) => switch (status) {
+    'pending' =>
+      isIndonesian ? 'Penghapusan cloud tertunda' : 'Cloud deletion pending',
+    'copying' =>
+      isIndonesian
+          ? 'Memindahkan lampiran Notes'
+          : 'Rehoming Notes attachments',
+    'cleanup' =>
+      isIndonesian
+          ? 'Menyelesaikan penghapusan cloud'
+          : 'Finishing cloud deletion',
+    'failed' =>
+      isIndonesian ? 'Penghapusan cloud gagal' : 'Cloud deletion failed',
+    'complete' =>
+      isIndonesian
+          ? 'Cloud dihapus · salinan lokal disimpan'
+          : 'Cloud deleted · local copy kept',
+    _ =>
+      isIndonesian ? 'Status cloud tidak tersedia' : 'Cloud status unavailable',
+  };
+  String homeProjectCloudDeletionMessage(String status) => switch (status) {
+    'pending' || 'copying' || 'cleanup' =>
+      isIndonesian
+          ? 'Penghapusan sedang berjalan. Proyek cloud tetap tersedia sampai pemindahan Notes selesai. Salinan lokal tidak berubah.'
+          : 'Deletion is in progress. The cloud project remains available until Notes rehoming finishes. The local copy is unchanged.',
+    'failed' =>
+      isIndonesian
+          ? 'Penghapusan gagal setelah percobaan ulang. Proyek cloud dan salinan lokal tetap tersedia. Coba ulang atau periksa statusnya.'
+          : 'Deletion failed after retries. The cloud project and local copy are retained. Retry the job or refresh its status.',
+    'complete' =>
+      isIndonesian
+          ? 'Proyek cloud telah dihapus. Salinan lokal tetap tersedia di perangkat ini.'
+          : 'The cloud project is deleted. The local copy remains available on this device.',
+    _ =>
+      isIndonesian
+          ? 'Status penghapusan tidak tersedia. Salinan lokal tetap aman.'
+          : 'Deletion status is unavailable. The local copy remains safe.',
+  };
+  String homeProjectCloudDeletionAttempts(int count) =>
+      isIndonesian ? 'Percobaan: $count' : 'Attempts: $count';
+  String get homeProjectCloudDeletionRetry =>
+      isIndonesian ? 'COBA ULANG PENGHAPUSAN CLOUD' : 'RETRY CLOUD DELETION';
+  String get homeProjectCloudDeletionRefresh =>
+      isIndonesian ? 'PERIKSA STATUS' : 'CHECK STATUS';
+  String get homeProjectCloudDeletionError => isIndonesian
+      ? 'Status cloud tidak dapat diperbarui. Salinan lokal tetap aman.'
+      : 'Cloud status could not be updated. The local copy is safe.';
+  String get homeProjectCloudDeletionSignIn => isIndonesian
+      ? 'Masuk sebagai pemilik proyek cloud untuk menghapusnya.'
+      : 'Sign in as the cloud project owner to delete it.';
+  String homeProjectModifiedLabel(String date) =>
+      isIndonesian ? 'DIUBAH $date' : 'MODIFIED $date';
+  String homeProjectCollaborationRoomLabel(String roomCode, String role) {
+    if (!isIndonesian) return 'ROOM $roomCode / ${role.toUpperCase()}';
+    final localizedRole = switch (role.toLowerCase()) {
+      'owner' => 'PEMILIK',
+      'editor' => 'EDITOR',
+      'commenter' => 'KOMENTATOR',
+      'viewer' => 'PENONTON',
+      'member' => 'ANGGOTA',
+      _ => role.toUpperCase(),
+    };
+    return 'RUANG $roomCode / $localizedRole';
+  }
+
+  String get homeRenameDocumentSemanticsLabel =>
+      isIndonesian ? 'Ubah nama dokumen' : 'Rename document';
+  String get homeRenameDocumentTitle =>
+      isIndonesian ? 'Ubah nama dokumen' : 'Rename document';
+  String get homeDocumentNameLabel =>
+      isIndonesian ? 'Nama dokumen' : 'Document name';
+  String get homeDocumentNameHint =>
+      isIndonesian ? 'Masukkan nama dokumen' : 'Enter document name';
+
+  String get homeConfirmEmptyTrashSemanticsLabel =>
+      isIndonesian ? 'Konfirmasi pengosongan sampah' : 'Confirm empty trash';
+  String get homeConfirmMoveAllToTrashSemanticsLabel => isIndonesian
+      ? 'Konfirmasi pemindahan semua dokumen ke sampah'
+      : 'Confirm moving all documents to trash';
+  String get homeDeleteAllPermanentlyTitle =>
+      isIndonesian ? 'Hapus semua secara permanen?' : 'Delete all permanently?';
+  String get homeMoveAllToTrashTitle =>
+      isIndonesian ? 'Pindahkan semua ke Sampah?' : 'Move all to Trash?';
+  String homeDeleteAllPermanentlyDescription(int count) => isIndonesian
+      ? 'Tindakan ini menghapus permanen $count dokumen lokal beserta riwayatnya dari perangkat ini. Workspace cloud bersama tidak dihapus. Tindakan ini tidak dapat dibatalkan.'
+      : 'This permanently removes $count local documents and their history from this device. Shared cloud workspaces are not deleted. This action cannot be undone.';
+  String homeMoveAllToTrashDescription(int count, String status) => isIndonesian
+      ? 'Tindakan ini memindahkan $count dokumen $status ke Sampah di perangkat ini. Anda dapat memulihkannya nanti. Workspace cloud bersama tidak berubah.'
+      : 'This moves $count $status documents to this device’s Trash. You can restore them later. Shared cloud workspaces are not changed.';
+  String get homeDeleteConfirmationWord => isIndonesian ? 'HAPUS' : 'DELETE';
+  String homeDeleteConfirmationLabel(String word) => isIndonesian
+      ? 'Ketik $word untuk mengonfirmasi'
+      : 'Type $word to confirm';
+  String get homeDeleteConfirmationHint => homeDeleteConfirmationWord;
+  String get homeDeleteAllPermanentlyAction =>
+      isIndonesian ? 'HAPUS SEMUA PERMANEN' : 'DELETE ALL PERMANENTLY';
+  String get homeMoveAllToTrashConfirmAction =>
+      isIndonesian ? 'PINDAHKAN SEMUA KE SAMPAH' : 'MOVE ALL TO TRASH';
+  String get homeConfirmPermanentDocumentDeleteSemanticsLabel => isIndonesian
+      ? 'Konfirmasi penghapusan permanen dokumen'
+      : 'Confirm permanent document deletion';
+  String get homeConfirmMoveDocumentToTrashSemanticsLabel => isIndonesian
+      ? 'Konfirmasi pemindahan dokumen ke sampah'
+      : 'Confirm moving document to trash';
+  String get homeDeleteDocumentPermanentlyTitle =>
+      isIndonesian ? 'Hapus permanen?' : 'Delete permanently?';
+  String get homeMoveDocumentToTrashTitle =>
+      isIndonesian ? 'Pindahkan ke Sampah?' : 'Move to Trash?';
+  String get homeDeleteDocumentPermanentlyDescription => isIndonesian
+      ? 'Dokumen lokal dan riwayatnya akan dihapus dari perangkat ini. Workspace cloud bersama tidak dihapus. Tindakan ini tidak dapat dibatalkan.'
+      : 'This removes the local document and its history from this device. Shared cloud workspaces are not deleted. This action cannot be undone.';
+  String get homeMoveDocumentToTrashDescription => isIndonesian
+      ? 'Dokumen lokal akan dipindahkan ke Sampah di perangkat ini. Anda dapat memulihkannya nanti dari tab Sampah. Workspace cloud bersama tidak berubah.'
+      : 'The local document will move to this device’s Trash. You can restore it later from the Trash tab. Shared cloud workspaces are not changed.';
+  String get homeDeleteDocumentPermanentlyAction =>
+      isIndonesian ? 'HAPUS PERMANEN' : 'DELETE PERMANENTLY';
+  String get homeMoveDocumentToTrashAction =>
+      isIndonesian ? 'PINDAHKAN KE SAMPAH' : 'MOVE TO TRASH';
+
+  String get notesMoveScopeAction =>
+      isIndonesian ? 'Pindahkan catatan' : 'Move note';
+  String get notesTitle => isIndonesian ? 'Catatan' : 'Notes';
+  String get notesGraphTitle =>
+      isIndonesian ? 'Graf pengetahuan' : 'Knowledge graph';
+  String get notesGraphFilters => isIndonesian ? 'Filter' : 'Filters';
+  String get notesGraphTagFilter => isIndonesian ? 'Tag' : 'Tag';
+  String get notesGraphNoteFilter => isIndonesian ? 'Catatan' : 'Note';
+  String get notesGraphAllTags => isIndonesian ? 'Semua tag' : 'All tags';
+  String get notesGraphAllNotes => isIndonesian ? 'Semua catatan' : 'All notes';
+  String get notesGraphIncludeUnlinked =>
+      isIndonesian ? 'Sertakan tanpa tautan' : 'Include unlinked';
+  String get notesGraphUntitled => isIndonesian ? 'Tanpa judul' : 'Untitled';
+  String notesGraphCount(int visible, int total, bool capped) => isIndonesian
+      ? 'Menampilkan $visible dari $total catatan${capped ? ' · batas 500 catatan' : ''}'
+      : 'Showing $visible of $total notes${capped ? ' (500 node limit)' : ''}';
+  String get notesGraphCanvas => isIndonesian
+      ? 'Graf relasi catatan. Pilih simpul untuk membuka catatan.'
+      : 'Note relationship graph. Select a node to open its note.';
+  String get notesGraphUnavailable =>
+      isIndonesian ? 'Catatan tidak dapat dimuat' : 'Notes could not be loaded';
+  String get notesGraphUnavailableDescription => isIndonesian
+      ? 'Coba muat ulang untuk melihat relasi antarcatatan.'
+      : 'Retry to view relationships between your notes.';
+  String get notesGraphEmptyTitle => isIndonesian
+      ? 'Belum ada catatan untuk dipetakan'
+      : 'No notes to graph yet';
+  String get notesGraphEmptyDescription => isIndonesian
+      ? 'Buat catatan, lalu tambahkan tautan untuk melihat relasinya di sini.'
+      : 'Create a note, then add links to explore its relationships here.';
+  String get notesMoveScopeTitle => isIndonesian
+      ? 'Pindahkan catatan ke ruang lain'
+      : 'Move note to another scope';
+  String notesMoveScopeDescription(String name) => isIndonesian
+      ? 'Pilih ruang untuk “$name”. Lampiran akan dipindahkan dan diverifikasi sebelum catatan berpindah.'
+      : 'Choose a scope for “$name”. Attachments are copied and verified before the note changes scope.';
+  String get notesPrivateScopeLabel =>
+      isIndonesian ? 'Catatan pribadi' : 'Private notes';
+  String notesProjectScopeLabel(String projectId) => isIndonesian
+      ? 'Proyek bersama · $projectId'
+      : 'Shared project · $projectId';
+  String get notesScopeChangeConfirm =>
+      isIndonesian ? 'PINDAHKAN CATATAN' : 'MOVE NOTE';
+  String notesScopeChangeStatusLabel(String status) => switch (status) {
+    'pending' => isIndonesian ? 'Pemindahan tertunda' : 'Move pending',
+    'copying' => isIndonesian ? 'Menyalin lampiran' : 'Copying attachments',
+    'cleanup' =>
+      isIndonesian
+          ? 'Membersihkan lampiran lama'
+          : 'Cleaning up old attachments',
+    'failed' => isIndonesian ? 'Pemindahan gagal' : 'Move failed',
+    'complete' => isIndonesian ? 'Pemindahan selesai' : 'Move complete',
+    _ => isIndonesian ? 'Status tidak tersedia' : 'Status unavailable',
+  };
+  String notesScopeChangeStatusMessage(String status) => switch (status) {
+    'pending' || 'copying' || 'cleanup' =>
+      isIndonesian
+          ? 'Catatan tetap di ruang asal sampai semua lampiran berhasil disalin dan diverifikasi.'
+          : 'The note stays in its current scope until every attachment has been copied and verified.',
+    'failed' =>
+      isIndonesian
+          ? 'Catatan dan salinan sumber tetap aman. Coba lagi untuk melanjutkan pemindahan.'
+          : 'The note and source copies remain safe. Retry to resume the move.',
+    'complete' =>
+      isIndonesian
+          ? 'Catatan dan lampirannya sudah berada di ruang yang dipilih.'
+          : 'The note and its attachments are now in the selected scope.',
+    _ =>
+      isIndonesian
+          ? 'Status pemindahan tidak tersedia. Coba periksa lagi.'
+          : 'Move status is unavailable. Check again.',
+  };
+  String notesScopeChangeAttempts(int count) =>
+      isIndonesian ? 'Percobaan: $count' : 'Attempts: $count';
+  String get notesScopeChangeRetry => isIndonesian ? 'COBA LAGI' : 'RETRY MOVE';
+  String get notesScopeChangeRefresh =>
+      isIndonesian ? 'PERIKSA STATUS' : 'CHECK STATUS';
+  String get notesScopeChangeError => isIndonesian
+      ? 'Pemindahan catatan tidak dapat dilanjutkan. Sumber tetap aman.'
+      : 'The note move could not continue. The source remains safe.';
+  String get notesScopeChangeDone =>
+      isIndonesian ? 'Catatan dipindahkan.' : 'Note moved.';
+
   String get onboardingLocalTitle =>
       isIndonesian ? 'Bekerja lokal terlebih dahulu' : 'Work locally first';
   String get onboardingLocalBody => isIndonesian
@@ -102,8 +447,190 @@ class CreativeStudioLocalizations {
       : 'Use Share or Publish when your canvas is ready.';
   String get workspaceResumeGuide =>
       isIndonesian ? 'LANJUTKAN PANDUAN' : 'RESUME GUIDE';
+  String get settingsTitle => isIndonesian ? 'Pengaturan' : 'Settings';
+  String get settingsOverview => isIndonesian ? 'Umum' : 'Overview';
+  String get settingsOverviewDescription => isIndonesian
+      ? 'Atur palet warna workspace dan preferensi aksesibilitas.'
+      : 'Manage the workspace palette and accessibility preferences.';
+  String get settingsAppearance => isIndonesian ? 'Tampilan' : 'Appearance';
+  String get settingsAppearanceDescription => isIndonesian
+      ? 'Pilih palet warna untuk permukaan workspace dan canvas.'
+      : 'Choose the palette for workspace and canvas surfaces.';
+  String get settingsSelectedPalette =>
+      isIndonesian ? 'Palet aktif' : 'Active palette';
+  String get settingsChangePalette =>
+      isIndonesian ? 'Ubah palet' : 'Change palette';
+  String get settingsThemeMode => isIndonesian ? 'Mode tema' : 'Theme mode';
+  String get settingsThemeModeDescription => isIndonesian
+      ? 'Ikuti sistem operasi atau kunci mode terang atau gelap.'
+      : 'Match your operating system or lock light or dark mode.';
+  String get settingsThemeModeSystem => isIndonesian ? 'Sistem' : 'System';
+  String get settingsThemeModeLight => isIndonesian ? 'Terang' : 'Light';
+  String get settingsThemeModeDark => isIndonesian ? 'Gelap' : 'Dark';
+  String get settingsColorScheme =>
+      isIndonesian ? 'Skema warna' : 'Color scheme';
+  String get settingsColorSchemeDescription => isIndonesian
+      ? 'Pilih palet permukaan dan aksen untuk workspace.'
+      : 'Choose a surface and accent palette for the workspace.';
+  String get settingsCornerRadius =>
+      isIndonesian ? 'Radius sudut' : 'Corner radius';
+  String get settingsCornerRadiusDescription => isIndonesian
+      ? 'Atur kelengkungan kontrol, panel, dan overlay.'
+      : 'Adjust the roundness of controls, panels, and overlays.';
+  String settingsCornerRadiusSemantics(String label) =>
+      isIndonesian ? 'Radius sudut $label' : 'Corner radius $label';
+  String get settingsInterfaceScaling =>
+      isIndonesian ? 'Skala antarmuka' : 'Interface scaling';
+  String get settingsInterfaceScalingDescription => isIndonesian
+      ? 'Sesuaikan kepadatan kontrol dan skala tipografi.'
+      : 'Tune control density and typography scale.';
+  String settingsInterfaceScalingSemantics(String label) =>
+      isIndonesian ? 'Skala antarmuka $label' : 'Interface scaling $label';
+  String get settingsLivePreview =>
+      isIndonesian ? 'Pratinjau langsung' : 'Live preview';
+  String get settingsLivePreviewDescription => isIndonesian
+      ? 'Pratinjau langsung token tema aktif Anda.'
+      : 'Real-time preview of your active theme tokens.';
+  String get settingsPreviewPrimary => isIndonesian ? 'Utama' : 'Primary';
+  String get settingsPreviewSecondary =>
+      isIndonesian ? 'Sekunder' : 'Secondary';
+  String get settingsPreviewMutedSurface =>
+      isIndonesian ? 'Permukaan redup' : 'Muted surface';
+  String get settingsAccessibility =>
+      isIndonesian ? 'Aksesibilitas' : 'Accessibility';
+  String get settingsAccessibilityDescription => isIndonesian
+      ? 'Atur gerakan, kontras, fokus, arah tata letak, dan ukuran teks.'
+      : 'Adjust motion, contrast, focus, layout direction, and text size.';
+  String get settingsIntegrations =>
+      isIndonesian ? 'Integrasi' : 'Integrations';
+  String get settingsIntegrationsEmptyTitle =>
+      isIndonesian ? 'Tidak ada kontrol integrasi' : 'No integration controls';
+  String get settingsIntegrationsEmptyDescription => isIndonesian
+      ? 'Pengaturan integrasi tidak tersedia di bagian ini.'
+      : 'Integration settings are not available in this section.';
+  String get settingsColorThemeTitle =>
+      isIndonesian ? 'Tema warna' : 'Color Theme';
+  String get settingsColorThemeDescription => isIndonesian
+      ? 'Pilih Blueprint, Dark, Light, atau ikuti tampilan sistem.'
+      : 'Choose Blueprint, Dark, Light, or follow the system appearance.';
+  String get settingsColorThemeActive => isIndonesian ? 'AKTIF' : 'ACTIVE';
+  String settingsColorThemeTooltip(String paletteName) => isIndonesian
+      ? 'Tema warna: $paletteName (klik untuk mengubah)'
+      : 'Color theme: $paletteName (click to change)';
+  String get settingsBlueprintPaletteDescription => isIndonesian
+      ? 'Navy dengan aksen periwinkle lembut'
+      : 'Navy with cool periwinkle accents';
+  String get settingsDarkThemeDescription => isIndonesian
+      ? 'Permukaan gelap untuk kondisi minim cahaya'
+      : 'Dark neutral surfaces for low-light use';
+  String get settingsLightThemeDescription => isIndonesian
+      ? 'Permukaan terang dengan teks gelap'
+      : 'Bright neutral surfaces with dark text';
+  String get settingsSystemThemeDescription => isIndonesian
+      ? 'Mengikuti pengaturan tampilan perangkat'
+      : 'Follows your device appearance settings';
+  String get settingsMidnightPaletteDescription => isIndonesian
+      ? 'Navy gelap dengan aksen biru langit'
+      : 'Deep navy with sky accents';
+  String get settingsForestPaletteDescription => isIndonesian
+      ? 'Hijau pinus dengan sorotan mint'
+      : 'Pine surfaces with mint highlights';
+  String get settingsSlatePaletteDescription => isIndonesian
+      ? 'Arang gelap dengan aksen biru es'
+      : 'Charcoal surfaces with ice accents';
+  String get settingsIndigoPaletteDescription => isIndonesian
+      ? 'Indigo dengan aksen lavender'
+      : 'Royal indigo with lavender highlights';
+  String get settingsCrimsonPaletteDescription => isIndonesian
+      ? 'Merah marun dengan aksen koral'
+      : 'Oxblood surfaces with coral accents';
+  String get settingsLocalFirstDescription => isIndonesian
+      ? 'Pengaturan perangkat dan workspace disimpan secara lokal terlebih dahulu.'
+      : 'Device and workspace settings are stored locally first.';
+  String get settingsReadinessDescription => isIndonesian
+      ? 'Nilai tersimpan tetap dipertahankan saat penyimpanan atau layanan cloud belum siap.'
+      : 'Saved values are retained while storage or cloud services are not ready.';
+  String get settingsLoading =>
+      isIndonesian ? 'Memuat pengaturan' : 'Loading settings';
+  String get settingsUnavailable =>
+      isIndonesian ? 'Pengaturan tidak tersedia' : 'Settings unavailable';
+  String get settingsUnavailableDescription => isIndonesian
+      ? 'Pengaturan lokal belum siap. Coba lagi; pekerjaan lokal tetap dipertahankan.'
+      : 'Local settings are not ready. Retry; local work is preserved.';
+  String get settingsReducedMotion =>
+      isIndonesian ? 'Kurangi animasi' : 'Reduced motion';
+  String get settingsHighContrast =>
+      isIndonesian ? 'Kontras tinggi' : 'High contrast';
+  String get settingsForceRtl =>
+      isIndonesian ? 'Paksa arah kanan-ke-kiri' : 'Force right-to-left layout';
+  String get settingsLargerText =>
+      isIndonesian ? 'Teks lebih besar' : 'Larger text';
+  String get settingsKeyboardOnly =>
+      isIndonesian ? 'Navigasi keyboard saja' : 'Keyboard-only navigation';
+  String get settingsAlwaysShowFocus => isIndonesian
+      ? 'Selalu tampilkan indikator fokus'
+      : 'Always show focus indicator';
   String get recentAuditActivity =>
       isIndonesian ? 'Aktivitas audit terbaru' : 'Recent audit activity';
+  String get cloudDeletionSection =>
+      isIndonesian ? 'Permintaan penghapusan cloud' : 'Cloud deletion request';
+  String get cloudDeletionLocalScope => isIndonesian
+      ? 'Trash dan penghapusan permanen lokal hanya berdampak pada perangkat ini. Permintaan terpisah ini mengatur siklus hidup workspace cloud.'
+      : 'Local Trash and permanent purge only affect this device; this separate request is for cloud workspace lifecycle.';
+  String get cloudDeletionUnavailable => isIndonesian
+      ? 'Status penghapusan cloud tidak tersedia. Aksi dinonaktifkan sampai status dapat diverifikasi.'
+      : 'Cloud deletion status is unavailable. Actions stay disabled until status can be verified.';
+  String get cloudDeletionLoading => isIndonesian
+      ? 'Memuat status penghapusan cloud'
+      : 'Loading cloud deletion status';
+  String get cloudDeletionPending => isIndonesian
+      ? 'Permintaan penghapusan cloud sedang menunggu.'
+      : 'A cloud deletion request is pending.';
+  String get cloudDeletionNotRequested => isIndonesian
+      ? 'Tidak ada permintaan penghapusan cloud yang aktif.'
+      : 'No active cloud deletion request.';
+  String get cloudDeletionRequestAction =>
+      isIndonesian ? 'Minta penghapusan cloud' : 'Request cloud deletion';
+  String get cloudDeletionCancelAction =>
+      isIndonesian ? 'Batalkan permintaan cloud' : 'Cancel cloud request';
+  String get cloudDeletionRequestConfirmTitle => isIndonesian
+      ? 'Kirim permintaan penghapusan cloud?'
+      : 'Submit cloud deletion request?';
+  String get cloudDeletionCancelConfirmTitle => isIndonesian
+      ? 'Batalkan permintaan penghapusan cloud?'
+      : 'Cancel cloud deletion request?';
+  String get cloudDeletionRequestConfirmBody => isIndonesian
+      ? 'Ini mengirim permintaan penghapusan untuk workspace cloud. Ini tidak langsung menghapus data cloud dan tidak memindahkan atau menghapus proyek lokal di perangkat ini.'
+      : 'This submits a deletion request for the cloud workspace. It does not immediately delete cloud data and does not move or delete this device’s local project.';
+  String get cloudDeletionCancelConfirmBody => isIndonesian
+      ? 'Ini membatalkan permintaan penghapusan cloud yang tertunda. Data lokal di perangkat ini tidak berubah.'
+      : 'This cancels the pending cloud deletion request. The local project on this device is unchanged.';
+  String get cloudDeletionRequestSuccess => isIndonesian
+      ? 'Permintaan cloud terkirim; status diperbarui dari server.'
+      : 'Cloud request submitted; status refreshed from the server.';
+  String get cloudDeletionCancelSuccess => isIndonesian
+      ? 'Permintaan cloud dibatalkan; status diperbarui dari server.'
+      : 'Cloud request cancelled; status refreshed from the server.';
+  String get cloudDeletionActionFailed => isIndonesian
+      ? 'Aksi penghapusan cloud gagal atau statusnya belum dapat diverifikasi.'
+      : 'The cloud deletion action failed or its status could not be verified.';
+  String get cloudDeletionRequesting =>
+      isIndonesian ? 'Mengirim permintaan cloud…' : 'Submitting cloud request…';
+  String get cloudDeletionCancelling => isIndonesian
+      ? 'Membatalkan permintaan cloud…'
+      : 'Cancelling cloud request…';
+  String get cloudDeletionConfirmAction =>
+      isIndonesian ? 'Konfirmasi' : 'Confirm';
+  String get cloudDeletionOwnerOnly => isIndonesian
+      ? 'Hanya pemilik workspace cloud yang dapat mengelola permintaan ini.'
+      : 'Only the cloud workspace owner can manage this request.';
+  String get cloudDeletionUpdatedAt =>
+      isIndonesian ? 'Diminta pada' : 'Requested at';
+  String get cloudDeletionRetry =>
+      isIndonesian ? 'Coba muat ulang' : 'Retry status';
+  String get cloudDeletionStatusUnavailableAfterAction => isIndonesian
+      ? 'Aksi diproses, tetapi status cloud belum dapat diverifikasi. Muat ulang sebelum mencoba lagi.'
+      : 'The action was processed, but cloud status could not be verified. Refresh before trying again.';
   String get authUnavailable => isIndonesian
       ? 'Autentikasi sedang tidak tersedia. Proyek lokal tetap dapat digunakan.'
       : 'Authentication is unavailable right now. Local projects remain available.';
@@ -168,23 +695,37 @@ class CreativeStudioLocalizations {
   String get authCallbackRequestLink =>
       isIndonesian ? 'MINTA TAUTAN BARU' : 'REQUEST A NEW LINK';
   String get bootstrapDeferred => isIndonesian
-      ? 'Workspace lokal siap. Layanan cloud akan terhubung sebentar lagi.'
-      : 'Local workspace ready. Cloud services will connect shortly.';
+      ? 'Workspace lokal siap. Layanan cloud terhubung saat diperlukan.'
+      : 'Local workspace ready. Cloud services connect when needed.';
+  String get dismiss => isIndonesian ? 'Tutup' : 'Dismiss';
   String get bootstrapConnecting => isIndonesian
       ? 'Workspace lokal siap. Menghubungkan layanan cloud…'
       : 'Local workspace ready. Connecting cloud services…';
+  String get bootstrapConnectingShort =>
+      isIndonesian ? 'Menghubungkan cloud' : 'Connecting cloud';
   String get bootstrapUnavailable => isIndonesian
       ? 'Layanan cloud tidak tersedia. Proyek lokal tetap dapat digunakan.'
       : 'Cloud services unavailable. Local projects remain available.';
+  String get bootstrapUnavailableShort =>
+      isIndonesian ? 'Cloud tidak tersedia' : 'Cloud unavailable';
   String get bootstrapNotConfigured => isIndonesian
       ? 'Layanan cloud belum dikonfigurasi. Proyek lokal tetap dapat digunakan.'
       : 'Cloud services are not configured. Local projects remain available.';
+  String get bootstrapNotConfiguredShort =>
+      isIndonesian ? 'Cloud belum diatur' : 'Cloud setup needed';
   String get fatalBootstrapTitle => isIndonesian
       ? 'Creative Canvas Studio tidak dapat dimuat.'
       : 'Creative Canvas Studio could not load.';
   String get fatalBootstrapDescription => isIndonesian
       ? 'Muat ulang aplikasi untuk mencoba lagi. Pekerjaan lokal Anda tetap tersimpan.'
       : 'Reload the app to try again. Your local work is preserved.';
+  String get routeErrorTitle =>
+      isIndonesian ? 'Halaman ini tidak tersedia' : 'This page is unavailable';
+  String get routeErrorDescription => isIndonesian
+      ? 'Halaman yang diminta tidak dapat dibuka. Kembali ke pustaka proyek untuk melanjutkan pekerjaan.'
+      : 'The requested page could not be opened. Return to the project library to continue your work.';
+  String get routeErrorHomeAction =>
+      isIndonesian ? 'Kembali ke pustaka proyek' : 'Back to project library';
   String get authCallbackLocalSafe => isIndonesian
       ? 'Minta tautan baru untuk melanjutkan. Proyek lokal Anda aman.'
       : 'Request a new link to continue. Your local projects are safe.';
@@ -211,6 +752,10 @@ class CreativeStudioLocalizations {
   String get authEmailHint => 'you@example.com';
   String get authPasswordMinimum =>
       isIndonesian ? 'Minimal 8 karakter' : 'Minimum 8 characters';
+  String get authShowPassword =>
+      isIndonesian ? 'Tampilkan kata sandi' : 'Show password';
+  String get authHidePassword =>
+      isIndonesian ? 'Sembunyikan kata sandi' : 'Hide password';
   String get authForgotPassword =>
       isIndonesian ? 'Lupa kata sandi?' : 'Forgot password?';
   String get authAlreadyAccount =>

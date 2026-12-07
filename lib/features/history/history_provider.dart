@@ -1,8 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/data/local/durable/durable_project_store.dart';
 import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/data/local/durable/project_session.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/features/history/snapshot_manager.dart';
+import 'package:varian/features/canvas/commands/command_replay.dart';
 
 class NodeHistoryEntry {
   final DateTime timestamp;
@@ -115,22 +118,43 @@ final persistedVersionsProvider =
       AsyncValue<List<DocumentSnapshotRecord>>,
       String
     >((ref, projectId) {
-      return PersistedVersionsNotifier(LocalStorageService(), projectId);
+      return PersistedVersionsNotifier(
+        LocalStorageService(),
+        projectId,
+        ref.watch(durableProjectStoreProvider),
+      );
+    });
+
+final persistedAutoCheckpointsProvider =
+    StateNotifierProvider.family<
+      PersistedAutoCheckpointsNotifier,
+      AsyncValue<List<DocumentSnapshotRecord>>,
+      String
+    >((ref, projectId) {
+      return PersistedAutoCheckpointsNotifier(
+        LocalStorageService(),
+        projectId,
+        ref.watch(durableProjectStoreProvider),
+      );
     });
 
 class PersistedVersionsNotifier
     extends StateNotifier<AsyncValue<List<DocumentSnapshotRecord>>> {
   final LocalStorageService _storage;
   final String projectId;
+  final DurableProjectStore _durableStore;
 
-  PersistedVersionsNotifier(this._storage, this.projectId)
+  PersistedVersionsNotifier(this._storage, this.projectId, this._durableStore)
     : super(const AsyncValue.loading()) {
     load();
   }
 
   Future<void> load() async {
     try {
-      state = AsyncValue.data(await _storage.loadVersions(projectId));
+      final durable = await _durableStore.loadHistory(projectId);
+      state = AsyncValue.data(
+        durable.isNotEmpty ? durable : await _storage.loadVersions(projectId),
+      );
     } catch (error, stackTrace) {
       state = AsyncValue.error(error, stackTrace);
     }
@@ -139,18 +163,99 @@ class PersistedVersionsNotifier
   Future<DocumentSnapshotRecord> save(
     CanvasDocument document, {
     required String description,
+    CommandReplayLog? commandReplay,
   }) async {
-    final record = await _storage.saveVersion(
-      projectId,
-      document,
-      description: description,
+    final current = await _durableStore.loadHistory(projectId);
+    final record = DocumentSnapshotRecord(
+      id: 'version_${DateTime.now().microsecondsSinceEpoch}',
+      description: description.trim(),
+      timestamp: DateTime.now(),
+      document: document.copyWith(projectId: projectId),
+      commandReplay: commandReplay,
     );
+    final bounded = [...current, record];
+    if (bounded.length > LocalStorageService.maxVersions) {
+      bounded.removeRange(0, bounded.length - LocalStorageService.maxVersions);
+    }
+    await _durableStore.saveHistory(projectId, bounded);
     await load();
     return record;
   }
 
   Future<void> delete(String versionId) async {
-    await _storage.deleteVersion(projectId, versionId);
+    final remaining = (await _durableStore.loadHistory(
+      projectId,
+    )).where((version) => version.id != versionId).toList(growable: false);
+    if (remaining.isEmpty) {
+      await _durableStore.clearHistory(projectId);
+    } else {
+      await _durableStore.saveHistory(projectId, remaining);
+    }
+    await load();
+  }
+}
+
+class PersistedAutoCheckpointsNotifier
+    extends StateNotifier<AsyncValue<List<DocumentSnapshotRecord>>> {
+  final LocalStorageService _storage;
+  final String projectId;
+  final DurableProjectStore _durableStore;
+
+  PersistedAutoCheckpointsNotifier(
+    this._storage,
+    this.projectId,
+    this._durableStore,
+  ) : super(const AsyncValue.loading()) {
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final durable = await _durableStore.loadAutoCheckpoints(projectId);
+      state = AsyncValue.data(
+        durable.isNotEmpty
+            ? durable
+            : await _storage.loadAutoCheckpoints(projectId),
+      );
+    } catch (error, stackTrace) {
+      state = AsyncValue.error(error, stackTrace);
+    }
+  }
+
+  Future<DocumentSnapshotRecord?> save(
+    CanvasDocument document, {
+    CommandReplayLog? commandReplay,
+  }) async {
+    final current = await _durableStore.loadAutoCheckpoints(projectId);
+    final candidate = DocumentSnapshotRecord(
+      id: 'auto_${DateTime.now().microsecondsSinceEpoch}',
+      description: 'Autosave checkpoint',
+      timestamp: DateTime.now(),
+      document: document.copyWith(projectId: projectId),
+      commandReplay: commandReplay,
+    );
+    final record =
+        current.isNotEmpty &&
+            current.last.document.toPersistenceJson().toString() ==
+                candidate.document.toPersistenceJson().toString()
+        ? null
+        : candidate;
+    if (record != null) {
+      final bounded = [...current, record];
+      if (bounded.length > LocalStorageService.maxVersions) {
+        bounded.removeRange(
+          0,
+          bounded.length - LocalStorageService.maxVersions,
+        );
+      }
+      await _durableStore.saveAutoCheckpoints(projectId, bounded);
+    }
+    await load();
+    return record;
+  }
+
+  Future<void> clear() async {
+    await _durableStore.clearAutoCheckpoints(projectId);
     await load();
   }
 }

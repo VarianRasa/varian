@@ -1,10 +1,11 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/data/local/durable/durable_project_store.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/viewport.dart' as canvas_model;
@@ -15,8 +16,14 @@ import 'package:varian/features/canvas/domain/canvas_precision.dart';
 class ProjectPreview extends StatefulWidget {
   final LocalProjectMetadata project;
   final Future<CanvasDocument?>? documentFuture;
+  final DurableProjectStore? durableStore;
 
-  const ProjectPreview({required this.project, this.documentFuture, super.key});
+  const ProjectPreview({
+    required this.project,
+    this.documentFuture,
+    this.durableStore,
+    super.key,
+  });
 
   @override
   State<ProjectPreview> createState() => _ProjectPreviewState();
@@ -41,12 +48,23 @@ class _ProjectPreviewState extends State<ProjectPreview> {
     }
   }
 
-  Future<CanvasDocument?> _loadDocument() =>
-      LocalStorageService().loadDocument(widget.project.id);
+  Future<CanvasDocument?> _loadDocument() => _loadDurableDocument();
+
+  Future<CanvasDocument?> _loadDurableDocument() async {
+    final ownedStore = widget.durableStore == null;
+    final store = widget.durableStore ?? DurableProjectStore();
+    try {
+      final durable = await store.loadCanvasDocument(widget.project.id);
+      return durable ??
+          await LocalStorageService().loadDocument(widget.project.id);
+    } finally {
+      if (ownedStore) await store.close();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     return RepaintBoundary(
       child: Stack(
         fit: StackFit.expand,
@@ -68,6 +86,39 @@ class _ProjectPreviewState extends State<ProjectPreview> {
                       tokens: tokens,
                     ),
                   ),
+                  if (loading)
+                    Center(
+                      child: UiSurface(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                          vertical: AppSpacing.xs,
+                        ),
+                        color: tokens.panel.withValues(alpha: .9),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox.square(
+                              dimension: AppIconSize.compact,
+                              child: const UiProgressIndicator(
+                                semanticsLabel: 'Loading project preview',
+                                size: AppIconSize.compact,
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            Text(
+                              'LOADING PREVIEW',
+                              style: Theme.of(context).textTheme.labelSmall!
+                                  .copyWith(
+                                    color: tokens.textMuted,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing:
+                                        AppTypography.overlineTracking,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (!loading && (snapshot.hasError || !hasNodes))
                     _EmptyCanvasPreview(
                       error: snapshot.hasError,
@@ -78,26 +129,26 @@ class _ProjectPreviewState extends State<ProjectPreview> {
             },
           ),
           Positioned(
-            top: 10,
-            left: 10,
+            top: AppSpacing.sm + AppSpacing.xxs,
+            left: AppSpacing.sm + AppSpacing.xxs,
             child: UiBadge(
               _statusLabel(widget.project.status),
-              variant: FBadgeVariant.secondary,
+              variant: UiBadgeVariant.secondary,
             ),
           ),
           if (widget.project.isPinned)
             const Positioned(
-              top: 10,
-              right: 10,
-              child: UiBadge('PINNED', variant: FBadgeVariant.outline),
+              top: AppSpacing.sm + AppSpacing.xxs,
+              right: AppSpacing.sm + AppSpacing.xxs,
+              child: UiBadge('PINNED', variant: UiBadgeVariant.secondary),
             ),
           if (widget.project.isCollaborationRoom)
             Positioned(
-              left: 10,
-              bottom: 10,
+              left: AppSpacing.sm + AppSpacing.xxs,
+              bottom: AppSpacing.sm + AppSpacing.xxs,
               child: UiBadge(
                 'ROOM ${widget.project.collaborationRoomCode}',
-                variant: FBadgeVariant.outline,
+                variant: UiBadgeVariant.secondary,
               ),
             ),
         ],
@@ -124,19 +175,17 @@ class _EmptyCanvasPreview extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(
-          error
-              ? Icons.broken_image_outlined
-              : Icons.dashboard_customize_outlined,
+          error ? LucideIcons.image : LucideIcons.layoutGrid,
           size: 24,
-          color: tokens.textMuted.withValues(alpha: .72),
+          color: tokens.blueprintInkMuted,
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
         Text(
           error ? 'PREVIEW UNAVAILABLE' : 'EMPTY CANVAS',
-          style: context.theme.typography.body.xs.copyWith(
-            color: tokens.textMuted,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1,
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(
+            color: tokens.blueprintInkMuted,
+            fontWeight: FontWeight.w600,
+            letterSpacing: AppTypography.overlineTracking,
           ),
         ),
       ],
@@ -160,8 +209,8 @@ class _ProjectPreviewPainter extends CustomPainter {
       panY: 0,
       zoom: 1,
       tokens: palette,
-      gridPreset: CanvasGridPreset.dots,
-      gridSpacing: 28,
+      gridPreset: CanvasGridPreset.pixel,
+      gridSpacing: CanvasPrecisionState.defaultGridSpacing,
     ).paint(canvas, size);
 
     final currentDocument = document;

@@ -1,20 +1,24 @@
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
-import 'package:flutter/foundation.dart';
+import 'dart:typed_data';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
-import 'package:open_file/open_file.dart';
+import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/theme_mode_provider.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/file_preview/transient_file_source_resolver.dart';
 
 class PdfViewerDialog extends StatefulWidget {
   final FilePayload payload;
+  final TransientFileSourceResolver sourceResolver;
 
-  const PdfViewerDialog({super.key, required this.payload});
+  const PdfViewerDialog({
+    super.key,
+    required this.payload,
+    this.sourceResolver = const TransientFileSourceResolver(),
+  });
 
   @override
   State<PdfViewerDialog> createState() => _PdfViewerDialogState();
@@ -40,17 +44,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
 
   Future<void> _loadBytes() async {
     try {
-      if (widget.payload.base64Data != null &&
-          widget.payload.base64Data!.isNotEmpty) {
-        _pdfBytes = base64Decode(widget.payload.base64Data!);
-      } else if (!kIsWeb &&
-          widget.payload.localPath != null &&
-          widget.payload.localPath!.isNotEmpty) {
-        final f = File(widget.payload.localPath!);
-        if (await f.exists()) {
-          _pdfBytes = await f.readAsBytes();
-        }
-      }
+      _pdfBytes = await widget.sourceResolver.resolveBytes(widget.payload);
     } catch (e) {
       _errorMessage = 'Failed to load PDF bytes: $e';
     } finally {
@@ -65,19 +59,20 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
   @override
   Widget build(BuildContext context) {
     final tokens = _isDarkTheme ? AppTokens.dark : AppTokens.light;
-    return FTheme(
-      data: _isDarkTheme ? AppTheme.darkForui : AppTheme.lightForui,
-      platform: resolveForuiPlatform(),
-      child: Dialog.fullscreen(
+    return Theme(
+      data: AppTheme.materialThemeFor(tokens),
+      child: Scaffold(
         backgroundColor: tokens.canvas,
-        child: Column(
-          children: [
-            _buildHeader(context, tokens),
-            Divider(height: 1, color: tokens.panelBorder),
-            Expanded(child: _buildBody(tokens)),
-            Divider(height: 1, color: tokens.panelBorder),
-            _buildBottomToolbar(tokens),
-          ],
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildHeader(context, tokens),
+              Divider(height: AppBorder.thin, color: tokens.panelBorder),
+              Expanded(child: _buildBody(context, tokens)),
+              Divider(height: AppBorder.thin, color: tokens.panelBorder),
+              _buildBottomToolbar(context, tokens),
+            ],
+          ),
         ),
       ),
     );
@@ -92,8 +87,8 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
     tooltip: tooltip,
     icon: icon,
     onPressed: onPressed,
-    variant: FButtonVariant.ghost,
-    size: FButtonSizeVariant.sm,
+    variant: UiButtonVariant.ghost,
+    size: UiButtonSize.sm,
   );
 
   Widget _textAction({
@@ -103,121 +98,168 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
     required AppTokens tokens,
   }) => UiButton(
     onPressed: onPressed,
-    variant: FButtonVariant.outline,
-    size: FButtonSizeVariant.sm,
+    variant: UiButtonVariant.outline,
+    size: UiButtonSize.sm,
     prefix: Icon(icon, size: 14),
     child: Text(label),
   );
 
   Future<void> _openExternal() async {
-    final path = widget.payload.localPath;
-    if (path == null || path.isEmpty || kIsWeb) return;
-    final file = File(path);
-    if (!await file.exists()) return;
+    final bytes =
+        _pdfBytes ?? await widget.sourceResolver.resolveBytes(widget.payload);
+    if (bytes == null || bytes.isEmpty) return;
     try {
-      await OpenFile.open(path);
+      await ExportFileSaver().save(
+        fileName: widget.payload.fileName,
+        bytes: bytes,
+        mimeType: 'application/pdf',
+        dialogTitle: 'Save PDF',
+      );
     } catch (_) {
-      // External opening is a best-effort fallback; keep the viewer open.
+      // External saving is a best-effort fallback; keep the viewer open.
     }
   }
 
   Widget _buildHeader(BuildContext context, AppTokens tokens) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: tokens.panel,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-      ),
-      child: Row(
+    final fileDetails = Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          UiBadge(
-            widget.payload.fileExtension.toUpperCase().replaceAll('.', ''),
-            variant: FBadgeVariant.destructive,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.payload.fileName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.theme.typography.body.sm.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  '${widget.payload.fileSizeText} • PDF Viewer',
-                  style: context.theme.typography.body.xs.copyWith(
-                    color: tokens.textMuted,
-                  ),
-                ),
-              ],
+          Tooltip(
+            message: widget.payload.fileName,
+            child: Text(
+              widget.payload.fileName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
-          _iconAction(
-            tooltip: _isSinglePageMode
-                ? 'Switch to Continuous Scroll'
-                : 'Switch to Single Page Mode',
-            icon: _isSinglePageMode
-                ? Icons.auto_stories_outlined
-                : Icons.view_day_outlined,
-            tokens: tokens,
-            onPressed: () {
-              setState(() => _isSinglePageMode = !_isSinglePageMode);
-              if (_pdfController.isReady) {
-                _pdfController.goToPage(pageNumber: _currentPage);
-              }
-            },
-          ),
-          _iconAction(
-            tooltip: 'Open in External Application',
-            icon: Icons.open_in_new,
-            tokens: tokens,
-            onPressed: _openExternal,
-          ),
-          _iconAction(
-            tooltip: _isDarkTheme
-                ? 'Switch to Light Theme'
-                : 'Switch to Dark Theme',
-            icon: _isDarkTheme
-                ? Icons.light_mode_outlined
-                : Icons.dark_mode_outlined,
-            tokens: tokens,
-            onPressed: () => setState(() => _isDarkTheme = !_isDarkTheme),
-          ),
-          _iconAction(
-            tooltip: 'Close',
-            icon: Icons.close,
-            tokens: tokens,
-            onPressed: () => Navigator.of(context).pop(),
+          Tooltip(
+            message: '${widget.payload.fileSizeText} • PDF Viewer',
+            child: Text(
+              '${widget.payload.fileSizeText} • PDF Viewer',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+            ),
           ),
         ],
       ),
     );
+    final actions = [
+      _iconAction(
+        tooltip: _isSinglePageMode
+            ? 'Switch to Continuous Scroll'
+            : 'Switch to Single Page Mode',
+        icon: _isSinglePageMode ? LucideIcons.book : LucideIcons.squareDashed,
+        tokens: tokens,
+        onPressed: () {
+          setState(() => _isSinglePageMode = !_isSinglePageMode);
+          if (_pdfController.isReady) {
+            _pdfController.goToPage(pageNumber: _currentPage);
+          }
+        },
+      ),
+      _iconAction(
+        tooltip: 'Open in External Application',
+        icon: LucideIcons.externalLink,
+        tokens: tokens,
+        onPressed: _openExternal,
+      ),
+      _iconAction(
+        tooltip: _isDarkTheme
+            ? 'Switch to Light Theme'
+            : 'Switch to Dark Theme',
+        icon: _isDarkTheme ? LucideIcons.sun : LucideIcons.moon,
+        tokens: tokens,
+        onPressed: () => setState(() => _isDarkTheme = !_isDarkTheme),
+      ),
+      _iconAction(
+        tooltip: 'Close',
+        icon: LucideIcons.x,
+        tokens: tokens,
+        onPressed: () => Navigator.of(context).pop(),
+      ),
+    ];
+    return UiSurface(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.md,
+      ),
+      color: tokens.panel,
+      borderRadius: const BorderRadius.vertical(
+        top: Radius.circular(AppRadius.dialog),
+      ),
+      bordered: false,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final badge = UiBadge(
+            widget.payload.fileExtension.toUpperCase().replaceAll('.', ''),
+            variant: UiBadgeVariant.destructive,
+          );
+          if (constraints.maxWidth < AppBreakpoints.compact) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    badge,
+                    const SizedBox(width: AppSpacing.md),
+                    fileDetails,
+                  ],
+                ),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: AppSpacing.xs,
+                  children: actions,
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              badge,
+              const SizedBox(width: AppSpacing.md),
+              fileDetails,
+              ...actions,
+            ],
+          );
+        },
+      ),
+    );
   }
 
-  Widget _buildBody(AppTokens tokens) {
+  Widget _buildBody(BuildContext context, AppTokens tokens) {
     if (_isLoading) {
-      return const Center(child: FCircularProgress());
+      return const Center(child: UiProgressIndicator());
     }
 
     if (_errorMessage != null) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline, color: tokens.danger, size: 40),
-              const SizedBox(height: 12),
-              Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: tokens.textMuted, fontSize: 12),
-              ),
-            ],
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(LucideIcons.circleAlert, color: tokens.danger, size: 40),
+                const SizedBox(height: AppSpacing.md),
+                Tooltip(
+                  message: _errorMessage!,
+                  child: Text(
+                    _errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -234,47 +276,22 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
       );
     }
 
-    if (!kIsWeb &&
-        widget.payload.localPath != null &&
-        widget.payload.localPath!.isNotEmpty) {
-      return _buildPdfViewer(
-        PdfViewer.file(
-          widget.payload.localPath!,
-          controller: _pdfController,
-          params: _pdfParams(tokens),
-        ),
-      );
-    }
-
-    if (widget.payload.remoteUrl != null &&
-        widget.payload.remoteUrl!.isNotEmpty) {
-      return _buildPdfViewer(
-        PdfViewer.uri(
-          Uri.parse(widget.payload.remoteUrl!),
-          controller: _pdfController,
-          params: _pdfParams(tokens),
-        ),
-      );
-    }
-
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.picture_as_pdf_outlined,
-            color: tokens.textMuted,
-            size: 48,
-          ),
-          const SizedBox(height: 12),
+          Icon(LucideIcons.fileText, color: tokens.textMuted, size: 48),
+          const SizedBox(height: AppSpacing.md),
           Text(
             'No PDF source data found.',
             style: TextStyle(color: tokens.text),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: AppSpacing.xs),
           Text(
-            'Ensure the file has local path, base64 data, or remote URL.',
-            style: TextStyle(color: tokens.textMuted, fontSize: 11),
+            'Ensure the file has a stable Storage reference or runtime source.',
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
           ),
         ],
       ),
@@ -298,35 +315,39 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
       }
     },
     loadingBannerBuilder: (context, bytesDownloaded, totalBytes) =>
-        const Center(child: FCircularProgress()),
+        const Center(child: UiProgressIndicator()),
     errorBannerBuilder: (context, error, stackTrace, documentRef) => Center(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(AppSpacing.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.picture_as_pdf_outlined, color: tokens.danger, size: 48),
-            const SizedBox(height: 12),
+            Icon(LucideIcons.fileText, color: tokens.danger, size: 48),
+            const SizedBox(height: AppSpacing.md),
             Text(
               'Failed to render PDF in-app.',
-              style: TextStyle(
+              style: Theme.of(context).textTheme.titleSmall!.copyWith(
                 color: tokens.text,
-                fontSize: 13,
                 fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              'Error: $error',
-              textAlign: TextAlign.center,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: tokens.textMuted, fontSize: 11),
+            const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+            Tooltip(
+              message: 'Error: $error',
+              child: Text(
+                'Error: $error',
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+              ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppSpacing.lg),
             _textAction(
               label: 'Open in System App / Browser',
-              icon: Icons.open_in_new,
+              icon: LucideIcons.externalLink,
               onPressed: _openExternal,
               tokens: tokens,
             ),
@@ -336,108 +357,123 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
     ),
   );
 
-  Widget _buildBottomToolbar(AppTokens tokens) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: tokens.panel,
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
+  Widget _buildBottomToolbar(BuildContext context, AppTokens tokens) {
+    Widget pageControls() => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _iconAction(
+          tooltip: 'Previous Page',
+          icon: LucideIcons.chevronLeft,
+          tokens: tokens,
+          onPressed: _currentPage > 1
+              ? () {
+                  final prev = _currentPage - 1;
+                  if (_pdfController.isReady) {
+                    _pdfController.goToPage(pageNumber: prev);
+                  }
+                  setState(() => _currentPage = prev);
+                }
+              : null,
+        ),
+        Text(
+          '$_currentPage / $_pageCount',
+          style: Theme.of(context).textTheme.labelMedium!.copyWith(
+            color: tokens.text,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        _iconAction(
+          tooltip: 'Next Page',
+          icon: LucideIcons.chevronRight,
+          tokens: tokens,
+          onPressed: _currentPage < _pageCount
+              ? () {
+                  final next = _currentPage + 1;
+                  if (_pdfController.isReady) {
+                    _pdfController.goToPage(pageNumber: next);
+                  }
+                  setState(() => _currentPage = next);
+                }
+              : null,
+        ),
+      ],
+    );
+
+    Widget zoomControls() => Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: AppSpacing.xs,
+      children: [
+        _iconAction(
+          tooltip: 'Zoom Out',
+          icon: LucideIcons.zoomOut,
+          tokens: tokens,
+          onPressed: () {
+            setState(() => _zoomLevel = (_zoomLevel / 1.25).clamp(0.5, 4.0));
+            if (_pdfController.isReady) {
+              _pdfController.zoomDown(loop: false);
+            }
+          },
+        ),
+        Text(
+          '${(_zoomLevel * 100).toInt()}%',
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(
+            color: tokens.textMuted,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        _iconAction(
+          tooltip: 'Zoom In',
+          icon: LucideIcons.zoomIn,
+          tokens: tokens,
+          onPressed: () {
+            setState(() => _zoomLevel = (_zoomLevel * 1.25).clamp(0.5, 4.0));
+            _pdfController.zoomUp(loop: false);
+          },
+        ),
+        _textAction(
+          label: 'Reset',
+          icon: LucideIcons.focus,
+          tokens: tokens,
+          onPressed: () {
+            setState(() {
+              _zoomLevel = 1.0;
+              _currentPage = 1;
+            });
+            if (_pdfController.isReady) {
+              _pdfController.goToPage(pageNumber: 1);
+            }
+          },
+        ),
+      ],
+    );
+
+    return UiSurface(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.sm,
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              _iconAction(
-                tooltip: 'Previous Page',
-                icon: Icons.navigate_before,
-                tokens: tokens,
-                onPressed: _currentPage > 1
-                    ? () {
-                        final prev = _currentPage - 1;
-                        if (_pdfController.isReady) {
-                          _pdfController.goToPage(pageNumber: prev);
-                        }
-                        setState(() => _currentPage = prev);
-                      }
-                    : null,
-              ),
-              Text(
-                '$_currentPage / $_pageCount',
-                style: TextStyle(
-                  color: tokens.text,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-              ),
-              _iconAction(
-                tooltip: 'Next Page',
-                icon: Icons.navigate_next,
-                tokens: tokens,
-                onPressed: _currentPage < _pageCount
-                    ? () {
-                        final next = _currentPage + 1;
-                        if (_pdfController.isReady) {
-                          _pdfController.goToPage(pageNumber: next);
-                        }
-                        setState(() => _currentPage = next);
-                      }
-                    : null,
-              ),
-            ],
-          ),
-          Row(
-            children: [
-              _iconAction(
-                tooltip: 'Zoom Out',
-                icon: Icons.zoom_out,
-                tokens: tokens,
-                onPressed: () {
-                  setState(
-                    () => _zoomLevel = (_zoomLevel / 1.25).clamp(0.5, 4.0),
-                  );
-                  if (_pdfController.isReady) {
-                    _pdfController.zoomDown(loop: false);
-                  }
-                },
-              ),
-              Text(
-                '${(_zoomLevel * 100).toInt()}%',
-                style: TextStyle(
-                  color: tokens.textMuted,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              _iconAction(
-                tooltip: 'Zoom In',
-                icon: Icons.zoom_in,
-                tokens: tokens,
-                onPressed: () {
-                  setState(
-                    () => _zoomLevel = (_zoomLevel * 1.25).clamp(0.5, 4.0),
-                  );
-                  _pdfController.zoomUp(loop: false);
-                },
-              ),
-              const SizedBox(width: 8),
-              _textAction(
-                label: 'Reset',
-                icon: Icons.fit_screen,
-                tokens: tokens,
-                onPressed: () {
-                  setState(() {
-                    _zoomLevel = 1.0;
-                    _currentPage = 1;
-                  });
-                  if (_pdfController.isReady) {
-                    _pdfController.goToPage(pageNumber: 1);
-                  }
-                },
-              ),
-            ],
-          ),
-        ],
+      color: tokens.panel,
+      borderRadius: const BorderRadius.vertical(
+        bottom: Radius.circular(AppRadius.dialog),
+      ),
+      bordered: false,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < AppBreakpoints.compact) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(alignment: Alignment.center, child: pageControls()),
+                Align(alignment: Alignment.centerRight, child: zoomControls()),
+              ],
+            );
+          }
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [pageControls(), zoomControls()],
+          );
+        },
       ),
     );
   }

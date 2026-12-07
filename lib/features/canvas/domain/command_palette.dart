@@ -96,6 +96,11 @@ class CanvasCommandDescriptor {
 class CanvasCommandCatalog {
   const CanvasCommandCatalog._();
 
+  static const actionSequenceSafeCommandIds = <String>{
+    'canvas.zoom_to_content',
+    'canvas.toggle_focus',
+  };
+
   static List<CanvasCommandDescriptor> core({
     bool readOnly = false,
     bool canUndo = true,

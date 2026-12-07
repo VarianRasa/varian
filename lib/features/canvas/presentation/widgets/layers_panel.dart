@@ -1,22 +1,125 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
+import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/component_payload.dart';
+import '../../domain/canvas_selection.dart';
+import '../../state/canvas_selection_provider.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../state/selection_provider.dart';
 import '../../state/viewport_provider.dart';
 
+class _LayerRenameDialog extends StatefulWidget {
+  final String title;
+  final String fieldLabel;
+  final String initialValue;
+  final String? hint;
+  final String? description;
+
+  const _LayerRenameDialog({
+    required this.title,
+    required this.fieldLabel,
+    required this.initialValue,
+    this.hint,
+    this.description,
+    super.key,
+  });
+
+  @override
+  State<_LayerRenameDialog> createState() => _LayerRenameDialogState();
+}
+
+class _LayerRenameDialogState extends State<_LayerRenameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => UiDialog(
+    semanticsLabel: widget.title,
+    constraints: AppResponsive.dialogConstraints(
+      context,
+      maxWidth: 460,
+      maxHeight: 300,
+    ),
+    builder: (dialogContext, style) => Padding(
+      padding: AppResponsive.dialogPadding(context),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(widget.title, style: style.titleTextStyle),
+          const SizedBox(height: AppSpacing.md),
+          UiTextField(
+            key: widget.description == null
+                ? const ValueKey('rename-layer-field')
+                : const ValueKey('bulk-rename-pattern'),
+            controller: _controller,
+            autofocus: true,
+            label: widget.fieldLabel,
+            hint: widget.hint,
+            onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+          ),
+          if (widget.description != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(widget.description!, style: style.bodyTextStyle),
+          ],
+          const SizedBox(height: AppSpacing.md),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              UiButton(
+                variant: UiButtonVariant.ghost,
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              UiButton(
+                onPressed: () =>
+                    Navigator.of(dialogContext).pop(_controller.text),
+                child: Text(widget.description == null ? 'Save' : 'Apply'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class LayersPanel extends ConsumerStatefulWidget {
   final bool readOnly;
   final double width;
+  final String projectId;
+  final Widget? headerAction;
 
-  const LayersPanel({super.key, this.readOnly = false, this.width = 250});
+  const LayersPanel({
+    super.key,
+    this.readOnly = false,
+    this.width = 250,
+    this.projectId = 'default',
+    this.headerAction,
+  });
 
   @override
   ConsumerState<LayersPanel> createState() => _LayersPanelState();
@@ -37,6 +140,9 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     _filterController.clear();
     setState(() => _filterQuery = '');
   }
+
+  String _templateChildLayerId(String componentId, int index, String childId) =>
+      '$componentId::template-child::$index::$childId';
 
   Set<String> _visibleNodeIds(
     List<CanvasNode> nodes,
@@ -70,32 +176,78 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     return visible;
   }
 
-  void _selectNode(CanvasNode node) {
-    ref.read(selectionProvider.notifier).select(node.id);
+  void _selectLayerNode(
+    CanvasNode node,
+    Map<String, String> templateOwnerByLayerId,
+  ) {
+    final selectedId = templateOwnerByLayerId[node.id] ?? node.id;
+    ref.read(selectionProvider.notifier).select(selectedId);
   }
 
-  void _focusNode(CanvasNode node) {
-    _selectNode(node);
+  void _focusNode(CanvasNode node, Map<String, String> templateOwnerByLayerId) {
+    final ownerId = templateOwnerByLayerId[node.id];
+    final owner = ownerId == null
+        ? null
+        : ref
+              .read(documentNodesProvider)
+              .where((candidate) => candidate.id == ownerId)
+              .firstOrNull;
+    _selectLayerNode(node, templateOwnerByLayerId);
     final viewportSize = MediaQuery.sizeOf(context);
     final canvasSize = Size(
       (viewportSize.width - 250).clamp(1.0, viewportSize.width),
       viewportSize.height,
     );
+    final focusBounds = owner == null
+        ? node.bounds
+        : Rect.fromLTWH(
+            owner.x + node.x,
+            owner.y + node.y,
+            node.width,
+            node.height,
+          );
     ref
         .read(viewportProvider.notifier)
-        .panToNodeCenter(node.bounds, canvasSize);
+        .panToNodeCenter(focusBounds, canvasSize);
   }
 
   @override
   Widget build(BuildContext context) {
     final nodes = ref.watch(documentNodesProvider);
     final selectedIds = ref.watch(selectionProvider);
-    final tokens = context.theme.appTokens;
+    final selectionPreferences = ref.watch(
+      canvasSelectionPreferencesProvider(widget.projectId),
+    );
+    final tokens = context.appTokens;
 
-    final byId = {for (final n in nodes) n.id: n};
-    final visibleNodeIds = _visibleNodeIds(nodes, byId);
+    final displayNodes = nodes
+        .where(
+          (node) =>
+              (selectionPreferences.showHidden ||
+              node.visible ||
+              selectedIds.contains(node.id)),
+        )
+        .toList(growable: false);
+    final treeNodes = <CanvasNode>[...displayNodes];
+    final templateOwnerByLayerId = <String, String>{};
+    for (final component in displayNodes) {
+      final payload = component.payload;
+      if (component.type != NodeType.component ||
+          payload is! ComponentPayload) {
+        continue;
+      }
+      for (var index = 0; index < payload.templateChildren.length; index++) {
+        final child = payload.templateChildren[index];
+        if (!selectionPreferences.showHidden && !child.visible) continue;
+        final layerId = _templateChildLayerId(component.id, index, child.id);
+        templateOwnerByLayerId[layerId] = component.id;
+        treeNodes.add(child.copyWith(id: layerId, parentId: component.id));
+      }
+    }
+    final byId = {for (final n in treeNodes) n.id: n};
+    final visibleNodeIds = _visibleNodeIds(treeNodes, byId);
     final childrenById = <String, List<CanvasNode>>{};
-    for (final n in nodes) {
+    for (final n in treeNodes) {
       if (!visibleNodeIds.contains(n.id)) continue;
       final p = n.parentId;
       if (p == null || !visibleNodeIds.contains(p)) continue;
@@ -106,7 +258,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     }
 
     final allRoots =
-        nodes
+        displayNodes
             .where((n) => n.parentId == null || !byId.containsKey(n.parentId))
             .toList()
           ..sort((a, b) => b.zIndex.compareTo(a.zIndex));
@@ -115,30 +267,159 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     return Container(
       width: widget.width,
       decoration: BoxDecoration(
-        color: tokens.panel,
+        color: tokens.canvas,
         border: Border(
-          right: BorderSide(color: tokens.panelBorder, width: 1.2),
+          right: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 14.0,
-              vertical: 12.0,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
             child: Row(
               children: [
-                Icon(Icons.layers_outlined, color: tokens.accent, size: 16),
-                const SizedBox(width: 8),
+                Icon(LucideIcons.layers, color: tokens.accent, size: 16),
+                const SizedBox(width: AppSpacing.sm),
                 const Expanded(child: UiSectionHeader(title: 'OBJECT TREE')),
+                UiMenuButton<String>(
+                  key: const Key('layers-selection-mode-menu'),
+                  tooltip: 'Selection mode',
+                  icon: LucideIcons.scan,
+                  items: [
+                    for (final mode in CanvasSelectionMode.values)
+                      UiMenuAction<String>(
+                        value: 'mode:${mode.name}',
+                        icon: mode == CanvasSelectionMode.selectThrough
+                            ? LucideIcons.layers
+                            : mode == CanvasSelectionMode.deep
+                            ? LucideIcons.gitBranch
+                            : LucideIcons.pointer,
+                        label: '${_selectionModeLabel(mode)} selection',
+                        selected: mode == selectionPreferences.mode,
+                      ),
+                    UiMenuAction<String>(
+                      value: 'toggle_locked',
+                      icon: LucideIcons.lock,
+                      label: selectionPreferences.showLocked
+                          ? 'Disable selecting locked objects'
+                          : 'Allow selecting locked objects',
+                      selected: selectionPreferences.showLocked,
+                    ),
+                    UiMenuAction<String>(
+                      value: 'toggle_hidden',
+                      icon: LucideIcons.eyeOff,
+                      label: selectionPreferences.showHidden
+                          ? 'Hide hidden layers'
+                          : 'Show hidden layers',
+                      selected: selectionPreferences.showHidden,
+                    ),
+                    if (selectionPreferences.isolateNodeId != null)
+                      const UiMenuAction<String>(
+                        value: 'clear_isolate',
+                        icon: LucideIcons.copy,
+                        label: 'Exit isolate mode',
+                      ),
+                  ],
+                  onSelected: (value) {
+                    final notifier = ref.read(
+                      canvasSelectionPreferencesProvider(
+                        widget.projectId,
+                      ).notifier,
+                    );
+                    if (value.startsWith('mode:')) {
+                      final modeName = value.substring(5);
+                      final mode = CanvasSelectionMode.values.firstWhere(
+                        (candidate) => candidate.name == modeName,
+                      );
+                      notifier.setMode(mode);
+                    } else if (value == 'toggle_locked') {
+                      notifier.setShowLocked(!selectionPreferences.showLocked);
+                    } else if (value == 'toggle_hidden') {
+                      notifier.setShowHidden(!selectionPreferences.showHidden);
+                    } else if (value == 'clear_isolate') {
+                      notifier.clearIsolate();
+                    }
+                  },
+                ),
+                if (widget.headerAction case final headerAction?) ...[
+                  const SizedBox(width: AppSpacing.xxs),
+                  headerAction,
+                ],
+                if (!widget.readOnly && selectedIds.length > 1)
+                  UiMenuButton<String>(
+                    key: const Key('layers-bulk-actions-menu'),
+                    tooltip: 'Selection actions',
+                    icon: LucideIcons.squareCheck,
+                    items: [
+                      const UiMenuAction<String>(
+                        value: 'rename',
+                        icon: LucideIcons.pencil,
+                        label: 'Rename selected',
+                      ),
+                      UiMenuAction<String>(
+                        value: 'lock',
+                        icon: LucideIcons.lock,
+                        label:
+                            displayNodes
+                                .where((node) => selectedIds.contains(node.id))
+                                .every((node) => node.locked)
+                            ? 'Unlock selected'
+                            : 'Lock selected',
+                      ),
+                      UiMenuAction<String>(
+                        value: 'visibility',
+                        icon: LucideIcons.eye,
+                        label:
+                            displayNodes
+                                .where((node) => selectedIds.contains(node.id))
+                                .every((node) => node.visible)
+                            ? 'Hide selected'
+                            : 'Show selected',
+                      ),
+                      for (final color in CanvasSelectionMath.layerColorPalette)
+                        UiMenuAction<String>(
+                          value: 'color:$color',
+                          icon: LucideIcons.paintbrush,
+                          label: 'Color ${_colorLabel(color)}',
+                        ),
+                      const UiMenuAction<String>(
+                        value: 'color:none',
+                        icon: LucideIcons.palette,
+                        label: 'Clear selected colors',
+                      ),
+                      const UiMenuAction<String>(
+                        value: 'delete',
+                        icon: LucideIcons.trash2,
+                        label: 'Delete selected',
+                        destructive: true,
+                      ),
+                    ],
+                    onSelected: (action) =>
+                        _performBulkAction(action, selectedIds, displayNodes),
+                  ),
+                if (selectionPreferences.isolateNodeId != null)
+                  UiIconButton(
+                    icon: LucideIcons.copy,
+                    tooltip: 'Exit isolate mode',
+                    size: UiButtonSize.sm,
+                    onPressed: ref
+                        .read(
+                          canvasSelectionPreferencesProvider(
+                            widget.projectId,
+                          ).notifier,
+                        )
+                        .clearIsolate,
+                  ),
               ],
             ),
           ),
-          Divider(height: 1, color: tokens.panelBorder),
+          Divider(height: AppBorder.thin, color: tokens.panelBorder),
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.sm,
+            ),
             child: Row(
               children: [
                 Expanded(
@@ -151,14 +432,14 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                 ),
                 if (_filterQuery.trim().isNotEmpty)
                   UiIconButton(
-                    icon: Icons.clear,
+                    icon: LucideIcons.x,
                     tooltip: 'Clear layer filter',
                     onPressed: _clearFilter,
                   ),
               ],
             ),
           ),
-          Divider(height: 1, color: tokens.panelBorder),
+          Divider(height: AppBorder.thin, color: tokens.panelBorder),
           Expanded(
             child: roots.isEmpty
                 ? Center(
@@ -166,7 +447,9 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                       _filterQuery.trim().isEmpty
                           ? 'No elements on canvas'
                           : 'No matching elements',
-                      style: TextStyle(color: tokens.textMuted, fontSize: 12),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
                     ),
                   )
                 : (widget.readOnly || _filterQuery.trim().isNotEmpty
@@ -176,6 +459,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                             roots[index],
                             childrenById,
                             selectedIds,
+                            templateOwnerByLayerId: templateOwnerByLayerId,
                             index: index,
                             rootIndex: null,
                             rootCount: 0,
@@ -193,6 +477,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                             roots[index],
                             childrenById,
                             selectedIds,
+                            templateOwnerByLayerId: templateOwnerByLayerId,
                             index: index,
                             rootIndex: index,
                             rootCount: roots.length,
@@ -208,6 +493,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     CanvasNode node,
     Map<String, List<CanvasNode>> childrenById,
     Set<String> selectedIds, {
+    required Map<String, String> templateOwnerByLayerId,
     required int index,
     required int? rootIndex,
     required int rootCount,
@@ -219,6 +505,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
         childrenById,
         selectedIds,
         0,
+        templateOwnerByLayerId: templateOwnerByLayerId,
         index: index,
         reorderIndex: rootIndex,
         reorderCount: rootCount,
@@ -231,180 +518,307 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     Map<String, List<CanvasNode>> childrenById,
     Set<String> selectedIds,
     int depth, {
+    required Map<String, String> templateOwnerByLayerId,
     int index = 0,
     int? reorderIndex,
     int reorderCount = 0,
   }) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final children = childrenById[node.id] ?? const <CanvasNode>[];
     final hasChildren = children.isNotEmpty;
     final isCollapsed = _collapsedIds.contains(node.id);
     final showChildren =
         hasChildren && (!isCollapsed || _filterQuery.trim().isNotEmpty);
-    final isSelected = selectedIds.contains(node.id);
+    final isTemplateChild = templateOwnerByLayerId.containsKey(node.id);
+    final isSelected =
+        selectedIds.contains(node.id) ||
+        selectedIds.contains(templateOwnerByLayerId[node.id]);
     final pinCount = node.pins.isNotEmpty
         ? node.pins.length
         : (node.type == NodeType.annotatedImage
               ? (node.payload as AnnotatedImagePayload).pins.length
               : 0);
+    final leadingControls = <Widget>[
+      if (reorderIndex != null)
+        ReorderableDragStartListener(
+          index: reorderIndex,
+          child: Padding(
+            padding: const EdgeInsets.only(
+              right: AppSpacing.xs + AppSpacing.xxs,
+            ),
+            child: Icon(LucideIcons.menu, size: 14, color: tokens.textMuted),
+          ),
+        ),
+      if (hasChildren)
+        UiIconButton(
+          icon: isCollapsed
+              ? LucideIcons.chevronRight
+              : LucideIcons.chevronDown,
+          tooltip: isCollapsed ? 'Expand layer' : 'Collapse layer',
+          size: UiButtonSize.sm,
+          onPressed: () => setState(() {
+            if (isCollapsed) {
+              _collapsedIds.remove(node.id);
+            } else {
+              _collapsedIds.add(node.id);
+            }
+          }),
+        )
+      else
+        Icon(
+          _getNodeIcon(node.type.name),
+          size: 15,
+          color: isSelected ? tokens.accent : tokens.textMuted,
+        ),
+      if (node.layerColor != null) ...[
+        const SizedBox(width: AppSpacing.xs),
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: Color(node.layerColor!),
+            shape: BoxShape.circle,
+          ),
+        ),
+      ],
+    ];
+    final selectionLabel = Expanded(
+      child: Focus(
+        key: ValueKey('layer-focus-${node.id}'),
+        onKeyEvent: (focusNode, event) {
+          if (event is KeyDownEvent &&
+              (event.logicalKey == LogicalKeyboardKey.enter ||
+                  event.logicalKey == LogicalKeyboardKey.space)) {
+            _selectLayerNode(node, templateOwnerByLayerId);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: MergeSemantics(
+          child: Semantics(
+            button: true,
+            selected: isSelected,
+            focusable: true,
+            child: UiPressable(
+              key: ValueKey('layer-selection-${node.id}'),
+              onTap: () => _selectLayerNode(node, templateOwnerByLayerId),
+              onDoubleTap: () => _focusNode(node, templateOwnerByLayerId),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _nodeLabel(node),
+                      semanticsLabel: node.locked
+                          ? '${_nodeLabel(node)} (${_typeLabel(node.type)}), locked'
+                          : '${_nodeLabel(node)} (${_typeLabel(node.type)})',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: isSelected ? tokens.text : tokens.textMuted,
+                        fontWeight: isSelected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                  if (node.locked)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        left: AppSpacing.xs,
+                        right: AppSpacing.xs,
+                      ),
+                      child: Tooltip(
+                        message: 'Locked layer',
+                        child: Icon(
+                          LucideIcons.lock,
+                          size: 12,
+                          color: tokens.warning,
+                        ),
+                      ),
+                    ),
+                  if (pinCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(right: AppSpacing.xs),
+                      child: Semantics(
+                        label: '$pinCount pinned annotations',
+                        child: ExcludeSemantics(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.pin,
+                                size: AppIconSize.small,
+                                color: tokens.warning,
+                              ),
+                              const SizedBox(width: AppSpacing.xxs),
+                              Text(
+                                '$pinCount',
+                                style: Theme.of(context).textTheme.labelSmall!
+                                    .copyWith(
+                                      color: tokens.warning,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final actionControls = <Widget>[
+      UiIconButton(
+        icon: LucideIcons.crosshair,
+        tooltip: 'Focus on canvas',
+        size: UiButtonSize.xs,
+        onPressed: () => _focusNode(node, templateOwnerByLayerId),
+      ),
+      if (reorderIndex != null) ...[
+        UiIconButton(
+          icon: LucideIcons.chevronUp,
+          tooltip: 'Move Up (Bring Forward)',
+          size: UiButtonSize.xs,
+          onPressed: reorderIndex > 0
+              ? () => ref
+                    .read(documentNodesProvider.notifier)
+                    .reorderRootNodes(reorderIndex, reorderIndex - 1)
+              : null,
+        ),
+        UiIconButton(
+          icon: LucideIcons.chevronDown,
+          tooltip: 'Move Down (Send Backward)',
+          size: UiButtonSize.xs,
+          onPressed: reorderIndex < reorderCount - 1
+              ? () => ref
+                    .read(documentNodesProvider.notifier)
+                    .reorderRootNodes(reorderIndex, reorderIndex + 1)
+              : null,
+        ),
+      ],
+      if (!widget.readOnly && !isTemplateChild)
+        UiMenuButton<String>(
+          tooltip: 'Object actions',
+          icon: LucideIcons.ellipsis,
+          items: [
+            UiMenuAction(
+              value: 'visibility',
+              icon: node.visible ? LucideIcons.eye : LucideIcons.eyeOff,
+              label: node.visible ? 'Hide' : 'Show',
+              selected: node.visible,
+            ),
+            UiMenuAction(
+              value: 'lock',
+              icon: node.locked ? LucideIcons.lock : LucideIcons.lockOpen,
+              label: node.locked ? 'Unlock' : 'Lock',
+              selected: node.locked,
+            ),
+            UiMenuAction(
+              value: 'isolate',
+              icon: LucideIcons.copy,
+              label: 'Isolate this layer',
+              selected:
+                  ref
+                      .read(
+                        canvasSelectionPreferencesProvider(widget.projectId),
+                      )
+                      .isolateNodeId ==
+                  node.id,
+            ),
+            const UiMenuAction(
+              value: 'rename',
+              icon: LucideIcons.pencil,
+              label: 'Rename',
+            ),
+            for (final color in CanvasSelectionMath.layerColorPalette)
+              UiMenuAction(
+                value: 'color:$color',
+                icon: LucideIcons.circle,
+                label: 'Layer color',
+                suffix: Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: Color(color),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                selected: node.layerColor == color,
+              ),
+            if (node.layerColor != null)
+              const UiMenuAction(
+                value: 'color:none',
+                icon: LucideIcons.palette,
+                label: 'Clear layer color',
+              ),
+            const UiMenuAction(
+              value: 'delete',
+              icon: LucideIcons.trash2,
+              label: 'Delete',
+              destructive: true,
+            ),
+          ],
+          onSelected: (action) => _performAction(action, node, selectedIds),
+        ),
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
           padding: EdgeInsets.only(
-            left: depth * 14.0,
-            right: 4,
-            top: 1,
-            bottom: 1,
+            left: depth * 14.0 + AppSpacing.xs,
+            right: AppSpacing.xs,
+            top: 1.5,
+            bottom: 1.5,
           ),
-          child: UiSurface(
-            padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 5.0),
-            color: isSelected ? tokens.accentSoft : Colors.transparent,
-            borderRadius: BorderRadius.circular(4),
-            bordered: isSelected,
-            child: Row(
-              children: [
-                if (reorderIndex != null)
-                  ReorderableDragStartListener(
-                    index: reorderIndex,
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 6.0),
-                      child: Icon(
-                        Icons.drag_handle,
-                        size: 14,
-                        color: tokens.textMuted,
-                      ),
-                    ),
-                  ),
-                if (hasChildren)
-                  UiIconButton(
-                    icon: isCollapsed ? Icons.chevron_right : Icons.expand_more,
-                    tooltip: isCollapsed ? 'Expand layer' : 'Collapse layer',
-                    size: FButtonSizeVariant.sm,
-                    onPressed: () => setState(() {
-                      if (isCollapsed) {
-                        _collapsedIds.remove(node.id);
-                      } else {
-                        _collapsedIds.add(node.id);
-                      }
-                    }),
-                  )
-                else
-                  Icon(
-                    _getNodeIcon(node.type.name),
-                    size: 15,
-                    color: isSelected ? tokens.accent : tokens.textMuted,
-                  ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _selectNode(node),
-                    onDoubleTap: () => _focusNode(node),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _nodeLabel(node),
-                            semanticsLabel:
-                                '${_nodeLabel(node)} (${_typeLabel(node.type)})',
-                            style: TextStyle(
-                              color: isSelected
-                                  ? tokens.text
-                                  : tokens.textMuted,
-                              fontSize: 11,
-                              fontWeight: isSelected
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                              letterSpacing: 0.8,
-                            ),
-                            overflow: TextOverflow.ellipsis,
+          child: AppInteractiveRow(
+            selected: isSelected,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xs + AppSpacing.xxs,
+              vertical: AppSpacing.xs,
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth < AppBreakpoints.compact) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(children: [...leadingControls, selectionLabel]),
+                      if (actionControls.isNotEmpty)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Wrap(
+                            spacing: AppSpacing.xxs,
+                            children: actionControls,
                           ),
                         ),
-                        if (pinCount > 0)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: Text(
-                              '📌 $pinCount',
-                              style: TextStyle(
-                                color: tokens.warning,
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                UiIconButton(
-                  icon: Icons.center_focus_strong,
-                  tooltip: 'Focus on canvas',
-                  size: FButtonSizeVariant.sm,
-                  onPressed: () => _focusNode(node),
-                ),
-                if (reorderIndex != null) ...[
-                  UiIconButton(
-                    icon: Icons.keyboard_arrow_up,
-                    tooltip: 'Move Up (Bring Forward)',
-                    size: FButtonSizeVariant.sm,
-                    onPressed: reorderIndex > 0
-                        ? () => ref
-                              .read(documentNodesProvider.notifier)
-                              .reorderRootNodes(reorderIndex, reorderIndex - 1)
-                        : null,
-                  ),
-                  UiIconButton(
-                    icon: Icons.keyboard_arrow_down,
-                    tooltip: 'Move Down (Send Backward)',
-                    size: FButtonSizeVariant.sm,
-                    onPressed: reorderIndex < reorderCount - 1
-                        ? () => ref
-                              .read(documentNodesProvider.notifier)
-                              .reorderRootNodes(reorderIndex, reorderIndex + 1)
-                        : null,
-                  ),
-                ],
-                if (!widget.readOnly)
-                  UiMenuButton<String>(
-                    tooltip: 'Object actions',
-                    icon: Icons.more_horiz,
-                    items: [
-                      UiMenuAction(
-                        value: 'visibility',
-                        icon: node.visible
-                            ? Icons.visibility_outlined
-                            : Icons.visibility_off_outlined,
-                        label: node.visible ? 'Hide' : 'Show',
-                        selected: node.visible,
-                      ),
-                      UiMenuAction(
-                        value: 'lock',
-                        icon: node.locked
-                            ? Icons.lock
-                            : Icons.lock_open_outlined,
-                        label: node.locked ? 'Unlock' : 'Lock',
-                        selected: node.locked,
-                      ),
-                      const UiMenuAction(
-                        value: 'delete',
-                        icon: Icons.delete_outline,
-                        label: 'Delete',
-                        destructive: true,
-                      ),
                     ],
-                    onSelected: (action) =>
-                        _performAction(action, node, selectedIds),
-                  ),
-              ],
+                  );
+                }
+                return Row(
+                  children: [
+                    ...leadingControls,
+                    selectionLabel,
+                    ...actionControls,
+                  ],
+                );
+              },
             ),
           ),
         ),
         if (showChildren)
           ...children.map(
-            (child) =>
-                _buildNodeRow(child, childrenById, selectedIds, depth + 1),
+            (child) => _buildNodeRow(
+              child,
+              childrenById,
+              selectedIds,
+              depth + 1,
+              templateOwnerByLayerId: templateOwnerByLayerId,
+            ),
           ),
       ],
     );
@@ -417,6 +831,25 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       notifier.updateNode(node.copyWith(visible: !node.visible));
     } else if (action == 'lock') {
       notifier.updateNode(node.copyWith(locked: !node.locked));
+    } else if (action == 'isolate') {
+      final preferences = ref.read(
+        canvasSelectionPreferencesProvider(widget.projectId),
+      );
+      final selectionNotifier = ref.read(
+        canvasSelectionPreferencesProvider(widget.projectId).notifier,
+      );
+      if (preferences.isolateNodeId == node.id) {
+        selectionNotifier.clearIsolate();
+      } else {
+        selectionNotifier.setIsolateNode(node.id);
+      }
+    } else if (action == 'rename') {
+      _renameNode(node);
+    } else if (action.startsWith('color:')) {
+      final value = action.substring(6);
+      notifier.setLayerColor([
+        node.id,
+      ], value == 'none' ? null : int.tryParse(value));
     } else if (action == 'delete') {
       notifier.deleteNodes([node.id]);
       if (selectedIds.contains(node.id)) {
@@ -424,6 +857,140 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       }
     }
   }
+
+  void _performBulkAction(
+    String action,
+    Set<String> selectedIds,
+    List<CanvasNode> availableNodes,
+  ) {
+    if (widget.readOnly) return;
+    final ids = selectedIds.toList(growable: false);
+    final targets = availableNodes
+        .where((node) => selectedIds.contains(node.id))
+        .toList(growable: false);
+    if (targets.length < 2) return;
+    final notifier = ref.read(documentNodesProvider.notifier);
+
+    if (action == 'rename') {
+      unawaited(_renameSelectedNodes(targets));
+      return;
+    }
+    if (action == 'lock') {
+      notifier.setLocked(ids, targets.any((node) => !node.locked));
+      return;
+    }
+    if (action == 'visibility') {
+      notifier.setVisible(ids, targets.any((node) => !node.visible));
+      return;
+    }
+    if (action.startsWith('color:')) {
+      final raw = action.substring(6);
+      notifier.setLayerColor(ids, raw == 'none' ? null : int.tryParse(raw));
+      return;
+    }
+    if (action == 'delete') {
+      unawaited(_deleteSelectedNodes(ids));
+    }
+  }
+
+  Future<void> _renameSelectedNodes(List<CanvasNode> nodes) async {
+    final value = await showUiDialog<String>(
+      context: context,
+      builder: (_) => const _LayerRenameDialog(
+        key: ValueKey('bulk-rename-dialog'),
+        title: 'Rename selected layers',
+        fieldLabel: 'Name pattern',
+        initialValue: 'Layer {index:02}',
+        hint: 'Layer {index:02}',
+        description: '{index}, {index:02}, {name}, or # are supported.',
+      ),
+    );
+    final resultPattern = value?.trim();
+    if (!mounted || resultPattern == null || resultPattern.isEmpty) return;
+    final ordered = List<CanvasNode>.from(nodes)
+      ..sort((left, right) {
+        final z = right.zIndex.compareTo(left.zIndex);
+        return z == 0 ? left.id.compareTo(right.id) : z;
+      });
+    ref
+        .read(documentNodesProvider.notifier)
+        .renameNodes(CanvasSelectionMath.batchRename(ordered, resultPattern));
+  }
+
+  Future<void> _deleteSelectedNodes(List<String> ids) async {
+    final confirmed = await showUiDialog<bool>(
+      context: context,
+      builder: (dialogContext) => UiDialog(
+        semanticsLabel: 'Delete selected layers',
+        constraints: AppResponsive.dialogConstraints(
+          dialogContext,
+          maxWidth: 420,
+          maxHeight: 240,
+        ),
+        builder: (context, style) => Padding(
+          padding: AppResponsive.dialogPadding(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Delete selected layers?', style: style.titleTextStyle),
+              const SizedBox(height: AppSpacing.md),
+              Text('${ids.length} layers will be removed.'),
+              const SizedBox(height: AppSpacing.md),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  UiButton(
+                    variant: UiButtonVariant.ghost,
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('Cancel'),
+                  ),
+                  UiButton(
+                    variant: UiButtonVariant.destructive,
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('Delete'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    ref.read(documentNodesProvider.notifier).deleteNodes(ids);
+    final remaining = ref
+        .read(documentNodesProvider)
+        .where((node) => ids.contains(node.id))
+        .map((node) => node.id)
+        .toList(growable: false);
+    ref.read(selectionProvider.notifier).selectAll(remaining);
+  }
+
+  String _colorLabel(int color) =>
+      '#${color.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+
+  Future<void> _renameNode(CanvasNode node) async {
+    final value = await showUiDialog<String>(
+      context: context,
+      builder: (_) => _LayerRenameDialog(
+        title: 'Rename layer',
+        fieldLabel: 'Layer name',
+        initialValue: _nodeLabel(node),
+      ),
+    );
+    final name = value?.trim();
+    if (!mounted || name == null || name.isEmpty) return;
+    ref.read(documentNodesProvider.notifier).renameNodes({node.id: name});
+  }
+
+  String _selectionModeLabel(CanvasSelectionMode mode) => switch (mode) {
+    CanvasSelectionMode.direct => 'Direct',
+    CanvasSelectionMode.deep => 'Deep',
+    CanvasSelectionMode.selectThrough => 'Select-through',
+  };
 
   String _nodeLabel(CanvasNode node) {
     final explicit = node.name?.trim();
@@ -499,67 +1066,67 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
   IconData _getNodeIcon(String type) {
     switch (type) {
       case 'rectangle':
-        return Icons.crop_square;
+        return LucideIcons.square;
       case 'ellipse':
-        return Icons.circle_outlined;
+        return LucideIcons.circle;
       case 'diamond':
-        return Icons.change_history;
+        return LucideIcons.triangle;
       case 'cylinder':
-        return Icons.storage_outlined;
+        return LucideIcons.inbox;
       case 'parallelogram':
-        return Icons.view_sidebar_outlined;
+        return LucideIcons.panelLeft;
       case 'line':
-        return Icons.horizontal_rule;
+        return LucideIcons.minus;
       case 'arrow':
-        return Icons.arrow_right_alt;
+        return LucideIcons.arrowRight;
       case 'stickyNote':
-        return Icons.sticky_note_2_outlined;
+        return LucideIcons.fileText;
       case 'text':
-        return Icons.title;
+        return LucideIcons.type;
       case 'frame':
-        return Icons.crop_free;
+        return LucideIcons.focus;
       case 'image':
-        return Icons.image_outlined;
+        return LucideIcons.image;
       case 'vectorPath':
-        return Icons.colorize;
+        return LucideIcons.pipette;
       case 'component':
-        return Icons.widgets_outlined;
+        return LucideIcons.box;
       case 'group':
-        return Icons.folder_outlined;
+        return LucideIcons.folder;
       case 'drawing':
-        return Icons.draw_outlined;
+        return LucideIcons.penLine;
       case 'drawingPaper':
-        return Icons.description_outlined;
+        return LucideIcons.fileText;
       case 'fileCard':
-        return Icons.insert_drive_file_outlined;
+        return LucideIcons.file;
       case 'model3d':
-        return Icons.view_in_ar_outlined;
+        return LucideIcons.package;
       case 'linkCard':
-        return Icons.link;
+        return LucideIcons.link;
       case 'videoCard':
-        return Icons.video_library_outlined;
+        return LucideIcons.film;
       case 'audioCard':
-        return Icons.audiotrack_outlined;
+        return LucideIcons.music;
       case 'mapCard':
-        return Icons.map_outlined;
+        return LucideIcons.map;
       case 'document':
-        return Icons.article_outlined;
+        return LucideIcons.fileText;
       case 'embed':
-        return Icons.public;
+        return LucideIcons.globe;
       case 'sketchCard':
-        return Icons.gesture;
+        return LucideIcons.penTool;
       case 'annotatedImage':
-        return Icons.image_search_outlined;
+        return LucideIcons.search;
       case 'columnContainer':
-        return Icons.view_column_outlined;
+        return LucideIcons.columns3;
       case 'nestedBoard':
-        return Icons.dashboard_outlined;
+        return LucideIcons.layoutGrid;
       case 'tableGrid':
-        return Icons.table_chart_outlined;
+        return LucideIcons.table;
       case 'todoList':
-        return Icons.checklist;
+        return LucideIcons.squareCheck;
       default:
-        return Icons.layers;
+        return LucideIcons.layers;
     }
   }
 }

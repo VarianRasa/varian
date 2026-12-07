@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:web/web.dart' as web;
 import 'package:uuid/uuid.dart';
 
+import '../../../domain/models/durable_asset_reference.dart';
 import 'video_artifact_store_types.dart';
 
 final Map<String, Uint8List> _webVideoBytes = {};
@@ -16,25 +17,8 @@ const _databaseVersion = 1;
 VideoArtifactStore createPlatformVideoArtifactStore() =>
     WebVideoArtifactStore();
 
-Future<VideoArtifact?> hydratePlatformVideoArtifact(String reference) async {
-  if (!reference.startsWith('varian-video://')) return null;
-  final store = WebVideoArtifactStore();
-  final bytes = await store._readPersistent(reference);
-  if (bytes == null) return null;
-  final safeName = sanitizeVideoFileName(reference.split('/').last);
-  final blob = web.Blob(
-    [bytes.toJS].toJS,
-    web.BlobPropertyBag(type: 'video/mp4'),
-  );
-  final url = web.URL.createObjectURL(blob);
-  _webVideoBytes[url] = bytes;
-  return VideoArtifact(
-    url: url,
-    reference: reference,
-    bytes: bytes,
-    fileName: safeName,
-  );
-}
+Future<VideoArtifact?> hydratePlatformVideoArtifact(String reference) =>
+    WebVideoArtifactStore().hydrate(reference);
 
 Future<void> disposePlatformHydratedVideoArtifact(VideoArtifact artifact) =>
     WebVideoArtifactStore().dispose(artifact);
@@ -60,6 +44,26 @@ class WebVideoArtifactStore implements VideoArtifactStore {
       reference: reference,
       bytes: Uint8List.fromList(bytes),
       fileName: safeName,
+    );
+  }
+
+  @override
+  Future<VideoArtifact?> hydrate(String reference, {String? fileName}) async {
+    final normalized = validVideoArtifactReference(reference);
+    if (normalized == null) return null;
+    final bytes = await _readPersistent(normalized);
+    if (bytes == null || bytes.isEmpty) return null;
+    final blob = web.Blob(
+      [bytes.toJS].toJS,
+      web.BlobPropertyBag(type: 'video/mp4'),
+    );
+    final url = web.URL.createObjectURL(blob);
+    _webVideoBytes[url] = bytes;
+    return VideoArtifact(
+      url: url,
+      reference: normalized,
+      bytes: bytes,
+      fileName: sanitizeVideoFileName(fileName ?? normalized.split('/').last),
     );
   }
 

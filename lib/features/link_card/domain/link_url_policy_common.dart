@@ -33,6 +33,44 @@ Uri normalizeLinkUrl(String input) {
   return normalized;
 }
 
+bool isDirectImageUrl(String? value) {
+  final uri = Uri.tryParse(value?.trim() ?? '');
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return false;
+  }
+  return RegExp(
+    r'\.(?:apng|avif|gif|jpe?g|png|webp)$',
+  ).hasMatch(uri.path.toLowerCase());
+}
+
+bool isDirectVideoUrl(String? value) {
+  final uri = Uri.tryParse(value?.trim() ?? '');
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return false;
+  }
+  return RegExp(
+    r'\.(?:avi|m4v|mkv|mov|mp4|ogv|webm)$',
+  ).hasMatch(uri.path.toLowerCase());
+}
+
+bool isDirectAudioUrl(String? value) {
+  final uri = Uri.tryParse(value?.trim() ?? '');
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return false;
+  }
+  return RegExp(
+    r'\.(?:aac|flac|m4a|mp3|ogg|opus|wav)$',
+  ).hasMatch(uri.path.toLowerCase());
+}
+
+bool isDirectPdfUrl(String? value) {
+  final uri = Uri.tryParse(value?.trim() ?? '');
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return false;
+  }
+  return uri.path.toLowerCase().endsWith('.pdf');
+}
+
 bool isPrivateLiteralHost(String host) {
   final ipv4 = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').firstMatch(host);
   if (ipv4 != null) {

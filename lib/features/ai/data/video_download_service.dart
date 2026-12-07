@@ -1,11 +1,9 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:http/http.dart' as http;
 
+import '../../../domain/models/durable_asset_reference.dart';
 import 'video_artifact_store.dart';
-import 'video_artifact_store_types.dart';
 import 'video_media_validation.dart';
 
 class VideoDownloadArtifact {
@@ -17,17 +15,17 @@ class VideoDownloadArtifact {
 
 class VideoDownloadService {
   final Future<void> Function(String fileName, Uint8List bytes) _saveBytes;
-  final http.Client? _client;
 
   VideoDownloadService({
     Future<void> Function(String fileName, Uint8List bytes)? saveBytes,
-    this._client,
+    Object? client,
   }) : _saveBytes = saveBytes ?? _saveWithPicker;
 
   Future<void> downloadSource({
     required String fileName,
     String? path,
     String? url,
+    String? videoArtifactReference,
     Uint8List? bytes,
     VideoArtifactStore? store,
   }) async {
@@ -39,6 +37,28 @@ class VideoDownloadService {
       return;
     }
     final artifactStore = store;
+    final validReference = validVideoArtifactReference(videoArtifactReference);
+    if (validReference != null && artifactStore != null) {
+      final hydrated = await artifactStore.hydrate(
+        validReference,
+        fileName: fileName,
+      );
+      final stored = hydrated == null
+          ? await artifactStore.read(
+              VideoArtifact(
+                path: path,
+                reference: validReference,
+                fileName: fileName,
+              ),
+            )
+          : await artifactStore.read(hydrated);
+      if (stored != null) {
+        await download(
+          VideoDownloadArtifact(fileName: fileName, bytes: stored),
+        );
+        return;
+      }
+    }
     if (path != null && artifactStore != null) {
       final stored = await artifactStore.read(
         VideoArtifact(path: path, fileName: fileName),
@@ -61,40 +81,17 @@ class VideoDownloadService {
         return;
       }
     }
-    if (url != null && url.startsWith('data:video/')) {
-      final comma = url.indexOf(',');
-      if (comma >= 0 && url.substring(0, comma).contains(';base64')) {
-        final encoded = url.substring(comma + 1);
-        await download(
-          VideoDownloadArtifact(
-            fileName: fileName,
-            bytes: Uint8List.fromList(base64Decode(encoded)),
-          ),
-        );
-        return;
-      }
+    if (videoArtifactReference != null && validReference == null) {
+      throw StateError('Video artifact reference is invalid.');
     }
-    if (url != null) {
-      final uri = Uri.tryParse(url);
-      if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
-        throw StateError('Video download URL is invalid.');
-      }
-      final client = _client ?? http.Client();
-      try {
-        final response = await client
-            .get(uri)
-            .timeout(const Duration(seconds: 30));
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw StateError('Video download failed.');
-        }
-        validateVideoArtifactBytes(response.bodyBytes);
-        await download(
-          VideoDownloadArtifact(fileName: fileName, bytes: response.bodyBytes),
-        );
-        return;
-      } finally {
-        if (_client == null) client.close();
-      }
+    if (validReference != null && artifactStore == null) {
+      throw StateError('Video artifact store is unavailable.');
+    }
+    if (url != null && url.trim().isNotEmpty) {
+      // Runtime delivery URLs, including signed URLs and provider URLs, are
+      // intentionally not a download source. Resolve the durable reference or
+      // pass hydrated bytes from the render boundary instead.
+      throw StateError('Video download requires an owned artifact.');
     }
     throw StateError('Video artifact is no longer available.');
   }

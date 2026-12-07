@@ -3,6 +3,7 @@ import '../../domain/models/document.dart';
 import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
 import '../../domain/models/vector_path_payload.dart';
+import '../canvas/commands/command_replay.dart';
 
 enum BooleanOp { union, subtract, intersect }
 
@@ -58,33 +59,7 @@ class VectorGeometryHelper {
       case NodeType.vectorPath:
         if (node.payload is VectorPathPayload) {
           final p = node.payload as VectorPathPayload;
-          if (p.points.isNotEmpty) {
-            path.moveTo(
-              node.x + p.points.first.point.dx,
-              node.y + p.points.first.point.dy,
-            );
-            for (int i = 1; i < p.points.length; i++) {
-              final prevPt = p.points[i - 1];
-              final currPt = p.points[i];
-              final cp1 = Offset(
-                node.x + prevPt.point.dx + prevPt.handleOut.dx,
-                node.y + prevPt.point.dy + prevPt.handleOut.dy,
-              );
-              final cp2 = Offset(
-                node.x + currPt.point.dx + currPt.handleIn.dx,
-                node.y + currPt.point.dy + currPt.handleIn.dy,
-              );
-              path.cubicTo(
-                cp1.dx,
-                cp1.dy,
-                cp2.dx,
-                cp2.dy,
-                node.x + currPt.point.dx,
-                node.y + currPt.point.dy,
-              );
-            }
-            if (p.isClosed) path.close();
-          }
+          return p.toPath().shift(Offset(node.x, node.y));
         }
         break;
       default:
@@ -101,12 +76,14 @@ class DocumentSnapshotRecord {
   final String description;
   final DateTime timestamp;
   final CanvasDocument document;
+  final CommandReplayLog? commandReplay;
 
   DocumentSnapshotRecord({
     required this.id,
     required this.description,
     required this.timestamp,
     required this.document,
+    this.commandReplay,
   });
 
   Map<String, dynamic> toJson() => {
@@ -114,6 +91,15 @@ class DocumentSnapshotRecord {
     'description': description,
     'timestamp': timestamp.toIso8601String(),
     'document': document.toJson(),
+    if (commandReplay != null) 'commandReplay': commandReplay!.toJson(),
+  };
+
+  Map<String, dynamic> toPersistenceJson() => {
+    'id': id,
+    'description': description,
+    'timestamp': timestamp.toIso8601String(),
+    'document': document.toPersistenceJson(),
+    if (commandReplay != null) 'commandReplay': commandReplay!.toJson(),
   };
 
   factory DocumentSnapshotRecord.fromJson(Map<String, dynamic> json) =>
@@ -124,5 +110,10 @@ class DocumentSnapshotRecord {
         document: CanvasDocument.fromJson(
           json['document'] as Map<String, dynamic>,
         ),
+        commandReplay: json['commandReplay'] is Map
+            ? CommandReplayLog.fromJson(
+                Map<String, dynamic>.from(json['commandReplay'] as Map),
+              )
+            : null,
       );
 }

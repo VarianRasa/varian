@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../app/widgets/forui_primitives.dart';
+import '../../../app/widgets/ui_primitives.dart';
 import '../export_presets.dart';
 
 /// Presents the canonical document export presets without performing export

@@ -1,16 +1,20 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../app/localization/app_localizations.dart';
 import '../../../app/supabase_bootstrap.dart';
+import '../../../app/responsive.dart';
 import '../../../app/theme.dart';
-import '../../../app/widgets/forui_primitives.dart';
+import '../../../app/workspace_timestamp.dart';
+import '../../../app/widgets/ui_primitives.dart';
 import '../../../data/local/account_scoped_local_storage.dart';
+import '../../../data/local/durable/project_session.dart';
 import '../../../data/local/local_storage_service.dart';
 import '../../../data/remote/supabase_service.dart';
 import '../../../domain/models/collaboration.dart';
@@ -18,6 +22,7 @@ import '../../../domain/models/document.dart';
 import '../../../domain/models/design_tokens.dart';
 import '../../auth/state/auth_provider.dart';
 import '../../canvas/presentation/canvas_screen.dart';
+import '../../capture/domain/capture_canvas_handoff.dart';
 import '../../canvas/state/autosave_controller.dart';
 import '../../canvas/state/design_token_provider.dart';
 import '../../canvas/state/document_assets_provider.dart';
@@ -32,18 +37,20 @@ import '../state/home_provider.dart';
 ///
 /// Local metadata and documents are loaded before the editor is built, so a
 /// direct route or browser refresh does not depend on an authenticated cloud
-/// session. A cloud snapshot is only attempted when a local project is not
-/// present and an authenticated client is already available.
+/// session. Owner snapshots are read only after server ownership verification;
+/// collaboration snapshots are deferred until membership is verified.
 class ProjectRouteScreen extends ConsumerStatefulWidget {
   const ProjectRouteScreen({
     required this.projectId,
     this.collaborationRole,
+    this.captureHandoff,
     this.editorBuilder,
     super.key,
   });
 
   final String projectId;
   final CollaborationRole? collaborationRole;
+  final CaptureCanvasHandoff? captureHandoff;
   final Widget Function(
     String projectId,
     String projectName,
@@ -55,13 +62,32 @@ class ProjectRouteScreen extends ConsumerStatefulWidget {
   ConsumerState<ProjectRouteScreen> createState() => _ProjectRouteScreenState();
 }
 
+final projectRouteTransitionRecoveryProvider =
+    StateProvider.family<ProjectRouteTransitionRecovery?, String>(
+      (ref, projectId) => null,
+    );
+
+class ProjectRouteTransitionRecovery {
+  const ProjectRouteTransitionRecovery({
+    required this.document,
+    required this.accountId,
+  });
+
+  final CanvasDocument document;
+  final String? accountId;
+}
+
 class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
   LocalProjectMetadata? _metadata;
+  CanvasDocument? _loadedDocument;
   String? _loadedCloudAccountId;
   String? _loadingCloudAccountId;
   Object? _loadError;
   bool _loading = true;
   bool _requiresCloudAuth = false;
+  CanvasDocument? _pendingTransitionDocument;
+  bool _authTransitionInFlight = false;
+  bool _recoveringTransitionDocument = false;
   int _loadGeneration = 0;
 
   @override
@@ -75,11 +101,44 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.projectId != widget.projectId ||
         oldWidget.collaborationRole != widget.collaborationRole) {
-      unawaited(_loadProject());
+      unawaited(_flushBeforeReload(oldWidget.projectId));
     }
   }
 
+  Future<void> _flushBeforeReload(String previousProjectId) async {
+    if (previousProjectId != widget.projectId) {
+      await _prepareProjectSwitch(previousProjectId);
+    }
+    if (!mounted) return;
+    await _loadProject();
+  }
+
   Future<void> _loadProject() async {
+    final projectId = widget.projectId.trim();
+    final savedRecovery = ref.read(
+      projectRouteTransitionRecoveryProvider(projectId),
+    );
+    if (savedRecovery != null) {
+      _pendingTransitionDocument = savedRecovery.document;
+    }
+    if (_pendingTransitionDocument?.projectId == projectId) {
+      if (!mounted) return;
+      setState(() {
+        _metadata = null;
+        _loadedDocument = null;
+        _loadedCloudAccountId = null;
+        _loadError = const _UnsavedTransitionException();
+        _loading = false;
+      });
+      final currentAccountId =
+          ref.read(supabaseClientProvider)?.auth.currentUser?.id ??
+          ref.read(supabaseClientProvider)?.auth.currentSession?.user.id;
+      if (currentAccountId != null &&
+          currentAccountId == savedRecovery?.accountId) {
+        unawaited(_recoverTransitionDocument());
+      }
+      return;
+    }
     final generation = ++_loadGeneration;
     final client = ref.read(supabaseClientProvider);
     _loadingCloudAccountId =
@@ -102,47 +161,95 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
         throw const _ProjectNotFoundException();
       }
       final storage = ref.read(localStorageServiceProvider);
+      final durableSession = ref.read(projectSessionProvider(projectId));
       final projects = await storage.getProjects();
       var metadata = projects.cast<LocalProjectMetadata?>().firstWhere(
         (project) => project?.id == projectId,
         orElse: () => null,
       );
+      final legacyMetadata = metadata;
+      if (legacyMetadata != null &&
+          legacyMetadata.name == 'Untitled Doc' &&
+          !legacyMetadata.isCollaborationRoom &&
+          (legacyMetadata.cloudOwnerId == null ||
+              (legacyMetadata.cloudOwnerId == _loadingCloudAccountId &&
+                  _cloudAccountIsCurrent(legacyMetadata.cloudOwnerId)))) {
+        final renamed = legacyMetadata.copyWith(
+          name: formatWorkspaceTimestamp(legacyMetadata.createdAt),
+          cloudMetadataSyncPending: legacyMetadata.cloudOwnerId != null
+              ? true
+              : legacyMetadata.cloudMetadataSyncPending,
+        );
+        final saved = await storage.saveProjectMetadataIfRevisionUnchanged(
+          renamed,
+          expectedRevision: legacyMetadata.localMetadataRevision,
+          shouldWrite: legacyMetadata.cloudOwnerId == null
+              ? null
+              : () => _cloudAccountIsCurrent(legacyMetadata.cloudOwnerId),
+        );
+        if (saved) metadata = renamed;
+      }
       if (await storage.requiresAccountScopedCollaborationRejoin(projectId)) {
         throw const _ProjectMembershipRequiredException();
       }
+      if (metadata == null) throw const _ProjectNotFoundException();
       CanvasDocument? document;
-      final localCollaborationProject = metadata?.isCollaborationRoom == true;
-      final cloudProject =
-          widget.collaborationRole != null || localCollaborationProject;
-      if (generation != _loadGeneration) return;
+      final collaborationProject =
+          widget.collaborationRole != null ||
+          metadata.collaborationRole != null ||
+          metadata.isCollaborationRoom;
+      final cloudBackedProject = metadata.cloudOwnerId != null;
+      final cloudProject = collaborationProject || cloudBackedProject;
+      if (generation != _loadGeneration ||
+          widget.projectId.trim() != projectId) {
+        return;
+      }
       _requiresCloudAuth = cloudProject;
       String? expectedCloudAccountId;
 
-      if (metadata != null) {
+      if (cloudProject) {
         final authState = ref.read(authUserProvider);
-        if (cloudProject && authState.hasValue && authState.value == null) {
+        if (authState.hasValue && authState.value == null) {
           throw const _ProjectAuthRequiredException();
         }
         expectedCloudAccountId = authState.value?.id;
-        if (!cloudProject) {
-          document = await storage.loadDocument(projectId);
-        } else {
-          var client = ref.read(supabaseClientProvider);
-          if (client == null) {
-            await defaultSupabaseBootstrap.ensureReady(explicit: true);
-            ref.invalidate(supabaseClientProvider);
-            client = ref.read(supabaseClientProvider);
+        var client = ref.read(supabaseClientProvider);
+        if (client == null) {
+          await defaultSupabaseBootstrap.ensureReady(explicit: true);
+          ref.invalidate(supabaseClientProvider);
+          client = ref.read(supabaseClientProvider);
+        }
+        expectedCloudAccountId ??= client?.auth.currentUser?.id;
+        expectedCloudAccountId ??= client?.auth.currentSession?.user.id;
+        if (client?.auth.currentUser == null ||
+            !_cloudAccountIsCurrent(expectedCloudAccountId)) {
+          throw const _ProjectAuthRequiredException();
+        }
+
+        final sync = ref.read(supabaseSyncServiceProvider);
+        if (collaborationProject) {
+          final roomCode = metadata.collaborationRoomCode?.trim() ?? '';
+          if (!CanvasRoom.isValidRoomCode(roomCode)) {
+            throw const _ProjectMembershipRequiredException();
           }
-          expectedCloudAccountId ??= client?.auth.currentUser?.id;
-          if (client?.auth.currentUser == null) {
-            throw const _ProjectAuthRequiredException();
-          }
+          final room = await sync.joinCollaborationRoom(
+            roomCode: roomCode,
+            displayName: 'Collaborator',
+            expectedUserId: expectedCloudAccountId,
+          );
           if (!_cloudAccountIsCurrent(expectedCloudAccountId)) {
             throw const _ProjectAuthRequiredException();
           }
+          if (room.projectId != projectId) {
+            throw const _ProjectMembershipRequiredException();
+          }
+          metadata = metadata.copyWith(collaborationRole: room.role);
           try {
             document = await _fetchCloudDocument(projectId);
           } catch (_) {
+            if (!_cloudAccountIsCurrent(expectedCloudAccountId)) {
+              throw const _ProjectAuthRequiredException();
+            }
             throw const _ProjectUnavailableException();
           }
           if (!_cloudAccountIsCurrent(expectedCloudAccountId)) {
@@ -151,44 +258,65 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
           if (document == null) {
             throw const _ProjectUnavailableException();
           }
-        }
-      } else {
-        var client = ref.read(supabaseClientProvider);
-        if (widget.collaborationRole != null && client == null) {
-          await defaultSupabaseBootstrap.ensureReady(explicit: true);
-          ref.invalidate(supabaseClientProvider);
-          client = ref.read(supabaseClientProvider);
-        }
-        expectedCloudAccountId ??= client?.auth.currentUser?.id;
-        if (widget.collaborationRole != null &&
-            client?.auth.currentUser == null) {
-          throw const _ProjectAuthRequiredException();
-        }
-        if (client?.auth.currentUser != null) {
+        } else if (cloudBackedProject) {
+          final ownerAccountId = expectedCloudAccountId;
+          if (ownerAccountId == null ||
+              metadata.cloudOwnerId != ownerAccountId) {
+            throw const _ProjectAuthRequiredException();
+          }
+          await _verifyCloudProjectOwnership(sync, projectId, ownerAccountId);
           if (!_cloudAccountIsCurrent(expectedCloudAccountId)) {
             throw const _ProjectAuthRequiredException();
           }
+
+          // Durable project records are authoritative. SharedPreferences is a
+          // compatibility fallback for projects written before the durable
+          // store was introduced.
+          document = await durableSession.loadDocument();
+          document ??= await storage.loadDocument(projectId);
+          CanvasDocument? cloudDocument;
           try {
-            document = await _fetchCloudDocument(projectId);
+            cloudDocument = await _fetchCloudDocument(
+              projectId,
+              includeCollaborationSnapshot: false,
+            );
+            if (!_cloudAccountIsCurrent(expectedCloudAccountId)) {
+              throw const _ProjectAuthRequiredException();
+            }
           } catch (_) {
+            if (!_cloudAccountIsCurrent(expectedCloudAccountId)) {
+              throw const _ProjectAuthRequiredException();
+            }
             throw const _ProjectUnavailableException();
           }
-          if (!_cloudAccountIsCurrent(expectedCloudAccountId)) {
-            throw const _ProjectAuthRequiredException();
-          }
-          if (document != null) {
-            final now = DateTime.now();
-            metadata = LocalProjectMetadata(
-              id: projectId,
-              name: 'Untitled Project',
-              createdAt: now,
-              updatedAt: now,
-            );
-          }
-        }
-      }
 
-      if (metadata == null) throw const _ProjectNotFoundException();
+          if (document != null && cloudDocument != null) {
+            if (!_sameDocumentContent(document, cloudDocument)) {
+              throw const _ProjectConflictException();
+            }
+            // Matching snapshots are equivalent regardless of client clocks.
+            // Prefer the cloud copy as the verified canonical read without
+            // making a timestamp-based choice between divergent content.
+            document = cloudDocument;
+          } else if (document == null && cloudDocument != null) {
+            if (!_cloudAccountIsCurrent(expectedCloudAccountId)) {
+              throw const _ProjectAuthRequiredException();
+            }
+            document = cloudDocument;
+            await storage.saveDocument(cloudDocument);
+          } else if (document != null && cloudDocument == null) {
+            // A missing cloud snapshot is not proof that a local snapshot is
+            // safe to upload; require an explicit adoption flow instead.
+            throw const _ProjectConflictException();
+          }
+        } else {
+          throw const _ProjectAuthRequiredException();
+        }
+      } else {
+        // Local-only projects must remain available without cloud setup.
+        document = await durableSession.loadDocument();
+        document ??= await storage.loadDocument(projectId);
+      }
       final resolvedAuth = ref.read(authUserProvider);
       if (_requiresCloudAuth &&
           (resolvedAuth.hasValue && resolvedAuth.value == null ||
@@ -198,6 +326,7 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
       if (!mounted || generation != _loadGeneration) return;
       _applyDocument(document);
       if (!mounted || generation != _loadGeneration) return;
+      _loadedDocument = document;
       setState(() {
         _metadata = metadata;
         _loadedCloudAccountId = expectedCloudAccountId;
@@ -217,6 +346,12 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
         _loading = false;
       });
     } on _ProjectNotFoundException catch (error) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _loadError = error;
+        _loading = false;
+      });
+    } on _ProjectConflictException catch (error) {
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loadError = error;
@@ -243,6 +378,27 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     }
   }
 
+  Future<void> _verifyCloudProjectOwnership(
+    SupabaseSyncService sync,
+    String projectId,
+    String expectedAccountId,
+  ) async {
+    try {
+      await sync.verifyProjectOwnership(
+        projectId,
+        expectedUserId: expectedAccountId,
+      );
+    } on SyncException catch (error) {
+      if (!_cloudAccountIsCurrent(expectedAccountId)) {
+        throw const _ProjectAuthRequiredException();
+      }
+      if (error.message == 'The signed-in account does not own this project.') {
+        throw const _ProjectAuthRequiredException();
+      }
+      throw const _ProjectUnavailableException();
+    }
+  }
+
   bool _cloudAccountIsCurrent(String? expectedAccountId) {
     if (expectedAccountId == null) return false;
     final client = ref.read(supabaseClientProvider);
@@ -251,11 +407,51 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     return currentAccountId == expectedAccountId;
   }
 
-  Future<CanvasDocument?> _fetchCloudDocument(String projectId) async {
+  Future<CanvasDocument?> _fetchCloudDocument(
+    String projectId, {
+    bool includeCollaborationSnapshot = true,
+  }) async {
     final sync = ref.read(supabaseSyncServiceProvider);
     final snapshot = await sync.fetchDocumentSnapshot(projectId);
     if (snapshot != null) return snapshot;
+    if (!includeCollaborationSnapshot) return null;
     return sync.fetchCollaborationSnapshot(projectId);
+  }
+
+  bool _sameDocumentContent(CanvasDocument left, CanvasDocument right) {
+    Object? canonicalize(Object? value) {
+      if (value is Map) {
+        final entries = value.entries.toList()
+          ..sort((a, b) => a.key.toString().compareTo(b.key.toString()));
+        return {
+          for (final entry in entries)
+            entry.key.toString(): canonicalize(entry.value),
+        };
+      }
+      if (value is List) {
+        return value.map(canonicalize).toList(growable: false);
+      }
+      return value;
+    }
+
+    Map<String, dynamic> withoutClientTimestamp(CanvasDocument document) {
+      final value = Map<String, dynamic>.from(document.toPersistenceJson());
+      value.remove('updatedAt');
+      final assets = value['assets'];
+      if (assets is Map && assets['items'] is List) {
+        value['assets'] = Map<String, dynamic>.from(assets)
+          ..['items'] = (assets['items'] as List)
+              .map((item) {
+                if (item is! Map) return item;
+                return Map<String, dynamic>.from(item)..remove('updatedAt');
+              })
+              .toList(growable: false);
+      }
+      return value;
+    }
+
+    return jsonEncode(canonicalize(withoutClientTimestamp(left))) ==
+        jsonEncode(canonicalize(withoutClientTimestamp(right)));
   }
 
   void _applyDocument(CanvasDocument? document) {
@@ -285,9 +481,9 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
       final metadata = await ref
           .read(homeProjectsProvider.notifier)
           .createProject('Untitled Doc');
-      if (context.mounted) {
-        context.push(_projectPath(metadata.id));
-      }
+      if (!context.mounted) return;
+      await _prepareProjectSwitch(widget.projectId);
+      if (context.mounted) context.go(_projectPath(metadata.id));
     } catch (_) {
       if (context.mounted) {
         showUiToast(
@@ -300,8 +496,18 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
   }
 
   Future<void> _selectProject(BuildContext context, OpenDocumentTab tab) async {
+    await _prepareProjectSwitch(widget.projectId);
     if (!context.mounted) return;
     context.go(_projectPath(tab.projectId));
+  }
+
+  Future<void> _prepareProjectSwitch(String projectId) async {
+    final autosave = ref.read(autosaveControllerProvider);
+    await autosave.flushAndDeactivateProject(projectId);
+
+    final collaborationProvider = collaborationSessionProvider(projectId);
+    if (!ref.exists(collaborationProvider)) return;
+    await ref.read(collaborationProvider.notifier).leave();
   }
 
   Future<void> _closeProject(
@@ -310,6 +516,7 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     OpenDocumentTab? replacement,
     bool active,
   ) async {
+    await _prepareProjectSwitch(tab.projectId);
     await ref.read(openDocumentTabsProvider.notifier).close(tab.projectId);
     if (!active || !context.mounted) return;
     if (replacement == null) {
@@ -317,6 +524,130 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     } else {
       context.go(_projectPath(replacement.projectId));
     }
+  }
+
+  Future<void> _handleAuthTransition() async {
+    if (_authTransitionInFlight) return;
+    _authTransitionInFlight = true;
+    final oldAccountId = _loadedCloudAccountId ?? _loadingCloudAccountId;
+    var document = _metadata == null
+        ? null
+        : (_documentFromProviders(widget.projectId) ?? _loadedDocument);
+    final autosave = ref.read(autosaveControllerProvider);
+    Object? flushFailure;
+    try {
+      await autosave.flushDurable(deactivateAfterFlush: true);
+    } catch (error) {
+      flushFailure = error;
+      debugPrint(
+        '[ProjectRouteScreen] Auth transition durable flush failed: $error',
+      );
+      document = _documentFromProviders(widget.projectId) ?? document;
+      if (document != null) {
+        document = document.copyWith(updatedAt: DateTime.now().toUtc());
+        _pendingTransitionDocument = document;
+        ref
+            .read(
+              projectRouteTransitionRecoveryProvider(widget.projectId).notifier,
+            )
+            .state = ProjectRouteTransitionRecovery(
+          document: document,
+          accountId: oldAccountId,
+        );
+      }
+    }
+    if (!mounted) return;
+    unawaited(
+      ref
+          .read(collaborationSessionProvider(widget.projectId).notifier)
+          .discardCloudStateOnDispose(),
+    );
+    ref.invalidate(collaborationSessionProvider(widget.projectId));
+    if (flushFailure == null) {
+      _applyDocument(null);
+      _loadedDocument = null;
+    }
+    setState(() {
+      _metadata = null;
+      _loadedCloudAccountId = null;
+      _loadError = flushFailure == null
+          ? const _ProjectAuthRequiredException()
+          : const _UnsavedTransitionException();
+      _loading = false;
+    });
+    _authTransitionInFlight = false;
+    if (flushFailure == null) unawaited(_loadProject());
+  }
+
+  CanvasDocument? _documentFromProviders(String projectId) {
+    final autosave = ref.read(autosaveControllerProvider);
+    if (autosave.activeProjectId != projectId) return null;
+    try {
+      return autosave.currentDocument();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _recoverTransitionDocument() async {
+    final document = _pendingTransitionDocument;
+    if (document == null ||
+        document.projectId != widget.projectId ||
+        _recoveringTransitionDocument) {
+      return;
+    }
+    _recoveringTransitionDocument = true;
+    var durableSaved = false;
+    final autosave = ref.read(autosaveControllerProvider);
+    if (autosave.activeProjectId == document.projectId) {
+      try {
+        await autosave.flushDurable(deactivateAfterFlush: true);
+        durableSaved = true;
+      } catch (_) {
+        // Fall through to the independent compatibility store.
+      }
+    } else {
+      try {
+        await ref
+            .read(projectPersistenceSessionProvider(document.projectId))
+            .saveDocument(document);
+        durableSaved = true;
+      } catch (_) {
+        // Fall through to the independent compatibility store.
+      }
+    }
+
+    var fallbackSaved = false;
+    try {
+      await ref.read(localStorageServiceProvider).saveDocument(document);
+      fallbackSaved = true;
+    } catch (error) {
+      debugPrint(
+        '[ProjectRouteScreen] Transition recovery fallback save failed: $error',
+      );
+    }
+
+    if (!mounted) {
+      _recoveringTransitionDocument = false;
+      return;
+    }
+    if (durableSaved || fallbackSaved) {
+      _pendingTransitionDocument = null;
+      ref
+              .read(
+                projectRouteTransitionRecoveryProvider(
+                  document.projectId,
+                ).notifier,
+              )
+              .state =
+          null;
+      if (mounted) unawaited(_loadProject());
+    } else {
+      debugPrint(
+        '[ProjectRouteScreen] No local recovery store accepted the transition draft.',
+      );
+    }
+    _recoveringTransitionDocument = false;
   }
 
   String _projectPath(String projectId, {CollaborationRole? role}) {
@@ -337,24 +668,15 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
           observedAccountId != null &&
           next.value!.id != observedAccountId;
       if (accountChanged || next.value == null) {
-        unawaited(
+        unawaited(_handleAuthTransition());
+      } else if (_pendingTransitionDocument != null &&
           ref
-              .read(collaborationSessionProvider(widget.projectId).notifier)
-              .discardCloudStateOnDispose(),
-        );
-        ref.invalidate(collaborationSessionProvider(widget.projectId));
-        ref.invalidate(autosaveControllerProvider);
-        _applyDocument(null);
-        if (!mounted) return;
-        setState(() {
-          _metadata = null;
-          _loadedCloudAccountId = null;
-          _loadError = const _ProjectAuthRequiredException();
-          _loading = false;
-        });
-        if (accountChanged) {
-          unawaited(_loadProject());
-        }
+                  .read(
+                    projectRouteTransitionRecoveryProvider(widget.projectId),
+                  )
+                  ?.accountId ==
+              next.value?.id) {
+        unawaited(_recoverTransitionDocument());
       } else if (_loadError is _ProjectAuthRequiredException) {
         unawaited(_loadProject());
       }
@@ -372,103 +694,123 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
       final notFound = error is _ProjectNotFoundException;
       final authRequired = error is _ProjectAuthRequiredException;
       final membershipRequired = error is _ProjectMembershipRequiredException;
+      final conflict = error is _ProjectConflictException;
+      final unsavedTransition = error is _UnsavedTransitionException;
       final title = membershipRequired
           ? copy.projectMembershipRequired
           : authRequired
           ? copy.projectAuthRequired
           : notFound
           ? copy.projectNotFound
+          : conflict
+          ? 'Project conflict needs review'
+          : unsavedTransition
+          ? 'Unsaved work needs recovery'
           : copy.projectUnavailable;
       return UiPageScaffold(
         title: Text(title),
         child: Center(
-          child: UiSurface(
-            key: ValueKey(
-              membershipRequired
-                  ? 'project-route-membership-required'
-                  : authRequired
-                  ? 'project-route-auth-required'
-                  : notFound
-                  ? 'project-route-not-found'
-                  : 'project-route-error',
-            ),
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  membershipRequired || authRequired
-                      ? Icons.lock_outline
-                      : notFound
-                      ? Icons.description_outlined
-                      : Icons.cloud_off_outlined,
-                  size: 36,
-                  color: context.theme.appTokens.danger,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  title,
-                  style: context.theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
+          child: Padding(
+            padding: AppResponsive.pagePadding(context),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: UiSurface(
+                key: ValueKey(
                   membershipRequired
-                      ? copy.projectMembershipRequiredDescription
+                      ? 'project-route-membership-required'
                       : authRequired
-                      ? copy.projectAuthRequiredDescription
+                      ? 'project-route-auth-required'
                       : notFound
-                      ? copy.projectNotFoundDescription
-                      : copy.projectUnavailableDescription,
-                  textAlign: TextAlign.center,
-                  style: context.theme.typography.body.sm.copyWith(
-                    color: context.theme.appTokens.textMuted,
-                  ),
+                      ? 'project-route-not-found'
+                      : conflict
+                      ? 'project-route-conflict'
+                      : unsavedTransition
+                      ? 'project-route-unsaved-transition'
+                      : 'project-route-error',
                 ),
-                const SizedBox(height: 18),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.center,
+                padding: const EdgeInsets.all(AppSpacing.xl),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    UiButton(
-                      onPressed: membershipRequired
-                          ? () => context.go('/join')
-                          : authRequired
-                          ? () => context.go(
-                              Uri(
-                                path: '/auth',
-                                queryParameters: {
-                                  'returnTo': _projectPath(
-                                    widget.projectId,
-                                    role: widget.collaborationRole,
-                                  ),
-                                },
-                              ).toString(),
-                            )
-                          : _loadProject,
-                      prefix: Icon(
-                        membershipRequired || authRequired
-                            ? Icons.login_outlined
-                            : Icons.refresh_outlined,
-                      ),
-                      child: Text(
-                        membershipRequired
-                            ? copy.projectRejoinAction
-                            : authRequired
-                            ? copy.authSignInAction
-                            : copy.retry,
+                    Icon(
+                      membershipRequired || authRequired
+                          ? LucideIcons.lock
+                          : notFound
+                          ? LucideIcons.fileText
+                          : LucideIcons.cloud,
+                      size: AppControlSize.regular,
+                      color: context.appTokens.danger,
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Text(
+                      title,
+                      style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    UiButton(
-                      onPressed: () => context.go('/'),
-                      variant: FButtonVariant.outline,
-                      child: Text(copy.authBackToCanvas),
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      membershipRequired
+                          ? copy.projectMembershipRequiredDescription
+                          : authRequired
+                          ? copy.projectAuthRequiredDescription
+                          : notFound
+                          ? copy.projectNotFoundDescription
+                          : conflict
+                          ? 'Local and cloud snapshots differ. Neither copy was changed. Resolve the conflict before opening this project.'
+                          : unsavedTransition
+                          ? 'The sign-in changed before this edit could be saved. Your work is kept private on this screen until it can be recovered safely.'
+                          : copy.projectUnavailableDescription,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                        color: context.appTokens.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md + AppSpacing.sm),
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        UiButton(
+                          onPressed: membershipRequired
+                              ? () => context.go('/join')
+                              : authRequired
+                              ? () => context.go(
+                                  Uri(
+                                    path: '/auth',
+                                    queryParameters: {
+                                      'returnTo': _projectPath(
+                                        widget.projectId,
+                                        role: widget.collaborationRole,
+                                      ),
+                                    },
+                                  ).toString(),
+                                )
+                              : _loadProject,
+                          prefix: Icon(
+                            membershipRequired || authRequired
+                                ? LucideIcons.logOut
+                                : LucideIcons.refreshCw,
+                          ),
+                          child: Text(
+                            membershipRequired
+                                ? copy.projectRejoinAction
+                                : authRequired
+                                ? copy.authSignInAction
+                                : copy.retry,
+                          ),
+                        ),
+                        UiButton(
+                          onPressed: () => context.go('/'),
+                          variant: UiButtonVariant.outline,
+                          child: Text(copy.authBackToCanvas),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -483,22 +825,33 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
             : CollaborationRole.fromWire(metadata.collaborationRole));
     final editor = widget.editorBuilder?.call(metadata.id, metadata.name, role);
     return KeyedSubtree(
+      // Keep the stable route marker for diagnostics and tests, while the
+      // project-specific child forces a fresh editor lifecycle on A -> B.
       key: const ValueKey('project-route-editor'),
-      child:
-          editor ??
-          CanvasScreen(
-            projectId: metadata.id,
-            projectName: metadata.name,
-            collaborationRole: role,
-            onProjectNameChanged: metadata.collaborationRole == null
-                ? (name) => ref
-                      .read(homeProjectsProvider.notifier)
-                      .renameProject(metadata.id, name)
-                : null,
-            onCreateProject: _createProject,
-            onSelectDocument: _selectProject,
-            onCloseDocument: _closeProject,
-          ),
+      child: KeyedSubtree(
+        key: ValueKey('project-route-editor-surface:${metadata.id}'),
+        child:
+            editor ??
+            CanvasScreen(
+              projectId: metadata.id,
+              projectName: metadata.name,
+              collaborationRole: role,
+              captureHandoff: metadata.isCollaborationRoom || role != null
+                  ? null
+                  : widget.captureHandoff,
+              onProjectNameChanged: metadata.collaborationRole == null
+                  ? (name) async {
+                      await ref
+                          .read(homeProjectsProvider.notifier)
+                          .renameProject(metadata.id, name);
+                      return true;
+                    }
+                  : null,
+              onCreateProject: _createProject,
+              onSelectDocument: _selectProject,
+              onCloseDocument: _closeProject,
+            ),
+      ),
     );
   }
 
@@ -520,4 +873,12 @@ class _ProjectNotFoundException implements Exception {
 
 class _ProjectUnavailableException implements Exception {
   const _ProjectUnavailableException();
+}
+
+class _ProjectConflictException implements Exception {
+  const _ProjectConflictException();
+}
+
+class _UnsavedTransitionException implements Exception {
+  const _UnsavedTransitionException();
 }

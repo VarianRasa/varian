@@ -4,6 +4,7 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/viewport.dart' as canvas_model;
 import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
+import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 
 /// A clean, editor-free canvas surface used for PNG export captures.
 class CanvasExportSurface extends StatelessWidget {
@@ -13,6 +14,7 @@ class CanvasExportSurface extends StatelessWidget {
   final canvas_model.Viewport viewport;
   final Size size;
   final CanvasRenderTokens renderTokens;
+  final CanvasImageCache? imageCache;
 
   const CanvasExportSurface({
     required this.boundaryKey,
@@ -21,6 +23,7 @@ class CanvasExportSurface extends StatelessWidget {
     required this.viewport,
     required this.size,
     required this.renderTokens,
+    this.imageCache,
     super.key,
   });
 
@@ -39,6 +42,7 @@ class CanvasExportSurface extends StatelessWidget {
             viewport: viewport,
             selectedNodeIds: const {},
             renderTokens: renderTokens,
+            imageCache: imageCache,
           ),
         ),
       ),

@@ -1,15 +1,16 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart' hide Viewport;
 import 'package:flutter/services.dart';
 import '../../../../app/responsive.dart';
 import '../../../../app/theme.dart';
-import '../../../../app/widgets/blueprint_paper_texture.dart';
 import '../../../../app/widgets/ui_primitives.dart';
 import '../../../../domain/models/connector_edge.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/viewport.dart';
+import '../../domain/canvas_selection.dart';
 import 'canvas_zoom_controls.dart';
 import '../../utils/connector_router.dart';
 import '../../utils/minimap_geometry.dart';
@@ -66,6 +67,9 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
   bool _userExpandedWhileEmpty = false;
   bool _isHovered = false;
   bool _hasKeyboardFocus = false;
+  final ScrollController _controlsScrollController = ScrollController();
+  bool _hasHiddenControls = false;
+  bool _hasControlsAfter = false;
   Offset? _dragStart;
   Offset? _dragGrabOffset;
   MinimapTransform? _gestureTransform;
@@ -80,6 +84,7 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
   @override
   void initState() {
     super.initState();
+    _controlsScrollController.addListener(_syncControlsScrollState);
     if (widget.initiallyCollapsed) {
       _collapsed = true;
     } else if (_shouldAutoCollapse) {
@@ -88,6 +93,50 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
     } else {
       _collapsed = false;
     }
+  }
+
+  @override
+  void dispose() {
+    _controlsScrollController.dispose();
+    super.dispose();
+  }
+
+  void _syncControlsScrollState() {
+    if (!_controlsScrollController.hasClients) return;
+    final position = _controlsScrollController.position;
+    if (!position.hasContentDimensions) return;
+
+    final hasHiddenControls = position.maxScrollExtent > 1;
+    final hasControlsAfter = position.pixels < position.maxScrollExtent - 1;
+    if (hasHiddenControls == _hasHiddenControls &&
+        hasControlsAfter == _hasControlsAfter) {
+      return;
+    }
+    if (!mounted) {
+      _hasHiddenControls = hasHiddenControls;
+      _hasControlsAfter = hasControlsAfter;
+      return;
+    }
+    setState(() {
+      _hasHiddenControls = hasHiddenControls;
+      _hasControlsAfter = hasControlsAfter;
+    });
+  }
+
+  void _scrollControlsToMore() {
+    if (!_controlsScrollController.hasClients) return;
+    final position = _controlsScrollController.position;
+    if (!position.hasContentDimensions) return;
+
+    final scrollDelta = math.max(96.0, position.viewportDimension * 0.75);
+    final target = _hasControlsAfter
+        ? math.min(position.maxScrollExtent, position.pixels + scrollDelta)
+        : math.max(0.0, position.pixels - scrollDelta);
+    _controlsScrollController.animateTo(
+      target,
+      duration: AppMotion.durationFor(context, AppMotion.hover),
+      curve: AppMotion.smoothCurve,
+    );
   }
 
   @override
@@ -357,94 +406,132 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: AppSpacing.xxs,
                                   ),
-                                  child: SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        _MiniMapIconButton(
-                                          icon: Icons.remove,
-                                          tooltip: 'Zoom out canvas',
-                                          onPressed: widget.onZoomOut,
-                                        ),
-                                        GestureDetector(
-                                          key: const ValueKey(
-                                            'canvas-minimap-zoom-level',
-                                          ),
-                                          onDoubleTap:
-                                              widget.onZoomLevelReset ??
-                                              widget.onReset,
-                                          child: Tooltip(
-                                            message:
-                                                'Zoom level. Double-click to reset to 100%',
-                                            child: UiBadge(
-                                              '${(widget.viewport.zoom * 100).round()}%',
-                                              variant: UiBadgeVariant.secondary,
-                                            ),
-                                          ),
-                                        ),
-                                        _MiniMapIconButton(
-                                          icon: Icons.add,
-                                          tooltip: 'Zoom in canvas',
-                                          onPressed: widget.onZoomIn,
-                                        ),
-                                        _MiniMapIconButton(
-                                          icon: Icons.fit_screen_outlined,
-                                          tooltip: 'Fit canvas content',
-                                          onPressed: widget.onFit,
-                                        ),
-                                        _MiniMapIconButton(
-                                          icon: Icons.refresh,
-                                          tooltip: 'Reset canvas view',
-                                          onPressed: widget.onReset,
-                                        ),
-                                        if (widget.onJumpToStartView != null ||
-                                            widget.onSetStartView != null)
-                                          _MiniMapIconButton(
-                                            key: const ValueKey(
-                                              'minimap-start-view',
-                                            ),
-                                            icon:
-                                                widget.onJumpToStartView != null
-                                                ? Icons.home_outlined
-                                                : Icons.outlined_flag,
-                                            tooltip:
-                                                widget.onJumpToStartView != null
-                                                ? 'Jump to start view'
-                                                : 'Set start view',
-                                            onPressed:
-                                                widget.onJumpToStartView ??
-                                                widget.onSetStartView!,
-                                          ),
-                                        if (widget.onPinnedChanged != null)
-                                          _MiniMapIconButton(
-                                            key: const ValueKey(
-                                              'minimap-pin-toggle',
-                                            ),
-                                            icon: widget.isPinned
-                                                ? Icons.push_pin
-                                                : Icons.push_pin_outlined,
-                                            tooltip: widget.isPinned
-                                                ? 'Unpin minimap'
-                                                : 'Pin minimap',
-                                            onPressed: () =>
-                                                widget.onPinnedChanged!(
-                                                  !widget.isPinned,
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: NotificationListener<ScrollMetricsNotification>(
+                                          onNotification: (_) {
+                                            _syncControlsScrollState();
+                                            return false;
+                                          },
+                                          child: SingleChildScrollView(
+                                            controller:
+                                                _controlsScrollController,
+                                            scrollDirection: Axis.horizontal,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                _MiniMapIconButton(
+                                                  icon: LucideIcons.minus,
+                                                  tooltip: 'Zoom out canvas',
+                                                  onPressed: widget.onZoomOut,
                                                 ),
+                                                GestureDetector(
+                                                  key: const ValueKey(
+                                                    'canvas-minimap-zoom-level',
+                                                  ),
+                                                  onDoubleTap:
+                                                      widget.onZoomLevelReset ??
+                                                      widget.onReset,
+                                                  child: Tooltip(
+                                                    message:
+                                                        'Zoom level. Double-click to reset to 100%',
+                                                    child: UiBadge(
+                                                      '${(widget.viewport.zoom * 100).round()}%',
+                                                      variant: UiBadgeVariant
+                                                          .secondary,
+                                                    ),
+                                                  ),
+                                                ),
+                                                _MiniMapIconButton(
+                                                  icon: LucideIcons.plus,
+                                                  tooltip: 'Zoom in canvas',
+                                                  onPressed: widget.onZoomIn,
+                                                ),
+                                                _MiniMapIconButton(
+                                                  icon: LucideIcons.focus,
+                                                  tooltip: 'Fit canvas content',
+                                                  onPressed: widget.onFit,
+                                                ),
+                                                _MiniMapIconButton(
+                                                  icon: LucideIcons.refreshCw,
+                                                  tooltip: 'Reset canvas view',
+                                                  onPressed: widget.onReset,
+                                                ),
+                                                if (widget.onJumpToStartView !=
+                                                        null ||
+                                                    widget.onSetStartView !=
+                                                        null)
+                                                  _MiniMapIconButton(
+                                                    key: const ValueKey(
+                                                      'minimap-start-view',
+                                                    ),
+                                                    icon:
+                                                        widget.onJumpToStartView !=
+                                                            null
+                                                        ? LucideIcons.house
+                                                        : LucideIcons.flag,
+                                                    tooltip:
+                                                        widget.onJumpToStartView !=
+                                                            null
+                                                        ? 'Jump to start view'
+                                                        : 'Set start view',
+                                                    onPressed:
+                                                        widget
+                                                            .onJumpToStartView ??
+                                                        widget.onSetStartView!,
+                                                  ),
+                                                if (widget.onPinnedChanged !=
+                                                    null)
+                                                  _MiniMapIconButton(
+                                                    key: const ValueKey(
+                                                      'minimap-pin-toggle',
+                                                    ),
+                                                    icon: widget.isPinned
+                                                        ? LucideIcons.pin
+                                                        : Icons
+                                                              .push_pin_outlined,
+                                                    tooltip: widget.isPinned
+                                                        ? 'Unpin minimap'
+                                                        : 'Pin minimap',
+                                                    onPressed: () =>
+                                                        widget.onPinnedChanged!(
+                                                          !widget.isPinned,
+                                                        ),
+                                                  ),
+                                              ],
+                                            ),
                                           ),
-                                        _MiniMapIconButton(
-                                          icon: Icons.close_fullscreen,
-                                          tooltip: 'Collapse minimap',
-                                          onPressed: () => setState(() {
-                                            _collapsed = true;
-                                            _autoCollapsed = false;
-                                            _userExpandedWhileEmpty = false;
-                                            _isHovered = false;
-                                            _hasKeyboardFocus = false;
-                                          }),
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                      if (_hasHiddenControls)
+                                        _MiniMapIconButton(
+                                          key: const ValueKey(
+                                            'canvas-minimap-scroll-more',
+                                          ),
+                                          icon: _hasControlsAfter
+                                              ? LucideIcons.chevronRight
+                                              : LucideIcons.chevronLeft,
+                                          tooltip: _hasControlsAfter
+                                              ? 'More controls to the right'
+                                              : 'Scroll left for earlier controls',
+                                          onPressed: _scrollControlsToMore,
+                                        ),
+                                      _MiniMapIconButton(
+                                        key: const ValueKey(
+                                          'canvas-minimap-collapse',
+                                        ),
+                                        icon: LucideIcons.minimize2,
+                                        tooltip: 'Collapse minimap',
+                                        onPressed: () => setState(() {
+                                          _collapsed = true;
+                                          _autoCollapsed = false;
+                                          _userExpandedWhileEmpty = false;
+                                          _isHovered = false;
+                                          _hasKeyboardFocus = false;
+                                        }),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -538,7 +625,7 @@ class _CollapsedMinimapButton extends StatelessWidget {
           variant: UiButtonVariant.ghost,
           size: UiButtonSize.xs,
           semanticsLabel: 'Expand minimap. Current zoom $zoomLabel',
-          child: const Icon(Icons.map_outlined, size: AppIconSize.regular),
+          child: const Icon(LucideIcons.map, size: AppIconSize.regular),
         ),
       ),
     );
@@ -586,17 +673,13 @@ class _CanvasMinimapPainter extends CustomPainter {
     required this.tokens,
     required this.showEdges,
     required this.emptyStateStyle,
-  }) : super(repaint: BlueprintPaperTexture.repaintListenable);
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    BlueprintPaperTexture.paint(
-      canvas,
-      size,
-      baseColor: tokens.blueprintCanvas,
-      surfaceTextureHighlight: tokens.surfaceTextureHighlight,
-      surfaceTextureShade: tokens.surfaceTextureShade,
-      subtle: true,
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = tokens.blueprintCanvas,
     );
 
     final mapRect = transform.mapRect;
@@ -604,8 +687,9 @@ class _CanvasMinimapPainter extends CustomPainter {
     canvas.clipRect(mapRect);
     _paintGrid(canvas, mapRect);
 
-    final visibleNodes = nodes.where((node) => node.visible).toList()
-      ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
+    final visibleNodes = CanvasSelectionMath.paintOrder(
+      nodes.where((node) => node.visible),
+    );
     final nodeMap = {for (final node in visibleNodes) node.id: node};
 
     if (showEdges) {

@@ -1,46 +1,26 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/platform/desktop_window_manager.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/desktop_window_resize_area.dart';
-import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
-import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/app/widgets/varian_logo.dart';
 
-/// Hosts the Windows-only frame chrome and keeps the existing tab row as the
-/// fallback for web and other Flutter targets.
-class DesktopWindowTitleBar extends ConsumerStatefulWidget {
+/// Hosts the Windows-only frame chrome.
+class DesktopWindowTitleBar extends StatefulWidget {
   final Widget child;
-  final String? activeProjectId;
-  final Future<void> Function(BuildContext context)? onCreateProject;
-  final Future<void> Function(BuildContext context, OpenDocumentTab tab)?
-  onSelectDocument;
-  final Future<void> Function(
-    BuildContext context,
-    OpenDocumentTab tab,
-    OpenDocumentTab? replacement,
-    bool active,
-  )?
-  onCloseDocument;
 
-  const DesktopWindowTitleBar({
-    super.key,
-    required this.child,
-    this.activeProjectId,
-    this.onCreateProject,
-    this.onSelectDocument,
-    this.onCloseDocument,
-  });
+  const DesktopWindowTitleBar({super.key, required this.child});
 
   @override
-  ConsumerState<DesktopWindowTitleBar> createState() =>
-      _DesktopWindowTitleBarState();
+  State<DesktopWindowTitleBar> createState() => _DesktopWindowTitleBarState();
 }
 
-class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
+class _DesktopWindowTitleBarState extends State<DesktopWindowTitleBar> {
   bool _maximized = false;
 
   bool get _isWindows =>
@@ -105,21 +85,7 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_isWindows) {
-      final activeProjectId = widget.activeProjectId;
-      if (activeProjectId == null) return widget.child;
-      return Column(
-        children: [
-          DesktopDocumentTabs(
-            activeProjectId: activeProjectId,
-            onCreateProject: widget.onCreateProject,
-            onSelectDocument: widget.onSelectDocument,
-            onCloseDocument: widget.onCloseDocument,
-          ),
-          Expanded(child: widget.child),
-        ],
-      );
-    }
+    if (!_isWindows) return widget.child;
 
     return DesktopWindowResizeArea(
       key: const ValueKey('desktop-window-resize-area'),
@@ -133,26 +99,26 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
     );
   }
 
-  AppTokens _windowTokens(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark
-      ? AppTokens.dark
-      : AppTokens.light;
+  AppTokens _windowTokens(BuildContext context) => context.appTokens;
 
   Color _windowSurface(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark
-      ? AppTokens.dark.canvas
-      : AppTokens.light.panel;
+      ? _windowTokens(context).canvas
+      : _windowTokens(context).panel;
 
   Widget _buildWindowsTitleBar(BuildContext context) => DecoratedBox(
     key: const ValueKey('desktop-window-title-bar'),
     decoration: BoxDecoration(
       color: _windowSurface(context),
       border: Border(
-        bottom: BorderSide(color: _windowTokens(context).panelBorder),
+        bottom: BorderSide(
+          color: _windowTokens(context).panelBorder,
+          width: AppBorder.thin,
+        ),
       ),
     ),
     child: SizedBox(
-      height: 36,
+      height: AppControlSize.regular,
       child: Row(
         children: [
           _buildDragRegion(
@@ -160,38 +126,29 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
             child: _buildBrand(context),
           ),
           Expanded(
-            child: DesktopDocumentTabStrip(
-              activeProjectId: widget.activeProjectId,
-              onCreateProject: widget.onCreateProject,
-              onSelectDocument: widget.onSelectDocument,
-              onCloseDocument: widget.onCloseDocument,
-              showHeading: true,
-              embedded: true,
-              titleBarStyle: true,
-              trailing: _buildDragRegion(
-                key: const ValueKey('desktop-window-empty-drag-area'),
-                child: const SizedBox.expand(),
-              ),
+            child: _buildDragRegion(
+              key: const ValueKey('desktop-window-empty-drag-area'),
+              child: const SizedBox.expand(),
             ),
           ),
           _buildWindowButton(
             context,
             key: const ValueKey('window-minimize'),
-            icon: Icons.remove,
+            icon: LucideIcons.minus,
             tooltip: 'Minimize window',
             method: 'minimize',
           ),
           _buildWindowButton(
             context,
             key: const ValueKey('window-maximize'),
-            icon: _maximized ? Icons.filter_none : Icons.crop_square,
+            icon: _maximized ? LucideIcons.copy : LucideIcons.square,
             tooltip: _maximized ? 'Restore window' : 'Maximize window',
             method: 'toggleMaximize',
           ),
           _buildWindowButton(
             context,
             key: const ValueKey('window-close'),
-            icon: Icons.close,
+            icon: LucideIcons.x,
             tooltip: 'Close window',
             method: 'close',
             close: true,
@@ -213,25 +170,27 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
   Widget _buildBrand(BuildContext context) => Semantics(
     label: 'varian window title bar',
     child: SizedBox(
-      width: 108,
-      height: 36,
+      width: 112,
+      height: AppControlSize.regular,
       child: Padding(
-        padding: const EdgeInsets.only(left: 8, right: 6),
+        padding: const EdgeInsets.only(
+          left: AppSpacing.sm,
+          right: AppSpacing.xs + AppSpacing.xxs,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.change_history,
-              size: 13,
-              color: _windowTokens(context).text,
+            const ExcludeSemantics(child: VarianBrandMark(size: 16)),
+            const SizedBox(
+              key: ValueKey('desktop-window-brand-gap'),
+              width: AppSpacing.xs + AppSpacing.xxs / 2,
             ),
-            const SizedBox(width: 5),
             Text(
               'varian',
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: _windowTokens(context).text,
                 fontWeight: FontWeight.w700,
-                letterSpacing: 0.3,
+                letterSpacing: AppTypography.desktopBrandTracking,
               ),
             ),
           ],
@@ -247,24 +206,29 @@ class _DesktopWindowTitleBarState extends ConsumerState<DesktopWindowTitleBar> {
     required String tooltip,
     required String method,
     bool close = false,
-  }) => SizedBox(
-    width: 42,
-    height: 36,
-    child: Tooltip(
-      message: tooltip,
-      child: IconButton(
-        key: key,
-        onPressed: () => unawaited(_invokeWindowMethod(method)),
-        padding: EdgeInsets.zero,
-        splashRadius: 15,
-        hoverColor: close
-            ? Theme.of(context).brightness == Brightness.dark
-                  ? const Color(0xFF8B1E1E)
-                  : const Color(0xFFFEE2E2)
-            : _windowTokens(context).accentSoft,
-        constraints: const BoxConstraints.tightFor(width: 42, height: 36),
-        icon: Icon(icon, size: 14, color: _windowTokens(context).text),
+  }) {
+    final tokens = context.appTokens;
+    final dangerHover = Color.alphaBlend(
+      tokens.danger.withValues(alpha: 0.12),
+      _windowSurface(context),
+    );
+    return SizedBox(
+      width: 42,
+      height: AppControlSize.regular,
+      child: Tooltip(
+        message: tooltip,
+        child: UiPressable(
+          key: key,
+          onTap: () => unawaited(_invokeWindowMethod(method)),
+          hoverColor: close ? dangerHover : tokens.accentSoft,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          child: SizedBox(
+            width: 42,
+            height: AppControlSize.regular,
+            child: Center(child: Icon(icon, size: 14, color: tokens.text)),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

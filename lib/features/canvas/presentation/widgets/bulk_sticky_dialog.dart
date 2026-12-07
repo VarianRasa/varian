@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
@@ -120,7 +121,7 @@ class _BulkStickyDialogState extends State<BulkStickyDialog> {
                   title: 'Bulk create sticky notes',
                   subtitle:
                       'Paste or type one idea per line to lay out sticky notes in a grid.',
-                  icon: Icons.sticky_note_2_outlined,
+                  icon: LucideIcons.fileText,
                   onClose: () => Navigator.of(dialogContext).pop(),
                 ),
                 const SizedBox(height: AppSpacing.md),
@@ -261,7 +262,7 @@ class _ColorSwatchButton extends StatelessWidget {
       label: '$label sticky color',
       child: Tooltip(
         message: label,
-        child: InkWell(
+        child: UiPressable(
           onTap: onTap,
           customBorder: const CircleBorder(),
           child: SizedBox(
@@ -285,7 +286,7 @@ class _ColorSwatchButton extends StatelessWidget {
                   alignment: Alignment.center,
                   child: selected
                       ? const Icon(
-                          Icons.check,
+                          LucideIcons.check,
                           size: 16,
                           color: Color(0xFF1E293B),
                         )

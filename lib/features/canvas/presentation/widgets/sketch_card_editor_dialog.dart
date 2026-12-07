@@ -1,7 +1,10 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
+import 'package:flutter/services.dart';
+
+import '../../../../app/responsive.dart';
 import '../../../../app/theme.dart';
-import '../../../../app/widgets/forui_primitives.dart';
+import '../../../../app/widgets/ui_primitives.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../utils/brush_path_smoother.dart';
@@ -43,6 +46,79 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
     Color(0xFFF3F4F6), // White/Light
     Color(0xFF94A3B8), // Slate
   ];
+  static const List<String> _paletteNames = [
+    'Amber',
+    'Red',
+    'Emerald',
+    'Blue',
+    'Purple',
+    'Pink',
+    'White',
+    'Slate',
+  ];
+  late final _paletteFocusNodes = List.generate(
+    _palette.length,
+    (_) => FocusNode(),
+  );
+  int? _focusedColorIndex;
+
+  KeyEventResult _onPaletteKey(int index, KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        (event.logicalKey != LogicalKeyboardKey.enter &&
+            event.logicalKey != LogicalKeyboardKey.space)) {
+      return KeyEventResult.ignored;
+    }
+    setState(() => _strokeColor = _palette[index]);
+    return KeyEventResult.handled;
+  }
+
+  Widget _buildColorSwatch(int index, AppTokens tokens) {
+    final color = _palette[index];
+    final isSelected = _strokeColor == color;
+    return Semantics(
+      container: true,
+      button: true,
+      selected: isSelected,
+      label: 'Stroke color ${_paletteNames[index]}',
+      onTap: () => setState(() => _strokeColor = color),
+      child: ExcludeSemantics(
+        child: Focus(
+          focusNode: _paletteFocusNodes[index],
+          onFocusChange: (focused) {
+            if (_focusedColorIndex != (focused ? index : null)) {
+              setState(() => _focusedColorIndex = focused ? index : null);
+            }
+          },
+          onKeyEvent: (node, event) => _onPaletteKey(index, event),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: () => setState(() => _strokeColor = color),
+            child: SizedBox(
+              key: ValueKey('sketch-card-stroke-color-${_paletteNames[index]}'),
+              width: AppControlSize.minimumHitTarget,
+              height: AppControlSize.minimumHitTarget,
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(
+                      color: isSelected || _focusedColorIndex == index
+                          ? tokens.handle
+                          : Colors.transparent,
+                      width: AppBorder.focus,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -62,6 +138,9 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
 
   @override
   void dispose() {
+    for (final focusNode in _paletteFocusNodes) {
+      focusNode.dispose();
+    }
     _titleController.dispose();
     super.dispose();
   }
@@ -142,252 +221,264 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
     });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
-    return FDialog(
-      builder: (context, style) => SizedBox(
-        width: 720,
-        height: 600,
-        child: UiSurface(
-          padding: EdgeInsets.zero,
-          color: tokens.panel,
-          child: Column(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: tokens.panelBorder)),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.gesture_outlined,
-                      color: tokens.accent,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: UiTextField(
-                        controller: _titleController,
-                        hint: 'Sketch Title...',
-                        onChanged: (val) =>
-                            _title = val.trim().isEmpty ? 'Quick Sketch' : val,
+  void _apply() {
+    widget.onSave(
+      SketchCardPayload(
+        title: _title,
+        strokes: _strokes,
+        strokeColor: _strokeColor,
+        strokeWidth: _strokeWidth,
+        backgroundColor: _backgroundColor,
+        cardPattern: _cardPattern,
+        smoothCurves: _smoothCurves,
+      ),
+    );
+    Navigator.of(context).pop();
+  }
+
+  Widget _buildHeader(bool compact) {
+    final title = UiTextField(
+      controller: _titleController,
+      hint: 'Sketch Title...',
+      onChanged: (value) =>
+          _title = value.trim().isEmpty ? 'Quick Sketch' : value,
+    );
+    final actions = [
+      UiIconButton(
+        icon: LucideIcons.undo2,
+        tooltip: 'Undo',
+        onPressed: _strokes.isNotEmpty || _undoStack.isNotEmpty ? _undo : null,
+      ),
+      UiIconButton(
+        icon: LucideIcons.trash2,
+        tooltip: 'Clear canvas',
+        onPressed: _strokes.isNotEmpty ? _clear : null,
+      ),
+      UiButton(
+        onPressed: _apply,
+        variant: UiButtonVariant.primary,
+        size: UiButtonSize.sm,
+        prefix: const Icon(LucideIcons.check, size: 16),
+        child: const Text('Apply'),
+      ),
+    ];
+    final close = UiIconButton(
+      icon: LucideIcons.x,
+      tooltip: 'Close sketch editor',
+      onPressed: () => Navigator.of(context).pop(),
+    );
+    return DecoratedBox(
+      key: const ValueKey('sketch-card-editor-header'),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: context.appTokens.panelBorder,
+            width: AppBorder.thin,
+          ),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.lg,
+          vertical: AppSpacing.md,
+        ),
+        child: compact
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        LucideIcons.penTool,
+                        color: context.appTokens.accent,
+                        size: 20,
                       ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(child: title),
+                      close,
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: actions,
                     ),
-                    UiIconButton(
-                      icon: Icons.undo,
-                      tooltip: 'Undo',
-                      onPressed: _strokes.isNotEmpty || _undoStack.isNotEmpty
-                          ? _undo
-                          : null,
-                    ),
-                    UiIconButton(
-                      icon: Icons.delete_sweep_outlined,
-                      tooltip: 'Clear Canvas',
-                      onPressed: _strokes.isNotEmpty ? _clear : null,
-                    ),
-                    const SizedBox(width: 8),
-                    UiButton(
-                      onPressed: () {
-                        widget.onSave(
-                          SketchCardPayload(
-                            title: _title,
-                            strokes: _strokes,
-                            strokeColor: _strokeColor,
-                            strokeWidth: _strokeWidth,
-                            backgroundColor: _backgroundColor,
-                            cardPattern: _cardPattern,
-                            smoothCurves: _smoothCurves,
-                          ),
-                        );
-                        Navigator.of(context).pop();
-                      },
-                      variant: FButtonVariant.primary,
-                      size: FButtonSizeVariant.sm,
-                      prefix: const Icon(Icons.check, size: 16),
-                      child: const Text('Apply'),
-                    ),
-                    UiIconButton(
-                      icon: Icons.close,
-                      tooltip: 'Close',
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  Icon(
+                    LucideIcons.penTool,
+                    color: context.appTokens.accent,
+                    size: 20,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(child: title),
+                  ...actions,
+                  const SizedBox(width: AppSpacing.sm),
+                  close,
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _buildControls() {
+    final tokens = context.appTokens;
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: ListView(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  onPressed: () => setState(() => _isEraser = false),
+                  variant: !_isEraser
+                      ? UiButtonVariant.primary
+                      : UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  child: const Text('Pen'),
                 ),
               ),
+              const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
               Expanded(
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 180,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: ListView(
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: UiButton(
-                                    onPressed: () =>
-                                        setState(() => _isEraser = false),
-                                    variant: !_isEraser
-                                        ? FButtonVariant.primary
-                                        : FButtonVariant.outline,
-                                    size: FButtonSizeVariant.sm,
-                                    child: const Text('Pen'),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: UiButton(
-                                    onPressed: () =>
-                                        setState(() => _isEraser = true),
-                                    variant: _isEraser
-                                        ? FButtonVariant.destructive
-                                        : FButtonVariant.outline,
-                                    size: FButtonSizeVariant.sm,
-                                    child: const Text('Eraser'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Thickness: ${_strokeWidth.toStringAsFixed(1)}px',
-                              style: TextStyle(
-                                color: tokens.textMuted,
-                                fontSize: 11,
-                              ),
-                            ),
-                            FSlider(
-                              control: FSliderControl.managedContinuous(
-                                initial: FSliderValue(max: _strokeWidth / 8),
-                                onChange: (value) => setState(
-                                  () => _strokeWidth = (value.max * 8).clamp(
-                                    1.0,
-                                    8.0,
-                                  ),
-                                ),
-                              ),
-                              tooltipControls:
-                                  const FSliderTooltipControls.disabled(),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Color',
-                              style: TextStyle(
-                                color: tokens.textMuted,
-                                fontSize: 11,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: _palette.map((color) {
-                                final isSel = _strokeColor == color;
-                                return GestureDetector(
-                                  onTap: () =>
-                                      setState(() => _strokeColor = color),
-                                  child: Container(
-                                    width: 22,
-                                    height: 22,
-                                    decoration: BoxDecoration(
-                                      color: color,
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(
-                                        color: isSel
-                                            ? tokens.handle
-                                            : Colors.transparent,
-                                        width: 2,
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              'Pattern',
-                              style: TextStyle(
-                                color: tokens.textMuted,
-                                fontSize: 11,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            UiSelect<String>(
-                              items: const {
-                                'None (Blank)': 'none',
-                                'Dots Grid': 'dots',
-                                'Square Grid': 'grid',
-                              },
-                              value: _cardPattern,
-                              label: 'Pattern',
-                              onChanged: (val) {
-                                if (val != null) {
-                                  setState(() => _cardPattern = val);
-                                }
-                              },
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'Smooth Stroke',
-                                  style: TextStyle(
-                                    color: tokens.textMuted,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                                FSwitch(
-                                  value: _smoothCurves,
-                                  onChange: (val) =>
-                                      setState(() => _smoothCurves = val),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) => ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              color: _backgroundColor,
-                              child: GestureDetector(
-                                onPanStart: (d) =>
-                                    _handlePanStart(d, constraints),
-                                onPanUpdate: (d) =>
-                                    _handlePanUpdate(d, constraints),
-                                child: CustomPaint(
-                                  size: Size.infinite,
-                                  painter: _SketchCardPadPainter(
-                                    strokes: _strokes,
-                                    strokeColor: _strokeColor,
-                                    strokeWidth: _strokeWidth,
-                                    cardPattern: _cardPattern,
-                                    smoothCurves: _smoothCurves,
-                                    cardWidth: widget.node.width,
-                                    cardHeight: widget.node.height,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                child: UiButton(
+                  onPressed: () => setState(() => _isEraser = true),
+                  variant: _isEraser
+                      ? UiButtonVariant.destructive
+                      : UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  child: const Text('Eraser'),
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            'Thickness: ${_strokeWidth.toStringAsFixed(1)}px',
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+          ),
+          UiSlider(
+            value: _strokeWidth / 8,
+            onChanged: (value) =>
+                setState(() => _strokeWidth = (value * 8).clamp(1.0, 8.0)),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            'Color',
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+          ),
+          const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+          Wrap(
+            spacing: AppSpacing.xs + AppSpacing.xxs,
+            runSpacing: AppSpacing.xs + AppSpacing.xxs,
+            children: [
+              for (var index = 0; index < _palette.length; index++)
+                _buildColorSwatch(index, tokens),
+            ],
+          ),
+          const SizedBox(
+            height: AppSpacing.sm + AppSpacing.xs + AppSpacing.xxs,
+          ),
+          UiSelect<String>(
+            items: const {
+              'None (Blank)': 'none',
+              'Dots Grid': 'dots',
+              'Square Grid': 'grid',
+            },
+            value: _cardPattern,
+            label: 'Pattern',
+            onChanged: (value) {
+              if (value != null) setState(() => _cardPattern = value);
+            },
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          UiSwitch(
+            label: const Text('Smooth stroke'),
+            value: _smoothCurves,
+            onChange: (value) => setState(() => _smoothCurves = value),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCanvas() => Padding(
+    padding: const EdgeInsets.all(AppSpacing.xl),
+    child: LayoutBuilder(
+      builder: (context, constraints) => ClipRRect(
+        borderRadius: BorderRadius.circular(AppRadius.panel),
+        child: ColoredBox(
+          color: _backgroundColor,
+          child: GestureDetector(
+            onPanStart: (details) => _handlePanStart(details, constraints),
+            onPanUpdate: (details) => _handlePanUpdate(details, constraints),
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: _SketchCardPadPainter(
+                strokes: _strokes,
+                strokeColor: _strokeColor,
+                strokeWidth: _strokeWidth,
+                cardPattern: _cardPattern,
+                smoothCurves: _smoothCurves,
+                cardWidth: widget.node.width,
+                cardHeight: widget.node.height,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final compact = AppResponsive.isNarrow(context);
+    final maxWidth = AppResponsive.dialogWidth(context, preferred: 900);
+    final maxHeight = AppResponsive.dialogHeight(context, preferred: 700);
+    final isDocked = UiDockedPanelScope.isDockedOf(context);
+    return UiDialog(
+      semanticsLabel: 'Sketch card editor',
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: maxWidth,
+        maxHeight: maxHeight,
+      ),
+      builder: (context, style) => SizedBox(
+        width: maxWidth,
+        height: maxHeight,
+        child: UiSurface(
+          padding: EdgeInsets.zero,
+          color: isDocked ? Colors.transparent : tokens.panel,
+          bordered: !isDocked,
+          borderRadius: isDocked ? BorderRadius.zero : null,
+          child: Column(
+            children: [
+              _buildHeader(compact),
+              Expanded(
+                child: compact
+                    ? Column(
+                        children: [
+                          SizedBox(height: 180, child: _buildControls()),
+                          Expanded(child: _buildCanvas()),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          SizedBox(width: 180, child: _buildControls()),
+                          Expanded(child: _buildCanvas()),
+                        ],
+                      ),
               ),
             ],
           ),

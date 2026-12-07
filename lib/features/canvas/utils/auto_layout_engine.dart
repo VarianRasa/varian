@@ -51,8 +51,16 @@ class AutoLayoutEngine {
         continue;
       }
       final payload = node.payload as FramePayload;
-      if (payload.layoutDirection != AutoLayoutDirection.horizontal &&
-          payload.layoutDirection != AutoLayoutDirection.vertical) {
+      final flow = payload.hasExplicitFlow
+          ? payload.flow
+          : switch (payload.layoutDirection) {
+              AutoLayoutDirection.none => FrameFlow.freeform,
+              AutoLayoutDirection.horizontal => FrameFlow.horizontal,
+              AutoLayoutDirection.vertical => FrameFlow.vertical,
+            };
+      if (flow != FrameFlow.horizontal &&
+          flow != FrameFlow.vertical &&
+          flow != FrameFlow.grid) {
         continue;
       }
       if (node.bounds.contains(dragWorldCenter)) {
@@ -64,8 +72,15 @@ class AutoLayoutEngine {
     candidates.sort((a, b) => b.zIndex.compareTo(a.zIndex));
     final frame = candidates.first;
     final payload = frame.payload as FramePayload;
-    final isHorizontal =
-        payload.layoutDirection == AutoLayoutDirection.horizontal;
+    final flow = payload.hasExplicitFlow
+        ? payload.flow
+        : switch (payload.layoutDirection) {
+            AutoLayoutDirection.none => FrameFlow.freeform,
+            AutoLayoutDirection.horizontal => FrameFlow.horizontal,
+            AutoLayoutDirection.vertical => FrameFlow.vertical,
+          };
+    final isHorizontal = flow == FrameFlow.horizontal;
+    final isGrid = flow == FrameFlow.grid;
 
     final children = allNodes
         .where(
@@ -75,9 +90,16 @@ class AutoLayoutEngine {
               !draggingNodeIds.contains(n.id),
         )
         .toList();
-    children.sort(
-      (a, b) => isHorizontal ? a.x.compareTo(b.x) : a.y.compareTo(b.y),
-    );
+    if (isGrid) {
+      children.sort((a, b) {
+        final zOrder = a.zIndex.compareTo(b.zIndex);
+        return zOrder != 0 ? zOrder : a.id.compareTo(b.id);
+      });
+    } else {
+      children.sort(
+        (a, b) => isHorizontal ? a.x.compareTo(b.x) : a.y.compareTo(b.y),
+      );
+    }
 
     final padL = payload.paddingLeft;
     final padT = payload.paddingTop;
@@ -191,6 +213,7 @@ class AutoLayoutEngine {
       case CanvasLayoutPreset.freeform:
         return (
           framePayload: payload.copyWith(
+            flow: FrameFlow.freeform,
             layoutDirection: AutoLayoutDirection.none,
           ),
           children: List<CanvasNode>.from(children),
@@ -198,6 +221,9 @@ class AutoLayoutEngine {
       case CanvasLayoutPreset.horizontal:
       case CanvasLayoutPreset.vertical:
         final nextPayload = payload.copyWith(
+          flow: preset == CanvasLayoutPreset.horizontal
+              ? FrameFlow.horizontal
+              : FrameFlow.vertical,
           layoutDirection: preset == CanvasLayoutPreset.horizontal
               ? AutoLayoutDirection.horizontal
               : AutoLayoutDirection.vertical,
@@ -212,41 +238,50 @@ class AutoLayoutEngine {
           children: nextChildren,
         );
       case CanvasLayoutPreset.grid:
-        final columns = children.isEmpty
-            ? 1
-            : math.sqrt(children.length.toDouble()).ceil();
-        final innerWidth =
-            (frameNode.width - payload.paddingLeft - payload.paddingRight)
-                .clamp(1.0, double.infinity);
-        final innerHeight =
-            (frameNode.height - payload.paddingTop - payload.paddingBottom)
-                .clamp(1.0, double.infinity);
-        final cellWidth = innerWidth / columns;
-        final rows = (children.length / columns).ceil();
-        final cellHeight = innerHeight / rows;
-        final positioned = <CanvasNode>[];
-        for (var index = 0; index < children.length; index++) {
-          final row = index ~/ columns;
-          final column = index % columns;
-          final child = children[index];
-          final x = frameNode.x + payload.paddingLeft + column * cellWidth;
-          final y = frameNode.y + payload.paddingTop + row * cellHeight;
-          positioned.add(
-            child.copyWith(
-              x: x + (cellWidth - child.width).clamp(0.0, double.infinity) / 2,
-              y:
-                  y +
-                  (cellHeight - child.height).clamp(0.0, double.infinity) / 2,
-            ),
-          );
-        }
+        final nextPayload = payload.copyWith(flow: FrameFlow.grid);
+        final nextFrame = frameNode.copyWith(payload: nextPayload);
         return (
-          framePayload: payload.copyWith(
-            layoutDirection: AutoLayoutDirection.none,
-          ),
-          children: positioned,
+          framePayload: nextPayload,
+          children: _applyFrameGridLayout(nextFrame, children, nextPayload),
         );
     }
+  }
+
+  static List<CanvasNode> _applyFrameGridLayout(
+    CanvasNode frameNode,
+    List<CanvasNode> children,
+    FramePayload payload,
+  ) {
+    final sorted = List<CanvasNode>.from(children)
+      ..sort((a, b) {
+        final zOrder = a.zIndex.compareTo(b.zIndex);
+        return zOrder != 0 ? zOrder : a.id.compareTo(b.id);
+      });
+    final columns = payload.gridColumnCount.clamp(1, 24);
+    final trackWidth = sorted
+        .map((node) => node.width)
+        .fold<double>(0, math.max);
+    final trackHeight = sorted
+        .map((node) => node.height)
+        .fold<double>(0, math.max);
+    final positioned = <CanvasNode>[];
+    for (var index = 0; index < sorted.length; index++) {
+      final row = index ~/ columns;
+      final column = index % columns;
+      final child = sorted[index];
+      final x =
+          frameNode.x +
+          payload.paddingLeft +
+          column * (trackWidth + payload.itemSpacing) +
+          (trackWidth - child.width) / 2;
+      final y =
+          frameNode.y +
+          payload.paddingTop +
+          row * (trackHeight + payload.itemSpacing) +
+          (trackHeight - child.height) / 2;
+      positioned.add(child.copyWith(x: x, y: y));
+    }
+    return positioned;
   }
 
   /// Recalculates child positions and updates frame dimensions if auto-layout is enabled.
@@ -260,13 +295,22 @@ class AutoLayoutEngine {
     }
 
     final payload = frameNode.payload as FramePayload;
-    if (payload.layoutDirection == AutoLayoutDirection.none ||
-        children.isEmpty) {
+    final flow = payload.hasExplicitFlow
+        ? payload.flow
+        : switch (payload.layoutDirection) {
+            AutoLayoutDirection.none => FrameFlow.freeform,
+            AutoLayoutDirection.horizontal => FrameFlow.horizontal,
+            AutoLayoutDirection.vertical => FrameFlow.vertical,
+          };
+    if (flow == FrameFlow.freeform || children.isEmpty) {
       return (frameNode, children);
     }
 
-    final isHorizontal =
-        payload.layoutDirection == AutoLayoutDirection.horizontal;
+    if (flow == FrameFlow.grid) {
+      return (frameNode, _applyFrameGridLayout(frameNode, children, payload));
+    }
+
+    final isHorizontal = flow == FrameFlow.horizontal;
     final padL = payload.paddingLeft;
     final padT = payload.paddingTop;
     final padR = payload.paddingRight;
@@ -274,7 +318,16 @@ class AutoLayoutEngine {
     final spacing = payload.itemSpacing;
 
     final sortedChildren = List<CanvasNode>.from(children)
-      ..sort((a, b) => isHorizontal ? a.x.compareTo(b.x) : a.y.compareTo(b.y));
+      ..sort((a, b) {
+        final zOrder = a.zIndex.compareTo(b.zIndex);
+        if (zOrder != 0) return zOrder;
+        if (isHorizontal) {
+          final xOrder = a.x.compareTo(b.x);
+          return xOrder != 0 ? xOrder : a.id.compareTo(b.id);
+        }
+        final yOrder = a.y.compareTo(b.y);
+        return yOrder != 0 ? yOrder : a.id.compareTo(b.id);
+      });
 
     // Calculate total primary size of all children
     double totalChildrenPrimarySize = 0.0;

@@ -4,19 +4,31 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
+import '../document_conversion/document_source_resolver.dart';
+
 class DocumentPreview {
   const DocumentPreview({required this.sections});
 
   final List<String> sections;
 }
 
+const maxDocumentArchiveEntries = 2048;
+const maxDocumentArchiveEntryBytes = 16 * 1024 * 1024;
+const maxDocumentArchiveExpandedBytes = 64 * 1024 * 1024;
+
 DocumentPreview parseDocumentPreview(Uint8List bytes, String extension) {
+  if (bytes.isEmpty || bytes.length > maxDocumentPreviewBytes) {
+    throw const FormatException('Document archive exceeds the preview limit.');
+  }
+  _validateArchiveSignature(bytes);
+
   Archive archive;
   try {
     archive = ZipDecoder().decodeBytes(bytes);
   } catch (_) {
     throw const FormatException('Invalid document archive.');
   }
+  _validateArchiveEntries(archive);
 
   final ext = extension.toLowerCase().replaceFirst('.', '');
   final sections = switch (ext) {
@@ -158,6 +170,43 @@ XmlDocument _xmlFile(Archive archive, String name) {
     return XmlDocument.parse(utf8.decode(file.content as List<int>));
   } catch (_) {
     throw FormatException('Invalid $name.');
+  }
+}
+
+void _validateArchiveSignature(Uint8List bytes) {
+  if (bytes.length < 4 ||
+      bytes[0] != 0x50 ||
+      bytes[1] != 0x4B ||
+      (bytes[2] != 0x03 && bytes[2] != 0x05 && bytes[2] != 0x07) ||
+      (bytes[3] != 0x04 && bytes[3] != 0x06 && bytes[3] != 0x08)) {
+    throw const FormatException('Document preview requires a ZIP archive.');
+  }
+}
+
+void _validateArchiveEntries(Archive archive) {
+  if (archive.files.length > maxDocumentArchiveEntries) {
+    throw const FormatException('Document archive contains too many entries.');
+  }
+  var expandedBytes = 0;
+  for (final file in archive.files) {
+    final name = file.name.replaceAll('\\', '/');
+    if (name.startsWith('/') ||
+        name
+            .split('/')
+            .any(
+              (segment) => segment.isEmpty || segment == '.' || segment == '..',
+            )) {
+      throw const FormatException('Document archive contains an unsafe path.');
+    }
+    if (!file.isFile) continue;
+    final length = (file.content as List<int>).length;
+    if (length > maxDocumentArchiveEntryBytes ||
+        expandedBytes > maxDocumentArchiveExpandedBytes - length) {
+      throw const FormatException(
+        'Document archive expands beyond the preview limit.',
+      );
+    }
+    expandedBytes += length;
   }
 }
 

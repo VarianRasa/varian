@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
 import 'package:web/web.dart' as web;
 
+import '../../../domain/models/durable_asset_reference.dart';
 import 'model3d_artifact_store_types.dart';
 import 'model3d_validation.dart';
 
@@ -20,10 +21,15 @@ Model3DArtifactStore createPlatformModel3DArtifactStore() =>
 Future<Model3DArtifact?> hydratePlatformModel3DArtifact(
   String reference,
 ) async {
-  if (!reference.startsWith('varian-model3d://')) return null;
+  if (validModel3DArtifactReference(reference) == null) return null;
   final store = WebModel3DArtifactStore();
   final bytes = await store._readPersistent(reference);
   if (bytes == null) return null;
+  try {
+    validateGlbBytes(bytes);
+  } catch (_) {
+    return null;
+  }
   final blob = web.Blob(
     [bytes.toJS].toJS,
     web.BlobPropertyBag(type: 'model/gltf-binary'),
@@ -62,6 +68,29 @@ class WebModel3DArtifactStore implements Model3DArtifactStore {
       reference: reference,
       bytes: Uint8List.fromList(bytes),
       fileName: safeName,
+    );
+  }
+
+  @override
+  Future<Model3DArtifact?> hydrate(String reference, {String? fileName}) async {
+    final normalized = validModel3DArtifactReference(reference);
+    if (normalized == null) return null;
+    final bytes = await _readPersistent(normalized);
+    if (bytes == null) return null;
+    validateGlbBytes(bytes);
+    final blob = web.Blob(
+      [bytes.toJS].toJS,
+      web.BlobPropertyBag(type: 'model/gltf-binary'),
+    );
+    final url = web.URL.createObjectURL(blob);
+    _webModel3DBytes[url] = Uint8List.fromList(bytes);
+    return Model3DArtifact(
+      url: url,
+      reference: normalized,
+      bytes: Uint8List.fromList(bytes),
+      fileName: fileName == null
+          ? 'model.glb'
+          : sanitizeModel3DFileName(fileName),
     );
   }
 

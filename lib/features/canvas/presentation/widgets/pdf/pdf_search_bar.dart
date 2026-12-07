@@ -1,8 +1,9 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:mix/mix.dart';
 
 class PdfSearchBar extends StatefulWidget {
   final PdfTextSearcher textSearcher;
@@ -82,96 +83,131 @@ class _PdfSearchBarState extends State<PdfSearchBar> {
 
     final tokens = widget.isDarkTheme ? AppTokens.dark : AppTokens.light;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: tokens.panelElevated,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.panelBorder),
-        boxShadow: [
-          BoxShadow(
-            color: tokens.text.withValues(alpha: 0.2),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.search, size: 18, color: tokens.textMuted),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 200,
-            child: UiTextField(
-              controller: _textEditingController,
-              hint: 'Search document...',
-              onChanged: _executeSearch,
-              onSubmitted: (_) => _goToNext(),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-            decoration: BoxDecoration(
-              color: tokens.accentSoft,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              searcher.isSearching
-                  ? 'Searching...'
-                  : totalMatches > 0
-                  ? '$currentIndex / $totalMatches'
-                  : _textEditingController.text.isNotEmpty
-                  ? '0 found'
-                  : '',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: tokens.textMuted,
+    return MixScope.inherit(
+      colors: AppMixTokens.colors(tokens),
+      child: Box(
+        style: AppStyles.surface
+            .color(tokens.panelElevated)
+            .borderRadius(
+              BorderRadiusGeometryMix.value(
+                BorderRadius.circular(AppRadius.control),
+              ),
+            )
+            .borderAll(color: tokens.panelBorder, width: AppBorder.thin)
+            .boxShadows([
+              BoxShadowMix(
+                color: tokens.text.withValues(alpha: 0.2),
+                blurRadius: AppElevation.floatingBlur,
+                offset: const Offset(0, AppElevation.floatingOffset),
+              ),
+            ])
+            .padding(
+              EdgeInsetsGeometryMix.value(
+                const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.xs,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 6),
-          UiButton(
-            onPressed: () {
-              setState(() => _caseSensitive = !_caseSensitive);
-              final query = _textEditingController.text;
-              if (query.trim().isNotEmpty) {
-                widget.textSearcher.resetTextSearch();
-                Future.microtask(() {
-                  if (!mounted) return;
-                  widget.textSearcher.startTextSearch(
-                    query,
-                    caseInsensitive: !_caseSensitive,
-                    searchImmediately: true,
-                  );
-                });
-              }
-            },
-            variant: _caseSensitive
-                ? FButtonVariant.primary
-                : FButtonVariant.ghost,
-            size: FButtonSizeVariant.sm,
-            child: const Text('Aa'),
-          ),
-          UiIconButton(
-            icon: Icons.keyboard_arrow_up,
-            tooltip: 'Previous Match (Shift+Enter)',
-            onPressed: totalMatches > 0 ? _goToPrev : null,
-          ),
-          UiIconButton(
-            icon: Icons.keyboard_arrow_down,
-            tooltip: 'Next Match (Enter)',
-            onPressed: totalMatches > 0 ? _goToNext : null,
-          ),
-          const SizedBox(width: 4),
-          UiIconButton(
-            icon: Icons.close,
-            tooltip: 'Close Search (Esc)',
-            onPressed: widget.onClose,
-          ),
-        ],
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final fieldWidth = (constraints.maxWidth * 0.36)
+                .clamp(96.0, 200.0)
+                .toDouble();
+            return Row(
+              children: [
+                Icon(LucideIcons.search, size: 18, color: tokens.textMuted),
+                const SizedBox(width: AppSpacing.sm),
+                SizedBox(
+                  width: fieldWidth,
+                  child: UiTextField(
+                    controller: _textEditingController,
+                    hint: 'Search document...',
+                    onChanged: _executeSearch,
+                    onSubmitted: (_) => _goToNext(),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: SingleChildScrollView(
+                    key: const ValueKey('pdf-search-actions-scroll'),
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xs + AppSpacing.xxs,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.accentSoft,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                          ),
+                          child: Text(
+                            searcher.isSearching
+                                ? 'Searching...'
+                                : totalMatches > 0
+                                ? '$currentIndex / $totalMatches'
+                                : _textEditingController.text.isNotEmpty
+                                ? '0 found'
+                                : '',
+                            style: Theme.of(context).textTheme.labelSmall!
+                                .copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.textMuted,
+                                ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        UiButton(
+                          onPressed: () {
+                            setState(() => _caseSensitive = !_caseSensitive);
+                            final query = _textEditingController.text;
+                            if (query.trim().isNotEmpty) {
+                              widget.textSearcher.resetTextSearch();
+                              Future.microtask(() {
+                                if (!mounted) return;
+                                widget.textSearcher.startTextSearch(
+                                  query,
+                                  caseInsensitive: !_caseSensitive,
+                                  searchImmediately: true,
+                                );
+                              });
+                            }
+                          },
+                          variant: _caseSensitive
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.ghost,
+                          size: UiButtonSize.sm,
+                          child: const Text('Aa'),
+                        ),
+                        UiIconButton(
+                          icon: LucideIcons.chevronUp,
+                          tooltip: 'Previous Match (Shift+Enter)',
+                          onPressed: totalMatches > 0 ? _goToPrev : null,
+                        ),
+                        UiIconButton(
+                          icon: LucideIcons.chevronDown,
+                          tooltip: 'Next Match (Enter)',
+                          onPressed: totalMatches > 0 ? _goToNext : null,
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        UiIconButton(
+                          icon: LucideIcons.x,
+                          tooltip: 'Close Search (Esc)',
+                          onPressed: widget.onClose,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

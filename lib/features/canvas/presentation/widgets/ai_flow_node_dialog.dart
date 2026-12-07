@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
@@ -78,6 +79,7 @@ class _AiFlowNodeDialogState extends State<AiFlowNodeDialog> {
     final hasLastRun =
         (lastSummary != null && lastSummary.isNotEmpty) ||
         widget.initialPayload.status != 'idle';
+    final isDocked = UiDockedPanelScope.isDockedOf(context);
 
     return UiDialog(
       semanticsLabel: 'Edit AI Flow Node',
@@ -89,14 +91,16 @@ class _AiFlowNodeDialogState extends State<AiFlowNodeDialog> {
       builder: (context, style) => SizedBox(
         width: width,
         child: Container(
-          decoration: BoxDecoration(
-            color: tokens.panel,
-            borderRadius: BorderRadius.circular(AppRadius.dialog),
-            border: Border.all(
-              color: tokens.panelBorder,
-              width: AppBorder.thin,
-            ),
-          ),
+          decoration: isDocked
+              ? const BoxDecoration(color: Colors.transparent)
+              : BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(AppRadius.dialog),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -112,7 +116,7 @@ class _AiFlowNodeDialogState extends State<AiFlowNodeDialog> {
                   title: 'AI Flow Node',
                   subtitle:
                       'Configure prompt instructions and synthesize connected canvas inputs.',
-                  icon: Icons.auto_awesome,
+                  icon: LucideIcons.sparkles,
                   onClose: () => Navigator.of(context).pop(),
                   showRule: true,
                 ),
@@ -135,7 +139,7 @@ class _AiFlowNodeDialogState extends State<AiFlowNodeDialog> {
                         children: [
                           _InfoBadge(
                             key: const ValueKey('ai-flow-upstream-badge'),
-                            icon: Icons.hub_outlined,
+                            icon: LucideIcons.hexagon,
                             label:
                                 '${widget.upstreamInputCount} connected input(s)',
                             color: tokens.accent,
@@ -243,10 +247,7 @@ class _AiFlowNodeDialogState extends State<AiFlowNodeDialog> {
                           UiButton(
                             key: const ValueKey('ai-flow-run'),
                             variant: UiButtonVariant.primary,
-                            prefix: const Icon(
-                              Icons.play_arrow_rounded,
-                              size: 16,
-                            ),
+                            prefix: const Icon(LucideIcons.play, size: 16),
                             onPressed: widget.canRun
                                 ? () => _submit(shouldRunNow: true)
                                 : null,
@@ -291,10 +292,7 @@ class _AiFlowNodeDialogState extends State<AiFlowNodeDialog> {
                           UiButton(
                             key: const ValueKey('ai-flow-run'),
                             variant: UiButtonVariant.primary,
-                            prefix: const Icon(
-                              Icons.play_arrow_rounded,
-                              size: 16,
-                            ),
+                            prefix: const Icon(LucideIcons.play, size: 16),
                             onPressed: widget.canRun
                                 ? () => _submit(shouldRunNow: true)
                                 : null,
@@ -389,10 +387,10 @@ class _StatusBadge extends StatelessWidget {
     };
     return _InfoBadge(
       icon: status == 'completed'
-          ? Icons.check_circle_outline
+          ? LucideIcons.circleCheck
           : status == 'error'
-          ? Icons.error_outline
-          : Icons.schedule,
+          ? LucideIcons.circleAlert
+          : LucideIcons.clock,
       label: label,
       color: color,
       backgroundColor: color.withValues(alpha: 0.12),

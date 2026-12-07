@@ -15,7 +15,16 @@ import 'supabase_app_config.dart';
 String _webOpenAiApiKeySession = '';
 String _webVideoApiKeySession = '';
 String _webVideoBridgeTokenSession = '';
+String _webWanHfTokenSession = '';
 String _webThreeDApiKeySession = '';
+
+void clearWebBackendConfigSession() {
+  _webOpenAiApiKeySession = '';
+  _webVideoApiKeySession = '';
+  _webVideoBridgeTokenSession = '';
+  _webWanHfTokenSession = '';
+  _webThreeDApiKeySession = '';
+}
 
 Future<void>? _backendConfigWriteQueue;
 
@@ -40,6 +49,8 @@ Future<void> _waitForBackendConfigWrites() async {
 
 enum ImageApiMode { auto, responses, chatCompletions, imagesGenerations }
 
+enum ImageEditApiMode { auto, imagesEdits, responses, chatCompletions }
+
 class BackendConfig {
   static const supportedThreeDProviders = <String>{
     'triposr',
@@ -56,9 +67,12 @@ class BackendConfig {
   final String openAiModel;
   final String openAiImageModel;
   final ImageApiMode imageApiMode;
+  final ImageEditApiMode imageEditApiMode;
   final String videoApiBaseUrl;
   final String videoApiKey;
   final String videoBridgeToken;
+  final String wanHfSpaceUrl;
+  final String wanHfToken;
   final String videoModel;
   final VideoProviderMode videoProviderMode;
   final String comfyUiPath;
@@ -74,12 +88,15 @@ class BackendConfig {
     this.supabaseAnonKey = SupabaseAppConfig.publishableKey,
     this.openAiApiKey = '',
     this.openAiBaseUrl = 'https://api.openai.com/v1',
-    this.openAiModel = 'gpt-4o-mini',
+    this.openAiModel = 'gpt-6.2-sol',
     this.openAiImageModel = 'gpt-image-2',
     this.imageApiMode = ImageApiMode.auto,
+    this.imageEditApiMode = ImageEditApiMode.auto,
     this.videoApiBaseUrl = '',
     this.videoApiKey = '',
     this.videoBridgeToken = '',
+    this.wanHfSpaceUrl = WanGradioVideoProviderClient.defaultSpaceUrl,
+    this.wanHfToken = '',
     this.videoModel = '',
     this.videoProviderMode = VideoProviderMode.openAiVideos,
     this.comfyUiPath = '',
@@ -110,12 +127,18 @@ class BackendConfig {
     if (videoProviderMode == VideoProviderMode.comfyUiBridge) {
       return videoBridgeToken.trim();
     }
+    if (videoProviderMode == VideoProviderMode.wanGradio) {
+      return wanHfToken.trim();
+    }
     return videoApiKey.trim().isEmpty
         ? openAiApiKey.trim()
         : videoApiKey.trim();
   }
 
   String get effectiveVideoBaseUrl {
+    if (videoProviderMode == VideoProviderMode.wanGradio) {
+      return wanHfSpaceUrl.trim();
+    }
     final value = videoProviderMode == VideoProviderMode.comfyUiBridge
         ? 'http://127.0.0.1:20129/v1'
         : videoApiBaseUrl.trim().isEmpty
@@ -133,7 +156,9 @@ class BackendConfig {
   bool get isVideoConfigured {
     if (videoProviderMode == VideoProviderMode.invalid) return false;
     if (videoProviderMode == VideoProviderMode.ffmpeg) return true;
-    if (videoProviderMode == VideoProviderMode.wanGradio) return true;
+    if (videoProviderMode == VideoProviderMode.wanGradio) {
+      return wanHfSpaceUrl.trim().isNotEmpty;
+    }
     if (videoProviderMode == VideoProviderMode.comfyUiBridge) {
       return effectiveVideoApiKey.isNotEmpty &&
           videoModel.trim() == comfyUiBridgeModel;
@@ -194,6 +219,22 @@ class BackendConfig {
     return uri.replace(host: '127.0.0.1').toString();
   }
 
+  static String normalizeApiKey(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed
+        .replaceFirst(RegExp(r'^bearer\s+', caseSensitive: false), '')
+        .trim();
+  }
+
+  static bool usesReasoningTokenParameters(String model) {
+    final normalized = model.trim().toLowerCase();
+    final tail = normalized.contains('/')
+        ? normalized.substring(normalized.lastIndexOf('/') + 1)
+        : normalized;
+    return RegExp(r'^(?:gpt-[56]|o[134])(?:[.\-\[]|$)').hasMatch(tail);
+  }
+
   static String normalizeOpenAiBaseUrl(String value) {
     final raw = value.trim();
     if (raw.isEmpty) {
@@ -208,11 +249,26 @@ class BackendConfig {
         uri.hasQuery ||
         uri.hasFragment) {
       throw const FormatException(
-        'AI base URL must be an http(s) URL without query parameters.',
+        'AI base URL must be an http(s) URL without credentials, query parameters, or fragments.',
+      );
+    }
+    final host = uri.host.toLowerCase();
+    final isLoopback =
+        host == 'localhost' || host == '127.0.0.1' || host == '::1';
+    if (uri.scheme != 'https' && !isLoopback) {
+      throw const FormatException(
+        'AI provider URLs must use HTTPS unless they target localhost.',
       );
     }
 
     var path = uri.path.replaceFirst(RegExp(r'/+$'), '');
+    path = path.replaceFirst(
+      RegExp(
+        r'/(?:chat/completions|responses|models|images/generations|images/edits)$',
+        caseSensitive: false,
+      ),
+      '',
+    );
     if (path.isEmpty) path = '/v1';
     return uri.replace(path: path).toString().replaceFirst(RegExp(r'/+$'), '');
   }
@@ -221,6 +277,12 @@ class BackendConfig {
       ImageApiMode.values.firstWhere(
         (mode) => mode.name == value,
         orElse: () => ImageApiMode.auto,
+      );
+
+  static ImageEditApiMode parseImageEditApiMode(String? value) =>
+      ImageEditApiMode.values.firstWhere(
+        (mode) => mode.name == value,
+        orElse: () => ImageEditApiMode.auto,
       );
 
   static VideoProviderMode parseVideoProviderMode(String? value) {
@@ -235,17 +297,20 @@ class BackendConfig {
 
   BackendConfig normalized() => copyWith(
     openAiBaseUrl: normalizeOpenAiBaseUrl(openAiBaseUrl),
-    openAiApiKey: openAiApiKey.trim(),
+    openAiApiKey: normalizeApiKey(openAiApiKey),
     openAiModel: openAiModel.trim(),
     openAiImageModel: openAiImageModel.trim().isEmpty
         ? 'gpt-image-2'
         : openAiImageModel.trim(),
     imageApiMode: imageApiMode,
+    imageEditApiMode: imageEditApiMode,
     videoApiBaseUrl: videoApiBaseUrl.trim().isEmpty
         ? ''
         : normalizeOpenAiBaseUrl(videoApiBaseUrl),
     videoApiKey: videoApiKey.trim(),
     videoBridgeToken: videoBridgeToken.trim(),
+    wanHfSpaceUrl: wanHfSpaceUrl.trim(),
+    wanHfToken: wanHfToken.trim(),
     videoModel: videoModel.trim(),
     videoProviderMode: videoProviderMode,
     comfyUiPath: comfyUiPath.trim(),
@@ -271,9 +336,12 @@ class BackendConfig {
     String? openAiModel,
     String? openAiImageModel,
     ImageApiMode? imageApiMode,
+    ImageEditApiMode? imageEditApiMode,
     String? videoApiBaseUrl,
     String? videoApiKey,
     String? videoBridgeToken,
+    String? wanHfSpaceUrl,
+    String? wanHfToken,
     String? videoModel,
     VideoProviderMode? videoProviderMode,
     String? comfyUiPath,
@@ -292,9 +360,12 @@ class BackendConfig {
       openAiModel: openAiModel ?? this.openAiModel,
       openAiImageModel: openAiImageModel ?? this.openAiImageModel,
       imageApiMode: imageApiMode ?? this.imageApiMode,
+      imageEditApiMode: imageEditApiMode ?? this.imageEditApiMode,
       videoApiBaseUrl: videoApiBaseUrl ?? this.videoApiBaseUrl,
       videoApiKey: videoApiKey ?? this.videoApiKey,
       videoBridgeToken: videoBridgeToken ?? this.videoBridgeToken,
+      wanHfSpaceUrl: wanHfSpaceUrl ?? this.wanHfSpaceUrl,
+      wanHfToken: wanHfToken ?? this.wanHfToken,
       videoModel: videoModel ?? this.videoModel,
       videoProviderMode: videoProviderMode ?? this.videoProviderMode,
       comfyUiPath: comfyUiPath ?? this.comfyUiPath,
@@ -307,11 +378,11 @@ class BackendConfig {
     );
   }
 
-  /// Test an OpenAI-compatible endpoint and the configured chat model.
-  Future<List<String>> discoverImageModels([
-    http.Client? injectedClient,
-  ]) async {
-    if (openAiApiKey.trim().isEmpty) return const [];
+  /// Discover advertised chat/reasoning models from an OpenAI-compatible
+  /// `/models` endpoint.
+  Future<List<String>> discoverChatModels([http.Client? injectedClient]) async {
+    final apiKey = normalizeApiKey(openAiApiKey);
+    if (apiKey.isEmpty) return const [];
 
     final client = injectedClient ?? http.Client();
     try {
@@ -319,7 +390,53 @@ class BackendConfig {
       final response = await client
           .get(
             Uri.parse('$baseUrl/models'),
-            headers: {'Authorization': 'Bearer ${openAiApiKey.trim()}'},
+            headers: {'Authorization': 'Bearer $apiKey'},
+          )
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return const [];
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map || decoded['data'] is! List) return const [];
+
+      final models = <String>[];
+      for (final item in decoded['data'] as List) {
+        if (item is! Map) continue;
+        final id = item['id']?.toString().trim();
+        if (id == null || id.isEmpty) continue;
+        final lower = id.toLowerCase();
+        if (_looksLikeImageModel(id) ||
+            lower.contains('embedding') ||
+            lower.contains('whisper') ||
+            lower.contains('tts') ||
+            lower.contains('moderation') ||
+            lower.contains('audio-')) {
+          continue;
+        }
+        models.add(id);
+      }
+      return models.toSet().toList()..sort();
+    } catch (_) {
+      return const [];
+    } finally {
+      if (injectedClient == null) client.close();
+    }
+  }
+
+  /// Test an OpenAI-compatible endpoint and the configured chat model.
+  Future<List<String>> discoverImageModels([
+    http.Client? injectedClient,
+  ]) async {
+    final apiKey = normalizeApiKey(openAiApiKey);
+    if (apiKey.isEmpty) return const [];
+
+    final client = injectedClient ?? http.Client();
+    try {
+      final baseUrl = _requestBaseUrl();
+      final response = await client
+          .get(
+            Uri.parse('$baseUrl/models'),
+            headers: {'Authorization': 'Bearer $apiKey'},
           )
           .timeout(const Duration(seconds: 10));
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -366,8 +483,11 @@ class BackendConfig {
         id.contains('midjourney');
   }
 
-  Future<(bool, String?)> testOpenAiConnection() async {
-    if (openAiApiKey.trim().isEmpty) {
+  Future<(bool, String?)> testOpenAiConnection([
+    http.Client? injectedClient,
+  ]) async {
+    final apiKey = normalizeApiKey(openAiApiKey);
+    if (apiKey.isEmpty) {
       return (false, 'OpenAI API Key is empty.');
     }
 
@@ -378,10 +498,10 @@ class BackendConfig {
       return (false, error.message);
     }
 
-    final client = http.Client();
+    final client = injectedClient ?? http.Client();
     try {
       final headers = {
-        'Authorization': 'Bearer ${openAiApiKey.trim()}',
+        'Authorization': 'Bearer $apiKey',
         'Content-Type': 'application/json',
       };
       final modelsResponse = await client
@@ -391,25 +511,63 @@ class BackendConfig {
       if (modelsResponse.statusCode >= 200 && modelsResponse.statusCode < 300) {
         return (true, null);
       }
-
+      if (modelsResponse.statusCode == 401) {
+        return (
+          false,
+          'AI provider rejected the API key (HTTP 401). Check the key in backend settings.',
+        );
+      }
       // Some local providers do not implement /models. Verify the configured
-      // model through the smallest chat request instead.
-      final chatResponse = await client
-          .post(
-            Uri.parse('$baseUrl/chat/completions'),
-            headers: headers,
-            body: jsonEncode({
-              'model': openAiModel.trim(),
-              'messages': [
-                {'role': 'user', 'content': 'ping'},
-              ],
-              'max_tokens': 1,
-            }),
-          )
-          .timeout(const Duration(seconds: 10));
+      // model through a minimal chat request instead.
+      final model = openAiModel.trim();
+      final preferCompletionTokens = usesReasoningTokenParameters(model);
+      Future<http.Response> sendProbe({required bool useCompletionTokens}) =>
+          client
+              .post(
+                Uri.parse('$baseUrl/chat/completions'),
+                headers: headers,
+                body: jsonEncode({
+                  'model': model,
+                  'messages': [
+                    {'role': 'user', 'content': 'ping'},
+                  ],
+                  if (useCompletionTokens)
+                    'max_completion_tokens': 16
+                  else
+                    'max_tokens': 16,
+                }),
+              )
+              .timeout(const Duration(seconds: 10));
+
+      var chatResponse = await sendProbe(
+        useCompletionTokens: preferCompletionTokens,
+      );
+      if (chatResponse.statusCode == 400) {
+        final lowerBody = chatResponse.body.toLowerCase();
+        if (!preferCompletionTokens &&
+            lowerBody.contains('max_completion_tokens')) {
+          chatResponse = await sendProbe(useCompletionTokens: true);
+        } else if (preferCompletionTokens &&
+            lowerBody.contains('max_completion_tokens') &&
+            lowerBody.contains('unsupported')) {
+          chatResponse = await sendProbe(useCompletionTokens: false);
+        }
+      }
 
       if (chatResponse.statusCode >= 200 && chatResponse.statusCode < 300) {
         return (true, null);
+      }
+      if (chatResponse.statusCode == 401) {
+        return (
+          false,
+          'AI provider rejected the API key (HTTP 401). Check the key in backend settings.',
+        );
+      }
+      if (chatResponse.statusCode == 403) {
+        return (
+          false,
+          'AI provider denied access (HTTP 403). Check key permissions and model access.',
+        );
       }
 
       final detail = chatResponse.body.trim().isEmpty
@@ -434,7 +592,7 @@ class BackendConfig {
         'AI endpoint connection failed. Verify the URL and server.',
       );
     } finally {
-      client.close();
+      if (injectedClient == null) client.close();
     }
   }
 }
@@ -496,6 +654,7 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
 
   static const _videoApiKeyStorageKey = 'video_api_key';
   static const _videoBridgeTokenStorageKey = 'video_bridge_token';
+  static const _wanHfTokenStorageKey = 'wan_hf_token';
   static const _threeDApiKeyStorageKey = 'three_d_api_key';
   static const _secureStorage = FlutterSecureStorage();
 
@@ -503,22 +662,11 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
     await _waitForBackendConfigWrites();
     final prefs = await SharedPreferences.getInstance();
     if (kIsWeb) {
-      if (_webOpenAiApiKeySession.isEmpty) {
-        _webOpenAiApiKeySession = prefs.getString('cfg_openai_key') ?? '';
-      }
-      if (_webVideoApiKeySession.isEmpty) {
-        _webVideoApiKeySession = prefs.getString('cfg_video_key') ?? '';
-      }
-      if (_webVideoBridgeTokenSession.isEmpty) {
-        _webVideoBridgeTokenSession =
-            prefs.getString('cfg_video_bridge_token') ?? '';
-      }
-      if (_webThreeDApiKeySession.isEmpty) {
-        _webThreeDApiKeySession = prefs.getString('cfg_three_d_api_key') ?? '';
-      }
+      // Legacy browser-stored provider secrets are deleted, never restored.
       await prefs.remove('cfg_openai_key');
       await prefs.remove('cfg_video_key');
       await prefs.remove('cfg_video_bridge_token');
+      await prefs.remove('cfg_wan_hf_token');
       await prefs.remove('cfg_three_d_api_key');
     }
     final openAiApiKey = kIsWeb
@@ -541,6 +689,13 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
             prefs,
             secureKey: _videoBridgeTokenStorageKey,
             legacyKey: 'cfg_video_bridge_token',
+          );
+    final wanHfToken = kIsWeb
+        ? _webWanHfTokenSession
+        : await _readNativeKey(
+            prefs,
+            secureKey: _wanHfTokenStorageKey,
+            legacyKey: 'cfg_wan_hf_token',
           );
     final threeDApiKey = kIsWeb
         ? _webThreeDApiKeySession
@@ -569,6 +724,20 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
         : savedUserOwner == currentAccountId
         ? savedUserName
         : 'Architect';
+    const defaultOpenAiBaseUrl = 'https://api.openai.com/v1';
+    final savedOpenAiBaseUrl =
+        prefs.getString('cfg_openai_base') ?? defaultOpenAiBaseUrl;
+    final savedOpenAiModel = prefs.getString('cfg_openai_model');
+    final usesDefaultOpenAiEndpoint =
+        savedOpenAiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '') ==
+        defaultOpenAiBaseUrl;
+    final openAiModel =
+        savedOpenAiModel == null ||
+            savedOpenAiModel.trim().isEmpty ||
+            (usesDefaultOpenAiEndpoint &&
+                savedOpenAiModel.trim() == 'gpt-4o-mini')
+        ? 'gpt-6.2-sol'
+        : savedOpenAiModel;
     final loaded = BackendConfig(
       supabaseUrl: savedSupabaseUrl.trim().isEmpty
           ? SupabaseAppConfig.url
@@ -577,17 +746,23 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
           ? SupabaseAppConfig.publishableKey
           : savedSupabaseKey,
       openAiApiKey: openAiApiKey,
-      openAiBaseUrl:
-          prefs.getString('cfg_openai_base') ?? 'https://api.openai.com/v1',
-      openAiModel: prefs.getString('cfg_openai_model') ?? 'gpt-4o-mini',
+      openAiBaseUrl: savedOpenAiBaseUrl,
+      openAiModel: openAiModel,
       openAiImageModel:
           prefs.getString('cfg_openai_image_model') ?? 'gpt-image-2',
       imageApiMode: BackendConfig.parseImageApiMode(
         prefs.getString('cfg_openai_image_api_mode'),
       ),
+      imageEditApiMode: BackendConfig.parseImageEditApiMode(
+        prefs.getString('cfg_openai_image_edit_api_mode'),
+      ),
       videoApiBaseUrl: prefs.getString('cfg_video_base') ?? '',
       videoApiKey: videoApiKey,
       videoBridgeToken: videoBridgeToken,
+      wanHfSpaceUrl:
+          prefs.getString('cfg_wan_hf_space_url') ??
+          WanGradioVideoProviderClient.defaultSpaceUrl,
+      wanHfToken: wanHfToken,
       videoModel: prefs.getString('cfg_video_model') ?? '',
       videoProviderMode: BackendConfig.parseVideoProviderMode(
         prefs.getString('cfg_video_mode'),
@@ -646,6 +821,7 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
       _webOpenAiApiKeySession = normalized.openAiApiKey;
       _webVideoApiKeySession = normalized.videoApiKey;
       _webVideoBridgeTokenSession = normalized.videoBridgeToken;
+      _webWanHfTokenSession = normalized.wanHfToken;
       _webThreeDApiKeySession = normalized.threeDApiKey;
     } else {
       try {
@@ -660,6 +836,10 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
         await _secureStorage.write(
           key: _videoBridgeTokenStorageKey,
           value: normalized.videoBridgeToken,
+        );
+        await _secureStorage.write(
+          key: _wanHfTokenStorageKey,
+          value: normalized.wanHfToken,
         );
         await _secureStorage.write(
           key: _threeDApiKeyStorageKey,
@@ -677,7 +857,12 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
       'cfg_openai_image_api_mode',
       normalized.imageApiMode.name,
     );
+    await prefs.setString(
+      'cfg_openai_image_edit_api_mode',
+      normalized.imageEditApiMode.name,
+    );
     await prefs.setString('cfg_video_base', normalized.videoApiBaseUrl);
+    await prefs.setString('cfg_wan_hf_space_url', normalized.wanHfSpaceUrl);
     await prefs.setString('cfg_video_model', normalized.videoModel);
     await prefs.setString('cfg_video_mode', normalized.videoProviderMode.name);
     await prefs.setString('cfg_comfyui_path', normalized.comfyUiPath);

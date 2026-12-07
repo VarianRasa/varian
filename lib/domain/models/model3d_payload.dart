@@ -1,4 +1,6 @@
 import 'node_payload.dart';
+import 'model3d_studio.dart';
+import 'durable_asset_reference.dart';
 
 enum Model3DViewportMode { threeD, threeDAndTwoD, twoD }
 
@@ -51,10 +53,19 @@ enum Model3DInspectorSelection {
 class Model3DPayload extends NodePayload {
   final String fileName;
   final String fileSizeText;
+
+  /// Stable manifest identity for the attached model artifact.
+  final String? assetId;
+
+  /// Stable project-scoped Storage metadata for the model source.
+  final String? storagePath;
   final String? modelPath;
   final String? modelUrl;
   final String? artifactReference;
   final String? sourceError;
+  final String? description;
+  final bool showDescription;
+  final String descriptionPlacement;
   final bool autoRotate;
   final bool isTemporary;
   final Model3DViewportMode viewportMode;
@@ -66,14 +77,24 @@ class Model3DPayload extends NodePayload {
   final bool uvChecker;
   final bool transparentBackground;
   final Model3DInspectorSelection inspectorSelection;
+  final List<Model3DCameraBookmark> cameraBookmarks;
+  final String? activeCameraBookmarkId;
+  final List<Model3DAnnotation> annotations;
+  final Model3DLightingPreset lightingPreset;
+  final List<Model3DSnapshot> snapshots;
 
   Model3DPayload({
     this.fileName = 'Model.glb',
     this.fileSizeText = '0 B',
+    this.assetId,
+    this.storagePath,
     this.modelPath,
     this.modelUrl,
     this.artifactReference,
     this.sourceError,
+    this.description,
+    this.showDescription = false,
+    this.descriptionPlacement = 'outside',
     this.autoRotate = false,
     this.isTemporary = false,
     this.viewportMode = Model3DViewportMode.threeD,
@@ -84,6 +105,11 @@ class Model3DPayload extends NodePayload {
     this.doubleSided = false,
     this.uvChecker = false,
     this.transparentBackground = false,
+    this.cameraBookmarks = const [],
+    this.activeCameraBookmarkId,
+    this.annotations = const [],
+    this.lightingPreset = Model3DLightingPreset.studio,
+    this.snapshots = const [],
     Model3DInspectorSelection? inspectorSelection,
   }) : inspectorSelection =
            inspectorSelection ??
@@ -97,12 +123,24 @@ class Model3DPayload extends NodePayload {
   factory Model3DPayload.fromJson(Map<String, dynamic> json) => Model3DPayload(
     fileName: json['fileName'] as String? ?? 'Model.glb',
     fileSizeText: json['fileSizeText'] as String? ?? '0 B',
-    modelPath: json['modelPath'] as String?,
-    modelUrl: json['modelUrl'] as String?,
-    artifactReference: json['artifactReference'] as String?,
-    sourceError: json['sourceError'] as String?,
+    assetId: json['assetId'] as String?,
+    storagePath: durableAssetReference(json['storagePath'] as String?),
+    // Native paths, delivery URLs, and app-owned artifact handles are
+    // runtime-only. A local artifact manifest or Storage path hydrates them
+    // after the durable document has been loaded.
+    modelPath: null,
+    modelUrl: null,
+    artifactReference: validModel3DArtifactReference(
+      json['artifactReference'] as String?,
+    ),
+    sourceError: null,
+    description: json['description'] as String?,
+    showDescription: json['showDescription'] as bool? ?? false,
+    descriptionPlacement: (json['descriptionPlacement'] as String?) == 'inside'
+        ? 'inside'
+        : 'outside',
     autoRotate: json['autoRotate'] as bool? ?? false,
-    isTemporary: json['isTemporary'] as bool? ?? false,
+    isTemporary: false,
     viewportMode: _enumValue(
       Model3DViewportMode.values,
       json['viewportMode'],
@@ -127,6 +165,27 @@ class Model3DPayload extends NodePayload {
     doubleSided: json['doubleSided'] as bool? ?? false,
     uvChecker: json['uvChecker'] as bool? ?? false,
     transparentBackground: json['transparentBackground'] as bool? ?? false,
+    cameraBookmarks: [
+      for (final raw in (json['cameraBookmarks'] as List<dynamic>? ?? const []))
+        if (raw is Map)
+          Model3DCameraBookmark.fromJson(Map<String, dynamic>.from(raw)),
+    ],
+    activeCameraBookmarkId: json['activeCameraBookmarkId'] as String?,
+    annotations: [
+      for (final raw in (json['annotations'] as List<dynamic>? ?? const []))
+        if (raw is Map)
+          Model3DAnnotation.fromJson(Map<String, dynamic>.from(raw)),
+    ],
+    lightingPreset: _enumValue(
+      Model3DLightingPreset.values,
+      json['lightingPreset'],
+      Model3DLightingPreset.studio,
+    ),
+    snapshots: [
+      for (final raw in (json['snapshots'] as List<dynamic>? ?? const []))
+        if (raw is Map)
+          Model3DSnapshot.fromJson(Map<String, dynamic>.from(raw)),
+    ],
     inspectorSelection: _enumValue(
       Model3DInspectorSelection.values,
       json['inspectorSelection'],
@@ -134,8 +193,16 @@ class Model3DPayload extends NodePayload {
     ),
   );
 
-  bool get hasSource =>
-      _hasText(modelPath) || _hasText(modelUrl) || _hasText(artifactReference);
+  bool get hasArtifactReference =>
+      validModel3DArtifactReference(artifactReference) != null;
+
+  /// A Storage path is durable metadata, but this payload cannot hydrate it
+  /// without an account/project-fenced byte reader. The owning editor must
+  /// materialize it into [artifactReference] before interactive preview.
+  bool get hasStorageOnlySource =>
+      !hasArtifactReference && durableAssetReference(storagePath) != null;
+
+  bool get hasSource => hasArtifactReference || hasStorageOnlySource;
 
   String get displayName => fileName.trim().isEmpty ? 'Model.glb' : fileName;
 
@@ -143,16 +210,16 @@ class Model3DPayload extends NodePayload {
   Map<String, dynamic> toJson() => {
     'fileName': fileName,
     'fileSizeText': fileSizeText,
-    // Paths and blob URLs are runtime-only. The durable reference is enough
-    // to hydrate them again on the owning platform.
-    'modelPath': null,
-    'modelUrl': isTemporary || _isBlobUrl(modelUrl) ? null : modelUrl,
-    'artifactReference': _isMemoryReference(artifactReference)
-        ? null
-        : artifactReference,
-    'sourceError': sourceError,
+    if (assetId != null) 'assetId': assetId,
+    'storagePath': ?durableAssetReference(storagePath),
+    'artifactReference': ?validModel3DArtifactReference(artifactReference),
+    // Native paths, delivery URLs, app-owned artifact handles, source errors,
+    // and temporary state are runtime-only.
+    if (description != null) 'description': description,
+    if (showDescription) 'showDescription': true,
+    if (descriptionPlacement != 'outside')
+      'descriptionPlacement': descriptionPlacement,
     'autoRotate': autoRotate,
-    'isTemporary': isTemporary,
     'viewportMode': viewportMode.name,
     'renderMode': renderMode.name,
     'materialChannel': materialChannel.name,
@@ -162,16 +229,35 @@ class Model3DPayload extends NodePayload {
     'uvChecker': uvChecker,
     'transparentBackground': transparentBackground,
     'inspectorSelection': inspectorSelection.name,
+    'cameraBookmarks': cameraBookmarks
+        .map((bookmark) => bookmark.toJson())
+        .toList(growable: false),
+    'activeCameraBookmarkId': activeCameraBookmarkId,
+    'annotations': annotations
+        .map((annotation) => annotation.toJson())
+        .toList(growable: false),
+    'lightingPreset': lightingPreset.name,
+    'snapshots': snapshots
+        .map((snapshot) => snapshot.toJson())
+        .toList(growable: false),
   };
+
+  @override
+  Map<String, dynamic> toPersistenceJson() => toJson();
 
   @override
   Model3DPayload clone() => Model3DPayload(
     fileName: fileName,
     fileSizeText: fileSizeText,
+    assetId: assetId,
+    storagePath: storagePath,
     modelPath: modelPath,
     modelUrl: modelUrl,
     artifactReference: artifactReference,
     sourceError: sourceError,
+    description: description,
+    showDescription: showDescription,
+    descriptionPlacement: descriptionPlacement,
     autoRotate: autoRotate,
     isTemporary: isTemporary,
     viewportMode: viewportMode,
@@ -183,15 +269,26 @@ class Model3DPayload extends NodePayload {
     uvChecker: uvChecker,
     transparentBackground: transparentBackground,
     inspectorSelection: inspectorSelection,
+    cameraBookmarks: cameraBookmarks,
+    activeCameraBookmarkId: activeCameraBookmarkId,
+    annotations: annotations,
+    lightingPreset: lightingPreset,
+    snapshots: snapshots,
   );
 
   Model3DPayload copyWith({
     String? fileName,
     String? fileSizeText,
+    String? assetId,
+    Object? storagePath = _sentinel,
     Object? modelPath = _sentinel,
     Object? modelUrl = _sentinel,
     Object? artifactReference = _sentinel,
     Object? sourceError = _sentinel,
+    String? description,
+    bool clearDescription = false,
+    bool? showDescription,
+    String? descriptionPlacement,
     bool? autoRotate,
     bool? isTemporary,
     Model3DViewportMode? viewportMode,
@@ -203,6 +300,11 @@ class Model3DPayload extends NodePayload {
     bool? uvChecker,
     bool? transparentBackground,
     Model3DInspectorSelection? inspectorSelection,
+    List<Model3DCameraBookmark>? cameraBookmarks,
+    Object? activeCameraBookmarkId = _sentinel,
+    List<Model3DAnnotation>? annotations,
+    Model3DLightingPreset? lightingPreset,
+    List<Model3DSnapshot>? snapshots,
   }) {
     final nextRenderMode = renderMode ?? this.renderMode;
     final nextMaterialChannel = materialChannel ?? this.materialChannel;
@@ -224,6 +326,10 @@ class Model3DPayload extends NodePayload {
     return Model3DPayload(
       fileName: fileName ?? this.fileName,
       fileSizeText: fileSizeText ?? this.fileSizeText,
+      assetId: assetId ?? this.assetId,
+      storagePath: storagePath == _sentinel
+          ? this.storagePath
+          : durableAssetReference(storagePath as String?),
       modelPath: modelPath == _sentinel ? this.modelPath : modelPath as String?,
       modelUrl: modelUrl == _sentinel ? this.modelUrl : modelUrl as String?,
       artifactReference: artifactReference == _sentinel
@@ -232,6 +338,9 @@ class Model3DPayload extends NodePayload {
       sourceError: sourceError == _sentinel
           ? this.sourceError
           : sourceError as String?,
+      description: clearDescription ? null : (description ?? this.description),
+      showDescription: showDescription ?? this.showDescription,
+      descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
       autoRotate: autoRotate ?? this.autoRotate,
       isTemporary: isTemporary ?? this.isTemporary,
       viewportMode: viewportMode ?? this.viewportMode,
@@ -244,7 +353,85 @@ class Model3DPayload extends NodePayload {
       transparentBackground:
           transparentBackground ?? this.transparentBackground,
       inspectorSelection: nextSelection,
+      cameraBookmarks: cameraBookmarks ?? this.cameraBookmarks,
+      activeCameraBookmarkId: activeCameraBookmarkId == _sentinel
+          ? this.activeCameraBookmarkId
+          : activeCameraBookmarkId as String?,
+      annotations: annotations ?? this.annotations,
+      lightingPreset: lightingPreset ?? this.lightingPreset,
+      snapshots: snapshots ?? this.snapshots,
     );
+  }
+
+  Model3DPayload upsertCameraBookmark(Model3DCameraBookmark bookmark) {
+    final next = [
+      for (final item in cameraBookmarks)
+        if (item.id != bookmark.id) item,
+      bookmark.normalized(),
+    ];
+    return copyWith(cameraBookmarks: List.unmodifiable(next));
+  }
+
+  Model3DPayload removeCameraBookmark(String bookmarkId) {
+    final next = cameraBookmarks
+        .where((bookmark) => bookmark.id != bookmarkId)
+        .toList(growable: false);
+    return copyWith(
+      cameraBookmarks: List.unmodifiable(next),
+      activeCameraBookmarkId: activeCameraBookmarkId == bookmarkId
+          ? null
+          : activeCameraBookmarkId,
+    );
+  }
+
+  Model3DPayload upsertAnnotation(Model3DAnnotation annotation) {
+    final next = [
+      for (final item in annotations)
+        if (item.id != annotation.id) item,
+      annotation.normalized(),
+    ];
+    return copyWith(annotations: List.unmodifiable(next));
+  }
+
+  Model3DPayload removeAnnotation(String annotationId) => copyWith(
+    annotations: List.unmodifiable(
+      annotations.where((annotation) => annotation.id != annotationId),
+    ),
+  );
+
+  Model3DPayload upsertSnapshot(Model3DSnapshot snapshot) {
+    final next = [
+      for (final item in snapshots)
+        if (item.id != snapshot.id) item,
+      snapshot.normalized(),
+    ];
+    return copyWith(snapshots: List.unmodifiable(next));
+  }
+
+  List<String> get diagnostics {
+    final messages = <String>[];
+    if (!hasSource) messages.add('GLB source is unavailable.');
+    if (cameraBookmarks.map((item) => item.id).toSet().length !=
+        cameraBookmarks.length) {
+      messages.add('Camera bookmark IDs are duplicated.');
+    }
+    if (activeCameraBookmarkId != null &&
+        !cameraBookmarks.any((item) => item.id == activeCameraBookmarkId)) {
+      messages.add('Active camera bookmark does not exist.');
+    }
+    if (annotations.map((item) => item.id).toSet().length !=
+        annotations.length) {
+      messages.add('3D annotation IDs are duplicated.');
+    }
+    if (snapshots.any(
+      (snapshot) =>
+          snapshot.artifactReference?.trim().isEmpty == true ||
+          snapshot.width < 0 ||
+          snapshot.height < 0,
+    )) {
+      messages.add('A snapshot contains invalid artifact metadata.');
+    }
+    return List.unmodifiable(messages);
   }
 
   Model3DPayload copyWithInspectorSelection(
@@ -410,14 +597,6 @@ class Model3DPayload extends NodePayload {
     final value = raw is num ? raw.toInt() : 0xFFFFFFFF;
     return value.clamp(0, 0xFFFFFFFF).toInt();
   }
-
-  static bool _hasText(String? value) => value?.trim().isNotEmpty == true;
-
-  static bool _isBlobUrl(String? value) =>
-      value?.trim().toLowerCase().startsWith('blob:') == true;
-
-  static bool _isMemoryReference(String? value) =>
-      value?.trim().toLowerCase().startsWith('memory://') == true;
 
   static const Object _sentinel = Object();
 }

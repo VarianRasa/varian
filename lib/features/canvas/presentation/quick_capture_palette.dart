@@ -1,8 +1,10 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
+import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 
 enum QuickCaptureAction {
   text,
@@ -71,7 +73,7 @@ class _QuickCapturePaletteState extends State<QuickCapturePalette> {
         action: QuickCaptureAction.search,
         label: 'Search canvas',
         description: 'Find canvas objects and projects',
-        icon: Icons.search,
+        icon: LucideIcons.search,
         shortcut: 'Ctrl+F',
       ),
     ];
@@ -82,54 +84,54 @@ class _QuickCapturePaletteState extends State<QuickCapturePalette> {
         action: QuickCaptureAction.text,
         label: 'Add text',
         description: 'Insert a text object at the viewport center',
-        icon: Icons.text_fields,
+        icon: LucideIcons.type,
         shortcut: 'T',
       ),
       const QuickCaptureCommand(
         action: QuickCaptureAction.stickyNote,
         label: 'Add sticky note',
         description: 'Insert a sticky note at the viewport center',
-        icon: Icons.sticky_note_2_outlined,
+        icon: LucideIcons.fileText,
         shortcut: 'N',
       ),
       const QuickCaptureCommand(
         action: QuickCaptureAction.frame,
         label: 'Add frame',
         description: 'Insert a frame at the viewport center',
-        icon: Icons.crop_free,
+        icon: LucideIcons.focus,
         shortcut: 'F',
       ),
       const QuickCaptureCommand(
         action: QuickCaptureAction.rectangle,
         label: 'Add rectangle',
         description: 'Insert a rectangle at the viewport center',
-        icon: Icons.crop_square,
+        icon: LucideIcons.square,
         shortcut: 'R',
       ),
       const QuickCaptureCommand(
         action: QuickCaptureAction.image,
         label: 'Add image',
         description: 'Choose an image and place it at the viewport center',
-        icon: Icons.image_outlined,
+        icon: LucideIcons.image,
         shortcut: 'I',
       ),
       const QuickCaptureCommand(
         action: QuickCaptureAction.link,
         label: 'Add link',
         description: 'Insert a link card at the viewport center',
-        icon: Icons.link_outlined,
+        icon: LucideIcons.link,
       ),
       const QuickCaptureCommand(
         action: QuickCaptureAction.document,
         label: 'Add document',
         description: 'Insert a document at the viewport center',
-        icon: Icons.description_outlined,
+        icon: LucideIcons.fileText,
       ),
       QuickCaptureCommand(
         action: QuickCaptureAction.undo,
         label: 'Undo',
         description: 'Undo the most recent canvas change',
-        icon: Icons.undo,
+        icon: LucideIcons.undo2,
         shortcut: 'Ctrl+Z',
         enabled: widget.canUndo,
       ),
@@ -137,7 +139,7 @@ class _QuickCapturePaletteState extends State<QuickCapturePalette> {
         action: QuickCaptureAction.redo,
         label: 'Redo',
         description: 'Redo the most recently undone canvas change',
-        icon: Icons.redo,
+        icon: LucideIcons.redo2,
         shortcut: 'Ctrl+Y',
         enabled: widget.canRedo,
       ),
@@ -221,48 +223,74 @@ class _QuickCapturePaletteState extends State<QuickCapturePalette> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
     final commands = _filteredCommands;
     if (commands.isEmpty) _selectedIndex = 0;
     if (_selectedIndex >= commands.length && commands.isNotEmpty) {
       _selectedIndex = commands.length - 1;
     }
 
-    final size = MediaQuery.sizeOf(context);
-    final width = (size.width - 32).clamp(280.0, 480.0);
-    final height = (size.height - 32).clamp(320.0, 520.0);
+    final width = AppResponsive.dialogWidth(context, preferred: 480);
+    final height = AppResponsive.dialogHeight(context, preferred: 520);
 
-    return FDialog(
+    return UiDialog(
       semanticsLabel: 'Quick capture command palette',
-      constraints: BoxConstraints(minWidth: 280, maxWidth: width),
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 480,
+        maxHeight: 520,
+      ),
       builder: (context, style) => Focus(
         onKeyEvent: _handleKeyEvent,
         child: SizedBox(
           width: width,
           height: height,
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: AppResponsive.dialogPadding(context),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
-                    Icon(Icons.bolt_outlined, color: tokens.accent, size: 22),
-                    const SizedBox(width: 8),
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: tokens.panel,
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        LucideIcons.zap,
+                        color: tokens.text,
+                        size: 16,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
                     Expanded(
-                      child: Text('QUICK CAPTURE', style: style.titleTextStyle),
+                      child: Text(
+                        'QUICK CAPTURE',
+                        style: style.titleTextStyle.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ),
                     UiIconButton(
-                      icon: Icons.close,
+                      icon: LucideIcons.x,
                       tooltip: 'Close quick capture',
                       onPressed: _close,
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: AppSpacing.md),
                 UiTextField(
                   controller: _searchController,
                   hint: 'Search commands...',
+                  prefix: const Icon(LucideIcons.search),
                   autofocus: true,
                   onChanged: (value) => setState(() {
                     _query = value;
@@ -270,11 +298,13 @@ class _QuickCapturePaletteState extends State<QuickCapturePalette> {
                   }),
                   onSubmitted: (_) => _activateSelected(),
                 ),
-                const SizedBox(height: 12),
+                const AppDivider(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                ),
                 Expanded(
                   child: commands.isEmpty
                       ? const UiEmptyState(
-                          icon: Icons.search_off,
+                          icon: LucideIcons.search,
                           title: 'NO COMMANDS',
                           message: 'Try another command name.',
                         )
@@ -284,80 +314,145 @@ class _QuickCapturePaletteState extends State<QuickCapturePalette> {
                             final command = commands[index];
                             final selected = index == _selectedIndex;
                             final shortcut = command.shortcut;
-                            return Focus(
-                              onFocusChange: (focused) {
-                                if (focused && mounted) {
-                                  setState(() => _selectedIndex = index);
-                                }
-                              },
-                              canRequestFocus: command.enabled,
-                              child: Semantics(
-                                button: true,
-                                selected: selected,
-                                enabled: command.enabled,
-                                label: shortcut == null
-                                    ? '${command.label}. ${command.description}'
-                                    : '${command.label}. ${command.description}. $shortcut',
-                                child: UiButton(
-                                  onPressed: command.enabled
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: AppSpacing.xxs,
+                              ),
+                              child: Focus(
+                                onFocusChange: (focused) {
+                                  if (focused && mounted) {
+                                    setState(() => _selectedIndex = index);
+                                  }
+                                },
+                                canRequestFocus: command.enabled,
+                                child: Semantics(
+                                  container: true,
+                                  button: true,
+                                  selected: selected,
+                                  enabled: command.enabled,
+                                  sortKey: OrdinalSortKey(index.toDouble()),
+                                  label: command.label,
+                                  hint: shortcut == null
+                                      ? command.description
+                                      : '${command.description}. Shortcut $shortcut',
+                                  onTap: command.enabled
                                       ? () => _select(command)
                                       : null,
-                                  variant: selected
-                                      ? FButtonVariant.primary
-                                      : FButtonVariant.ghost,
-                                  prefix: Icon(
-                                    command.icon,
-                                    size: 18,
-                                    color: command.enabled
-                                        ? (selected
-                                              ? tokens.accentForeground
-                                              : tokens.accent)
-                                        : tokens.textMuted,
-                                  ),
-                                  suffix: shortcut == null
-                                      ? null
-                                      : Text(
-                                          shortcut,
-                                          style: TextStyle(
-                                            color: selected
-                                                ? tokens.accentForeground
-                                                      .withValues(alpha: 0.72)
-                                                : tokens.textMuted,
-                                            fontSize: 11,
+                                  child: ExcludeSemantics(
+                                    child: AnimatedContainer(
+                                      duration: AppMotion.durationFor(
+                                        context,
+                                        AppMotion.hover,
+                                      ),
+                                      curve: AppMotion.smoothCurve,
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? tokens.accent
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.control,
+                                        ),
+                                      ),
+                                      child: UiPressable(
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.control,
+                                        ),
+                                        onTap: command.enabled
+                                            ? () => _select(command)
+                                            : null,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: AppSpacing.md,
+                                            vertical: AppSpacing.sm,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                command.icon,
+                                                size: 17,
+                                                color: command.enabled
+                                                    ? (selected
+                                                          ? tokens
+                                                                .accentForeground
+                                                          : tokens.textMuted)
+                                                    : tokens.textMuted
+                                                          .withValues(
+                                                            alpha: AppOpacity
+                                                                .disabled,
+                                                          ),
+                                              ),
+                                              const SizedBox(
+                                                width: AppSpacing.md,
+                                              ),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Tooltip(
+                                                      message: command.label,
+                                                      child: Text(
+                                                        command.label,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .bodyMedium!
+                                                            .copyWith(
+                                                              color:
+                                                                  command
+                                                                      .enabled
+                                                                  ? (selected
+                                                                        ? tokens
+                                                                              .accentForeground
+                                                                        : tokens
+                                                                              .text)
+                                                                  : tokens
+                                                                        .textMuted,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                    Tooltip(
+                                                      message:
+                                                          command.description,
+                                                      child: Text(
+                                                        command.description,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .labelSmall!
+                                                            .copyWith(
+                                                              color: selected
+                                                                  ? tokens
+                                                                        .accentForeground
+                                                                        .withValues(
+                                                                          alpha:
+                                                                              0.75,
+                                                                        )
+                                                                  : tokens
+                                                                        .textMuted,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (shortcut != null) ...[
+                                                const SizedBox(
+                                                  width: AppSpacing.sm,
+                                                ),
+                                                AppKeycap(shortcut),
+                                              ],
+                                            ],
                                           ),
                                         ),
-                                  child: Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          command.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: command.enabled
-                                                ? (selected
-                                                      ? tokens.accentForeground
-                                                      : tokens.text)
-                                                : tokens.textMuted,
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        Text(
-                                          command.description,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: selected
-                                                ? tokens.accentForeground
-                                                      .withValues(alpha: 0.72)
-                                                : tokens.textMuted,
-                                            fontSize: 11,
-                                          ),
-                                        ),
-                                      ],
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -366,11 +461,16 @@ class _QuickCapturePaletteState extends State<QuickCapturePalette> {
                           },
                         ),
                 ),
-                const SizedBox(height: 8),
+                const AppDivider(
+                  padding: EdgeInsets.only(
+                    top: AppSpacing.xs,
+                    bottom: AppSpacing.sm,
+                  ),
+                ),
                 Text(
                   '↑ ↓ Navigate   Enter Select   Esc Close',
                   textAlign: TextAlign.right,
-                  style: TextStyle(color: tokens.textMuted, fontSize: 11),
+                  style: AppTypography.mono(context, color: tokens.textMuted),
                 ),
               ],
             ),

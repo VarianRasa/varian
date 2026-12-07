@@ -9,7 +9,7 @@ class AccessibilityProfile {
       settings.forceRtl || settings.locale.toLowerCase().startsWith('ar');
 
   AccessibilitySettings normalized() => settings.copyWith(
-    locale: settings.locale.trim().isEmpty ? 'en' : settings.locale,
+    locale: settings.locale.trim().isEmpty ? 'en' : settings.locale.trim(),
     textScaleFactor: settings.textScaleFactor.clamp(0.8, 2.0),
   );
 }

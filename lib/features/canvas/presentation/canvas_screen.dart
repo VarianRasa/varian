@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../../app/widgets/desktop_window_title_bar.dart';
+import '../../../domain/models/collaboration.dart';
+import '../../../domain/models/document.dart';
+import '../../capture/domain/capture_canvas_handoff.dart';
 import '../state/open_document_tabs_provider.dart';
 import 'widgets/canvas_editor_services.dart';
 import 'widgets/canvas_editor_surface.dart';
@@ -12,9 +14,16 @@ import 'widgets/canvas_editor_surface.dart';
 class CanvasScreen extends StatelessWidget {
   final String projectId;
   final String projectName;
+  final CanvasDocument? initialDocument;
+  final List<CanvasComment> initialComments;
   final bool readOnly;
-  final Future<void> Function(String newName)? onProjectNameChanged;
+  final CollaborationRole? collaborationRole;
+  final CaptureCanvasHandoff? captureHandoff;
+  final CanvasEditorServices services;
+  final Future<bool> Function(String newName)? onProjectNameChanged;
   final Future<void> Function(BuildContext context)? onCreateProject;
+  final Future<void> Function(BuildContext context)? onCreateBlankCanvas;
+  final Future<void> Function(BuildContext context)? onOpenProjectLibrary;
   final Future<void> Function(BuildContext context, OpenDocumentTab tab)?
   onSelectDocument;
   final Future<void> Function(
@@ -29,28 +38,35 @@ class CanvasScreen extends StatelessWidget {
     super.key,
     required this.projectId,
     this.projectName = 'Untitled Project',
+    this.initialDocument,
+    this.initialComments = const [],
     this.readOnly = false,
+    this.collaborationRole,
+    this.captureHandoff,
+    this.services = CanvasEditorServices.root,
     this.onProjectNameChanged,
     this.onCreateProject,
+    this.onCreateBlankCanvas,
+    this.onOpenProjectLibrary,
     this.onSelectDocument,
     this.onCloseDocument,
   });
 
   @override
-  Widget build(BuildContext context) => DesktopWindowTitleBar(
-    activeProjectId: projectId,
+  Widget build(BuildContext context) => CanvasEditorSurface(
+    projectId: projectId,
+    projectName: projectName,
+    initialDocument: initialDocument,
+    initialComments: initialComments,
+    readOnly: readOnly,
+    collaborationRole: collaborationRole,
+    captureHandoff: captureHandoff,
+    services: services,
+    onProjectNameChanged: onProjectNameChanged,
     onCreateProject: onCreateProject,
+    onCreateBlankCanvas: onCreateBlankCanvas,
+    onOpenProjectLibrary: onOpenProjectLibrary,
     onSelectDocument: onSelectDocument,
     onCloseDocument: onCloseDocument,
-    child: CanvasEditorSurface(
-      projectId: projectId,
-      projectName: projectName,
-      readOnly: readOnly,
-      services: CanvasEditorServices.root,
-      onProjectNameChanged: onProjectNameChanged,
-      onCreateProject: onCreateProject,
-      onSelectDocument: onSelectDocument,
-      onCloseDocument: onCloseDocument,
-    ),
   );
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/data/local/durable/durable_project_store.dart';
 import 'package:varian/domain/models/document.dart';
 
 import 'project_preview.dart';
@@ -18,8 +19,13 @@ bool shouldDeferProjectPreview({
 /// parsing out of the initial layout pass and serializes the work across cards.
 class DeferredProjectPreview extends StatefulWidget {
   final LocalProjectMetadata project;
+  final DurableProjectStore? durableStore;
 
-  const DeferredProjectPreview({required this.project, super.key});
+  const DeferredProjectPreview({
+    required this.project,
+    this.durableStore,
+    super.key,
+  });
 
   @override
   State<DeferredProjectPreview> createState() => _DeferredProjectPreviewState();
@@ -56,20 +62,36 @@ class _DeferredProjectPreviewState extends State<DeferredProjectPreview> {
     final projectId = widget.project.id;
     return _scheduler.schedule(() async {
       await WidgetsBinding.instance.endOfFrame;
-      return await LocalStorageService().loadDocument(projectId);
+      final ownedStore = widget.durableStore == null;
+      final store = widget.durableStore ?? DurableProjectStore();
+      try {
+        return await store.loadCanvasDocument(projectId) ??
+            await LocalStorageService().loadDocument(projectId);
+      } finally {
+        if (ownedStore) await store.close();
+      }
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_deferForPlatform) return ProjectPreview(project: widget.project);
+    if (!_deferForPlatform) {
+      return ProjectPreview(
+        project: widget.project,
+        durableStore: widget.durableStore,
+      );
+    }
     return FutureBuilder<CanvasDocument?>(
       future: _ready,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const ColoredBox(color: Colors.transparent);
         }
-        return ProjectPreview(project: widget.project, documentFuture: _ready);
+        return ProjectPreview(
+          project: widget.project,
+          documentFuture: _ready,
+          durableStore: widget.durableStore,
+        );
       },
     );
   }

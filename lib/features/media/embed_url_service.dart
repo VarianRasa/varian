@@ -6,11 +6,13 @@ class EmbedUrlInfo {
   final EmbedProvider provider;
   final Uri url;
   final Uri launchUrl;
+  final String? thumbnailUrl;
 
   const EmbedUrlInfo({
     required this.provider,
     required this.url,
     required this.launchUrl,
+    this.thumbnailUrl,
   });
 
   String get providerLabel => switch (provider) {
@@ -25,12 +27,21 @@ class EmbedUrlInfo {
 
 EmbedUrlInfo parseEmbedUrl(String input) {
   final url = normalizeLinkUrl(input);
-  final host = url.host.toLowerCase().replaceFirst(RegExp(r'^www\\.'), '');
-  if (host == 'youtube.com' || host == 'youtu.be') {
+  final host = url.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+  if (host == 'youtube.com' ||
+      host == 'm.youtube.com' ||
+      host == 'youtu.be' ||
+      host == 'youtube-nocookie.com') {
+    final videoId = _youtubeVideoId(url);
     return EmbedUrlInfo(
       provider: EmbedProvider.youtube,
       url: url,
-      launchUrl: _youtubeEmbed(url),
+      launchUrl: videoId == null
+          ? url
+          : Uri.parse('https://www.youtube.com/embed/$videoId?rel=0'),
+      thumbnailUrl: videoId == null
+          ? null
+          : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
     );
   }
   if (host == 'vimeo.com' || host == 'player.vimeo.com') {
@@ -71,16 +82,24 @@ EmbedUrlInfo parseEmbedUrl(String input) {
   );
 }
 
-Uri _youtubeEmbed(Uri url) {
-  String? id = url.host.contains('youtu.be')
-      ? url.pathSegments.firstOrNull
-      : url.queryParameters['v'];
-  if (id == null &&
-      url.pathSegments.length >= 2 &&
-      url.pathSegments.first == 'embed') {
-    id = url.pathSegments[1];
+String? _youtubeVideoId(Uri url) => extractYouTubeVideoId(url);
+
+String? extractYouTubeVideoId(Uri url) {
+  final host = url.host.toLowerCase();
+  if (host.contains('youtu.be')) {
+    final seg = url.pathSegments.firstOrNull;
+    return (seg != null && seg.isNotEmpty) ? seg : null;
   }
-  return id == null ? url : Uri.parse('https://www.youtube.com/embed/$id');
+  final v = url.queryParameters['v'];
+  if (v != null && v.isNotEmpty) return v;
+  if (url.pathSegments.length >= 2) {
+    final prefix = url.pathSegments.first;
+    if (prefix == 'embed' || prefix == 'shorts' || prefix == 'live') {
+      final id = url.pathSegments[1];
+      return id.isNotEmpty ? id : null;
+    }
+  }
+  return null;
 }
 
 Uri _vimeoEmbed(Uri url) {

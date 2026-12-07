@@ -6,6 +6,7 @@ import '../../features/drawing_paper/domain/models/manga_frame.dart';
 import '../../features/drawing_paper/domain/models/raster_edit_operation.dart';
 import '../../features/drawing_paper/domain/models/ruler_guide.dart';
 import '../../features/drawing_paper/domain/models/selection_mask.dart';
+import 'durable_asset_reference.dart';
 
 enum PaperPresetType {
   a4,
@@ -806,6 +807,10 @@ class DrawingLayer {
 }
 
 class ReferenceImageConfig {
+  static const Object _sentinel = Object();
+
+  /// Stable project-scoped Storage metadata for the reference image.
+  final String? storagePath;
   final String? localPath;
   final String? url;
   final double x;
@@ -816,6 +821,7 @@ class ReferenceImageConfig {
   final bool visible;
 
   const ReferenceImageConfig({
+    this.storagePath,
     this.localPath,
     this.url,
     this.x = 20,
@@ -827,8 +833,8 @@ class ReferenceImageConfig {
   });
 
   Map<String, dynamic> toJson() => {
-    'localPath': localPath,
-    'url': url,
+    'storagePath': ?durableAssetReference(storagePath),
+    // Local paths and delivery URLs are runtime-only.
     'x': x,
     'y': y,
     'width': width,
@@ -839,8 +845,11 @@ class ReferenceImageConfig {
 
   factory ReferenceImageConfig.fromJson(Map<String, dynamic> json) =>
       ReferenceImageConfig(
-        localPath: json['localPath'] as String?,
-        url: json['url'] as String?,
+        storagePath: durableAssetReference(json['storagePath'] as String?),
+        // Runtime paths and delivery URLs must be rehydrated through the
+        // transient source resolver, never restored from durable JSON.
+        localPath: null,
+        url: null,
         x: (json['x'] as num?)?.toDouble() ?? 20.0,
         y: (json['y'] as num?)?.toDouble() ?? 80.0,
         width: (json['width'] as num?)?.toDouble() ?? 220.0,
@@ -850,8 +859,9 @@ class ReferenceImageConfig {
       );
 
   ReferenceImageConfig copyWith({
-    String? localPath,
-    String? url,
+    Object? storagePath = _sentinel,
+    Object? localPath = _sentinel,
+    Object? url = _sentinel,
     double? x,
     double? y,
     double? width,
@@ -859,8 +869,11 @@ class ReferenceImageConfig {
     double? zoom,
     bool? visible,
   }) => ReferenceImageConfig(
-    localPath: localPath ?? this.localPath,
-    url: url ?? this.url,
+    storagePath: storagePath == _sentinel
+        ? this.storagePath
+        : durableAssetReference(storagePath as String?),
+    localPath: localPath == _sentinel ? this.localPath : localPath as String?,
+    url: url == _sentinel ? this.url : url as String?,
     x: x ?? this.x,
     y: y ?? this.y,
     width: width ?? this.width,
@@ -926,6 +939,8 @@ class DrawingPaperPayload extends NodePayload {
   final int rasterSchemaVersion;
   final String rasterDocumentId;
   final int rasterRevision;
+
+  /// Stable project-scoped Storage metadata for the generated preview.
   final String? compositePreviewRef;
   final List<RasterEditOperation> rasterOperations;
   final PaperTextureType paperTexture;
@@ -999,7 +1014,12 @@ class DrawingPaperPayload extends NodePayload {
       rasterSchemaVersion: (json['rasterSchemaVersion'] as num?)?.toInt() ?? 1,
       rasterDocumentId: json['rasterDocumentId'] as String? ?? '',
       rasterRevision: (json['rasterRevision'] as num?)?.toInt() ?? 0,
-      compositePreviewRef: json['compositePreviewRef'] as String?,
+      // raster:// references are local cache keys and are intentionally not
+      // restored from portable/cloud JSON.
+      compositePreviewRef:
+          _isDurablePreviewReference(json['compositePreviewRef'] as String?)
+          ? json['compositePreviewRef'] as String
+          : null,
       studioPages:
           (json['studioPages'] as List<dynamic>?)
               ?.map(
@@ -1078,7 +1098,8 @@ class DrawingPaperPayload extends NodePayload {
     'rasterSchemaVersion': rasterSchemaVersion,
     'rasterDocumentId': rasterDocumentId,
     'rasterRevision': rasterRevision,
-    'compositePreviewRef': compositePreviewRef,
+    if (_isDurablePreviewReference(compositePreviewRef))
+      'compositePreviewRef': compositePreviewRef,
     'studioPages': studioPages.map((page) => page.toJson()).toList(),
     'rasterOperations': rasterOperations
         .map((operation) => operation.toJson())
@@ -1088,6 +1109,55 @@ class DrawingPaperPayload extends NodePayload {
     'activeLayerIndex': activeLayerIndex,
     'activeSelection': activeSelection?.toJson(),
     'rulers': rulers.map((r) => r.toJson()).toList(),
+    'mangaStructure': mangaStructure?.toJson(),
+    'referenceConfig': referenceConfig.toJson(),
+    'showPixelGrid': showPixelGrid,
+    'showGrid': showGrid,
+    'showMangaBleed': showMangaBleed,
+    'stabilizerStrength': stabilizerStrength,
+    'enableTaper': enableTaper,
+    'colorHistory': colorHistory,
+  };
+
+  static bool _isDurablePreviewReference(String? value) {
+    final normalized = value?.trim();
+    if (normalized == null || normalized.isEmpty || value != normalized) {
+      return false;
+    }
+    if (normalized.toLowerCase().startsWith('raster://')) return false;
+    return durableAssetReference(normalized) != null;
+  }
+
+  @override
+  Map<String, dynamic> toPersistenceJson() => {
+    'presetName': presetName,
+    'dpi': dpi,
+    'pixelWidth': pixelWidth,
+    'pixelHeight': pixelHeight,
+    'paperColor': paperColor.toARGB32(),
+    'rasterSchemaVersion': rasterSchemaVersion,
+    'rasterDocumentId': rasterDocumentId,
+    'rasterRevision': rasterRevision,
+    if (_isDurablePreviewReference(compositePreviewRef))
+      'compositePreviewRef': compositePreviewRef,
+    'studioPages': studioPages
+        .map(
+          (page) => {
+            'id': page.id,
+            'x': page.position.dx,
+            'y': page.position.dy,
+            'payload': page.payload.toPersistenceJson(),
+          },
+        )
+        .toList(growable: false),
+    'rasterOperations': rasterOperations
+        .map((operation) => operation.toJson())
+        .toList(growable: false),
+    'paperTexture': paperTexture.name,
+    'layers': layers.map((layer) => layer.toJson()).toList(growable: false),
+    'activeLayerIndex': activeLayerIndex,
+    'activeSelection': activeSelection?.toJson(),
+    'rulers': rulers.map((ruler) => ruler.toJson()).toList(growable: false),
     'mangaStructure': mangaStructure?.toJson(),
     'referenceConfig': referenceConfig.toJson(),
     'showPixelGrid': showPixelGrid,

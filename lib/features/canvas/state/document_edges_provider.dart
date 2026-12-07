@@ -9,6 +9,8 @@ final documentEdgesProvider =
 class DocumentEdgesNotifier extends StateNotifier<List<CanvasEdge>> {
   DocumentEdgesNotifier() : super([]);
 
+  List<CanvasEdge> get edges => List.unmodifiable(state);
+
   void setEdges(List<CanvasEdge> edges) {
     state = edges;
   }

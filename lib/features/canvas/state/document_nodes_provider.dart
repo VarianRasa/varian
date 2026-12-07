@@ -1,24 +1,41 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/painting.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../../../domain/models/connector_edge.dart';
+import '../../../domain/models/component_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../mermaid/data/mermaid_renderer.dart';
+import '../../mermaid/domain/mermaid_conversion.dart';
+import '../../mermaid/domain/mermaid_svg_native_converter.dart';
+import '../../mermaid/domain/mermaid_renderer.dart';
 import 'document_edges_provider.dart';
 import '../../history/history_provider.dart';
 import '../commands/editor_commands.dart';
+import '../commands/command_replay.dart';
 import '../utils/align_engine.dart';
 import '../utils/auto_layout_engine.dart';
+import '../utils/hit_tester.dart';
+import '../utils/transform_engine.dart';
+import '../domain/canvas_precision.dart';
+import '../domain/canvas_selection.dart';
 import '../../collaboration/state/collaboration_provider.dart';
 import 'selection_provider.dart';
 
 class HistoryState {
   final List<EditorCommand> undoStack;
   final List<EditorCommand> redoStack;
+  final List<CommandReplayEntry> replayEntries;
 
-  const HistoryState({this.undoStack = const [], this.redoStack = const []});
+  const HistoryState({
+    this.undoStack = const [],
+    this.redoStack = const [],
+    this.replayEntries = const [],
+  });
 
   bool get canUndo => undoStack.isNotEmpty;
   bool get canRedo => redoStack.isNotEmpty;
@@ -26,10 +43,12 @@ class HistoryState {
   HistoryState copyWith({
     List<EditorCommand>? undoStack,
     List<EditorCommand>? redoStack,
+    List<CommandReplayEntry>? replayEntries,
   }) {
     return HistoryState(
       undoStack: undoStack ?? this.undoStack,
       redoStack: redoStack ?? this.redoStack,
+      replayEntries: replayEntries ?? this.replayEntries,
     );
   }
 }
@@ -50,6 +69,40 @@ class HistoryNotifier extends StateNotifier<HistoryState> {
     }
     state = HistoryState(undoStack: updatedUndo, redoStack: const []);
   }
+
+  void recordReplay({
+    required String phase,
+    required EditorCommand command,
+    required int nodeCountBefore,
+    required int nodeCountAfter,
+    required int edgeCountBefore,
+    required int edgeCountAfter,
+  }) {
+    final entries = [
+      ...state.replayEntries,
+      CommandReplayEntry.fromCommand(
+        sequence: state.replayEntries.length,
+        phase: phase,
+        command: command,
+        timestamp: DateTime.now(),
+        nodeCountBefore: nodeCountBefore,
+        nodeCountAfter: nodeCountAfter,
+        edgeCountBefore: edgeCountBefore,
+        edgeCountAfter: edgeCountAfter,
+      ),
+    ];
+    state = state.copyWith(
+      replayEntries: entries.length > 500
+          ? entries.sublist(entries.length - 500)
+          : entries,
+    );
+  }
+
+  CommandReplayLog exportReplay(String projectId) => CommandReplayLog(
+    projectId: projectId,
+    createdAt: DateTime.now(),
+    entries: state.replayEntries,
+  );
 
   EditorCommand? popUndo() {
     if (!state.canUndo) return null;
@@ -78,6 +131,10 @@ class HistoryNotifier extends StateNotifier<HistoryState> {
   }
 }
 
+final mermaidConversionInFlightProvider = StateProvider<Set<String>>(
+  (ref) => const <String>{},
+);
+
 final documentNodesProvider =
     StateNotifierProvider<DocumentNodesNotifier, List<CanvasNode>>((ref) {
       return DocumentNodesNotifier(ref);
@@ -85,37 +142,140 @@ final documentNodesProvider =
 
 class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
   final Ref _ref;
+  final MermaidRenderer _mermaidRenderer;
+  final Set<String> _mermaidConversionsInFlight = <String>{};
+  List<EditorCommand>? _transactionCommands;
+  String? _transactionName;
+  String? _activePageId;
 
-  DocumentNodesNotifier(this._ref, {List<CanvasNode> initialNodes = const []})
-    : super(List<CanvasNode>.unmodifiable(initialNodes));
+  DocumentNodesNotifier(
+    this._ref, {
+    List<CanvasNode> initialNodes = const [],
+    MermaidRenderer? mermaidRenderer,
+  }) : _mermaidRenderer = mermaidRenderer ?? createPlatformMermaidRenderer(),
+       super(List<CanvasNode>.unmodifiable(initialNodes));
 
   List<CanvasNode> get nodes => state;
 
-  void setNodes(List<CanvasNode> nodes) {
+  bool get hasActiveTransaction => _transactionCommands != null;
+
+  void setActivePageId(String? pageId) {
+    _activePageId = pageId;
+  }
+
+  void beginTransaction({required String name}) {
+    if (_transactionCommands != null) return;
+    _transactionCommands = <EditorCommand>[];
+    _transactionName = name;
+  }
+
+  void commitTransaction() {
+    final commands = _transactionCommands;
+    final name = _transactionName;
+    _transactionCommands = null;
+    _transactionName = null;
+    if (commands == null || commands.isEmpty) return;
+    _ref
+        .read(historyProvider.notifier)
+        .pushCommand(
+          CompositeEditorCommand(
+            label: name ?? 'Canvas transaction',
+            commands: commands,
+          ),
+        );
+  }
+
+  void cancelTransaction() {
+    final commands = _transactionCommands;
+    _transactionCommands = null;
+    _transactionName = null;
+    if (commands == null || commands.isEmpty) return;
+    for (final command in commands.reversed) {
+      state = command.undo(state);
+      _applyEdgeTransform(command.undoEdges);
+    }
+  }
+
+  void setNodes(List<CanvasNode> nodes, {bool clearSelection = true}) {
     state = nodes;
-    _ref.read(selectionProvider.notifier).clear();
+    if (clearSelection) {
+      _ref.read(selectionProvider.notifier).clear();
+    }
+  }
+
+  /// Applies live editor input without adding one undo entry per keystroke.
+  void updateTransientNode(CanvasNode updated) {
+    final index = state.indexWhere((node) => node.id == updated.id);
+    if (index < 0) return;
+    if (state[index].toJson().toString() == updated.toJson().toString()) {
+      return;
+    }
+    final next = List<CanvasNode>.from(state)..[index] = updated;
+    state = List<CanvasNode>.unmodifiable(next);
   }
 
   void executeCommand(EditorCommand command) {
+    final beforeNodes = state.length;
+    final beforeEdges = _ref.read(documentEdgesProvider).length;
     state = command.execute(state);
     _applyEdgeTransform(command.executeEdges);
-    _ref.read(historyProvider.notifier).pushCommand(command);
+    final afterEdges = _ref.read(documentEdgesProvider).length;
+    _ref
+        .read(historyProvider.notifier)
+        .recordReplay(
+          phase: 'execute',
+          command: command,
+          nodeCountBefore: beforeNodes,
+          nodeCountAfter: state.length,
+          edgeCountBefore: beforeEdges,
+          edgeCountAfter: afterEdges,
+        );
+    final transaction = _transactionCommands;
+    if (transaction != null) {
+      transaction.add(command);
+    } else {
+      _ref.read(historyProvider.notifier).pushCommand(command);
+    }
   }
 
   void undo() {
     final command = _ref.read(historyProvider.notifier).popUndo();
     if (command == null) return;
 
+    final beforeNodes = state.length;
+    final beforeEdges = _ref.read(documentEdgesProvider).length;
     state = command.undo(state);
     _applyEdgeTransform(command.undoEdges);
+    _ref
+        .read(historyProvider.notifier)
+        .recordReplay(
+          phase: 'undo',
+          command: command,
+          nodeCountBefore: beforeNodes,
+          nodeCountAfter: state.length,
+          edgeCountBefore: beforeEdges,
+          edgeCountAfter: _ref.read(documentEdgesProvider).length,
+        );
   }
 
   void redo() {
     final command = _ref.read(historyProvider.notifier).popRedo();
     if (command == null) return;
 
+    final beforeNodes = state.length;
+    final beforeEdges = _ref.read(documentEdgesProvider).length;
     state = command.execute(state);
     _applyEdgeTransform(command.executeEdges);
+    _ref
+        .read(historyProvider.notifier)
+        .recordReplay(
+          phase: 'redo',
+          command: command,
+          nodeCountBefore: beforeNodes,
+          nodeCountAfter: state.length,
+          edgeCountBefore: beforeEdges,
+          edgeCountAfter: _ref.read(documentEdgesProvider).length,
+        );
   }
 
   void _applyEdgeTransform(
@@ -127,13 +287,948 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     _ref.read(documentEdgesProvider.notifier).setEdges(transformedEdges);
   }
 
-  void updateNode(CanvasNode updated) {
-    final oldNode = state.firstWhere(
-      (n) => n.id == updated.id,
-      orElse: () => updated,
+  void updateNode(CanvasNode updated, {CanvasNode? historyFrom}) {
+    final oldNode =
+        historyFrom ??
+        state.firstWhere((n) => n.id == updated.id, orElse: () => updated);
+    final mermaidSource = _mermaidSourceForNode(updated.id);
+    final additionalOldNodes = <CanvasNode>[];
+    final additionalNewNodes = <CanvasNode>[];
+    final additionalNodeIndexes = <String, int>{};
+    final oldById = <String, CanvasNode>{updated.id: oldNode};
+    final newById = <String, CanvasNode>{updated.id: updated};
+    final pendingParentIds = <String>[updated.id];
+
+    void setAdditionalNode(CanvasNode oldChild, CanvasNode newChild) {
+      final existingIndex = additionalNodeIndexes[oldChild.id];
+      if (existingIndex == null) {
+        additionalNodeIndexes[oldChild.id] = additionalOldNodes.length;
+        additionalOldNodes.add(oldChild);
+        additionalNewNodes.add(newChild);
+      } else {
+        additionalNewNodes[existingIndex] = newChild;
+      }
+    }
+
+    while (pendingParentIds.isNotEmpty) {
+      final parentId = pendingParentIds.removeAt(0);
+      final oldParent = oldById[parentId];
+      final newParent = newById[parentId];
+      if (oldParent == null || newParent == null) continue;
+
+      for (final child in state.where((node) => node.parentId == parentId)) {
+        if (oldById.containsKey(child.id)) continue;
+        final CanvasNode resolved;
+        if (child.constraints != null) {
+          resolved = CanvasConstraintEngine.resolve(
+            child,
+            oldParent: oldParent.bounds,
+            newParent: newParent.bounds,
+          );
+        } else {
+          final dx = newParent.x - oldParent.x;
+          final dy = newParent.y - oldParent.y;
+          if (dx == 0 && dy == 0) continue;
+          resolved = child.copyWith(x: child.x + dx, y: child.y + dy);
+        }
+        if (resolved.toJson().toString() == child.toJson().toString()) continue;
+        oldById[child.id] = child;
+        newById[child.id] = resolved;
+        setAdditionalNode(child, resolved);
+        pendingParentIds.add(child.id);
+      }
+    }
+
+    final rotationDelta = _shortestRotationDelta(
+      oldNode.rotation,
+      updated.rotation,
     );
+    if (oldNode.type == NodeType.frame &&
+        updated.type == NodeType.frame &&
+        rotationDelta.abs() > 0.0000001) {
+      final frameCenter = oldNode.bounds.center;
+      for (final descendant in _descendantsOf(updated.id)) {
+        final oldDescendant = oldById[descendant.id] ?? descendant;
+        final baseDescendant = newById[descendant.id] ?? descendant;
+        final rotatedDescendant = CanvasTransformEngine.rotateNodeAround(
+          baseDescendant,
+          center: frameCenter,
+          radians: rotationDelta,
+        );
+        oldById[descendant.id] = oldDescendant;
+        newById[descendant.id] = rotatedDescendant;
+        setAdditionalNode(oldDescendant, rotatedDescendant);
+      }
+    }
+
+    if (mermaidSource != null && mermaidSource.id != updated.id) {
+      final payload = mermaidSource.payload;
+      if (payload is MermaidPayload &&
+          payload.conversionStatus != MermaidConversionStatus.nativeEdited) {
+        additionalOldNodes.add(mermaidSource);
+        additionalNewNodes.add(
+          mermaidSource.copyWith(
+            payload: payload.copyWith(
+              conversionStatus: MermaidConversionStatus.nativeEdited,
+            ),
+          ),
+        );
+      }
+    }
+    final updatedComponent = updated.payload;
+    if (updated.type == NodeType.component &&
+        updatedComponent is ComponentPayload &&
+        updatedComponent.isMaster) {
+      final availableMasters = [
+        ...state.where((node) => node.id != updated.id),
+        updated,
+      ];
+      final masterId = ComponentInstanceFactory.componentId(updated);
+      for (final instance in state) {
+        final instancePayload = instance.payload;
+        if (instance.id == updated.id ||
+            instance.type != NodeType.component ||
+            instancePayload is! ComponentPayload ||
+            instancePayload.isMaster ||
+            instancePayload.masterComponentId != masterId) {
+          continue;
+        }
+        final synchronized = ComponentInstanceFactory.synchronizeInstance(
+          instance,
+          master: updated,
+          availableMasters: availableMasters,
+        );
+        if (synchronized.toJson().toString() == instance.toJson().toString()) {
+          continue;
+        }
+        setAdditionalNode(instance, synchronized);
+      }
+    }
     _ref.read(nodeHistoryProvider.notifier).recordSnapshot(oldNode);
-    executeCommand(UpdateNodeCommand(oldNode: oldNode, newNode: updated));
+    for (final node in additionalOldNodes) {
+      _ref.read(nodeHistoryProvider.notifier).recordSnapshot(node);
+    }
+    executeCommand(
+      UpdateNodeCommand(
+        oldNode: oldNode,
+        newNode: updated,
+        additionalOldNodes: additionalOldNodes,
+        additionalNewNodes: additionalNewNodes,
+      ),
+    );
+  }
+
+  CanvasNode? createComponentInstance(String masterNodeId, {Offset? origin}) {
+    final master = state.where((node) => node.id == masterNodeId).firstOrNull;
+    final payload = master?.payload;
+    if (master == null ||
+        master.type != NodeType.component ||
+        payload is! ComponentPayload ||
+        !payload.isMaster) {
+      return null;
+    }
+    final nextOrigin = origin ?? Offset(master.x + master.width + 32, master.y);
+    final instance = ComponentInstanceFactory.createInstance(
+      master,
+      origin: nextOrigin,
+    );
+    executeCommand(CreateNodesCommand(nodes: [instance]));
+    return instance;
+  }
+
+  void pushComponentInstanceChangesToMaster(String instanceNodeId) {
+    final instance = state
+        .where((node) => node.id == instanceNodeId)
+        .firstOrNull;
+    final instancePayload = instance?.payload;
+    if (instance == null ||
+        instance.type != NodeType.component ||
+        instancePayload is! ComponentPayload ||
+        instancePayload.isMaster) {
+      return;
+    }
+    final master = state
+        .where(
+          (node) =>
+              node.type == NodeType.component &&
+              node.payload is ComponentPayload &&
+              (node.payload as ComponentPayload).isMaster &&
+              (node.id == instancePayload.masterComponentId ||
+                  ComponentInstanceFactory.componentId(node) ==
+                      instancePayload.masterComponentId),
+        )
+        .firstOrNull;
+    if (master == null) return;
+
+    final pushed = ComponentInstanceFactory.pushChangesToMaster(
+      instance: instance,
+      master: master,
+      availableMasters: state,
+    );
+    final availableMasters = [
+      ...state.where((node) => node.id != master.id),
+      pushed.master,
+    ];
+    final masterId = ComponentInstanceFactory.componentId(pushed.master);
+    final additionalOldNodes = <CanvasNode>[];
+    final additionalNewNodes = <CanvasNode>[];
+    if (pushed.instance.toJson().toString() != instance.toJson().toString()) {
+      additionalOldNodes.add(instance);
+      additionalNewNodes.add(pushed.instance);
+    }
+    for (final sibling in state) {
+      final siblingPayload = sibling.payload;
+      if (sibling.id == master.id ||
+          sibling.id == instance.id ||
+          sibling.type != NodeType.component ||
+          siblingPayload is! ComponentPayload ||
+          siblingPayload.isMaster ||
+          siblingPayload.masterComponentId != masterId) {
+        continue;
+      }
+      final rebased = ComponentInstanceFactory.rebaseNestedInstanceOverrides(
+        sibling,
+        previousMaster: master,
+        nextMaster: pushed.master,
+      );
+      final synchronized = ComponentInstanceFactory.synchronizeInstance(
+        rebased,
+        master: pushed.master,
+        availableMasters: availableMasters,
+      );
+      if (synchronized.toJson().toString() == sibling.toJson().toString()) {
+        continue;
+      }
+      additionalOldNodes.add(sibling);
+      additionalNewNodes.add(synchronized);
+    }
+    _ref.read(nodeHistoryProvider.notifier).recordSnapshot(master);
+    for (final node in additionalOldNodes) {
+      _ref.read(nodeHistoryProvider.notifier).recordSnapshot(node);
+    }
+    executeCommand(
+      UpdateNodeCommand(
+        oldNode: master,
+        newNode: pushed.master,
+        additionalOldNodes: additionalOldNodes,
+        additionalNewNodes: additionalNewNodes,
+      ),
+    );
+  }
+
+  void detachComponentInstance(String nodeId) {
+    final instance = state.where((node) => node.id == nodeId).firstOrNull;
+    final payload = instance?.payload;
+    if (instance == null ||
+        instance.type != NodeType.component ||
+        payload is! ComponentPayload ||
+        payload.isMaster) {
+      return;
+    }
+
+    final frame = instance.copyWith(
+      type: NodeType.frame,
+      payload: FramePayload(
+        name: payload.componentName,
+        background: payload.backgroundColor,
+        cornerRadius: payload.cornerRadius,
+        borderColor: payload.borderColor,
+        borderWidth: payload.borderWidth,
+        clipContent: payload.clipContent,
+      ),
+    );
+    final children = ComponentInstanceFactory.materializedChildren(instance);
+    final commands = <EditorCommand>[
+      UpdateNodeCommand(oldNode: instance, newNode: frame),
+      if (children.isNotEmpty) CreateNodesCommand(nodes: children),
+    ];
+    _ref.read(nodeHistoryProvider.notifier).recordSnapshot(instance);
+    executeCommand(
+      CompositeEditorCommand(
+        label: 'Detach component instance',
+        commands: commands,
+      ),
+    );
+  }
+
+  List<CanvasNode> _descendantsOf(String rootId) {
+    final descendants = <CanvasNode>[];
+    final pendingParentIds = <String>[rootId];
+    final visited = <String>{rootId};
+
+    while (pendingParentIds.isNotEmpty) {
+      final parentId = pendingParentIds.removeAt(0);
+      for (final node in state) {
+        if (node.parentId != parentId || !visited.add(node.id)) continue;
+        descendants.add(node);
+        pendingParentIds.add(node.id);
+      }
+    }
+    return descendants;
+  }
+
+  double _shortestRotationDelta(double from, double to) {
+    if (!from.isFinite || !to.isFinite) return 0.0;
+    var delta = (to - from) % (2 * math.pi);
+    if (delta > math.pi) delta -= 2 * math.pi;
+    if (delta < -math.pi) delta += 2 * math.pi;
+    return delta;
+  }
+
+  void updateEdge(CanvasEdge updated) {
+    if (!_isValidEdgeGeometry(updated)) return;
+    final edges = _ref.read(documentEdgesProvider);
+    final oldEdge = edges.where((edge) => edge.id == updated.id).firstOrNull;
+    if (oldEdge == null ||
+        oldEdge.toJson().toString() == updated.toJson().toString()) {
+      return;
+    }
+
+    final mermaidSource = _mermaidSourceForEdge(oldEdge.id);
+    CanvasNode? oldMermaidSource;
+    CanvasNode? newMermaidSource;
+    if (mermaidSource != null) {
+      final payload = mermaidSource.payload as MermaidPayload;
+      if (payload.conversionStatus != MermaidConversionStatus.nativeEdited) {
+        oldMermaidSource = mermaidSource;
+        newMermaidSource = mermaidSource.copyWith(
+          payload: payload.copyWith(
+            conversionStatus: MermaidConversionStatus.nativeEdited,
+          ),
+        );
+        _ref.read(nodeHistoryProvider.notifier).recordSnapshot(mermaidSource);
+      }
+    }
+
+    executeCommand(
+      UpdateEdgeCommand(
+        oldEdge: oldEdge,
+        newEdge: updated,
+        oldMermaidSource: oldMermaidSource,
+        newMermaidSource: newMermaidSource,
+      ),
+    );
+  }
+
+  bool _isValidEdgeGeometry(CanvasEdge edge) {
+    bool validPoint(Offset? point) =>
+        point == null || (point.dx.isFinite && point.dy.isFinite);
+    return edge.waypoints.length <= CanvasEdge.maxWaypoints &&
+        validPoint(edge.sourcePoint) &&
+        validPoint(edge.targetPoint) &&
+        edge.waypoints.every(validPoint);
+  }
+
+  CanvasNode? _mermaidSourceForEdge(String edgeId) {
+    for (final node in state) {
+      if (node.type != NodeType.mermaid || node.payload is! MermaidPayload) {
+        continue;
+      }
+      final payload = node.payload as MermaidPayload;
+      if (payload.renderMode != MermaidRenderMode.native ||
+          !payload.nativeEdgeIds.contains(edgeId)) {
+        continue;
+      }
+      final edge = _ref
+          .read(documentEdgesProvider)
+          .where((candidate) => candidate.id == edgeId)
+          .firstOrNull;
+      if (edge == null ||
+          edge.mermaidSourceId == null ||
+          edge.mermaidSourceId == node.id) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  /// Updates derived render data without creating an editor undo step.
+  ///
+  /// Mermaid SVG is a cache artifact, not a user edit. Keeping it out of the
+  /// command history prevents every asynchronous render from consuming an
+  /// undo slot while still notifying autosave and canvas listeners.
+  void updateDerivedNode(CanvasNode updated) {
+    final index = state.indexWhere((node) => node.id == updated.id);
+    if (index < 0) return;
+    if (state[index].toJson().toString() == updated.toJson().toString()) return;
+
+    final next = List<CanvasNode>.from(state)..[index] = updated;
+    state = List<CanvasNode>.unmodifiable(next);
+  }
+
+  Future<MermaidConversionResult> convertMermaidNodeAsync(String nodeId) =>
+      _convertMermaidNodeAsync(nodeId, regenerate: false);
+
+  Future<MermaidConversionResult> regenerateMermaidNodeAsync(String nodeId) =>
+      _convertMermaidNodeAsync(nodeId, regenerate: true);
+
+  Future<MermaidConversionResult> _convertMermaidNodeAsync(
+    String nodeId, {
+    required bool regenerate,
+  }) async {
+    if (!_mermaidConversionsInFlight.add(nodeId)) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'CONVERSION_IN_PROGRESS',
+          message: 'This Mermaid diagram is already being converted.',
+          severity: MermaidDiagnosticSeverity.info,
+        ),
+      );
+    }
+    _publishMermaidConversionState();
+
+    try {
+      final source = _mermaidSourceForNode(nodeId);
+      if (source == null || source.id != nodeId) {
+        return const MermaidConversionResult.failure(
+          MermaidDiagnostic(
+            code: 'MERMAID_SOURCE_NOT_FOUND',
+            message: 'The selected object is not a Mermaid source node.',
+          ),
+        );
+      }
+      final payload = source.payload as MermaidPayload;
+      if (regenerate && payload.renderMode != MermaidRenderMode.native) {
+        return const MermaidConversionResult.failure(
+          MermaidDiagnostic(
+            code: 'NOT_NATIVE',
+            message: 'Only a native Mermaid graph can be regenerated.',
+            severity: MermaidDiagnosticSeverity.info,
+          ),
+        );
+      }
+      if (!regenerate && payload.renderMode == MermaidRenderMode.native) {
+        return const MermaidConversionResult.failure(
+          MermaidDiagnostic(
+            code: 'ALREADY_NATIVE',
+            message:
+                'This Mermaid source is already converted to native objects.',
+            severity: MermaidDiagnosticSeverity.info,
+          ),
+        );
+      }
+
+      final revision = payload.sourceRevision;
+      final signature = _mermaidSourceSignature(payload);
+      final config = MermaidRenderConfig(
+        theme: payload.theme,
+        direction: payload.direction,
+        overrides: payload.config,
+      );
+      final cachedSvg = _matchingMermaidSvg(payload, config);
+      final result = await MermaidNativeConverter(
+        renderer: _mermaidRenderer,
+      ).convert(source, cachedSvg: cachedSvg);
+
+      final current = state.where((node) => node.id == nodeId).firstOrNull;
+      if (current == null || current.payload is! MermaidPayload) {
+        return const MermaidConversionResult.failure(
+          MermaidDiagnostic(
+            code: 'STALE_CONVERSION',
+            message: 'The Mermaid source changed before conversion completed.',
+          ),
+        );
+      }
+      final currentPayload = current.payload as MermaidPayload;
+      if (_mermaidSourceSignature(currentPayload) != signature ||
+          currentPayload.sourceRevision != revision ||
+          (regenerate &&
+              currentPayload.renderMode != MermaidRenderMode.native) ||
+          (!regenerate &&
+              currentPayload.renderMode == MermaidRenderMode.native)) {
+        return const MermaidConversionResult.failure(
+          MermaidDiagnostic(
+            code: 'STALE_CONVERSION',
+            message: 'The Mermaid source changed before conversion completed.',
+          ),
+        );
+      }
+      if (!result.isSuccess) return result;
+      return _commitMermaidConversion(
+        source: current,
+        result: result,
+        action: regenerate ? 'Regenerate' : 'Convert',
+        replaceExisting: regenerate,
+      );
+    } finally {
+      _mermaidConversionsInFlight.remove(nodeId);
+      _publishMermaidConversionState();
+    }
+  }
+
+  void _publishMermaidConversionState() {
+    _ref.read(mermaidConversionInFlightProvider.notifier).state =
+        Set<String>.unmodifiable(_mermaidConversionsInFlight);
+  }
+
+  String? _matchingMermaidSvg(
+    MermaidPayload payload,
+    MermaidRenderConfig config,
+  ) {
+    final svg = payload.cachedSvg;
+    if (svg == null || svg.isEmpty) return null;
+    if (payload.cachedSvgRevision != payload.sourceRevision ||
+        payload.cachedSvgConfigKey != config.cacheKey ||
+        (_mermaidRenderer.rendererVersion != null &&
+            payload.rendererVersion != _mermaidRenderer.rendererVersion)) {
+      return null;
+    }
+    return svg;
+  }
+
+  String _mermaidSourceSignature(MermaidPayload payload) => jsonEncode({
+    'source': payload.source,
+    'revision': payload.sourceRevision,
+    'theme': payload.theme.value,
+    'direction': payload.direction?.value,
+    'config': MermaidRenderConfig(overrides: payload.config).safeOverrides,
+  });
+
+  MermaidConversionResult _commitMermaidConversion({
+    required CanvasNode source,
+    required MermaidConversionResult result,
+    required String action,
+    required bool replaceExisting,
+  }) {
+    final oldNodeIds = replaceExisting
+        ? _ownedMermaidNodeIds(source)
+        : <String>{};
+    final oldEdgeIds = replaceExisting
+        ? _ownedMermaidEdgeIds(source)
+        : <String>{};
+    if (_hasMermaidIdConflict(
+      result,
+      ignoring: {...oldNodeIds, ...oldEdgeIds, source.id},
+    )) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'MERMAID_ID_CONFLICT',
+          message: 'The generated Mermaid object IDs are already in use.',
+        ),
+      );
+    }
+
+    final payload = source.payload as MermaidPayload;
+    final renderedSvg = result.renderedSvg;
+    final renderConfig = MermaidRenderConfig(
+      theme: payload.theme,
+      direction: payload.direction,
+      overrides: payload.config,
+    );
+    final nextSource = source.copyWith(
+      visible: false,
+      payload: payload.copyWith(
+        diagramType: result.diagramType,
+        renderMode: MermaidRenderMode.native,
+        conversionStatus: MermaidConversionStatus.converted,
+        nativeNodeIds: result.nativeNodeIds,
+        nativeEdgeIds: result.nativeEdgeIds,
+        cachedSvg: renderedSvg ?? payload.cachedSvg,
+        cachedSvgRevision: renderedSvg == null
+            ? payload.cachedSvgRevision
+            : payload.sourceRevision,
+        cachedSvgConfigKey: renderedSvg == null
+            ? payload.cachedSvgConfigKey
+            : renderConfig.cacheKey,
+        rendererVersion: renderedSvg == null
+            ? payload.rendererVersion
+            : _mermaidRenderer.rendererVersion,
+        lastError: null,
+      ),
+    );
+    final remainingNodes = replaceExisting
+        ? state.where((node) => !oldNodeIds.contains(node.id)).toList()
+        : List<CanvasNode>.from(state);
+    final remainingEdges = replaceExisting
+        ? _ref
+              .read(documentEdgesProvider)
+              .where(
+                (edge) =>
+                    !oldEdgeIds.contains(edge.id) &&
+                    !oldNodeIds.contains(edge.sourceNodeId) &&
+                    !oldNodeIds.contains(edge.targetNodeId),
+              )
+              .toList()
+        : List<CanvasEdge>.from(_ref.read(documentEdgesProvider));
+    final generatedNodes = _withMermaidZOrder(result.nodes, remainingNodes);
+    final nextNodes = [
+      for (final node in remainingNodes)
+        node.id == source.id ? nextSource : node,
+      ...generatedNodes,
+    ];
+    _executeMermaidLifecycle(
+      action: action,
+      source: source,
+      afterNodes: nextNodes,
+      afterEdges: [...remainingEdges, ...result.edges],
+    );
+    return result;
+  }
+
+  MermaidConversionResult convertMermaidNode(String nodeId) {
+    final source = _mermaidSourceForNode(nodeId);
+    if (source == null || source.id != nodeId) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'MERMAID_SOURCE_NOT_FOUND',
+          message: 'The selected object is not a Mermaid source node.',
+        ),
+      );
+    }
+    final payload = source.payload as MermaidPayload;
+    if (payload.renderMode == MermaidRenderMode.native) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'ALREADY_NATIVE',
+          message:
+              'This Mermaid source is already converted to native objects.',
+          severity: MermaidDiagnosticSeverity.info,
+        ),
+      );
+    }
+
+    final config = MermaidRenderConfig(
+      theme: payload.theme,
+      direction: payload.direction,
+      overrides: payload.config,
+    );
+    final cachedSvg = _matchingMermaidSvg(payload, config);
+    if (cachedSvg == null) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'ASYNC_CONVERSION_REQUIRED',
+          message:
+              'Mermaid conversion requires a current rendered preview. Use the async conversion action.',
+          severity: MermaidDiagnosticSeverity.info,
+        ),
+      );
+    }
+    final result = MermaidSvgNativeConverter.convert(source, cachedSvg);
+    if (!result.isSuccess) return result;
+    if (_hasMermaidIdConflict(result)) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'MERMAID_ID_CONFLICT',
+          message: 'The generated Mermaid object IDs are already in use.',
+        ),
+      );
+    }
+
+    final nextSource = source.copyWith(
+      visible: false,
+      payload: payload.copyWith(
+        diagramType: 'flowchart',
+        renderMode: MermaidRenderMode.native,
+        conversionStatus: MermaidConversionStatus.converted,
+        nativeNodeIds: result.nativeNodeIds,
+        nativeEdgeIds: result.nativeEdgeIds,
+        lastError: null,
+      ),
+    );
+    final generatedNodes = _withMermaidZOrder(result.nodes, state);
+    final nextNodes = [
+      for (final node in state) node.id == source.id ? nextSource : node,
+      ...generatedNodes,
+    ];
+    final nextEdges = [..._ref.read(documentEdgesProvider), ...result.edges];
+    _executeMermaidLifecycle(
+      action: 'Convert',
+      source: source,
+      afterNodes: nextNodes,
+      afterEdges: nextEdges,
+    );
+    return result;
+  }
+
+  MermaidConversionResult regenerateMermaidNode(String nodeId) {
+    final source = _mermaidSourceForNode(nodeId);
+    if (source == null || source.id != nodeId) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'MERMAID_SOURCE_NOT_FOUND',
+          message: 'The Mermaid source node could not be found.',
+        ),
+      );
+    }
+    final payload = source.payload as MermaidPayload;
+    if (payload.renderMode != MermaidRenderMode.native) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'NOT_NATIVE',
+          message: 'Only a native Mermaid graph can be regenerated.',
+          severity: MermaidDiagnosticSeverity.info,
+        ),
+      );
+    }
+
+    final config = MermaidRenderConfig(
+      theme: payload.theme,
+      direction: payload.direction,
+      overrides: payload.config,
+    );
+    final cachedSvg = _matchingMermaidSvg(payload, config);
+    if (cachedSvg == null) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'ASYNC_CONVERSION_REQUIRED',
+          message:
+              'Mermaid regeneration requires a current rendered preview. Use the async regeneration action.',
+          severity: MermaidDiagnosticSeverity.info,
+        ),
+      );
+    }
+    final result = MermaidSvgNativeConverter.convert(source, cachedSvg);
+    if (!result.isSuccess) return result;
+
+    final oldNodeIds = _ownedMermaidNodeIds(source);
+    final oldEdgeIds = _ownedMermaidEdgeIds(source);
+    if (_hasMermaidIdConflict(
+      result,
+      ignoring: {...oldNodeIds, ...oldEdgeIds, source.id},
+    )) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'MERMAID_ID_CONFLICT',
+          message: 'The generated Mermaid object IDs are already in use.',
+        ),
+      );
+    }
+
+    final remainingNodes = state
+        .where((node) => !oldNodeIds.contains(node.id))
+        .toList();
+    final remainingEdges = _ref
+        .read(documentEdgesProvider)
+        .where(
+          (edge) =>
+              !oldEdgeIds.contains(edge.id) &&
+              !oldNodeIds.contains(edge.sourceNodeId) &&
+              !oldNodeIds.contains(edge.targetNodeId),
+        )
+        .toList();
+    final nextSource = source.copyWith(
+      visible: false,
+      payload: payload.copyWith(
+        diagramType: 'flowchart',
+        renderMode: MermaidRenderMode.native,
+        conversionStatus: MermaidConversionStatus.converted,
+        nativeNodeIds: result.nativeNodeIds,
+        nativeEdgeIds: result.nativeEdgeIds,
+        lastError: null,
+      ),
+    );
+    final generatedNodes = _withMermaidZOrder(result.nodes, remainingNodes);
+    final nextNodes = [
+      for (final node in remainingNodes)
+        node.id == source.id ? nextSource : node,
+      ...generatedNodes,
+    ];
+    final nextEdges = [...remainingEdges, ...result.edges];
+    _executeMermaidLifecycle(
+      action: 'Regenerate',
+      source: source,
+      afterNodes: nextNodes,
+      afterEdges: nextEdges,
+    );
+    return result;
+  }
+
+  MermaidConversionResult revertMermaidToSource(String nodeId) {
+    final source = _mermaidSourceForNode(nodeId);
+    if (source == null || source.id != nodeId) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'MERMAID_SOURCE_NOT_FOUND',
+          message: 'The Mermaid source node could not be found.',
+        ),
+      );
+    }
+    final payload = source.payload as MermaidPayload;
+    if (payload.renderMode != MermaidRenderMode.native) {
+      return const MermaidConversionResult.failure(
+        MermaidDiagnostic(
+          code: 'NOT_NATIVE',
+          message: 'This Mermaid node is already in source mode.',
+          severity: MermaidDiagnosticSeverity.info,
+        ),
+      );
+    }
+
+    final nativeNodeIds = _ownedMermaidNodeIds(source);
+    final nativeEdgeIds = _ownedMermaidEdgeIds(source);
+    final nextSource = source.copyWith(
+      visible: true,
+      payload: payload.copyWith(
+        renderMode: MermaidRenderMode.sourcePreview,
+        conversionStatus: MermaidConversionStatus.notConverted,
+        nativeNodeIds: const [],
+        nativeEdgeIds: const [],
+      ),
+    );
+    final nextNodes = [
+      for (final node in state)
+        if (node.id == source.id)
+          nextSource
+        else if (!nativeNodeIds.contains(node.id))
+          node,
+    ];
+    final nextEdges = _ref
+        .read(documentEdgesProvider)
+        .where(
+          (edge) =>
+              !nativeEdgeIds.contains(edge.id) &&
+              !nativeNodeIds.contains(edge.sourceNodeId) &&
+              !nativeNodeIds.contains(edge.targetNodeId),
+        )
+        .toList();
+    _executeMermaidLifecycle(
+      action: 'Revert',
+      source: source,
+      afterNodes: nextNodes,
+      afterEdges: nextEdges,
+    );
+    return const MermaidConversionResult();
+  }
+
+  void updateMermaidSource(String nodeId, MermaidPayload updatedPayload) {
+    final source = _mermaidSourceForNode(nodeId);
+    if (source == null || source.id != nodeId) return;
+    final currentPayload = source.payload as MermaidPayload;
+    if (MermaidSourceLimits.validate(updatedPayload.source) != null) return;
+    if (currentPayload.renderMode != MermaidRenderMode.native ||
+        updatedPayload.renderMode == MermaidRenderMode.native) {
+      updateNode(source.copyWith(payload: updatedPayload));
+      return;
+    }
+
+    final nativeNodeIds = currentPayload.nativeNodeIds.toSet();
+    final nativeEdgeIds = currentPayload.nativeEdgeIds.toSet();
+    final nextSource = source.copyWith(visible: true, payload: updatedPayload);
+    final nextNodes = [
+      for (final node in state)
+        if (node.id == source.id)
+          nextSource
+        else if (!nativeNodeIds.contains(node.id))
+          node,
+    ];
+    final nextEdges = _ref
+        .read(documentEdgesProvider)
+        .where(
+          (edge) =>
+              !nativeEdgeIds.contains(edge.id) &&
+              !nativeNodeIds.contains(edge.sourceNodeId) &&
+              !nativeNodeIds.contains(edge.targetNodeId),
+        )
+        .toList();
+    _executeMermaidLifecycle(
+      action: 'Edit Source',
+      source: source,
+      afterNodes: nextNodes,
+      afterEdges: nextEdges,
+    );
+  }
+
+  CanvasNode? _mermaidSourceForNode(String nodeId) {
+    for (final node in state) {
+      if (node.type != NodeType.mermaid || node.payload is! MermaidPayload) {
+        continue;
+      }
+      if (node.id == nodeId || _ownedMermaidNodeIds(node).contains(nodeId)) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  Set<String> _ownedMermaidNodeIds(CanvasNode source) {
+    final payload = source.payload as MermaidPayload;
+    return payload.nativeNodeIds
+        .where(
+          (id) => state.any(
+            (node) => node.id == id && _isOwnedMermaidNode(node, source.id, id),
+          ),
+        )
+        .toSet();
+  }
+
+  Set<String> _ownedMermaidEdgeIds(CanvasNode source) {
+    final payload = source.payload as MermaidPayload;
+    final edges = _ref.read(documentEdgesProvider);
+    return payload.nativeEdgeIds
+        .where(
+          (id) => edges.any(
+            (edge) => edge.id == id && _isOwnedMermaidEdge(edge, source.id, id),
+          ),
+        )
+        .toSet();
+  }
+
+  bool _isOwnedMermaidNode(CanvasNode node, String sourceId, String id) {
+    final prefix = '${sourceId}__mermaid_node_';
+    final generatedId =
+        id.startsWith(prefix) &&
+        int.tryParse(id.substring(prefix.length)) != null;
+    return generatedId &&
+        (node.mermaidSourceId == sourceId || node.mermaidSourceId == null);
+  }
+
+  bool _isOwnedMermaidEdge(CanvasEdge edge, String sourceId, String id) {
+    final prefix = '${sourceId}__mermaid_edge_';
+    final generatedId =
+        id.startsWith(prefix) &&
+        int.tryParse(id.substring(prefix.length)) != null;
+    return generatedId &&
+        (edge.mermaidSourceId == sourceId || edge.mermaidSourceId == null);
+  }
+
+  bool _hasMermaidIdConflict(
+    MermaidConversionResult result, {
+    Set<String> ignoring = const {},
+  }) {
+    final usedNodeIds = state.map((node) => node.id).toSet();
+    final usedEdgeIds = _ref
+        .read(documentEdgesProvider)
+        .map((edge) => edge.id)
+        .toSet();
+    return result.nativeNodeIds.any(
+          (id) => usedNodeIds.contains(id) && !ignoring.contains(id),
+        ) ||
+        result.nativeEdgeIds.any(
+          (id) => usedEdgeIds.contains(id) && !ignoring.contains(id),
+        );
+  }
+
+  List<CanvasNode> _withMermaidZOrder(
+    List<CanvasNode> generated,
+    List<CanvasNode> existing,
+  ) {
+    final nextZ = existing.isEmpty
+        ? 0
+        : existing.map((node) => node.zIndex).reduce(math.max) + 1;
+    return [
+      for (var index = 0; index < generated.length; index++)
+        generated[index].copyWith(zIndex: nextZ + index),
+    ];
+  }
+
+  void _executeMermaidLifecycle({
+    required String action,
+    required CanvasNode source,
+    required List<CanvasNode> afterNodes,
+    required List<CanvasEdge> afterEdges,
+  }) {
+    _ref.read(nodeHistoryProvider.notifier).recordSnapshot(source);
+    executeCommand(
+      MermaidLifecycleCommand(
+        action: action,
+        beforeNodes: List<CanvasNode>.unmodifiable(state),
+        afterNodes: List<CanvasNode>.unmodifiable(afterNodes),
+        beforeEdges: List<CanvasEdge>.unmodifiable(
+          _ref.read(documentEdgesProvider),
+        ),
+        afterEdges: List<CanvasEdge>.unmodifiable(afterEdges),
+      ),
+    );
   }
 
   void addNode(CanvasNode node) {
@@ -141,15 +1236,62 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         ? 0
         : state.map((n) => n.zIndex).reduce(math.max) + 1;
     final nodeWithTopZ = node.copyWith(zIndex: maxZ);
-    final resolved = _resolveContainingParent(nodeWithTopZ);
+    final pageScopedNode = nodeWithTopZ.pageId == null && _activePageId != null
+        ? nodeWithTopZ.copyWith(pageId: _activePageId)
+        : nodeWithTopZ;
+    final resolved = _resolveContainingParent(pageScopedNode);
+
+    if (resolved.type == NodeType.frame) {
+      final existingParentIds = CanvasSelectionMath.effectiveParentIds(state);
+      final containedNodes = state
+          .where((candidate) {
+            if (candidate.id == resolved.id ||
+                existingParentIds[candidate.id] != resolved.parentId ||
+                (candidate.pageId != null &&
+                    resolved.pageId != null &&
+                    candidate.pageId != resolved.pageId)) {
+              return false;
+            }
+            return CanvasSelectionMath.frameContainsPoint(
+              resolved,
+              candidate.bounds.center,
+            );
+          })
+          .toList(growable: false);
+
+      if (containedNodes.isNotEmpty) {
+        executeCommand(
+          CompositeEditorCommand(
+            label: 'Create Frame',
+            commands: [
+              CreateNodeCommand(resolved),
+              ReassignParentCommand(
+                childrenWithOldParent: containedNodes,
+                childrenWithNewParent: containedNodes
+                    .map((child) => child.copyWith(parentId: resolved.id))
+                    .toList(growable: false),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+    }
+
     executeCommand(CreateNodeCommand(resolved));
   }
 
   void reparentNodes() {
     final changedOld = <CanvasNode>[];
     final changedNew = <CanvasNode>[];
+    final nodesById = {for (final node in state) node.id: node};
     for (final node in state) {
-      if (node.type == NodeType.frame) continue;
+      final currentParent = node.parentId == null
+          ? null
+          : nodesById[node.parentId];
+      if (currentParent != null && currentParent.type != NodeType.frame) {
+        continue;
+      }
       final parentId = _containingFrameId(node);
       if (parentId != node.parentId) {
         changedOld.add(node);
@@ -170,47 +1312,169 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
   }
 
   void _reflowAutoLayoutFrames() {
-    final framesWithAutoLayout = state.where((n) {
-      if (n.type != NodeType.frame || n.payload is! FramePayload) return false;
-      final p = n.payload as FramePayload;
-      return p.layoutDirection != AutoLayoutDirection.none;
-    }).toList();
-
-    for (final frame in framesWithAutoLayout) {
-      final children = state.where((n) => n.parentId == frame.id).toList();
-      if (children.isEmpty) continue;
-      final (_, updatedChildren) = AutoLayoutEngine.applyLayout(
-        frameNode: frame,
-        children: children,
-      );
-      for (final updated in updatedChildren) {
-        final original = state.firstWhere((n) => n.id == updated.id);
-        if (original.x != updated.x || original.y != updated.y) {
-          updateNode(updated);
-        }
-      }
-    }
+    final replacements = _autoLayoutReplacements(state);
+    if (replacements.isEmpty) return;
+    executeCommand(
+      ReplaceNodesCommand(
+        label: 'Reflow nested auto-layout',
+        beforeNodes: replacements.map((entry) => entry.$1).toList(),
+        afterNodes: replacements.map((entry) => entry.$2).toList(),
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    );
   }
 
   void applyAutoLayoutToFrame(String frameId) {
-    final frame = state.firstWhere(
-      (n) => n.id == frameId,
+    state.firstWhere(
+      (node) => node.id == frameId,
       orElse: () => throw Exception('Frame not found'),
     );
-    final children = state.where((n) => n.parentId == frameId).toList();
+    final nextState = _reflowAutoLayoutState(state);
+    final changes = _nodeChanges(state, nextState);
+    if (changes.isEmpty) return;
+    executeCommand(
+      ReplaceNodesCommand(
+        label: 'Apply auto-layout',
+        beforeNodes: changes.map((change) => change.$1).toList(),
+        afterNodes: changes.map((change) => change.$2).toList(),
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    );
+  }
+
+  void updateFrameLayout(String frameId, FramePayload nextPayload) {
+    final frame = state.firstWhere(
+      (node) => node.id == frameId && node.type == NodeType.frame,
+      orElse: () => throw ArgumentError('Frame not found'),
+    );
+    final nextFrame = frame.copyWith(payload: nextPayload);
+    final proposed = state
+        .map((node) => node.id == frameId ? nextFrame : node)
+        .toList(growable: false);
+    final nextState = _reflowAutoLayoutState(proposed);
+    final changes = _nodeChanges(state, nextState);
+    if (changes.isEmpty) return;
+    executeCommand(
+      ReplaceNodesCommand(
+        label: 'Update auto-layout',
+        beforeNodes: changes.map((change) => change.$1).toList(),
+        afterNodes: changes.map((change) => change.$2).toList(),
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    );
+  }
+
+  void applyLayoutPreset(String frameId, CanvasLayoutPreset preset) {
+    final frame = state.firstWhere(
+      (node) => node.id == frameId && node.type == NodeType.frame,
+      orElse: () => throw ArgumentError('Frame not found'),
+    );
+    final payload = frame.payload;
+    if (payload is! FramePayload) return;
+    final children = state.where((node) => node.parentId == frameId).toList();
     if (children.isEmpty) return;
 
-    final (_, updatedChildren) = AutoLayoutEngine.applyLayout(
+    final layout = AutoLayoutEngine.applyPreset(
       frameNode: frame,
       children: children,
+      preset: preset,
     );
-    for (final updated in updatedChildren) {
-      updateNode(updated);
+    final positionedById = {
+      for (final child in layout.children) child.id: child,
+    };
+    final proposed = state
+        .map(
+          (node) => node.id == frameId
+              ? frame.copyWith(payload: layout.framePayload)
+              : positionedById[node.id] ?? node,
+        )
+        .toList(growable: false);
+    final nextState = _reflowAutoLayoutState(proposed);
+    final changes = _nodeChanges(state, nextState);
+    if (changes.isEmpty) return;
+    executeCommand(
+      ReplaceNodesCommand(
+        label: 'Apply layout preset',
+        beforeNodes: changes.map((change) => change.$1).toList(),
+        afterNodes: changes.map((change) => change.$2).toList(),
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    );
+  }
+
+  List<(CanvasNode, CanvasNode)> _autoLayoutReplacements(
+    List<CanvasNode> source,
+  ) {
+    return _nodeChanges(source, _reflowAutoLayoutState(source));
+  }
+
+  List<(CanvasNode, CanvasNode)> _nodeChanges(
+    Iterable<CanvasNode> before,
+    Iterable<CanvasNode> after,
+  ) {
+    final beforeById = {for (final node in before) node.id: node};
+    final changes = <(CanvasNode, CanvasNode)>[];
+    for (final node in after) {
+      final original = beforeById[node.id];
+      if (original == null ||
+          original.toJson().toString() == node.toJson().toString()) {
+        continue;
+      }
+      changes.add((original, node));
     }
+    return changes;
+  }
+
+  List<CanvasNode> _reflowAutoLayoutState(Iterable<CanvasNode> source) {
+    final working = <String, CanvasNode>{
+      for (final node in source) node.id: node,
+    };
+    final maxPasses = working.length + 2;
+    for (var pass = 0; pass < maxPasses; pass++) {
+      final byId = Map<String, CanvasNode>.from(working);
+      final frames = working.values.where((node) {
+        final payload = node.payload;
+        return node.type == NodeType.frame &&
+            payload is FramePayload &&
+            payload.effectiveFlow != FrameFlow.freeform;
+      }).toList();
+      frames.sort(
+        (a, b) => CanvasSelectionMath.depthOf(
+          a.id,
+          byId,
+        ).compareTo(CanvasSelectionMath.depthOf(b.id, byId)),
+      );
+      var changed = false;
+      for (final frame in frames) {
+        final currentFrame = working[frame.id] ?? frame;
+        final children = working.values
+            .where((node) => node.parentId == frame.id)
+            .toList();
+        if (children.isEmpty) continue;
+        final (_, updatedChildren) = AutoLayoutEngine.applyLayout(
+          frameNode: currentFrame,
+          children: children,
+        );
+        for (final updated in updatedChildren) {
+          final original = working[updated.id];
+          if (original == null ||
+              (original.x == updated.x && original.y == updated.y)) {
+            continue;
+          }
+          working[updated.id] = updated;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    return working.values.toList(growable: false);
   }
 
   CanvasNode _resolveContainingParent(CanvasNode node) {
-    if (node.type == NodeType.frame) return node;
     final parentId = _containingFrameId(node);
     if (parentId == null) return node;
     if (node.parentId != null) return node;
@@ -220,14 +1484,22 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
   String? _containingFrameId(CanvasNode node) {
     String? closest;
     double closestArea = double.infinity;
+    int? closestZIndex;
     for (final f in state) {
-      if (f.type != NodeType.frame || !f.visible) continue;
-      final frameRect = Rect.fromLTWH(f.x, f.y, f.width, f.height);
-      final center = Offset(node.x + node.width / 2, node.y + node.height / 2);
-      if (frameRect.contains(center)) {
-        final area = f.width * f.height;
-        if (area < closestArea) {
+      if (f.id == node.id || f.type != NodeType.frame || !f.visible) continue;
+      if (node.pageId != null && f.pageId != null && node.pageId != f.pageId) {
+        continue;
+      }
+      final area = f.width * f.height;
+      if (node.type == NodeType.frame && area <= node.width * node.height) {
+        continue;
+      }
+      if (CanvasSelectionMath.frameContainsPoint(f, node.bounds.center)) {
+        if (area < closestArea ||
+            (area == closestArea &&
+                (closestZIndex == null || f.zIndex > closestZIndex))) {
           closestArea = area;
+          closestZIndex = f.zIndex;
           closest = f.id;
         }
       }
@@ -235,23 +1507,98 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     return closest;
   }
 
-  void deleteNodes(List<String> ids) {
-    final deletedIds = ids.toSet();
+  void deleteNodes(List<String> ids, {bool deleteComments = true}) {
+    final deletedIds = CanvasSelectionMath.safeDeleteIds(ids, state);
+    if (deletedIds.isEmpty) return;
+    for (final node in state) {
+      if (!deletedIds.contains(node.id) ||
+          node.type != NodeType.mermaid ||
+          node.payload is! MermaidPayload) {
+        continue;
+      }
+      deletedIds.addAll(_ownedMermaidNodeIds(node));
+    }
     final toDelete = state.where((n) => deletedIds.contains(n.id)).toList();
     if (toDelete.isEmpty) return;
 
-    final deletedEdges = _ref
-        .read(documentEdgesProvider)
+    final currentEdges = _ref.read(documentEdgesProvider);
+    final deletedEdges = currentEdges
         .where(
           (edge) =>
               deletedIds.contains(edge.sourceNodeId) ||
               deletedIds.contains(edge.targetNodeId),
         )
         .toList();
-    executeCommand(DeleteNodeCommand(toDelete, deletedEdges: deletedEdges));
-    _ref
-        .read(commentsProvider.notifier)
-        .deleteForNodes(toDelete.map((node) => node.id).toList());
+    final deletedEdgeIds = deletedEdges.map((edge) => edge.id).toSet();
+    final updatedSources = <CanvasNode>[];
+    final originalSources = <CanvasNode>[];
+    for (final node in state) {
+      if (deletedIds.contains(node.id) ||
+          node.type != NodeType.mermaid ||
+          node.payload is! MermaidPayload) {
+        continue;
+      }
+      final payload = node.payload as MermaidPayload;
+      final nativeNodeIds = _ownedMermaidNodeIds(node);
+      final nativeEdgeIds = _ownedMermaidEdgeIds(node);
+      if (!nativeNodeIds.any(deletedIds.contains) &&
+          !nativeEdgeIds.any(deletedEdgeIds.contains)) {
+        continue;
+      }
+      final remainingNodeIds = payload.nativeNodeIds
+          .where((id) => nativeNodeIds.contains(id) && !deletedIds.contains(id))
+          .toList();
+      final remainingEdgeIds = payload.nativeEdgeIds
+          .where(
+            (id) => nativeEdgeIds.contains(id) && !deletedEdgeIds.contains(id),
+          )
+          .toList();
+      originalSources.add(node);
+      updatedSources.add(
+        node.copyWith(
+          payload: payload.copyWith(
+            conversionStatus: remainingNodeIds.isEmpty
+                ? MermaidConversionStatus.notConverted
+                : MermaidConversionStatus.nativeEdited,
+            renderMode: remainingNodeIds.isEmpty
+                ? MermaidRenderMode.sourcePreview
+                : MermaidRenderMode.native,
+            nativeNodeIds: remainingNodeIds,
+            nativeEdgeIds: remainingEdgeIds,
+          ),
+          visible: remainingNodeIds.isEmpty ? true : node.visible,
+        ),
+      );
+    }
+
+    // Keep group child references in sync when a child is deleted independently.
+    for (final node in state) {
+      if (deletedIds.contains(node.id) || node.payload is! GroupPayload) {
+        continue;
+      }
+      final payload = node.payload as GroupPayload;
+      final remaining = payload.childNodeIds
+          .where((childId) => !deletedIds.contains(childId))
+          .toList(growable: false);
+      if (remaining.length == payload.childNodeIds.length) continue;
+      originalSources.add(node);
+      updatedSources.add(
+        node.copyWith(payload: payload.copyWith(childNodeIds: remaining)),
+      );
+    }
+    executeCommand(
+      DeleteNodeCommand(
+        toDelete,
+        deletedEdges: deletedEdges,
+        updatedNodes: updatedSources,
+        originalUpdatedNodes: originalSources,
+      ),
+    );
+    if (deleteComments) {
+      _ref
+          .read(commentsProvider.notifier)
+          .deleteForNodes(toDelete.map((node) => node.id).toList());
+    }
   }
 
   void deleteEdges(List<String> ids) {
@@ -262,13 +1609,228 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         .toList();
     if (toDelete.isEmpty) return;
 
-    executeCommand(DeleteEdgesCommand(toDelete));
+    final updatedSources = <CanvasNode>[];
+    final originalSources = <CanvasNode>[];
+    for (final node in state) {
+      if (node.type != NodeType.mermaid || node.payload is! MermaidPayload) {
+        continue;
+      }
+      final payload = node.payload as MermaidPayload;
+      final nativeEdgeIds = _ownedMermaidEdgeIds(node);
+      if (payload.renderMode != MermaidRenderMode.native ||
+          !nativeEdgeIds.any(deletedIds.contains)) {
+        continue;
+      }
+      originalSources.add(node);
+      updatedSources.add(
+        node.copyWith(
+          payload: payload.copyWith(
+            conversionStatus: MermaidConversionStatus.nativeEdited,
+            nativeEdgeIds: payload.nativeEdgeIds
+                .where(
+                  (id) =>
+                      nativeEdgeIds.contains(id) && !deletedIds.contains(id),
+                )
+                .toList(),
+          ),
+        ),
+      );
+    }
+    executeCommand(
+      DeleteEdgesCommand(
+        toDelete,
+        updatedNodes: updatedSources,
+        originalUpdatedNodes: originalSources,
+      ),
+    );
   }
 
   void moveNodes(List<String> ids, double dx, double dy) {
     if (dx == 0 && dy == 0) return;
-    final idsWithChildren = _expandWithDescendants(ids);
+    final pinnedIds = state
+        .where((node) => node.isPinnedFileCard)
+        .map((node) => node.id)
+        .toSet();
+    final movableIds = ids.where((id) => !pinnedIds.contains(id)).toList();
+    if (movableIds.isEmpty) return;
+    final idsWithChildren = _expandWithDescendants(movableIds);
     executeCommand(MoveNodeCommand(nodeIds: idsWithChildren, dx: dx, dy: dy));
+  }
+
+  void nudgeNodes(
+    List<String> ids, {
+    double dx = 0,
+    double dy = 0,
+    double step = 1,
+  }) {
+    if (dx == 0 && dy == 0) return;
+    moveNodes(ids, dx * step, dy * step);
+  }
+
+  void resizeNodeFromHandle(
+    String id, {
+    required ResizeHandle handle,
+    required Offset delta,
+    bool lockAspect = false,
+    bool fromCenter = false,
+  }) {
+    final node = state.where((candidate) => candidate.id == id).firstOrNull;
+    if (node == null || node.locked || node.isPinnedFileCard) return;
+    final rect = CanvasTransformEngine.resizeRect(
+      original: node.bounds,
+      handle: handle,
+      delta: delta,
+      lockAspect: lockAspect,
+      fromCenter: fromCenter,
+    );
+    final resized = CanvasTransformEngine.scaleNodeContent(
+      node,
+      width: rect.width,
+      height: rect.height,
+    ).copyWith(x: rect.left, y: rect.top);
+    applyNodeTransforms({id: resized}, historyName: 'Resize selection');
+  }
+
+  void rotateNodes(
+    List<String> ids,
+    double radians, {
+    bool snapToQuarterTurns = false,
+  }) {
+    final targets = state
+        .where((node) => ids.contains(node.id) && !node.locked)
+        .toList(growable: false);
+    if (targets.isEmpty || radians == 0) return;
+    final rotated = CanvasTransformEngine.rotateSelection(
+      targets,
+      radians,
+      snapToQuarterTurns: snapToQuarterTurns,
+    );
+    applyNodeTransforms(
+      Map.fromIterables(targets.map((node) => node.id), rotated),
+      historyName: 'Rotate selection',
+    );
+  }
+
+  void applyNodeTransforms(
+    Map<String, CanvasNode> replacements, {
+    String historyName = 'Transform selection',
+  }) {
+    if (replacements.isEmpty) return;
+    final before = <CanvasNode>[];
+    final after = <CanvasNode>[];
+    for (final entry in replacements.entries) {
+      final current = state.where((node) => node.id == entry.key).firstOrNull;
+      if (current == null || current.locked) continue;
+      if (current.toJson().toString() == entry.value.toJson().toString()) {
+        continue;
+      }
+      before.add(current);
+      after.add(entry.value);
+    }
+    if (before.isEmpty) return;
+    executeCommand(
+      ReplaceNodesCommand(
+        label: historyName,
+        beforeNodes: before,
+        afterNodes: after,
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    );
+  }
+
+  void renameNodes(Map<String, String> names) {
+    final before = <CanvasNode>[];
+    final after = <CanvasNode>[];
+    for (final entry in names.entries) {
+      final current = state.where((node) => node.id == entry.key).firstOrNull;
+      final name = entry.value.trim();
+      if (current == null || current.locked || name.isEmpty) continue;
+      if (current.name == name) continue;
+      before.add(current);
+      after.add(current.copyWith(name: name));
+    }
+    if (before.isEmpty) return;
+    executeCommand(
+      ReplaceNodesCommand(
+        label: 'Batch rename layers',
+        beforeNodes: before,
+        afterNodes: after,
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    );
+  }
+
+  void setLayerColor(Iterable<String> ids, int? color) {
+    final before = <CanvasNode>[];
+    final after = <CanvasNode>[];
+    for (final node in state) {
+      if (!ids.contains(node.id) || node.locked || node.layerColor == color) {
+        continue;
+      }
+      before.add(node);
+      after.add(node.copyWith(layerColor: color));
+    }
+    if (before.isEmpty) return;
+    executeCommand(
+      ReplaceNodesCommand(
+        label: 'Set layer color',
+        beforeNodes: before,
+        afterNodes: after,
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    );
+  }
+
+  void updateNodes(
+    Iterable<CanvasNode> replacements, {
+    String historyName = 'Update selection',
+    bool skipLocked = false,
+  }) {
+    final replacementById = {for (final node in replacements) node.id: node};
+    if (replacementById.isEmpty) return;
+
+    final before = <CanvasNode>[];
+    final after = <CanvasNode>[];
+    for (final node in state) {
+      final replacement = replacementById[node.id];
+      if (replacement == null || (skipLocked && node.locked)) continue;
+      if (node.toJson().toString() == replacement.toJson().toString()) continue;
+      before.add(node);
+      after.add(replacement);
+    }
+    if (before.isEmpty) return;
+    executeCommand(
+      ReplaceNodesCommand(
+        label: historyName,
+        beforeNodes: before,
+        afterNodes: after,
+        beforeEdges: _ref.read(documentEdgesProvider),
+        afterEdges: _ref.read(documentEdgesProvider),
+      ),
+    );
+  }
+
+  void setLocked(Iterable<String> ids, bool locked) {
+    final idSet = ids.toSet();
+    updateNodes(
+      state
+          .where((node) => idSet.contains(node.id))
+          .map((node) => node.copyWith(locked: locked)),
+      historyName: locked ? 'Lock selection' : 'Unlock selection',
+    );
+  }
+
+  void setVisible(Iterable<String> ids, bool visible) {
+    final idSet = ids.toSet();
+    updateNodes(
+      state
+          .where((node) => idSet.contains(node.id))
+          .map((node) => node.copyWith(visible: visible)),
+      historyName: visible ? 'Show selection' : 'Hide selection',
+    );
   }
 
   List<String> _expandWithDescendants(List<String> rootIds) {
@@ -296,7 +1858,9 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
   }
 
   void alignNodes(List<String> ids, AlignmentType alignment) {
-    final targets = state.where((n) => ids.contains(n.id)).toList();
+    final targets = state
+        .where((n) => ids.contains(n.id) && !n.locked && !n.isPinnedFileCard)
+        .toList();
     if (targets.length <= 1) return;
 
     final aligned = AlignEngine.align(targets, alignment);
@@ -306,7 +1870,9 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
   }
 
   void distributeNodes(List<String> ids, DistributionType type) {
-    final targets = state.where((n) => ids.contains(n.id)).toList();
+    final targets = state
+        .where((n) => ids.contains(n.id) && !n.locked && !n.isPinnedFileCard)
+        .toList();
     if (targets.length <= 2) return;
 
     final distributed = AlignEngine.distribute(targets, type);
@@ -370,31 +1936,71 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     );
   }
 
-  List<String> duplicateNodes(List<String> ids) {
-    final targets = state.where((n) => ids.contains(n.id)).toList();
-    if (targets.isEmpty) return [];
+  List<String> duplicateNodes(List<String> ids) =>
+      duplicateNodesWithMap(ids).values.toList(growable: false);
 
-    final List<CanvasNode> newNodes = [];
-    final List<String> newIds = [];
+  Map<String, String> duplicateNodesWithMap(List<String> ids) {
+    final targets = state.where((node) => ids.contains(node.id)).toList();
+    if (targets.isEmpty) return const {};
 
+    final targetIds = targets.map((node) => node.id).toSet();
+    final idMap = <String, String>{};
     for (final node in targets) {
-      final newId = const Uuid().v4();
-      final duplicated = node.copyWith(
-        id: newId,
-        x: node.x + 20,
-        y: node.y + 20,
-        zIndex: state.length + newNodes.length,
-        payload: node.payload.clone(),
+      idMap[node.id] = const Uuid().v4();
+    }
+
+    final baseZ = state.isEmpty
+        ? 0
+        : state.map((node) => node.zIndex).reduce(math.max) + 1;
+    final newNodes = <CanvasNode>[];
+    for (var index = 0; index < targets.length; index++) {
+      final node = targets[index];
+      var payload = node.payload.clone();
+      if (payload is GroupPayload) {
+        payload = payload.copyWith(
+          childNodeIds: payload.childNodeIds
+              .map((childId) => idMap[childId] ?? childId)
+              .toList(growable: false),
+        );
+      }
+      newNodes.add(
+        node.copyWith(
+          id: idMap[node.id],
+          x: node.x + 20,
+          y: node.y + 20,
+          zIndex: baseZ + index,
+          parentId: node.parentId == null
+              ? null
+              : idMap[node.parentId] ?? node.parentId,
+          payload: payload,
+        ),
       );
-      newNodes.add(duplicated);
-      newIds.add(newId);
     }
 
-    for (final node in newNodes) {
-      addNode(node);
+    final newEdges = <CanvasEdge>[];
+    final currentEdges = _ref.read(documentEdgesProvider);
+    for (final edge in currentEdges) {
+      if (!targetIds.contains(edge.sourceNodeId) ||
+          !targetIds.contains(edge.targetNodeId)) {
+        continue;
+      }
+      newEdges.add(
+        edge.copyWith(
+          id: const Uuid().v4(),
+          sourceNodeId: idMap[edge.sourceNodeId],
+          targetNodeId: idMap[edge.targetNodeId],
+          parentId: edge.parentId == null
+              ? null
+              : idMap[edge.parentId] ?? edge.parentId,
+          waypoints: edge.waypoints
+              .map((point) => point + const Offset(20, 20))
+              .toList(growable: false),
+        ),
+      );
     }
 
-    return newIds;
+    executeCommand(CreateNodesCommand(nodes: newNodes, edges: newEdges));
+    return Map<String, String>.unmodifiable(idMap);
   }
 
   void reorderRootNodes(int oldIndex, int newIndex) {
@@ -490,15 +2096,13 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
 
   void toggleLock(List<String> ids) {
     final targets = state.where((n) => ids.contains(n.id)).toList();
-    for (final node in targets) {
-      updateNode(node.copyWith(locked: !node.locked));
-    }
+    if (targets.isEmpty) return;
+    setLocked(ids, targets.any((node) => !node.locked));
   }
 
   void toggleVisibility(List<String> ids) {
     final targets = state.where((n) => ids.contains(n.id)).toList();
-    for (final node in targets) {
-      updateNode(node.copyWith(visible: !node.visible));
-    }
+    if (targets.isEmpty) return;
+    setVisible(ids, targets.any((node) => !node.visible));
   }
 }

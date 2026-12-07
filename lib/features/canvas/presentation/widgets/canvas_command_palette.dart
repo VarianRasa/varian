@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import '../../../../app/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -204,7 +205,7 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
                   children: [
                     if (multiStep != null &&
                         widget.onMultiStepBack != null) ...[
-                      InkWell(
+                      UiPressable(
                         borderRadius: BorderRadius.circular(AppRadius.control),
                         onTap: _handleEscape,
                         child: Container(
@@ -222,7 +223,7 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
                           ),
                           alignment: Alignment.center,
                           child: Icon(
-                            Icons.arrow_back_rounded,
+                            LucideIcons.chevronLeft,
                             size: 15,
                             color: context.appTokens.text,
                           ),
@@ -244,7 +245,7 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
                         ),
                         alignment: Alignment.center,
                         child: Icon(
-                          Icons.terminal_rounded,
+                          LucideIcons.code,
                           size: 15,
                           color: context.appTokens.text,
                         ),
@@ -272,7 +273,7 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
                   hint: multiStep != null
                       ? 'Filter options...'
                       : 'Search commands, tools, or shortcuts',
-                  prefix: const Icon(Icons.search),
+                  prefix: const Icon(LucideIcons.search),
                 ),
                 const AppDivider(
                   padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
@@ -281,7 +282,7 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
                   child: multiStep != null
                       ? (multiStepResults.isEmpty
                             ? const UiEmptyState(
-                                icon: Icons.search_off_outlined,
+                                icon: LucideIcons.search,
                                 title: 'No matching options',
                                 message: 'Try a different filter term.',
                               )
@@ -319,7 +320,7 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
                                                 CrossAxisAlignment.center,
                                             children: [
                                               Icon(
-                                                Icons.chevron_right_rounded,
+                                                LucideIcons.chevronRight,
                                                 size: 17,
                                                 color: selected
                                                     ? tokens.text
@@ -379,7 +380,7 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
                               ))
                       : results.isEmpty
                       ? const UiEmptyState(
-                          icon: Icons.search_off_outlined,
+                          icon: LucideIcons.search,
                           title: 'No matching commands',
                           message: 'Try a tool name, action, or shortcut.',
                         )
@@ -512,14 +513,14 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
 
   IconData _iconFor(CanvasCommandCategory category) {
     return switch (category) {
-      CanvasCommandCategory.navigation => Icons.navigation_outlined,
-      CanvasCommandCategory.create => Icons.add_box_outlined,
-      CanvasCommandCategory.edit => Icons.edit_outlined,
-      CanvasCommandCategory.arrange => Icons.account_tree_outlined,
-      CanvasCommandCategory.view => Icons.visibility_outlined,
-      CanvasCommandCategory.history => Icons.history,
-      CanvasCommandCategory.review => Icons.rate_review_outlined,
-      CanvasCommandCategory.export => Icons.file_upload_outlined,
+      CanvasCommandCategory.navigation => LucideIcons.navigation,
+      CanvasCommandCategory.create => LucideIcons.squarePlus,
+      CanvasCommandCategory.edit => LucideIcons.pencil,
+      CanvasCommandCategory.arrange => LucideIcons.gitBranch,
+      CanvasCommandCategory.view => LucideIcons.eye,
+      CanvasCommandCategory.history => LucideIcons.clock,
+      CanvasCommandCategory.review => LucideIcons.messageSquareText,
+      CanvasCommandCategory.export => LucideIcons.arrowUpToLine,
     };
   }
 }

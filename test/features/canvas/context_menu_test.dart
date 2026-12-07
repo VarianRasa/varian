@@ -1,10 +1,16 @@
+import 'package:flutter/gestures.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_empty_context_menu.dart';
+import 'package:varian/features/canvas/state/canvas_precision_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/media/map_location_preview.dart';
@@ -88,9 +94,7 @@ void main() {
     testWidgets('keeps the context menu mounted while its popover hides', (
       tester,
     ) async {
-      await tester.pumpWidget(
-        testForuiApp(const Scaffold(body: SizedBox.expand())),
-      );
+      await tester.pumpWidget(testApp(const Scaffold(body: SizedBox.expand())));
       await tester.pump();
 
       final context = tester.element(find.byType(Scaffold));
@@ -102,7 +106,7 @@ void main() {
           const UiMenuAction<String>(
             value: 'duplicate',
             label: 'Duplicate',
-            icon: Icons.copy,
+            icon: LucideIcons.copy,
           ),
         ],
       );
@@ -127,7 +131,7 @@ void main() {
           const UiMenuAction<String>(
             value: 'duplicate',
             label: 'Duplicate',
-            icon: Icons.copy,
+            icon: LucideIcons.copy,
           ),
         ],
       );
@@ -215,7 +219,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          child: testForuiApp(
+          child: testApp(
             const CanvasScreen(
               projectId: 'z-order-render-test',
               readOnly: true,
@@ -278,5 +282,159 @@ void main() {
         'canvas-node-layer-map-back',
       ]);
     });
+
+    testWidgets(
+      'empty-canvas context menu shows grouped actions, quick-insert strip, and desktop flyout submenu without overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          testApp(const Scaffold(body: SizedBox.expand())),
+        );
+        await tester.pump();
+
+        final context = tester.element(find.byType(Scaffold));
+        final actionFuture = showEmptyCanvasContextMenu(
+          context: context,
+          position: const Offset(1180, 740),
+          data: const CanvasEmptyContextMenuData(
+            canPaste: true,
+            canUndo: true,
+            canRedo: false,
+            canSelectAll: true,
+            canZoomToFit: true,
+            gridVisible: true,
+            rulersVisible: false,
+            zoom: 1.25,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Note'), findsOneWidget);
+        expect(find.text('Shape'), findsOneWidget);
+        expect(find.text('Insert element'), findsOneWidget);
+        expect(find.text('Templates'), findsOneWidget);
+        expect(find.text('Paste here'), findsOneWidget);
+        expect(find.text('Select all'), findsOneWidget);
+        expect(find.text('Show grid'), findsOneWidget);
+        expect(find.text('125%'), findsOneWidget);
+
+        await tester.tap(find.text('Insert element'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Math Card'), findsOneWidget);
+        expect(find.text('Table Matrix'), findsOneWidget);
+        await tester.tap(find.text('Table Matrix'));
+        await tester.pumpAndSettle();
+
+        expect(await actionFuture, CanvasEmptyContextAction.addTableGrid);
+      },
+    );
+
+    testWidgets(
+      'empty-canvas context menu switches to inline drilldown on narrow screens and supports Back navigation',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          testApp(const Scaffold(body: SizedBox.expand())),
+        );
+        await tester.pump();
+
+        final context = tester.element(find.byType(Scaffold));
+        final actionFuture = showEmptyCanvasContextMenu(
+          context: context,
+          position: const Offset(200, 300),
+          data: const CanvasEmptyContextMenuData(),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Templates'));
+        await tester.pumpAndSettle();
+        expect(find.text('Insert Flowchart Template'), findsOneWidget);
+        expect(find.text('Paste here'), findsNothing);
+
+        await tester.tap(find.text('Templates'));
+        await tester.pumpAndSettle();
+        expect(find.text('Paste here'), findsOneWidget);
+
+        await tester.tap(find.text('Note'));
+        await tester.pumpAndSettle();
+        expect(await actionFuture, CanvasEmptyContextAction.addStickyNote);
+      },
+    );
+
+    testWidgets(
+      'right-clicking empty CanvasEditorSurface spawns node at pointer and toggles grid cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'empty-context-menu-qa',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final canvasFinder = find.byType(CanvasEditorSurface);
+        final center = tester.getCenter(canvasFinder);
+
+        final rightClick1 = await tester.startGesture(
+          center,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await rightClick1.up();
+        await tester.pumpAndSettle();
+
+        expect(find.text('Insert element'), findsOneWidget);
+        await tester.tap(find.text('Note'));
+        await tester.pumpAndSettle();
+
+        final nodes = container.read(documentNodesProvider);
+        expect(nodes.length, 1);
+        expect(nodes.first.type, NodeType.stickyNote);
+
+        // Right-click a cleared spot well away from the spawned note to toggle grid.
+        final clearPoint = center + const Offset(260, 180);
+        final rightClick2 = await tester.startGesture(
+          clearPoint,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await rightClick2.up();
+        await tester.pumpAndSettle();
+
+        expect(find.text('Show grid'), findsOneWidget);
+        final beforeGrid = container
+            .read(canvasPrecisionProvider('empty-context-menu-qa'))
+            .gridVisible;
+        await tester.tap(find.text('Show grid'));
+        await tester.pumpAndSettle();
+
+        expect(
+          container
+              .read(canvasPrecisionProvider('empty-context-menu-qa'))
+              .gridVisible,
+          !beforeGrid,
+        );
+      },
+    );
   });
 }

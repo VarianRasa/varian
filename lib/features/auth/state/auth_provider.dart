@@ -12,8 +12,8 @@ import '../../../data/remote/supabase_app_config.dart';
 import '../../../data/remote/supabase_service.dart';
 import '../../canvas/state/autosave_controller.dart';
 import '../../collaboration/state/collaboration_session_provider.dart';
-import '../../home/state/home_provider.dart';
 import '../../meeting/state/meeting_controller.dart';
+import '../../home/state/home_provider.dart';
 import 'auth_recovery.dart';
 
 final authUserProvider = StreamProvider<User?>((ref) {
@@ -56,6 +56,16 @@ Future<void> _cleanUpAccountTransition(
   required String previousAccountId,
 }) async {
   try {
+    // The outgoing account's local durable state must be fenced before account
+    // cleanup or provider invalidation can discard the live autosave owner.
+    final autosave = ref.read(autosaveControllerProvider);
+    try {
+      await autosave.flushDurable();
+    } catch (error) {
+      debugPrint('[Auth] Outgoing project durable flush failed: $error');
+    }
+    if (generation != transitionGeneration()) return;
+
     await discardActiveCollaborationCloudState(
       expectedAccountId: previousAccountId,
     );
@@ -74,6 +84,13 @@ final authServiceProvider = Provider<AuthService>((ref) {
   return AuthService.lazy(
     () => ref.read(supabaseClientProvider),
     bootstrap: defaultSupabaseBootstrap,
+    flushDurable: () async {
+      try {
+        await ref.read(autosaveControllerProvider).flushDurable();
+      } catch (error) {
+        debugPrint('[Auth] Sign-out durable flush failed: $error');
+      }
+    },
   );
 });
 
@@ -91,11 +108,16 @@ class AuthService {
   final SupabaseClient? _client;
   final SupabaseClient? Function()? _clientProvider;
   final SupabaseBootstrapController? _bootstrap;
+  final Future<void> Function()? _flushDurable;
 
-  const AuthService(this._client, {this._bootstrap}) : _clientProvider = null;
+  const AuthService(this._client, {this._bootstrap, this._flushDurable})
+    : _clientProvider = null;
 
-  const AuthService.lazy(this._clientProvider, {this._bootstrap})
-    : _client = null;
+  const AuthService.lazy(
+    this._clientProvider, {
+    this._bootstrap,
+    this._flushDurable,
+  }) : _client = null;
 
   SupabaseClient? get _currentClient => _clientProvider?.call() ?? _client;
 
@@ -245,6 +267,7 @@ class AuthService {
     if (outgoingAccountId != null) {
       await AuthReturnPathStore.clear(expectedOwner: outgoingAccountId);
     }
+    await _flushDurable?.call();
     if (client == null) {
       await clearAccountScopedAuthState(expectedAccountId: outgoingAccountId);
       return;
@@ -281,11 +304,10 @@ Future<void> clearAccountScopedAuthState({
       expectedAccountId: expectedAccountId,
     );
   }
+  clearWebBackendConfigSession();
   bool shouldClearUnscopedState() {
-    // Unscoped cleanup is allowed only after the app is unauthenticated. An
-    // account-owned cleanup is fenced by the ownership marker of each store,
-    // not by the currently active account, because the replacement session may
-    // already be published when the late cleanup finishes.
+    // Unscoped cleanup is allowed only while the app is unauthenticated.
+    // Each storage operation rechecks this fence around its own read/write.
     return _currentSupabaseAccountId() == null;
   }
 
@@ -320,7 +342,11 @@ Future<void> clearAccountScopedAuthState({
     ),
     _clearSafely(() async {
       if (shouldClear != null && !shouldClear()) return;
-      await AuthReturnPathStore.clear(expectedOwner: expectedAccountId);
+      if (expectedAccountId == null) {
+        await AuthReturnPathStore.clearIfUnauthenticated();
+      } else {
+        await AuthReturnPathStore.clear(expectedOwner: expectedAccountId);
+      }
     }),
   ]);
 }
@@ -344,12 +370,12 @@ Future<void> _clearSafely(Future<void> Function() operation) async {
 
 Future<void> invalidateAccountScopedProviders(Ref ref) async {
   ref.invalidate(backendConfigProvider);
-  ref.invalidate(homeProjectsProvider);
-  unawaited(ref.read(homeProjectsProvider.notifier).loadProjects());
   ref.invalidate(supabaseSyncServiceProvider);
   ref.invalidate(autosaveControllerProvider);
   ref.invalidate(collaborationSessionProvider);
   ref.invalidate(meetingControllerProvider);
+  ref.invalidate(homeProjectsProvider);
+  await ref.read(homeProjectsProvider.notifier).loadProjects();
 }
 
 /// Keep provider invalidation deterministic after a deferred bootstrap.
@@ -357,3 +383,12 @@ void invalidateAuthProviders(WidgetRef ref) {
   ref.invalidate(supabaseClientProvider);
   ref.invalidate(authUserProvider);
 }
+
+/// Returns `true` only when [user] is a real, non-anonymous signed-in account.
+bool isSignedInUser(User? user) => user != null && !user.isAnonymous;
+
+/// Exposes whether the current session belongs to a signed-in account.
+final isSignedInProvider = Provider<bool>((ref) {
+  final user = ref.watch(authUserProvider).asData?.value;
+  return isSignedInUser(user);
+});

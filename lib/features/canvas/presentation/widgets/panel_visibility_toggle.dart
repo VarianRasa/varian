@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
-
-import '../../../../app/widgets/forui_primitives.dart';
+import '../../../../app/theme.dart';
+import '../../../../app/widgets/ui_primitives.dart';
 
 /// Explicit enable/disable actions for a panel button preference.
-class PanelVisibilityToggle extends StatelessWidget {
+class PanelVisibilityToggle extends StatefulWidget {
   final String id;
   final String label;
   final bool enabled;
@@ -19,26 +18,35 @@ class PanelVisibilityToggle extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      UiButton(
-        key: ValueKey('panel-enable-$id'),
-        size: FButtonSizeVariant.xs,
-        variant: enabled ? FButtonVariant.primary : FButtonVariant.outline,
-        semanticsLabel: 'Enable $label button',
-        onPressed: () => onChanged(true),
-        child: const Text('Enable'),
+  State<PanelVisibilityToggle> createState() => _PanelVisibilityToggleState();
+}
+
+class _PanelVisibilityToggleState extends State<PanelVisibilityToggle> {
+  late bool _enabled = widget.enabled;
+
+  @override
+  void didUpdateWidget(covariant PanelVisibilityToggle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.enabled != widget.enabled) _enabled = widget.enabled;
+  }
+
+  void _setEnabled(bool enabled) {
+    if (!mounted || _enabled == enabled) return;
+    setState(() => _enabled = enabled);
+    widget.onChanged(enabled);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: AppControlSize.minimumHitTarget,
+      height: AppControlSize.minimumHitTarget,
+      child: UiSwitch(
+        key: ValueKey('panel-visibility-${widget.id}'),
+        value: _enabled,
+        onChange: _setEnabled,
+        semanticsLabel: 'Show ${widget.label} panel button',
       ),
-      const SizedBox(width: 4),
-      UiButton(
-        key: ValueKey('panel-disable-$id'),
-        size: FButtonSizeVariant.xs,
-        variant: enabled ? FButtonVariant.outline : FButtonVariant.primary,
-        semanticsLabel: 'Disable $label button',
-        onPressed: () => onChanged(false),
-        child: const Text('Disable'),
-      ),
-    ],
-  );
+    );
+  }
 }

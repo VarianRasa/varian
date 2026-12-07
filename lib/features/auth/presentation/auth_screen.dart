@@ -1,8 +1,8 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/localization/app_localizations.dart';
@@ -10,18 +10,53 @@ import '../../../app/responsive.dart';
 import '../../../app/supabase_bootstrap.dart';
 import '../../../data/remote/supabase_service.dart';
 import '../../../app/theme.dart';
-import '../../../app/widgets/forui_primitives.dart';
+import '../../../app/widgets/ui_primitives.dart';
 import '../../../app/widgets/varian_logo.dart';
+import 'auth_template_showcase.dart';
 import '../state/auth_provider.dart';
 import '../state/auth_recovery.dart';
+
+class _EmbeddedAuthGridPainter extends CustomPainter {
+  final Color color;
+
+  const _EmbeddedAuthGridPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.18)
+      ..strokeWidth = 1;
+    const spacing = 24.0;
+    for (var x = 0.0; x < size.width; x += spacing) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    }
+    for (var y = 0.0; y < size.height; y += spacing) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EmbeddedAuthGridPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
 
 enum _AuthMode { signIn, signUp, reset }
 
 class AuthScreen extends ConsumerStatefulWidget {
   final PasswordResetCooldown? resetCooldown;
   final String? returnPath;
+  final bool embedded;
+  final VoidCallback? onAuthenticated;
+  final VoidCallback? onClose;
 
-  const AuthScreen({this.resetCooldown, this.returnPath, super.key});
+  const AuthScreen({
+    this.resetCooldown,
+    this.returnPath,
+    this.embedded = false,
+    this.onAuthenticated,
+    this.onClose,
+    super.key,
+  });
 
   @override
   ConsumerState<AuthScreen> createState() => _AuthScreenState();
@@ -34,6 +69,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _passwordFocusNode = FocusNode();
   _AuthMode _mode = _AuthMode.signIn;
   bool _busy = false;
+  bool _passwordVisible = false;
   String? _error;
   String? _message;
   late final PasswordResetCooldown _resetCooldown;
@@ -90,6 +126,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     final client = ref.read(supabaseClientProvider);
     final session = client?.auth.currentSession;
     if (session == null) return;
+    if (widget.embedded) {
+      widget.onAuthenticated?.call();
+      return;
+    }
     final returnPath = await _consumeReturnPathAfterAuth(
       accountId: session.user.id,
     );
@@ -110,6 +150,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     if (_busy) return;
     setState(() {
       _mode = mode;
+      _passwordVisible = false;
       _error = null;
       _message = null;
       _passwordController.clear();
@@ -225,10 +266,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           email: _emailController.text,
           password: _passwordController.text,
         );
-        final returnPath = await _consumeReturnPathAfterAuth(
-          accountId: auth.currentUser?.id,
-        );
-        if (mounted) context.go(returnPath ?? '/');
+        if (widget.embedded) {
+          if (mounted) widget.onAuthenticated?.call();
+        } else {
+          final returnPath = await _consumeReturnPathAfterAuth(
+            accountId: auth.currentUser?.id,
+          );
+          if (mounted) context.go(returnPath ?? '/');
+        }
       } else if (_mode == _AuthMode.signUp) {
         final hasSession = await auth.signUp(
           email: _emailController.text,
@@ -236,10 +281,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         );
         if (!mounted) return;
         if (hasSession) {
-          final returnPath = await _consumeReturnPathAfterAuth(
-            accountId: auth.currentUser?.id,
-          );
-          if (mounted) context.go(returnPath ?? '/');
+          if (widget.embedded) {
+            widget.onAuthenticated?.call();
+          } else {
+            final returnPath = await _consumeReturnPathAfterAuth(
+              accountId: auth.currentUser?.id,
+            );
+            if (mounted) context.go(returnPath ?? '/');
+          }
         } else {
           setState(() {
             _message = CreativeStudioLocalizations.of(
@@ -248,7 +297,15 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           });
         }
       } else {
-        await AuthReturnPathStore.clear();
+        final explicitPath = AuthCallbackParser.safeLocalPath(
+          widget.returnPath,
+        );
+        if (explicitPath != null) {
+          await AuthReturnPathStore.clearIfMatches(
+            explicitPath,
+            expectedOwner: auth.currentUser?.id,
+          );
+        }
         await auth.sendPasswordReset(_emailController.text);
         if (!mounted) return;
         _startResetCooldown();
@@ -286,11 +343,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       _error = null;
       _message = null;
     });
+    String? savedPath;
     try {
-      await _returnPath();
+      savedPath = await _returnPath();
       final launched = await ref.read(authServiceProvider).signInWithGoogle();
       if (!launched) {
-        await AuthReturnPathStore.clear();
+        await AuthReturnPathStore.clearIfMatches(savedPath);
       }
       if (!launched && mounted) {
         setState(() {
@@ -300,7 +358,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         });
       }
     } catch (error) {
-      await AuthReturnPathStore.clear();
+      await AuthReturnPathStore.clearIfMatches(savedPath);
       if (mounted) {
         setState(
           () => _error = AuthService.friendlyErrorFor(
@@ -316,7 +374,60 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.theme.appTokens;
+    final tokens = context.appTokens;
+    if (widget.embedded) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: tokens.canvas,
+          gradient: RadialGradient(
+            center: const Alignment(0.72, -0.82),
+            radius: 1.25,
+            colors: [
+              Color.alphaBlend(
+                tokens.blueprintCanvas.withValues(alpha: 0.045),
+                tokens.canvas,
+              ),
+              tokens.canvas,
+            ],
+          ),
+        ),
+        child: CustomPaint(
+          key: const ValueKey('auth-embedded-background-grid'),
+          painter: _EmbeddedAuthGridPainter(color: tokens.canvasGrid),
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final compact = constraints.maxWidth < 320;
+                final horizontalPadding = compact
+                    ? AppSpacing.sm
+                    : AppSpacing.md;
+                final verticalPadding = constraints.maxHeight < 420
+                    ? AppSpacing.sm
+                    : AppSpacing.md;
+                return SingleChildScrollView(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: horizontalPadding,
+                    vertical: verticalPadding,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: (constraints.maxHeight - verticalPadding * 2)
+                          .clamp(0.0, double.infinity)
+                          .toDouble(),
+                    ),
+                    child: _buildAuthCard(
+                      context,
+                      compact: true,
+                      embedded: true,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+    }
     return UiPageScaffold(
       title: const SizedBox.shrink(),
       showHeader: false,
@@ -325,34 +436,51 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         child: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final compact = constraints.maxWidth < 820;
+              final compact = constraints.maxWidth < AppBreakpoints.medium;
+              final pagePadding = AppResponsive.pagePadding(context);
+              final contentMinHeight =
+                  (constraints.maxHeight - pagePadding.vertical)
+                      .clamp(0.0, double.infinity)
+                      .toDouble();
               return SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 18 : 40,
-                  vertical: compact ? 24 : 44,
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1180),
-                  child: compact
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _buildCanvasIntro(context, compact: true),
-                            const SizedBox(height: 24),
-                            _buildAuthCard(context),
-                          ],
-                        )
-                      : Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(child: _buildCanvasIntro(context)),
-                            const SizedBox(width: 52),
-                            SizedBox(
-                              width: 430,
-                              child: _buildAuthCard(context),
+                padding: pagePadding,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1120),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: contentMinHeight),
+                      child: compact
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _buildMinimalBrandHeader(context),
+                                const SizedBox(height: AppSpacing.xl),
+                                _buildAuthCard(context),
+                                const SizedBox(height: AppSpacing.xl),
+                                _buildCanvasIntro(context, compact: true),
+                              ],
+                            )
+                          : Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: _buildCanvasIntro(
+                                    context,
+                                    minimal: true,
+                                  ),
+                                ),
+                                const SizedBox(width: 64),
+                                SizedBox(
+                                  width: AppResponsive.dialogWidth(
+                                    context,
+                                    preferred: 420,
+                                  ),
+                                  child: _buildAuthCard(context),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                    ),
+                  ),
                 ),
               );
             },
@@ -362,283 +490,420 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     );
   }
 
-  Widget _buildCanvasIntro(BuildContext context, {bool compact = false}) {
-    final tokens = context.theme.appTokens;
+  Widget _buildMinimalBrandHeader(BuildContext context) {
+    final tokens = context.appTokens;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stacked =
+            constraints.maxWidth < 360 ||
+            MediaQuery.textScalerOf(context).scale(1) > 1.3;
+        final brand = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const VarianBrandMark(size: 28),
+            const SizedBox(width: AppSpacing.sm),
+            Text(
+              'Varian',
+              style: Theme.of(context).textTheme.titleSmall!.copyWith(
+                color: tokens.text,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        );
+        final localizedAppTitle = CreativeStudioLocalizations.of(
+          context,
+        ).appTitle;
+        final appTitle = Tooltip(
+          message: localizedAppTitle,
+          child: Text(
+            localizedAppTitle,
+            maxLines: stacked ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+          ),
+        );
+
+        if (stacked) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              brand,
+              const SizedBox(height: AppSpacing.xs),
+              SizedBox(width: constraints.maxWidth, child: appTitle),
+            ],
+          );
+        }
+
+        return Row(
+          children: [
+            brand,
+            const Spacer(),
+            Flexible(child: appTitle),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildCanvasIntro(
+    BuildContext context, {
+    bool compact = false,
+    bool minimal = false,
+  }) {
+    final tokens = context.appTokens;
     final copy = CreativeStudioLocalizations.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const VarianBrandMark(size: 56),
-        const SizedBox(height: 22),
-        Text(
-          copy.authIntroLabel,
-          style: context.theme.typography.body.xs.copyWith(
-            color: tokens.textMuted,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.8,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          copy.authIntroHeadline,
-          style: context.theme.typography.display.xl2.copyWith(
-            color: tokens.text,
-            fontWeight: FontWeight.w800,
-            height: 0.98,
-            letterSpacing: -1.2,
-          ),
-        ),
-        const SizedBox(height: 14),
-        Text(
-          copy.authIntroDescription,
-          style: context.theme.typography.body.md.copyWith(
-            color: tokens.textMuted,
-            height: 1.45,
-          ),
-        ),
-        SizedBox(height: compact ? 24 : 34),
-        SizedBox(
-          height: compact ? 180 : 330,
-          width: double.infinity,
-          child: CustomPaint(
-            painter: _AuthCanvasPainter(tokens),
-            child: Padding(
-              padding: EdgeInsets.all(compact ? 16 : 28),
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                child: Row(
-                  children: [
-                    _buildLegendDot(tokens.accent),
-                    const SizedBox(width: 8),
-                    Text(
-                      copy.authWorkspaceReady,
-                      style: context.theme.typography.body.xs.copyWith(
-                        color: tokens.textMuted,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+        if (!compact) ...[
+          const VarianBrandMark(size: 34),
+          const SizedBox(height: AppSpacing.xl),
+        ],
+        if (!compact) ...[
+          Text(
+            copy.authIntroLabel,
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(
+              color: tokens.textMuted,
+              fontWeight: FontWeight.w600,
+              letterSpacing: AppTypography.overlineTracking,
             ),
           ),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            copy.authIntroHeadline,
+            style: Theme.of(context).textTheme.headlineMedium!.copyWith(
+              color: tokens.text,
+              fontWeight: FontWeight.w600,
+              height: 1.08,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Text(
+              copy.authIntroDescription,
+              style: AppTypography.body(context, color: tokens.textMuted),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          const AppDivider(variant: AppDividerVariant.small),
+          const SizedBox(height: AppSpacing.lg),
+        ] else ...[
+          Text(
+            copy.authIntroHeadline,
+            style: Theme.of(context).textTheme.titleMedium!.copyWith(
+              color: tokens.text,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            minimal ? copy.authIntroDescription : copy.authIntroLabel,
+            style: Theme.of(context).textTheme.bodySmall!.copyWith(
+              color: tokens.textMuted,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
+        AuthTemplateShowcase(
+          compact: compact,
+          key: const ValueKey('auth-template-showcase'),
         ),
       ],
     );
   }
 
-  Widget _buildLegendDot(Color color) => Container(
-    width: 8,
-    height: 8,
-    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-  );
-
-  Widget _buildAuthCard(BuildContext context) {
-    final tokens = context.theme.appTokens;
+  Widget _buildAuthCard(
+    BuildContext context, {
+    bool compact = false,
+    bool embedded = false,
+  }) {
+    final tokens = context.appTokens;
     final copy = CreativeStudioLocalizations.of(context);
     final auth = ref.watch(authServiceProvider);
-    return UiSurface(
-      color: tokens.panelElevated,
-      padding: EdgeInsets.all(AppResponsive.isCompact(context) ? 18 : 24),
-      borderRadius: BorderRadius.circular(16),
-      child: AutofillGroup(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final sectionGap = embedded ? AppSpacing.sm : AppSpacing.md;
+    final form = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _title,
-                    style: context.theme.typography.body.lg.copyWith(
-                      color: tokens.text,
-                      fontWeight: FontWeight.w800,
-                    ),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: AppMotion.durationFor(context, AppMotion.standard),
+                switchInCurve: AppMotion.smoothCurve,
+                switchOutCurve: AppMotion.easeInCurve,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.12),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
                   ),
                 ),
-                UiIconButton(
-                  icon: Icons.close,
-                  tooltip: copy.authBackToCanvas,
-                  onPressed: _busy ? null : () => context.go('/'),
+                child: Text(
+                  _title,
+                  key: ValueKey(_mode),
+                  style:
+                      (compact
+                              ? Theme.of(context).textTheme.titleSmall!
+                              : Theme.of(context).textTheme.bodyLarge!)
+                          .copyWith(
+                            color: tokens.text,
+                            fontWeight: FontWeight.w800,
+                          ),
                 ),
-              ],
+              ),
             ),
-            const SizedBox(height: 6),
+            if (!embedded)
+              UiIconButton(
+                icon: LucideIcons.x,
+                tooltip: copy.authBackToCanvas,
+                onPressed: _busy ? null : () => context.go('/'),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        AnimatedSwitcher(
+          duration: AppMotion.durationFor(context, AppMotion.standard),
+          switchInCurve: AppMotion.smoothCurve,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.08),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
+          ),
+          child: Text(
+            _mode == _AuthMode.signUp
+                ? copy.authCardSignUpHint
+                : copy.authCardSignInHint,
+            key: ValueKey('hint-$_mode'),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+          ),
+        ),
+        SizedBox(height: sectionGap),
+        if (!auth.canAttempt) ...[
+          _buildNotice(
+            context,
+            icon: LucideIcons.lock,
+            text: _configurationMessage,
+          ),
+          SizedBox(height: embedded ? sectionGap : AppSpacing.lg),
+        ],
+        UiButton(
+          onPressed: _busy || !auth.canAttempt ? null : _continueWithGoogle,
+          variant: UiButtonVariant.outline,
+          mainAxisSize: MainAxisSize.max,
+          prefix: const Icon(LucideIcons.circleUser),
+          child: Text(_googleLabel),
+        ),
+        SizedBox(height: sectionGap),
+        Row(
+          children: [
+            Expanded(child: Divider(color: tokens.panelBorder)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+              child: Text(
+                copy.authOrEmail,
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                  color: tokens.textMuted,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: AppTypography.overlineTracking,
+                ),
+              ),
+            ),
+            Expanded(child: Divider(color: tokens.panelBorder)),
+          ],
+        ),
+        SizedBox(height: sectionGap),
+        UiTextField(
+          controller: _emailController,
+          focusNode: _emailFocusNode,
+          label: copy.authEmail,
+          autofillHints: const [AutofillHints.email],
+          keyboardType: TextInputType.emailAddress,
+          textInputAction: _needsPassword
+              ? TextInputAction.next
+              : TextInputAction.done,
+          autofocus: true,
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: (_) {
+            if (_needsPassword) {
+              _passwordFocusNode.requestFocus();
+            } else {
+              _submit();
+            }
+          },
+        ),
+        if (_needsPassword) ...[
+          const SizedBox(height: AppSpacing.sm),
+          UiTextField(
+            controller: _passwordController,
+            focusNode: _passwordFocusNode,
+            label: copy.authPassword,
+            autofillHints: const [AutofillHints.password],
+            obscureText: !_passwordVisible,
+            textInputAction: TextInputAction.done,
+            suffix: UiIconButton(
+              key: const ValueKey('auth-password-visibility'),
+              tooltip: _passwordVisible
+                  ? copy.authHidePassword
+                  : copy.authShowPassword,
+              onPressed: () =>
+                  setState(() => _passwordVisible = !_passwordVisible),
+              icon: _passwordVisible ? LucideIcons.eyeOff : LucideIcons.eye,
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
+        if (_mode == _AuthMode.signIn) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Align(
+            alignment: Alignment.centerRight,
+            child: UiButton(
+              onPressed: _busy ? null : () => _setMode(_AuthMode.reset),
+              variant: UiButtonVariant.ghost,
+              size: UiButtonSize.sm,
+              child: Text(copy.authForgotPassword),
+            ),
+          ),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: AppSpacing.md),
+          _buildNotice(
+            context,
+            icon: LucideIcons.circleAlert,
+            text: _error!,
+            danger: true,
+          ),
+        ],
+        if (_message != null) ...[
+          const SizedBox(height: AppSpacing.md),
+          _buildNotice(context, icon: LucideIcons.check, text: _message!),
+        ],
+        const SizedBox(height: AppSpacing.sm),
+        UiButton(
+          // Keep the email action enabled while cloud is unavailable so
+          // local validation stays actionable and no network request is
+          // attempted for incomplete input. _submit gates cloud work
+          // only after the local checks pass.
+          onPressed:
+              _busy || (_mode == _AuthMode.reset && _resetCooldown.isActive)
+              ? null
+              : _submit,
+          mainAxisSize: MainAxisSize.max,
+          prefix: _busy
+              ? const UiProgressIndicator(semanticsLabel: 'Working', size: 16)
+              : Icon(
+                  _mode == _AuthMode.reset
+                      ? LucideIcons.check
+                      : LucideIcons.chevronRight,
+                ),
+          child: Text(_busy ? copy.authWorking : _cooldownLabel),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Wrap(
+          key: const ValueKey('auth-footer'),
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppSpacing.xs,
+          children: [
             Text(
               _mode == _AuthMode.signUp
-                  ? copy.authCardSignUpHint
-                  : copy.authCardSignInHint,
-              style: context.theme.typography.body.sm.copyWith(
-                color: tokens.textMuted,
-              ),
-            ),
-            const SizedBox(height: 22),
-            if (!auth.canAttempt) ...[
-              _buildNotice(
+                  ? copy.authAlreadyAccount
+                  : copy.authNewToWorkspace,
+              style: Theme.of(
                 context,
-                icon: Icons.lock_outline,
-                text: _configurationMessage,
-              ),
-              const SizedBox(height: 16),
-            ],
+              ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+            ),
             UiButton(
-              onPressed: _busy || !auth.canAttempt ? null : _continueWithGoogle,
-              variant: FButtonVariant.outline,
-              mainAxisSize: MainAxisSize.max,
-              prefix: const Icon(Icons.account_circle_outlined),
-              child: Text(_googleLabel),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(child: Divider(color: tokens.panelBorder)),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Text(
-                    copy.authOrEmail,
-                    style: context.theme.typography.body.xs.copyWith(
-                      color: tokens.textMuted,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1,
-                    ),
-                  ),
-                ),
-                Expanded(child: Divider(color: tokens.panelBorder)),
-              ],
-            ),
-            const SizedBox(height: 18),
-            UiTextField(
-              controller: _emailController,
-              focusNode: _emailFocusNode,
-              label: copy.authEmail,
-              hint: copy.authEmailHint,
-              autofillHints: const [AutofillHints.email],
-              keyboardType: TextInputType.emailAddress,
-              textInputAction: _needsPassword
-                  ? TextInputAction.next
-                  : TextInputAction.done,
-              autofocus: true,
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
-              onSubmitted: (_) {
-                if (_needsPassword) {
-                  _passwordFocusNode.requestFocus();
-                } else {
-                  _submit();
-                }
-              },
-            ),
-            if (_needsPassword) ...[
-              const SizedBox(height: 14),
-              UiTextField(
-                controller: _passwordController,
-                focusNode: _passwordFocusNode,
-                label: copy.authPassword,
-                hint: copy.authPasswordMinimum,
-                autofillHints: const [AutofillHints.password],
-                obscureText: true,
-                textInputAction: TextInputAction.done,
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
-                onSubmitted: (_) => _submit(),
-              ),
-            ],
-            if (_mode == _AuthMode.signIn) ...[
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerRight,
-                child: UiButton(
-                  onPressed: _busy ? null : () => _setMode(_AuthMode.reset),
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.sm,
-                  child: Text(copy.authForgotPassword),
-                ),
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              _buildNotice(
-                context,
-                icon: Icons.error_outline,
-                text: _error!,
-                danger: true,
-              ),
-            ],
-            if (_message != null) ...[
-              const SizedBox(height: 12),
-              _buildNotice(
-                context,
-                icon: Icons.mark_email_read_outlined,
-                text: _message!,
-              ),
-            ],
-            const SizedBox(height: 16),
-            UiButton(
-              // Keep the email action enabled while cloud is unavailable so
-              // local validation stays actionable and no network request is
-              // attempted for incomplete input. _submit gates cloud work
-              // only after the local checks pass.
-              onPressed:
-                  _busy || (_mode == _AuthMode.reset && _resetCooldown.isActive)
+              onPressed: _busy
                   ? null
-                  : _submit,
-              mainAxisSize: MainAxisSize.max,
-              prefix: _busy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(
-                      _mode == _AuthMode.reset
-                          ? Icons.mark_email_read_outlined
-                          : Icons.arrow_forward,
+                  : () => _setMode(
+                      _mode == _AuthMode.signUp
+                          ? _AuthMode.signIn
+                          : _AuthMode.signUp,
                     ),
-              child: Text(_busy ? copy.authWorking : _cooldownLabel),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  _mode == _AuthMode.signUp
-                      ? copy.authAlreadyAccount
-                      : copy.authNewToWorkspace,
-                  style: context.theme.typography.body.xs.copyWith(
-                    color: tokens.textMuted,
-                  ),
-                ),
-                UiButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _setMode(
-                          _mode == _AuthMode.signUp
-                              ? _AuthMode.signIn
-                              : _AuthMode.signUp,
-                        ),
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.sm,
-                  child: Text(
-                    _mode == _AuthMode.signUp
-                        ? copy.authSignInAction
-                        : copy.authSignUpAction,
-                  ),
-                ),
-              ],
-            ),
-            if (_mode == _AuthMode.reset) ...[
-              const SizedBox(height: 4),
-              UiButton(
-                onPressed: _busy ? null : () => _setMode(_AuthMode.signIn),
-                variant: FButtonVariant.ghost,
-                size: FButtonSizeVariant.sm,
-                child: Text(copy.authBackToSignIn),
+              variant: UiButtonVariant.ghost,
+              size: UiButtonSize.sm,
+              child: Text(
+                _mode == _AuthMode.signUp
+                    ? copy.authSignInAction
+                    : copy.authSignUpAction,
               ),
-            ],
+            ),
           ],
+        ),
+        if (_mode == _AuthMode.reset) ...[
+          const SizedBox(height: AppSpacing.xs),
+          UiButton(
+            onPressed: _busy ? null : () => _setMode(_AuthMode.signIn),
+            variant: UiButtonVariant.ghost,
+            size: UiButtonSize.sm,
+            child: Text(copy.authBackToSignIn),
+          ),
+        ],
+      ],
+    );
+    final content = AutofillGroup(
+      // A zero-duration AnimatedSize can re-dirty its render object during
+      // layout when scaled text changes the form's intrinsic height. Skip the
+      // size transition entirely when motion is disabled.
+      child: reduceMotion
+          ? form
+          : AnimatedSize(
+              duration: AppMotion.durationFor(context, AppMotion.smooth),
+              curve: AppMotion.smoothCurve,
+              alignment: Alignment.topCenter,
+              child: form,
+            ),
+    );
+    final surface = embedded
+        ? Padding(
+            padding: EdgeInsets.all(
+              MediaQuery.sizeOf(context).width < AppBreakpoints.compact
+                  ? AppSpacing.sm
+                  : AppSpacing.md,
+            ),
+            child: content,
+          )
+        : UiSurface(
+            color: tokens.panelElevated,
+            padding: EdgeInsets.all(
+              MediaQuery.sizeOf(context).width < AppBreakpoints.compact
+                  ? AppSpacing.lg
+                  : AppSpacing.xl,
+            ),
+            borderRadius: BorderRadius.circular(AppRadius.panel),
+            child: content,
+          );
+    return TweenAnimationBuilder<double>(
+      duration: AppMotion.durationFor(context, AppMotion.settle),
+      curve: AppMotion.settleCurve,
+      tween: Tween<double>(begin: reduceMotion ? 1 : 0, end: 1),
+      child: surface,
+      builder: (context, progress, child) => Opacity(
+        opacity: progress,
+        child: Transform.translate(
+          offset: Offset(0, (1 - progress) * 10),
+          child: child,
         ),
       ),
     );
@@ -650,112 +915,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     required String text,
     bool danger = false,
   }) {
-    final tokens = context.theme.appTokens;
-    final color = danger ? tokens.danger : tokens.info;
-    return Container(
+    return UiAlert(
       key: danger ? const ValueKey('auth-error') : null,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        border: Border.all(color: color.withValues(alpha: 0.28)),
-        borderRadius: BorderRadius.circular(tokens.controlRadius),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 16, color: color),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: context.theme.typography.body.xs.copyWith(
-                color: tokens.text,
-                height: 1.35,
-              ),
-            ),
-          ),
-        ],
-      ),
+      title: text,
+      icon: icon,
+      variant: danger ? UiAlertVariant.destructive : UiAlertVariant.info,
+      liveRegion: true,
     );
   }
-}
-
-class _AuthCanvasPainter extends CustomPainter {
-  final AppTokens tokens;
-
-  const _AuthCanvasPainter(this.tokens);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()
-      ..color = tokens.canvasGrid.withValues(alpha: 0.35)
-      ..strokeWidth = 1;
-    const step = 28.0;
-    for (var x = 0.0; x <= size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
-    }
-    for (var y = 0.0; y <= size.height; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
-
-    final wirePaint = Paint()
-      ..color = tokens.accent.withValues(alpha: 0.72)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-    final wire = Path()
-      ..moveTo(size.width * 0.08, size.height * 0.28)
-      ..lineTo(size.width * 0.32, size.height * 0.28)
-      ..lineTo(size.width * 0.42, size.height * 0.5)
-      ..lineTo(size.width * 0.68, size.height * 0.5)
-      ..lineTo(size.width * 0.82, size.height * 0.3);
-    canvas.drawPath(wire, wirePaint);
-
-    final nodePaint = Paint()
-      ..color = tokens.panelElevated.withValues(alpha: 0.9)
-      ..style = PaintingStyle.fill;
-    final borderPaint = Paint()
-      ..color = tokens.panelBorder
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    final nodes = [
-      Rect.fromLTWH(size.width * 0.06, size.height * 0.18, 120, 66),
-      Rect.fromLTWH(size.width * 0.34, size.height * 0.39, 148, 74),
-      Rect.fromLTWH(size.width * 0.7, size.height * 0.2, 112, 66),
-    ];
-    for (final rect in nodes) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(6)),
-        nodePaint,
-      );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(6)),
-        borderPaint,
-      );
-      canvas.drawCircle(
-        rect.topLeft + const Offset(12, 14),
-        3,
-        Paint()..color = tokens.accent,
-      );
-      canvas.drawLine(
-        rect.topLeft + const Offset(24, 14),
-        rect.topLeft + Offset(rect.width - 14, 14),
-        borderPaint,
-      );
-      canvas.drawLine(
-        rect.topLeft + const Offset(12, 32),
-        rect.topLeft + Offset(rect.width * 0.7, 32),
-        borderPaint,
-      );
-    }
-    for (final point in [
-      Offset(size.width * 0.32, size.height * 0.28),
-      Offset(size.width * 0.68, size.height * 0.5),
-    ]) {
-      canvas.drawCircle(point, 4, Paint()..color = tokens.accent);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _AuthCanvasPainter oldDelegate) =>
-      oldDelegate.tokens != tokens;
 }

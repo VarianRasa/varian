@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/canvas/domain/tool_registry.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 
@@ -122,7 +124,7 @@ class _CanvasToolLauncherPopoverState
                   ),
                 ),
                 UiIconButton(
-                  icon: Icons.close,
+                  icon: LucideIcons.x,
                   tooltip: 'Close tool launcher',
                   onPressed: () {
                     if (widget.onClose != null) {
@@ -142,7 +144,7 @@ class _CanvasToolLauncherPopoverState
               autofocus: true,
               clearable: true,
               prefix: Icon(
-                Icons.search,
+                LucideIcons.search,
                 size: AppIconSize.regular,
                 color: tokens.textMuted,
               ),
@@ -277,7 +279,7 @@ class _PinnedToolChip extends StatelessWidget {
         children: [
           Material(
             color: Colors.transparent,
-            child: InkWell(
+            child: UiPressable(
               borderRadius: BorderRadius.circular(AppRadius.control),
               onTap: onSelect,
               child: Padding(
@@ -288,10 +290,10 @@ class _PinnedToolChip extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      descriptor.icon,
-                      size: AppIconSize.regular,
-                      color: isActive ? tokens.accent : tokens.text,
+                    CanvasToolArtwork(
+                      tool: descriptor.tool,
+                      size: AppIconSize.regular + AppSpacing.xxs,
+                      iconColor: isActive ? tokens.accent : tokens.textMuted,
                     ),
                     const SizedBox(width: AppSpacing.xs),
                     Text(
@@ -310,7 +312,7 @@ class _PinnedToolChip extends StatelessWidget {
           ),
           UiIconButton(
             key: ValueKey('tool-pinned-unpin-${descriptor.tool.name}'),
-            icon: Icons.close,
+            icon: LucideIcons.x,
             iconSize: AppIconSize.compact,
             tooltip: 'Unpin ${descriptor.label}',
             onPressed: onUnpin,
@@ -354,7 +356,7 @@ class _ToolCatalogRow extends StatelessWidget {
             Expanded(
               child: Material(
                 color: Colors.transparent,
-                child: InkWell(
+                child: UiPressable(
                   key: ValueKey('tool-launcher-item-${descriptor.tool.name}'),
                   borderRadius: BorderRadius.circular(AppRadius.control),
                   onTap: onSelect,
@@ -369,10 +371,12 @@ class _ToolCatalogRow extends StatelessWidget {
                       ),
                       child: Row(
                         children: [
-                          Icon(
-                            descriptor.icon,
-                            size: AppIconSize.regular,
-                            color: isActive ? tokens.accent : tokens.text,
+                          CanvasToolArtwork(
+                            tool: descriptor.tool,
+                            size: AppIconSize.regular + AppSpacing.xxs,
+                            iconColor: isActive
+                                ? tokens.accent
+                                : tokens.textMuted,
                           ),
                           const SizedBox(width: AppSpacing.md),
                           Expanded(
@@ -447,7 +451,7 @@ class _ToolCatalogRow extends StatelessWidget {
             ),
             UiIconButton(
               key: ValueKey('tool-pin-${descriptor.tool.name}'),
-              icon: isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+              icon: isPinned ? LucideIcons.pin : LucideIcons.pin,
               color: isPinned ? tokens.accent : tokens.textMuted,
               tooltip: isPinned
                   ? 'Unpin ${descriptor.label}'
@@ -479,7 +483,7 @@ class _EmptySearchState extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            Icons.search_off_outlined,
+            LucideIcons.search,
             size: AppIconSize.display,
             color: tokens.textMuted,
           ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/app/theme.dart';
 
 import '../../../../domain/models/collaboration.dart';
 import '../../../../domain/models/node.dart';
@@ -10,11 +11,13 @@ import '../../state/collaboration_provider.dart';
 class CollaboratorOverlay extends ConsumerStatefulWidget {
   final List<CanvasNode> nodes;
   final canvas_model.Viewport viewport;
+  final CollaborationProjectionScope projectionScope;
 
   const CollaboratorOverlay({
     super.key,
     required this.nodes,
     required this.viewport,
+    required this.projectionScope,
   });
 
   @override
@@ -26,15 +29,22 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animationController = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 90),
+    duration: AppMotion.standard,
   );
+  bool _reduceMotion = false;
   List<RemoteCursor> _previous = const [];
   List<RemoteCursor> _current = const [];
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _current = ref.read(remoteCursorsProvider);
+    _animationController.duration = AppMotion.durationFor(
+      context,
+      AppMotion.standard,
+    );
+    _current = ref.read(
+      collaborationRemoteCursorsProvider(widget.projectionScope),
+    );
   }
 
   @override
@@ -50,8 +60,18 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
       _current = cursors;
       return;
     }
-    _previous = _current;
+    final progress = AppMotion.smoothCurve.transform(
+      _animationController.value,
+    );
+    _previous = _current
+        .map((cursor) => _interpolate(cursor, progress, _previous))
+        .toList(growable: false);
     _current = cursors;
+    if (_reduceMotion) {
+      _previous = const [];
+      _animationController.stop();
+      return;
+    }
     _animationController.forward(from: 0);
   }
 
@@ -71,8 +91,12 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
     return true;
   }
 
-  RemoteCursor _interpolate(RemoteCursor current, double progress) {
-    final previous = _previous
+  RemoteCursor _interpolate(
+    RemoteCursor current,
+    double progress,
+    List<RemoteCursor> previousCursors,
+  ) {
+    final previous = previousCursors
         .where((value) => value.userId == current.userId)
         .firstOrNull;
     if (previous == null) return current;
@@ -84,15 +108,27 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
 
   @override
   Widget build(BuildContext context) {
-    final cursors = ref.watch(remoteCursorsProvider);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion != _reduceMotion) {
+      _reduceMotion = reduceMotion;
+      if (reduceMotion) {
+        _previous = const [];
+        _animationController.stop();
+      }
+    }
+    final cursors = ref.watch(
+      collaborationRemoteCursorsProvider(widget.projectionScope),
+    );
     _updateCursors(cursors);
     return IgnorePointer(
       child: AnimatedBuilder(
         animation: _animationController,
         builder: (context, _) {
-          final progress = Curves.easeOut.transform(_animationController.value);
+          final progress = AppMotion.smoothCurve.transform(
+            _animationController.value,
+          );
           final visible = _current
-              .map((cursor) => _interpolate(cursor, progress))
+              .map((cursor) => _interpolate(cursor, progress, _previous))
               .toList(growable: false);
           return CustomPaint(
             painter: _CollaboratorOverlayPainter(

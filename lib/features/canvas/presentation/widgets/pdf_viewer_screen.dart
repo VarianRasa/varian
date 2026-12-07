@@ -1,12 +1,10 @@
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
-import 'package:flutter/foundation.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:forui/forui.dart';
-import 'package:open_file/open_file.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/features/export/data/export_file_saver.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
@@ -17,10 +15,13 @@ import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_annotation_c
 import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_annotation_layer.dart';
 import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_search_bar.dart';
 import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_sidebar.dart';
+import 'package:varian/features/canvas/presentation/widgets/file_preview/transient_file_source_resolver.dart';
 
 enum PdfViewMode { singlePage, continuous }
 
 enum PdfToolMode { hand, select, drawPen, drawHighlighter, addNote }
+
+enum _PdfHeaderAction { search, presentation, external, toggleTheme }
 
 class _ZoomInIntent extends Intent {
   const _ZoomInIntent();
@@ -56,12 +57,16 @@ class _EscapeIntent extends Intent {
 
 class PdfViewerScreen extends StatefulWidget {
   final FilePayload payload;
+  final TransientFileSourceResolver sourceResolver;
   final ValueChanged<PdfAnnotationData>? onAnnotationsChanged;
+  final VoidCallback? onClose;
 
   const PdfViewerScreen({
     super.key,
     required this.payload,
+    this.sourceResolver = const TransientFileSourceResolver(),
     this.onAnnotationsChanged,
+    this.onClose,
   });
 
   @override
@@ -70,7 +75,7 @@ class PdfViewerScreen extends StatefulWidget {
 
 class _PdfViewerScreenState extends State<PdfViewerScreen> {
   late final PdfViewerController _pdfController;
-  late final PdfTextSearcher _textSearcher;
+  PdfTextSearcher? _textSearcher;
 
   int _currentPage = 1;
   int _pageCount = 1;
@@ -91,7 +96,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
   List<PdfOutlineNode>? _outlineNodes;
   List<PdfPage> _pages = const [];
-  List<PdfTextRanges> _selectedTextRanges = const [];
+  List<PdfPageTextRange> _selectedTextRanges = const [];
   late PdfAnnotationData _annotations;
   int? _activeStrokePage;
   final List<Offset> _activeStrokePoints = [];
@@ -107,14 +112,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     _annotations = widget.payload.pdfAnnotations;
     _pdfController = PdfViewerController();
     _pdfController.addListener(_onControllerMatrixChanged);
-    _textSearcher = PdfTextSearcher(_pdfController);
     _loadBytes();
   }
 
   @override
   void dispose() {
     _pdfController.removeListener(_onControllerMatrixChanged);
-    _textSearcher.dispose();
+    _textSearcher?.dispose();
     super.dispose();
   }
 
@@ -136,17 +140,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
   Future<void> _loadBytes() async {
     try {
-      if (widget.payload.base64Data != null &&
-          widget.payload.base64Data!.isNotEmpty) {
-        _pdfBytes = base64Decode(widget.payload.base64Data!);
-      } else if (!kIsWeb &&
-          widget.payload.localPath != null &&
-          widget.payload.localPath!.isNotEmpty) {
-        final f = File(widget.payload.localPath!);
-        if (await f.exists()) {
-          _pdfBytes = await f.readAsBytes();
-        }
-      }
+      _pdfBytes = await widget.sourceResolver.resolveBytes(widget.payload);
     } catch (e) {
       _errorMessage = 'Failed to load PDF bytes: $e';
     } finally {
@@ -155,6 +149,22 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           _isLoading = false;
         });
       }
+    }
+  }
+
+  Future<void> _savePdfExternally() async {
+    final bytes =
+        _pdfBytes ?? await widget.sourceResolver.resolveBytes(widget.payload);
+    if (bytes == null || bytes.isEmpty) return;
+    try {
+      await ExportFileSaver().save(
+        fileName: widget.payload.fileName,
+        bytes: bytes,
+        mimeType: 'application/pdf',
+        dialogTitle: 'Save PDF',
+      );
+    } catch (_) {
+      // External saving is a best-effort fallback; keep the viewer open.
     }
   }
 
@@ -195,10 +205,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   }
 
   void _toggleSearch() {
+    final searcher = _textSearcher;
+    if (searcher == null) return;
+
     setState(() {
       _isSearchOpen = !_isSearchOpen;
       if (!_isSearchOpen) {
-        _textSearcher.resetTextSearch();
+        searcher.resetTextSearch();
       }
     });
   }
@@ -213,21 +226,21 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     final textController = TextEditingController(text: '$_currentPage');
     showUiDialog(
       context: context,
-      builder: (dialogCtx) => FDialog(
+      builder: (dialogCtx) => UiDialog(
         semanticsLabel: 'Go to PDF page',
         builder: (context, style) => Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(AppSpacing.pageWide),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Go to Page', style: style.titleTextStyle),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.md),
               Text(
                 'Enter page number (1 to $_pageCount):',
                 style: style.bodyTextStyle,
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: AppSpacing.md - AppSpacing.xxs),
               UiTextField(
                 controller: textController,
                 autofocus: true,
@@ -242,16 +255,16 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                   }
                 },
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.lg),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   UiButton(
                     onPressed: () => Navigator.of(dialogCtx).pop(),
-                    variant: FButtonVariant.ghost,
+                    variant: UiButtonVariant.ghost,
                     child: const Text('Cancel'),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppSpacing.sm),
                   UiButton(
                     onPressed: () {
                       final page = int.tryParse(textController.text);
@@ -283,18 +296,18 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     final noteTextController = TextEditingController();
     showUiDialog(
       context: context,
-      builder: (dialogCtx) => FDialog(
+      builder: (dialogCtx) => UiDialog(
         semanticsLabel: 'Add PDF sticky note',
         builder: (context, style) => Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(AppSpacing.pageWide),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(Icons.sticky_note_2_rounded, color: _tokens.accent),
-                  const SizedBox(width: 8),
+                  Icon(LucideIcons.fileText, color: _tokens.accent),
+                  const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
                       'Add Sticky Note (Page ${placement.pageNumber})',
@@ -303,7 +316,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
               UiTextField(
                 controller: noteTextController,
                 autofocus: true,
@@ -311,16 +324,16 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                 maxLines: 4,
                 hint: 'Type your comment or note here...',
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.lg),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   UiButton(
                     onPressed: () => Navigator.of(dialogCtx).pop(),
-                    variant: FButtonVariant.ghost,
+                    variant: UiButtonVariant.ghost,
                     child: const Text('Cancel'),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppSpacing.sm),
                   UiButton(
                     onPressed: () {
                       if (noteTextController.text.trim().isNotEmpty) {
@@ -354,20 +367,20 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
   void _showAddTextCommentDialog() {
     if (_selectedTextRanges.isEmpty) return;
-    final selections = List<PdfTextRanges>.of(_selectedTextRanges);
+    final selections = List<PdfPageTextRange>.of(_selectedTextRanges);
     final controller = TextEditingController();
     showUiDialog<void>(
       context: context,
-      builder: (dialogContext) => FDialog(
+      builder: (dialogContext) => UiDialog(
         semanticsLabel: 'Add PDF text comment',
         builder: (context, style) => Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(AppSpacing.pageWide),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Add Comment', style: style.titleTextStyle),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppSpacing.md),
               UiTextField(
                 controller: controller,
                 autofocus: true,
@@ -375,16 +388,16 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                 maxLines: 4,
                 hint: 'Comment on selected text…',
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.lg),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   UiButton(
                     onPressed: () => Navigator.pop(dialogContext),
-                    variant: FButtonVariant.ghost,
+                    variant: UiButtonVariant.ghost,
                     child: const Text('Cancel'),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppSpacing.sm),
                   UiButton(
                     onPressed: () {
                       final comment = controller.text.trim();
@@ -444,28 +457,32 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   void _showTextCommentDialog(PdfTextComment comment) {
     showUiDialog<void>(
       context: context,
-      builder: (dialogContext) => FDialog(
+      builder: (dialogContext) => UiDialog(
         semanticsLabel: 'PDF text comment',
         builder: (context, style) => Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(AppSpacing.pageWide),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Text Comment', style: style.titleTextStyle),
-              const SizedBox(height: 12),
-              Text(
-                '“${comment.quote}”',
-                maxLines: 5,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: _tokens.textMuted,
-                  fontStyle: FontStyle.italic,
+              const SizedBox(height: AppSpacing.md),
+              Flexible(
+                fit: FlexFit.loose,
+                child: SingleChildScrollView(
+                  key: const ValueKey('pdf-text-comment-quote-scroll'),
+                  child: Text(
+                    '“${comment.quote}”',
+                    style: TextStyle(
+                      color: _tokens.textMuted,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.lg),
               Text(comment.comment, style: style.bodyTextStyle),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.lg),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -480,14 +497,14 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                       );
                       Navigator.pop(dialogContext);
                     },
-                    variant: FButtonVariant.destructive,
-                    prefix: const Icon(Icons.delete_outline),
+                    variant: UiButtonVariant.destructive,
+                    prefix: const Icon(LucideIcons.trash2),
                     child: const Text('Delete'),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppSpacing.sm),
                   UiButton(
                     onPressed: () => Navigator.pop(dialogContext),
-                    variant: FButtonVariant.ghost,
+                    variant: UiButtonVariant.ghost,
                     child: const Text('Close'),
                   ),
                 ],
@@ -502,18 +519,18 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   void _showViewNoteDialog(PdfStickyNote note) {
     showUiDialog(
       context: context,
-      builder: (dialogCtx) => FDialog(
+      builder: (dialogCtx) => UiDialog(
         semanticsLabel: 'PDF sticky note',
         builder: (context, style) => Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(AppSpacing.pageWide),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(Icons.sticky_note_2_rounded, color: _tokens.accent),
-                  const SizedBox(width: 8),
+                  Icon(LucideIcons.fileText, color: _tokens.accent),
+                  const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
                       'Note on Page ${note.pageNumber}',
@@ -521,9 +538,9 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                     ),
                   ),
                   UiIconButton(
-                    icon: Icons.delete_outline,
+                    icon: LucideIcons.trash2,
                     tooltip: 'Delete note',
-                    variant: FButtonVariant.destructive,
+                    variant: UiButtonVariant.destructive,
                     onPressed: () {
                       _updateAnnotations(
                         _annotations.copyWith(
@@ -537,14 +554,14 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.lg),
               Text(note.text, style: style.bodyTextStyle),
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.lg),
               Align(
                 alignment: Alignment.centerRight,
                 child: UiButton(
                   onPressed: () => Navigator.of(dialogCtx).pop(),
-                  variant: FButtonVariant.ghost,
+                  variant: UiButtonVariant.ghost,
                   child: const Text('Close'),
                 ),
               ),
@@ -557,31 +574,58 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final compactViewport =
+        MediaQuery.sizeOf(context).width < AppBreakpoints.compact;
     return FocusableActionDetector(
       autofocus: true,
       shortcuts: <ShortcutActivator, Intent>{
-        LogicalKeySet(LogicalKeyboardKey.control, LogicalKeyboardKey.equal):
+        SingleActivator(LogicalKeyboardKey.equal, control: true):
             const _ZoomInIntent(),
-        LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.equal):
+        SingleActivator(LogicalKeyboardKey.equal, control: true, shift: true):
             const _ZoomInIntent(),
-        LogicalKeySet(LogicalKeyboardKey.control, LogicalKeyboardKey.minus):
+        SingleActivator(LogicalKeyboardKey.add, control: true):
+            const _ZoomInIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadAdd, control: true):
+            const _ZoomInIntent(),
+        SingleActivator(LogicalKeyboardKey.equal, meta: true):
+            const _ZoomInIntent(),
+        SingleActivator(LogicalKeyboardKey.equal, meta: true, shift: true):
+            const _ZoomInIntent(),
+        SingleActivator(LogicalKeyboardKey.add, meta: true):
+            const _ZoomInIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadAdd, meta: true):
+            const _ZoomInIntent(),
+        SingleActivator(LogicalKeyboardKey.minus, control: true):
             const _ZoomOutIntent(),
-        LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.minus):
+        SingleActivator(LogicalKeyboardKey.numpadSubtract, control: true):
             const _ZoomOutIntent(),
-        LogicalKeySet(LogicalKeyboardKey.control, LogicalKeyboardKey.digit0):
+        SingleActivator(LogicalKeyboardKey.minus, meta: true):
+            const _ZoomOutIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadSubtract, meta: true):
+            const _ZoomOutIntent(),
+        SingleActivator(LogicalKeyboardKey.digit0, control: true):
             const _ZoomResetIntent(),
-        LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.digit0):
+        SingleActivator(LogicalKeyboardKey.numpad0, control: true):
+            const _ZoomResetIntent(),
+        SingleActivator(LogicalKeyboardKey.digit0, meta: true):
+            const _ZoomResetIntent(),
+        SingleActivator(LogicalKeyboardKey.numpad0, meta: true):
             const _ZoomResetIntent(),
         if (!_isSearchOpen)
-          LogicalKeySet(LogicalKeyboardKey.arrowRight): const _NextPageIntent(),
+          SingleActivator(LogicalKeyboardKey.arrowRight):
+              const _NextPageIntent(),
         if (!_isSearchOpen)
-          LogicalKeySet(LogicalKeyboardKey.arrowLeft): const _PrevPageIntent(),
-        LogicalKeySet(LogicalKeyboardKey.control, LogicalKeyboardKey.keyF):
+          SingleActivator(LogicalKeyboardKey.arrowLeft):
+              const _PrevPageIntent(),
+        SingleActivator(LogicalKeyboardKey.keyF, control: true):
             const _ToggleSearchIntent(),
-        LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.keyF):
+        SingleActivator(LogicalKeyboardKey.keyF, meta: true):
             const _ToggleSearchIntent(),
-        LogicalKeySet(LogicalKeyboardKey.f11): const _ToggleFullscreenIntent(),
-        LogicalKeySet(LogicalKeyboardKey.escape): const _EscapeIntent(),
+        SingleActivator(LogicalKeyboardKey.slash): const _ToggleSearchIntent(),
+        SingleActivator(LogicalKeyboardKey.f11):
+            const _ToggleFullscreenIntent(),
+        if (_isSearchOpen || _isFullscreen)
+          SingleActivator(LogicalKeyboardKey.escape): const _EscapeIntent(),
       },
       actions: <Type, Action<Intent>>{
         _ZoomInIntent: CallbackAction<_ZoomInIntent>(
@@ -616,132 +660,120 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           },
         ),
       },
-      child: Theme(
-        data: Theme.of(context).copyWith(
-          brightness: _isDarkTheme ? Brightness.dark : Brightness.light,
-          scaffoldBackgroundColor: _tokens.canvas,
-          colorScheme: Theme.of(context).colorScheme.copyWith(
-            brightness: _isDarkTheme ? Brightness.dark : Brightness.light,
-            primary: _tokens.accent,
-            onPrimary: _tokens.handle,
-            error: _tokens.danger,
-            onError: _tokens.handle,
-          ),
-        ),
-        child: FTheme(
-          data: _isDarkTheme ? AppTheme.darkForui : AppTheme.lightForui,
-          child: FScaffold(
-            childPad: false,
-            header: _isFullscreen ? null : _buildHeader(),
-            child: Stack(
+      child: AppThemeScope(
+        data: AppTheme.materialThemeFor(_tokens),
+        child: Scaffold(
+          backgroundColor: _tokens.canvas,
+          body: SafeArea(
+            top: !_isFullscreen,
+            bottom: !_isFullscreen,
+            child: Column(
               children: [
-                Column(
-                  children: [
-                    if (!_isFullscreen) _buildAcrobatToolbar(),
-                    Expanded(
-                      child: Row(
+                if (!_isFullscreen)
+                  SizedBox(
+                    height: AppControlSize.touch + AppSpacing.xl,
+                    width: double.infinity,
+                    child: _buildHeader(),
+                  ),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      Column(
                         children: [
-                          // Collapsible Sidebar (Thumbnails, Bookmarks, Annotations)
-                          if (_isSidebarOpen && !_isFullscreen)
-                            PdfSidebar(
-                              pdfController: _pdfController,
-                              activeTab: _activeSidebarTab,
-                              onTabChanged: (tab) =>
-                                  setState(() => _activeSidebarTab = tab),
-                              outlineNodes: _outlineNodes,
-                              stickyNotes: _annotations.stickyNotes,
-                              textComments: _annotations.textComments,
-                              currentPage: _currentPage,
-                              pageCount: _pageCount,
-                              isDarkTheme: _isDarkTheme,
-                              onClose: () =>
-                                  setState(() => _isSidebarOpen = false),
-                              onPageSelected: (page) => _goToPage(page),
-                              onDestSelected: (dest) =>
-                                  _pdfController.goToDest(dest),
-                              onNoteSelected: (note) {
-                                _goToPage(note.pageNumber);
-                                _showViewNoteDialog(note);
-                              },
-                              onNoteDeleted: (note) {
-                                _updateAnnotations(
-                                  _annotations.copyWith(
-                                    stickyNotes: _annotations.stickyNotes
-                                        .where((item) => item.id != note.id)
-                                        .toList(),
-                                  ),
-                                );
-                              },
-                              onTextCommentSelected: (comment) {
-                                if (comment.anchors.isNotEmpty) {
-                                  _goToPage(comment.anchors.first.pageNumber);
-                                }
-                                _showTextCommentDialog(comment);
-                              },
-                              onTextCommentDeleted: (comment) {
-                                _updateAnnotations(
-                                  _annotations.copyWith(
-                                    textComments: _annotations.textComments
-                                        .where((item) => item.id != comment.id)
-                                        .toList(),
-                                  ),
-                                );
-                              },
+                          if (!_isFullscreen)
+                            SizedBox(
+                              width: double.infinity,
+                              child: _buildAcrobatToolbar(),
                             ),
-
-                          // Main PDF Viewport
                           Expanded(
-                            child: Container(
-                              color: _tokens.canvasGrid,
-                              child: _buildPdfViewerArea(),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Row(
+                                  children: [
+                                    if (_isSidebarOpen &&
+                                        !_isFullscreen &&
+                                        !compactViewport)
+                                      _buildSidebar(),
+                                    Expanded(
+                                      child: Container(
+                                        key: const ValueKey(
+                                          'pdf-main-viewport',
+                                        ),
+                                        color: _tokens.canvasGrid,
+                                        child: _buildPdfViewerArea(),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (_isSidebarOpen &&
+                                    !_isFullscreen &&
+                                    compactViewport) ...[
+                                  ModalBarrier(
+                                    key: const ValueKey('pdf-sidebar-scrim'),
+                                    dismissible: true,
+                                    color: Theme.of(context).colorScheme.scrim
+                                        .withValues(alpha: AppOpacity.overlay),
+                                    semanticsLabel:
+                                        'Dismiss PDF navigation panel',
+                                    onDismiss: () =>
+                                        setState(() => _isSidebarOpen = false),
+                                  ),
+                                  Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: _buildSidebar(),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
+                          if (!_isFullscreen) _buildBottomStatusBar(),
                         ],
                       ),
-                    ),
-                    if (!_isFullscreen) _buildBottomStatusBar(),
-                  ],
+
+                      if (_toolMode == PdfToolMode.select &&
+                          _selectedTextRanges.isNotEmpty)
+                        Positioned(
+                          right: AppSpacing.xl,
+                          bottom: 52,
+                          child: UiButton(
+                            onPressed: _showAddTextCommentDialog,
+                            prefix: const Icon(LucideIcons.messageSquareText),
+                            child: const Text('Add Comment'),
+                          ),
+                        ),
+
+                      // Floating Search Bar
+                      if (_isSearchOpen && _textSearcher != null)
+                        Positioned(
+                          top: _isFullscreen ? AppSpacing.md : AppSpacing.sm,
+                          left: AppSpacing.page,
+                          right: AppSpacing.page,
+                          child: PdfSearchBar(
+                            textSearcher: _textSearcher!,
+                            onClose: () => setState(() {
+                              _isSearchOpen = false;
+                              _textSearcher?.resetTextSearch();
+                            }),
+                            isDarkTheme: _isDarkTheme,
+                          ),
+                        ),
+
+                      // Fullscreen Escape Button Overlay
+                      if (_isFullscreen)
+                        Positioned(
+                          top: AppSpacing.md,
+                          right: AppSpacing.md,
+                          child: UiIconButton(
+                            tooltip: 'Exit Fullscreen (Esc / F11)',
+                            icon: LucideIcons.minimize,
+                            variant: UiButtonVariant.outline,
+                            onPressed: _toggleFullscreen,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-
-                if (_toolMode == PdfToolMode.select &&
-                    _selectedTextRanges.isNotEmpty)
-                  Positioned(
-                    right: 24,
-                    bottom: 52,
-                    child: UiButton(
-                      onPressed: _showAddTextCommentDialog,
-                      prefix: const Icon(Icons.add_comment_outlined),
-                      child: const Text('Add Comment'),
-                    ),
-                  ),
-
-                // Floating Search Bar
-                if (_isSearchOpen)
-                  Positioned(
-                    top: _isFullscreen ? 16 : 8,
-                    right: 24,
-                    child: PdfSearchBar(
-                      textSearcher: _textSearcher,
-                      onClose: () => setState(() {
-                        _isSearchOpen = false;
-                        _textSearcher.resetTextSearch();
-                      }),
-                      isDarkTheme: _isDarkTheme,
-                    ),
-                  ),
-
-                // Fullscreen Escape Button Overlay
-                if (_isFullscreen)
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: UiIconButton(
-                      tooltip: 'Exit Fullscreen (Esc / F11)',
-                      icon: Icons.fullscreen_exit,
-                      variant: FButtonVariant.outline,
-                      onPressed: _toggleFullscreen,
-                    ),
-                  ),
               ],
             ),
           ),
@@ -750,130 +782,232 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     );
   }
 
+  Widget _buildSidebar() => PdfSidebar(
+    pdfController: _pdfController,
+    activeTab: _activeSidebarTab,
+    onTabChanged: (tab) => setState(() => _activeSidebarTab = tab),
+    outlineNodes: _outlineNodes,
+    stickyNotes: _annotations.stickyNotes,
+    textComments: _annotations.textComments,
+    currentPage: _currentPage,
+    pageCount: _pageCount,
+    isDarkTheme: _isDarkTheme,
+    onClose: () => setState(() => _isSidebarOpen = false),
+    onPageSelected: _goToPage,
+    onDestSelected: _pdfController.goToDest,
+    onNoteSelected: (note) {
+      _goToPage(note.pageNumber);
+      _showViewNoteDialog(note);
+    },
+    onNoteDeleted: (note) {
+      _updateAnnotations(
+        _annotations.copyWith(
+          stickyNotes: _annotations.stickyNotes
+              .where((item) => item.id != note.id)
+              .toList(),
+        ),
+      );
+    },
+    onTextCommentSelected: (comment) {
+      if (comment.anchors.isNotEmpty) {
+        _goToPage(comment.anchors.first.pageNumber);
+      }
+      _showTextCommentDialog(comment);
+    },
+    onTextCommentDeleted: (comment) {
+      _updateAnnotations(
+        _annotations.copyWith(
+          textComments: _annotations.textComments
+              .where((item) => item.id != comment.id)
+              .toList(),
+        ),
+      );
+    },
+  );
+
   Widget _buildHeader() {
     final tokens = _tokens;
+    final compact = MediaQuery.sizeOf(context).width < AppBreakpoints.compact;
+    final fileMetadata =
+        '${widget.payload.fileSizeText} • PAGE $_currentPage OF $_pageCount';
+    final actions = compact
+        ? _buildCompactHeaderActions()
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              UiIconButton(
+                tooltip: 'Search Document (Ctrl + F)',
+                icon: LucideIcons.search,
+                selected: _isSearchOpen,
+                onPressed: _textSearcher == null ? null : _toggleSearch,
+              ),
+              UiIconButton(
+                tooltip: 'Presentation Mode (F11)',
+                icon: LucideIcons.maximize,
+                onPressed: _toggleFullscreen,
+              ),
+              UiIconButton(
+                tooltip: 'Open in External Application',
+                icon: LucideIcons.externalLink,
+                onPressed: _savePdfExternally,
+              ),
+              UiIconButton(
+                tooltip: _isDarkTheme
+                    ? 'Switch to Light Theme'
+                    : 'Switch to Dark Theme',
+                icon: _isDarkTheme ? LucideIcons.sun : LucideIcons.moon,
+                onPressed: () => setState(() => _isDarkTheme = !_isDarkTheme),
+              ),
+            ],
+          );
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tokens.panel,
-        border: Border(bottom: BorderSide(color: tokens.panelBorder)),
+        border: Border(
+          bottom: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
       ),
-      child: FHeader(
-        title: Row(
-          children: [
-            UiIconButton(
-              icon: Icons.arrow_back,
-              tooltip: 'Back to Canvas',
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              decoration: BoxDecoration(
-                color: widget.payload.customBadgeColor ?? tokens.danger,
-                borderRadius: BorderRadius.circular(4),
+      child: SizedBox(
+        height: 56,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          child: Row(
+            children: [
+              UiIconButton(
+                icon: LucideIcons.chevronLeft,
+                tooltip: widget.onClose != null
+                    ? 'Close Full Preview'
+                    : 'Back to Canvas',
+                onPressed: widget.onClose ?? () => Navigator.of(context).pop(),
               ),
-              child: Text(
-                widget.payload.fileExtension.toUpperCase().replaceAll('.', ''),
-                style: TextStyle(
-                  color: tokens.handle,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 10,
+              const SizedBox(width: AppSpacing.sm),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs + AppSpacing.xxs,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: widget.payload.customBadgeColor ?? tokens.danger,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                ),
+                child: Text(
+                  widget.payload.fileExtension.toUpperCase().replaceAll(
+                    '.',
+                    '',
+                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                    color: tokens.handle,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.payload.fileName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.2,
-                      color: tokens.text,
+              const SizedBox(width: AppSpacing.sm + AppSpacing.xxs),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Tooltip(
+                      message: widget.payload.fileName,
+                      child: Text(
+                        widget.payload.fileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall!.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: tokens.text,
+                        ),
+                      ),
                     ),
-                  ),
-                  Text(
-                    '${widget.payload.fileSizeText} • PAGE $_currentPage OF $_pageCount',
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: tokens.textMuted,
-                      fontWeight: FontWeight.w500,
+                    Tooltip(
+                      message: fileMetadata,
+                      child: Text(
+                        fileMetadata,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                          color: tokens.textMuted,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+              actions,
+            ],
+          ),
         ),
-        suffixes: [
-          UiIconButton(
-            tooltip: 'Search Document (Ctrl + F)',
-            icon: Icons.search,
-            selected: _isSearchOpen,
-            onPressed: _toggleSearch,
-          ),
-          UiIconButton(
-            tooltip: 'Presentation Mode (F11)',
-            icon: Icons.fullscreen,
-            onPressed: _toggleFullscreen,
-          ),
-          UiIconButton(
-            tooltip: 'Open in External Application',
-            icon: Icons.open_in_new,
-            onPressed: () async {
-              if (widget.payload.localPath != null &&
-                  widget.payload.localPath!.isNotEmpty) {
-                if (!kIsWeb) {
-                  final f = File(widget.payload.localPath!);
-                  if (await f.exists()) {
-                    try {
-                      await OpenFile.open(widget.payload.localPath!);
-                      return;
-                    } catch (_) {}
-                  }
-                }
-              }
-            },
-          ),
-          UiIconButton(
-            tooltip: _isDarkTheme
-                ? 'Switch to Light Theme'
-                : 'Switch to Dark Theme',
-            icon: _isDarkTheme
-                ? Icons.light_mode_outlined
-                : Icons.dark_mode_outlined,
-            onPressed: () => setState(() => _isDarkTheme = !_isDarkTheme),
-          ),
-        ],
       ),
     );
   }
+
+  Widget _buildCompactHeaderActions() => UiMenuButton<_PdfHeaderAction>(
+    buttonKey: const ValueKey('pdf-compact-header-actions'),
+    tooltip: 'PDF viewer actions',
+    icon: LucideIcons.ellipsisVertical,
+    items: [
+      UiMenuAction(
+        value: _PdfHeaderAction.search,
+        label: 'Search document',
+        icon: LucideIcons.search,
+        enabled: _textSearcher != null,
+        selected: _isSearchOpen,
+      ),
+      const UiMenuAction(
+        value: _PdfHeaderAction.presentation,
+        label: 'Presentation mode',
+        icon: LucideIcons.maximize,
+      ),
+      const UiMenuAction(
+        value: _PdfHeaderAction.external,
+        label: 'Open in external application',
+        icon: LucideIcons.externalLink,
+      ),
+      UiMenuAction(
+        value: _PdfHeaderAction.toggleTheme,
+        label: _isDarkTheme ? 'Switch to light theme' : 'Switch to dark theme',
+        icon: _isDarkTheme ? LucideIcons.sun : LucideIcons.moon,
+      ),
+    ],
+    onSelected: (action) {
+      switch (action) {
+        case _PdfHeaderAction.search:
+          _toggleSearch();
+        case _PdfHeaderAction.presentation:
+          _toggleFullscreen();
+        case _PdfHeaderAction.external:
+          _savePdfExternally();
+        case _PdfHeaderAction.toggleTheme:
+          setState(() => _isDarkTheme = !_isDarkTheme);
+      }
+    },
+  );
 
   Widget _buildAcrobatToolbar() {
     final tokens = _tokens;
 
     return Container(
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      height: AppControlSize.minimumHitTarget + AppBorder.thin,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       decoration: BoxDecoration(
         color: tokens.panelElevated,
-        border: Border(bottom: BorderSide(color: tokens.panelBorder)),
+        border: Border(
+          bottom: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
       ),
       child: SingleChildScrollView(
+        key: const ValueKey('pdf-acrobat-toolbar-scroll'),
         scrollDirection: Axis.horizontal,
         child: Row(
+          key: const ValueKey('pdf-acrobat-toolbar-content'),
           children: [
             // Sidebar Toggle
             UiIconButton(
               tooltip: _isSidebarOpen
                   ? 'Hide Navigation Panel'
                   : 'Show Navigation Panel (Thumbnails & Outline)',
-              icon: _isSidebarOpen ? Icons.menu_open : Icons.menu,
+              icon: _isSidebarOpen ? LucideIcons.panelLeft : LucideIcons.menu,
               selected: _isSidebarOpen,
               onPressed: () => setState(() => _isSidebarOpen = !_isSidebarOpen),
             ),
@@ -882,33 +1016,33 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             // Cursor Tool Selection (Hand vs Text Select vs Annotations)
             _buildToolIconButton(
               tool: PdfToolMode.hand,
-              icon: Icons.pan_tool_outlined,
+              icon: LucideIcons.hand,
               tooltip: 'Hand Tool (Pan / Scroll)',
             ),
             _buildToolIconButton(
               tool: PdfToolMode.select,
-              icon: Icons.text_fields_rounded,
+              icon: LucideIcons.type,
               tooltip: 'Text Selection Tool (Copy Text)',
             ),
             _buildToolIconButton(
               tool: PdfToolMode.drawPen,
-              icon: Icons.edit_outlined,
+              icon: LucideIcons.pencil,
               tooltip: 'Pen Draw Tool',
             ),
             _buildToolIconButton(
               tool: PdfToolMode.drawHighlighter,
-              icon: Icons.highlight_alt_rounded,
+              icon: LucideIcons.option,
               tooltip: 'Highlighter Tool',
             ),
             _buildToolIconButton(
               tool: PdfToolMode.addNote,
-              icon: Icons.note_add_outlined,
+              icon: LucideIcons.files,
               tooltip: 'Sticky Note Tool (Click on page to place note)',
             ),
             if (_annotations.strokes.isNotEmpty) ...[
               UiIconButton(
                 tooltip: 'Clear Drawings',
-                icon: Icons.layers_clear_outlined,
+                icon: LucideIcons.layers,
                 onPressed: () => _updateAnnotations(
                   _annotations.copyWith(strokes: const []),
                 ),
@@ -920,33 +1054,44 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             // Page Navigation Controls
             UiIconButton(
               tooltip: 'Previous Page (←)',
-              icon: Icons.chevron_left,
+              icon: LucideIcons.chevronLeft,
               onPressed: _currentPage > 1
                   ? () => _goToPage(_currentPage - 1)
                   : null,
             ),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _showJumpToPageDialog,
-              child: Semantics(
-                button: true,
-                label: 'Go to page $_currentPage of $_pageCount',
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.panel,
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    border: Border.all(color: tokens.panelBorder),
-                  ),
-                  child: Text(
-                    'Page $_currentPage / $_pageCount',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: tokens.text,
+            SizedBox(
+              height: AppControlSize.minimumHitTarget + AppBorder.thin,
+              child: GestureDetector(
+                key: const ValueKey('pdf-page-jump-target'),
+                behavior: HitTestBehavior.opaque,
+                onTap: _showJumpToPageDialog,
+                child: Semantics(
+                  button: true,
+                  label: 'Go to page $_currentPage of $_pageCount',
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm + AppSpacing.xxs,
+                        vertical: AppSpacing.xs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.panel,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: Text(
+                        'Page $_currentPage / $_pageCount',
+                        style: Theme.of(context).textTheme.labelMedium!
+                            .copyWith(
+                              fontWeight: FontWeight.bold,
+                              color: tokens.text,
+                            ),
+                      ),
                     ),
                   ),
                 ),
@@ -954,7 +1099,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             ),
             UiIconButton(
               tooltip: 'Next Page (→)',
-              icon: Icons.chevron_right,
+              icon: LucideIcons.chevronRight,
               onPressed: _currentPage < _pageCount
                   ? () => _goToPage(_currentPage + 1)
                   : null,
@@ -965,31 +1110,41 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             // Zoom Controls
             UiIconButton(
               tooltip: 'Zoom Out (Ctrl -)',
-              icon: Icons.remove,
+              icon: LucideIcons.minus,
               onPressed: _zoomOut,
             ),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _resetZoom,
-              child: Semantics(
-                button: true,
-                label: 'Reset zoom',
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.panel,
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    border: Border.all(color: tokens.panelBorder),
-                  ),
-                  child: Text(
-                    '${(_zoomLevel * 100).round()}%',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: tokens.text,
+            SizedBox(
+              height: AppControlSize.minimumHitTarget + AppBorder.thin,
+              child: GestureDetector(
+                key: const ValueKey('pdf-zoom-reset-target'),
+                behavior: HitTestBehavior.opaque,
+                onTap: _resetZoom,
+                child: Semantics(
+                  button: true,
+                  label: 'Reset zoom',
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.panel,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: Text(
+                        '${(_zoomLevel * 100).round()}%',
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: tokens.text,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -997,16 +1152,19 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             ),
             UiIconButton(
               tooltip: 'Zoom In (Ctrl +)',
-              icon: Icons.add,
+              icon: LucideIcons.plus,
               onPressed: _zoomIn,
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: AppSpacing.xs),
             UiButton(
-              size: FButtonSizeVariant.sm,
-              variant: FButtonVariant.outline,
-              prefix: const Icon(Icons.fit_screen, size: 13),
+              size: UiButtonSize.sm,
+              variant: UiButtonVariant.outline,
+              prefix: const Icon(LucideIcons.focus, size: 13),
               onPressed: _resetZoom,
-              child: const Text('Reset', style: TextStyle(fontSize: 11)),
+              child: Text(
+                'Reset',
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
             ),
 
             _buildToolbarDivider(),
@@ -1014,7 +1172,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             // Rotate Page
             UiIconButton(
               tooltip: 'Rotate 90° Clockwise',
-              icon: Icons.rotate_right_rounded,
+              icon: LucideIcons.rotateCw,
               onPressed: _rotateClockwise,
             ),
 
@@ -1024,8 +1182,8 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                   ? 'Switch to Continuous Scroll View'
                   : 'Switch to Single-Page Document View',
               icon: _viewMode == PdfViewMode.singlePage
-                  ? Icons.view_day_outlined
-                  : Icons.view_agenda_outlined,
+                  ? LucideIcons.squareDashed
+                  : LucideIcons.layers,
               selected: _viewMode == PdfViewMode.continuous,
               onPressed: () {
                 setState(() {
@@ -1054,9 +1212,9 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
   Widget _buildToolbarDivider() {
     return Container(
-      height: 20,
-      width: 1,
-      margin: const EdgeInsets.symmetric(horizontal: 8),
+      height: AppSpacing.pageWide,
+      width: AppBorder.thin,
+      margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       color: _tokens.panelBorder,
     );
   }
@@ -1134,7 +1292,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   Widget _buildPdfViewerCore() {
     if (_isLoading) {
       return const Center(
-        child: FCircularProgress(semanticsLabel: 'Loading PDF'),
+        child: UiProgressIndicator(semanticsLabel: 'Loading PDF'),
       );
     }
 
@@ -1142,18 +1300,25 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       final tokens = _tokens;
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline, color: tokens.danger, size: 44),
-              const SizedBox(height: 12),
-              Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: tokens.textMuted, fontSize: 12),
-              ),
-            ],
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(LucideIcons.circleAlert, color: tokens.danger, size: 44),
+                const SizedBox(height: AppSpacing.md),
+                Tooltip(
+                  message: _errorMessage!,
+                  child: Text(
+                    _errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -1193,11 +1358,16 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       layoutPages: _viewMode == PdfViewMode.singlePage
           ? singlePageLayout
           : null,
-      enableTextSelection: _toolMode == PdfToolMode.select,
-      onTextSelectionChange: (selections) {
-        if (mounted) setState(() => _selectedTextRanges = selections);
-      },
-      pagePaintCallbacks: [_textSearcher.pageTextMatchPaintCallback],
+      textSelectionParams: PdfTextSelectionParams(
+        enabled: _toolMode == PdfToolMode.select,
+        onTextSelectionChange: (selection) async {
+          final ranges = await selection.getSelectedTextRanges();
+          if (mounted) setState(() => _selectedTextRanges = ranges);
+        },
+      ),
+      pagePaintCallbacks: _textSearcher == null
+          ? const []
+          : [_textSearcher!.pageTextMatchPaintCallback],
       pageOverlaysBuilder: (context, pageRect, page) => [
         Positioned.fill(
           key: ValueKey('pdf-page-overlay-${page.pageNumber}'),
@@ -1240,13 +1410,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                 child: GestureDetector(
                   onTap: () => _showViewNoteDialog(note),
                   child: Container(
-                    padding: const EdgeInsets.all(4),
+                    padding: const EdgeInsets.all(AppSpacing.xs),
                     decoration: BoxDecoration(
                       color: _tokens.accent,
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
-                      Icons.sticky_note_2,
+                      LucideIcons.fileText,
                       size: 16,
                       color: _tokens.handle,
                     ),
@@ -1273,6 +1443,15 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         offset: Offset(0, 10),
       ),
       onViewerReady: (document, controller) async {
+        if (_textSearcher == null) {
+          final searcher = PdfTextSearcher(controller);
+          if (mounted) {
+            setState(() => _textSearcher = searcher);
+          } else {
+            searcher.dispose();
+          }
+        }
+
         try {
           final outline = await document.loadOutline();
           if (mounted) {
@@ -1299,55 +1478,39 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       },
       loadingBannerBuilder: (context, bytesDownloaded, totalBytes) =>
           const Center(
-            child: FCircularProgress(semanticsLabel: 'Loading PDF pages'),
+            child: UiProgressIndicator(semanticsLabel: 'Loading PDF pages'),
           ),
       errorBannerBuilder: (context, error, stackTrace, documentRef) {
         final tokens = _tokens;
         return Center(
           child: Padding(
-            padding: const EdgeInsets.all(24.0),
+            padding: const EdgeInsets.all(AppSpacing.xl),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.picture_as_pdf_outlined,
-                  color: tokens.danger,
-                  size: 48,
-                ),
-                const SizedBox(height: 12),
+                Icon(LucideIcons.fileText, color: tokens.danger, size: 48),
+                const SizedBox(height: AppSpacing.md),
                 Text(
                   'Failed to render PDF in-app.',
-                  style: TextStyle(
+                  style: Theme.of(context).textTheme.titleSmall!.copyWith(
                     color: tokens.text,
-                    fontSize: 13,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
                 Text(
-                  'Error: $error',
+                  'The PDF bytes could not be hydrated from the available source.',
                   textAlign: TextAlign.center,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: tokens.textMuted, fontSize: 11),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppSpacing.lg),
                 UiButton(
-                  prefix: const Icon(Icons.open_in_new, size: 16),
-                  onPressed: () async {
-                    if (widget.payload.localPath != null &&
-                        widget.payload.localPath!.isNotEmpty) {
-                      if (!kIsWeb) {
-                        final f = File(widget.payload.localPath!);
-                        if (await f.exists()) {
-                          try {
-                            await OpenFile.open(widget.payload.localPath!);
-                            return;
-                          } catch (_) {}
-                        }
-                      }
-                    }
-                  },
+                  prefix: const Icon(LucideIcons.externalLink, size: 16),
+                  onPressed: _savePdfExternally,
                   child: const Text('Open in System App / Browser'),
                 ),
               ],
@@ -1366,44 +1529,25 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       );
     }
 
-    if (!kIsWeb &&
-        widget.payload.localPath != null &&
-        widget.payload.localPath!.isNotEmpty) {
-      return PdfViewer.file(
-        widget.payload.localPath!,
-        controller: _pdfController,
-        params: viewerParams,
-      );
-    }
-
-    if (widget.payload.remoteUrl != null &&
-        widget.payload.remoteUrl!.isNotEmpty) {
-      return PdfViewer.uri(
-        Uri.parse(widget.payload.remoteUrl!),
-        controller: _pdfController,
-        params: viewerParams,
-      );
-    }
-
     final tokens = _tokens;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.picture_as_pdf_outlined,
-            color: tokens.textMuted,
-            size: 48,
-          ),
-          const SizedBox(height: 12),
+          Icon(LucideIcons.fileText, color: tokens.textMuted, size: 48),
+          const SizedBox(height: AppSpacing.md),
           Text(
             'No PDF source data found.',
-            style: TextStyle(color: tokens.text, fontSize: 13),
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium!.copyWith(color: tokens.text),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: AppSpacing.xs),
           Text(
-            'Ensure the file has local path, base64 data, or remote URL.',
-            style: TextStyle(color: tokens.textMuted, fontSize: 11),
+            'Ensure the file has an owned artifact or private Storage reference.',
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
           ),
         ],
       ),
@@ -1426,37 +1570,45 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     final tokens = _tokens;
 
     return Container(
-      height: 28,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      constraints: const BoxConstraints(minHeight: AppControlSize.extraSmall),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
       decoration: BoxDecoration(
         color: tokens.panel,
-        border: Border(top: BorderSide(color: tokens.panelBorder)),
+        border: Border(
+          top: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: AppSpacing.md,
+        runSpacing: AppSpacing.xs,
         children: [
-          Row(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpacing.md,
+            runSpacing: AppSpacing.xs,
             children: [
               Text(
                 viewModeText,
-                style: TextStyle(
-                  fontSize: 9,
-                  fontWeight: FontWeight.bold,
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                  fontWeight: FontWeight.w600,
                   color: tokens.textMuted,
-                  letterSpacing: 1.0,
+                  letterSpacing: AppTypography.overlineTracking,
                 ),
               ),
-              const SizedBox(width: 12),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs + AppSpacing.xxs,
+                  vertical: 1,
+                ),
                 decoration: BoxDecoration(
                   color: tokens.accentSoft,
-                  borderRadius: BorderRadius.circular(3),
+                  borderRadius: BorderRadius.circular(AppRadius.control),
                 ),
                 child: Text(
                   toolText,
-                  style: TextStyle(
-                    fontSize: 8,
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
                     fontWeight: FontWeight.bold,
                     color: tokens.accent,
                   ),
@@ -1466,11 +1618,10 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           ),
           Text(
             'ROTATION ${_rotationQuarterTurns * 90}° • ZOOM ${(_zoomLevel * 100).round()}% • CTRL+F SEARCH',
-            style: TextStyle(
-              fontSize: 9,
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(
               fontWeight: FontWeight.w600,
               color: tokens.textMuted,
-              letterSpacing: 0.8,
+              letterSpacing: AppTypography.overlineTracking,
             ),
           ),
         ],

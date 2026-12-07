@@ -1,8 +1,9 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
-import 'package:forui/forui.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_annotation_layer.dart';
 
 void _ignoreTextComment(PdfTextComment _) {}
@@ -54,46 +55,59 @@ class PdfSidebar extends StatelessWidget {
     final tokens = _tokens;
 
     return Container(
-      width: 280,
+      key: const ValueKey('pdf-sidebar-frame'),
+      width: AppResponsive.isNarrow(context) ? 240 : 280,
       decoration: BoxDecoration(
         color: tokens.panel,
-        border: Border(right: BorderSide(color: tokens.panelBorder)),
+        border: Border(
+          right: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
       ),
       child: Column(
         children: [
-          _buildSidebarHeader(),
+          _buildSidebarHeader(context),
           _buildTabBar(),
-          Expanded(child: _buildActiveTabContent()),
+          Expanded(child: _buildActiveTabContent(context)),
         ],
       ),
     );
   }
 
-  Widget _buildSidebarHeader() {
+  Widget _buildSidebarHeader(BuildContext context) {
     final tokens = _tokens;
     return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      key: const ValueKey('pdf-sidebar-header'),
+      constraints: const BoxConstraints(
+        minHeight: AppControlSize.minimumHitTarget + AppBorder.thin,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: tokens.panelBorder)),
+        border: Border(
+          bottom: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            'NAVIGATION PANEL',
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 0.8,
-              color: tokens.textMuted,
+          Expanded(
+            child: Text(
+              'NAVIGATION PANEL',
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                fontWeight: FontWeight.bold,
+                letterSpacing: AppTypography.menuSectionTracking,
+                color: tokens.textMuted,
+              ),
             ),
           ),
-          UiIconButton(
-            icon: Icons.close,
-            tooltip: 'Close Sidebar',
-            size: FButtonSizeVariant.sm,
-            onPressed: onClose,
+          SizedBox(
+            width: AppControlSize.minimumHitTarget,
+            height: AppControlSize.minimumHitTarget,
+            child: UiIconButton(
+              icon: LucideIcons.x,
+              tooltip: 'Close Sidebar',
+              size: UiButtonSize.lg,
+              onPressed: onClose,
+            ),
           ),
         ],
       ),
@@ -103,25 +117,25 @@ class PdfSidebar extends StatelessWidget {
   Widget _buildTabBar() {
     final tokens = _tokens;
     return Container(
-      padding: const EdgeInsets.all(6),
+      padding: const EdgeInsets.all(AppSpacing.xs),
       decoration: BoxDecoration(color: tokens.accentSoft),
       child: Row(
         children: [
           _buildTabButton(
             tab: PdfSidebarTab.thumbnails,
-            icon: Icons.grid_view_rounded,
+            icon: LucideIcons.layoutGrid,
             label: 'Pages',
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: AppSpacing.xs),
           _buildTabButton(
             tab: PdfSidebarTab.outline,
-            icon: Icons.format_list_bulleted_rounded,
+            icon: LucideIcons.list,
             label: 'Bookmarks',
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: AppSpacing.xs),
           _buildTabButton(
             tab: PdfSidebarTab.annotations,
-            icon: Icons.edit_note_rounded,
+            icon: LucideIcons.music,
             label: 'Notes',
             badgeCount: stickyNotes.length,
           ),
@@ -140,16 +154,16 @@ class PdfSidebar extends StatelessWidget {
     return Expanded(
       child: UiButton(
         onPressed: () => onTabChanged(tab),
-        variant: isSelected ? FButtonVariant.primary : FButtonVariant.ghost,
-        size: FButtonSizeVariant.sm,
+        variant: isSelected ? UiButtonVariant.primary : UiButtonVariant.ghost,
+        size: UiButtonSize.sm,
         prefix: Icon(icon, size: 14),
         child: Flexible(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(label, overflow: TextOverflow.ellipsis, maxLines: 1),
+              Text(label, textAlign: TextAlign.center),
               if (badgeCount != null && badgeCount > 0)
-                UiBadge('$badgeCount', variant: FBadgeVariant.primary),
+                UiBadge('$badgeCount', variant: UiBadgeVariant.primary),
             ],
           ),
         ),
@@ -157,37 +171,42 @@ class PdfSidebar extends StatelessWidget {
     );
   }
 
-  Widget _buildActiveTabContent() {
+  Widget _buildActiveTabContent(BuildContext context) {
     switch (activeTab) {
       case PdfSidebarTab.thumbnails:
-        return _buildThumbnailsTab();
+        return _buildThumbnailsTab(context);
       case PdfSidebarTab.outline:
-        return _buildOutlineTab();
+        return _buildOutlineTab(context);
       case PdfSidebarTab.annotations:
-        return _buildAnnotationsTab();
+        return _buildAnnotationsTab(context);
     }
   }
 
-  Widget _buildThumbnailsTab() {
+  Widget _buildThumbnailsTab(BuildContext context) {
     final tokens = _tokens;
     if (pageCount <= 0) {
       return Center(
         child: Text(
           'No pages found',
-          style: TextStyle(fontSize: 12, color: tokens.textMuted),
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
         ),
       );
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.page,
+        vertical: AppSpacing.md,
+      ),
       itemCount: pageCount,
       itemBuilder: (context, index) {
         final pageNum = index + 1;
         final isCurrent = pageNum == currentPage;
 
         return Padding(
-          padding: const EdgeInsets.only(bottom: 16.0),
+          padding: const EdgeInsets.only(bottom: AppSpacing.lg),
           child: Column(
             children: [
               GestureDetector(
@@ -198,13 +217,13 @@ class PdfSidebar extends StatelessWidget {
                   label: 'Page $pageNum',
                   selected: isCurrent,
                   child: Container(
-                    padding: const EdgeInsets.all(4),
+                    padding: const EdgeInsets.all(AppSpacing.xs),
                     decoration: BoxDecoration(
                       color: tokens.panelElevated,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(AppRadius.control),
                       border: Border.all(
                         color: isCurrent ? tokens.accent : tokens.panelBorder,
-                        width: isCurrent ? 2 : 1,
+                        width: isCurrent ? AppBorder.focus : AppBorder.thin,
                       ),
                       boxShadow: [
                         BoxShadow(
@@ -225,22 +244,22 @@ class PdfSidebar extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.description_outlined,
+                                LucideIcons.fileText,
                                 size: 28,
                                 color: isCurrent
                                     ? tokens.accent
                                     : tokens.textMuted,
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: AppSpacing.xs),
                               Text(
                                 'PAGE $pageNum',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: isCurrent
-                                      ? tokens.accent
-                                      : tokens.textMuted,
-                                ),
+                                style: Theme.of(context).textTheme.labelSmall!
+                                    .copyWith(
+                                      fontWeight: FontWeight.bold,
+                                      color: isCurrent
+                                          ? tokens.accent
+                                          : tokens.textMuted,
+                                    ),
                               ),
                             ],
                           ),
@@ -250,11 +269,10 @@ class PdfSidebar extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
               Text(
                 '$pageNum',
-                style: TextStyle(
-                  fontSize: 11,
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(
                   fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
                   color: isCurrent ? tokens.accent : tokens.textMuted,
                 ),
@@ -266,34 +284,31 @@ class PdfSidebar extends StatelessWidget {
     );
   }
 
-  Widget _buildOutlineTab() {
+  Widget _buildOutlineTab(BuildContext context) {
     final tokens = _tokens;
     if (outlineNodes == null || outlineNodes!.isEmpty) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(20.0),
+          padding: const EdgeInsets.all(AppSpacing.pageWide),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.bookmark_border_rounded,
-                size: 36,
-                color: tokens.textMuted,
-              ),
-              const SizedBox(height: 8),
+              Icon(LucideIcons.bookmark, size: 36, color: tokens.textMuted),
+              const SizedBox(height: AppSpacing.sm),
               Text(
                 'No Bookmarks / Outline',
-                style: TextStyle(
-                  fontSize: 12,
+                style: Theme.of(context).textTheme.labelMedium!.copyWith(
                   fontWeight: FontWeight.bold,
                   color: tokens.text,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: AppSpacing.xs),
               Text(
                 'This PDF does not contain an embedded document outline.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
               ),
             ],
           ),
@@ -302,7 +317,7 @@ class PdfSidebar extends StatelessWidget {
     }
 
     return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+      padding: const EdgeInsets.all(AppSpacing.sm),
       children: outlineNodes!
           .map((node) => _buildOutlineNodeItem(node, 0))
           .toList(),
@@ -313,50 +328,48 @@ class PdfSidebar extends StatelessWidget {
     final hasChildren = node.children.isNotEmpty;
 
     Widget titleRow = Padding(
-      padding: EdgeInsets.only(left: depth * 12.0),
-      child: FItemMixin.item(
-        title: Text(
-          node.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+      padding: EdgeInsets.only(left: depth * AppSpacing.md),
+      child: Semantics(
+        label: 'Bookmark ${node.title}',
+        button: true,
+        child: AppInteractiveRow(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
+          onTap: node.dest == null ? null : () => onDestSelected(node.dest!),
+          child: Row(
+            children: [
+              const Icon(LucideIcons.bookmark, size: 16),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Tooltip(
+                  message: node.title,
+                  child: Text(
+                    node.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: AppTypography.labelSize,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-        prefix: const Icon(Icons.bookmark_outline, size: 16),
-        semanticsLabel: 'Bookmark ${node.title}',
-        onPress: node.dest == null ? null : () => onDestSelected(node.dest!),
       ),
     );
 
     if (hasChildren) {
       return Padding(
-        padding: EdgeInsets.only(left: depth * 12.0),
-        child: FAccordion(
-          children: [
-            FAccordionItem(
-              title: Row(
-                children: [
-                  const Icon(Icons.folder_outlined, size: 16),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      node.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              child: Column(
-                children: node.children
-                    .map((child) => _buildOutlineNodeItem(child, depth + 1))
-                    .toList(),
-              ),
-            ),
-          ],
+        padding: EdgeInsets.only(left: depth * AppSpacing.md),
+        child: _PdfOutlineDisclosure(
+          title: node.title,
+          children: node.children
+              .map((child) => _buildOutlineNodeItem(child, depth + 1))
+              .toList(growable: false),
         ),
       );
     }
@@ -364,34 +377,31 @@ class PdfSidebar extends StatelessWidget {
     return titleRow;
   }
 
-  Widget _buildAnnotationsTab() {
+  Widget _buildAnnotationsTab(BuildContext context) {
     final tokens = _tokens;
     if (stickyNotes.isEmpty && textComments.isEmpty) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(20.0),
+          padding: const EdgeInsets.all(AppSpacing.pageWide),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.sticky_note_2_outlined,
-                size: 36,
-                color: tokens.textMuted,
-              ),
-              const SizedBox(height: 8),
+              Icon(LucideIcons.fileText, size: 36, color: tokens.textMuted),
+              const SizedBox(height: AppSpacing.sm),
               Text(
                 'No Sticky Notes Added',
-                style: TextStyle(
-                  fontSize: 12,
+                style: Theme.of(context).textTheme.labelMedium!.copyWith(
                   fontWeight: FontWeight.bold,
                   color: tokens.text,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: AppSpacing.xs),
               Text(
                 'Use the Note tool in the top toolbar to click and attach sticky notes to pages.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
               ),
             ],
           ),
@@ -400,7 +410,7 @@ class PdfSidebar extends StatelessWidget {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(AppSpacing.md),
       itemCount: stickyNotes.length + textComments.length,
       itemBuilder: (context, index) {
         if (index >= stickyNotes.length) {
@@ -409,16 +419,16 @@ class PdfSidebar extends StatelessWidget {
               ? 1
               : comment.anchors.first.pageNumber;
           return UiSurface(
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.all(AppSpacing.md - AppSpacing.xxs),
             color: tokens.panelElevated,
             child: Row(
               children: [
                 UiIconButton(
-                  icon: Icons.format_quote,
+                  icon: LucideIcons.quote,
                   tooltip: 'Open comment',
                   onPressed: () => onTextCommentSelected(comment),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: GestureDetector(
                     onTap: () => onTextCommentSelected(comment),
@@ -426,19 +436,22 @@ class PdfSidebar extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Page $firstPage · ${comment.comment}'),
-                        Text(
-                          comment.quote,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                        Tooltip(
+                          message: comment.quote,
+                          child: Text(
+                            comment.quote,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
                 UiIconButton(
-                  icon: Icons.delete_outline,
+                  icon: LucideIcons.trash2,
                   tooltip: 'Delete comment',
-                  variant: FButtonVariant.destructive,
+                  variant: UiButtonVariant.destructive,
                   onPressed: () => onTextCommentDeleted(comment),
                 ),
               ],
@@ -447,7 +460,7 @@ class PdfSidebar extends StatelessWidget {
         }
         final note = stickyNotes[index];
         return UiSurface(
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.all(AppSpacing.md - AppSpacing.xxs),
           color: tokens.panelElevated,
           child: GestureDetector(
             onTap: () => onNoteSelected(note),
@@ -467,11 +480,11 @@ class PdfSidebar extends StatelessWidget {
                             shape: BoxShape.circle,
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
                         Text(
                           'Page ${note.pageNumber}',
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: AppTypography.metadataSize,
                             fontWeight: FontWeight.bold,
                             color: tokens.accent,
                           ),
@@ -479,20 +492,99 @@ class PdfSidebar extends StatelessWidget {
                       ],
                     ),
                     UiIconButton(
-                      icon: Icons.delete_outline,
+                      icon: LucideIcons.trash2,
                       tooltip: 'Delete Note',
-                      variant: FButtonVariant.destructive,
+                      variant: UiButtonVariant.destructive,
                       onPressed: () => onNoteDeleted(note),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(note.text, maxLines: 3, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+                Tooltip(
+                  message: note.text,
+                  child: Text(
+                    note.text,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+}
+
+class _PdfOutlineDisclosure extends StatefulWidget {
+  final String title;
+  final List<Widget> children;
+
+  const _PdfOutlineDisclosure({required this.title, required this.children});
+
+  @override
+  State<_PdfOutlineDisclosure> createState() => _PdfOutlineDisclosureState();
+}
+
+class _PdfOutlineDisclosureState extends State<_PdfOutlineDisclosure> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          expanded: _expanded,
+          button: true,
+          label: widget.title,
+          child: AppInteractiveRow(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Row(
+              children: [
+                Icon(
+                  LucideIcons.folder,
+                  size: AppIconSize.regular,
+                  color: tokens.textMuted,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Tooltip(
+                    message: widget.title,
+                    child: Text(
+                      widget.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                AnimatedRotation(
+                  turns: _expanded ? 0.25 : 0,
+                  duration: AppMotion.durationFor(context, AppMotion.short),
+                  curve: AppMotion.smoothCurve,
+                  child: Icon(
+                    LucideIcons.chevronRight,
+                    size: AppIconSize.regular,
+                    color: tokens.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_expanded) Column(children: widget.children),
+      ],
     );
   }
 }
