@@ -5,11 +5,11 @@
 
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta name="description" content="Varian is a collaborative visual canvas, diagramming workspace, and privacy-first local Markdown notes studio.">
-  <meta property="og:title" content="Varian — Visual Canvas &amp; Local Knowledge Studio">
-  <meta property="og:description" content="Create interactive boards, structured diagrams, and local Markdown notes with backlinks and knowledge graphs in Varian.">
+  <meta name="description" content="Varian is a free-to-start visual canvas, diagramming workspace, and privacy-first local Markdown notes studio.">
+  <meta property="og:title" content="Varian">
+  <meta property="og:description" content="Create interactive boards, structured diagrams, and local-only Markdown notes with backlinks and knowledge graphs in Varian.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://varian.web.app">
 
@@ -20,133 +20,260 @@
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg"/>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
 
-  <title>Varian — Visual Canvas &amp; Local Knowledge Studio</title>
+  <title>Varian</title>
   <link rel="manifest" href="manifest.json">
   <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: #131822;
+      --surface-elevated: #1a2130;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #eef2f7;
+      --text-muted: #a6b1c2;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --link: #7cb3ff;
+    }
+    * { box-sizing: border-box; }
     html, body {
       margin: 0;
       min-height: 100%;
-      background-color: #0b0e14;
-      color: #eef2f7;
+      background-color: var(--bg);
+      color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.65;
       -webkit-font-smoothing: antialiased;
     }
     #varian-public-shell {
-      position: relative;
-      z-index: 1;
-      max-width: 720px;
+      max-width: 920px;
       margin: 0 auto;
-      padding: 48px 24px;
-      line-height: 1.6;
+      padding: 36px 24px 72px;
     }
-    #varian-public-shell .brand {
+    #varian-public-shell.varian-booting {
+      opacity: 0.72;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 40px;
+    }
+    .brand {
       display: inline-flex;
       align-items: center;
       gap: 12px;
-      margin-bottom: 16px;
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 20px;
+      letter-spacing: -0.02em;
     }
-    #varian-public-shell .brand img {
-      width: 36px;
-      height: 36px;
+    .brand img {
+      width: 34px;
+      height: 34px;
       border-radius: 9px;
     }
-    #varian-public-shell h1 {
-      margin: 0;
-      font-size: 28px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      color: #eef2f7;
-    }
-    #varian-public-shell .tagline {
-      margin: 0 0 20px;
-      font-size: 16px;
-      color: #9aa5b5;
-    }
-    #varian-public-shell .card {
-      background: #131822;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 14px;
-      padding: 24px;
-      margin-bottom: 20px;
-    }
-    #varian-public-shell h2 {
-      margin: 0 0 10px;
-      font-size: 17px;
-      color: #eef2f7;
-    }
-    #varian-public-shell p, #varian-public-shell li {
-      color: #9aa5b5;
-      font-size: 14px;
-    }
-    #varian-public-shell ul {
-      margin: 8px 0 0;
-      padding-left: 20px;
-    }
-    #varian-public-shell .links {
+    nav {
       display: flex;
+      align-items: center;
+      gap: 20px;
       flex-wrap: wrap;
-      gap: 16px;
       font-size: 14px;
     }
-    #varian-public-shell a {
-      color: #60a5fa;
+    nav a {
+      color: var(--text-muted);
       text-decoration: none;
     }
-    #varian-public-shell a:hover {
+    nav a:hover {
+      color: var(--text);
+    }
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 36px 32px;
+      margin-bottom: 24px;
+    }
+    .hero h1 {
+      margin: 0 0 12px;
+      font-size: 36px;
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+      color: var(--text);
+    }
+    .hero .lead {
+      margin: 0 0 24px;
+      font-size: 17px;
+      color: var(--text-muted);
+      max-width: 680px;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      transition: background-color 0.15s ease;
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+    .btn-secondary {
+      background: var(--surface-elevated);
+      color: var(--text);
+    }
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+    }
+    .card h2 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      color: var(--text);
+    }
+    .card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+    .transparency {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+      margin-bottom: 24px;
+    }
+    .transparency h2 {
+      margin: 0 0 10px;
+      font-size: 17px;
+    }
+    .transparency p {
+      margin: 0 0 10px;
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+    .transparency p:last-child {
+      margin-bottom: 0;
+    }
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    footer a {
+      color: var(--link);
+      text-decoration: none;
+    }
+    footer a:hover {
       text-decoration: underline;
+    }
+    @media (max-width: 760px) {
+      .grid { grid-template-columns: 1fr; }
+      .hero { padding: 26px 20px; }
+      .hero h1 { font-size: 28px; }
     }
   </style>
 </head>
 <body>
-  <main id="varian-public-shell">
-    <div class="brand">
-      <img src="favicon.png" alt="Varian app logo">
-      <h1>Varian</h1>
-    </div>
-    <p class="tagline">Visual Canvas, Diagramming Workspace &amp; Local-First Knowledge Studio</p>
-
-    <section class="card" aria-label="Application overview">
-      <h2>What Varian Does</h2>
-      <p>
-        <strong>Varian</strong> (<a href="https://varian.web.app">varian.web.app</a>) is an interactive creative canvas and personal knowledge workspace accessible without requiring sign-in for local canvas and notes workflows.
-      </p>
-      <ul>
-        <li><strong>Visual Canvas Studio:</strong> Build freeform diagrams, structured tables, charts, media cards, and interactive boards directly in your browser.</li>
-        <li><strong>Local Notes Vault:</strong> Author Markdown notes, folders, daily notes, wikilinks, backlinks, YAML properties, and knowledge graphs stored privately on your device.</li>
-        <li><strong>Optional Cloud Account:</strong> Sign in with Email or Google to sync shared projects, manage workspace collaboration, and isolate per-account local notes vaults.</li>
-      </ul>
-    </section>
-
-    <section class="card" aria-label="Google API compliance and legal links">
-      <h2>Authentication &amp; Privacy Transparency</h2>
-      <p>
-        Varian requests only basic Google Sign-In identity scopes (<code>openid</code>, <code>email</code>, <code>profile</code>) strictly for user authentication in accordance with the Google APIs Terms of Service and Google API Services User Data Policy. Varian does not use Google APIs for AI-generated non-consensual intimate imagery (NCII) or third-party data resale.
-      </p>
-      <div class="links">
+  <div id="varian-public-shell">
+    <header class="topbar">
+      <a class="brand" href="/">
+        <img src="favicon.png" alt="Varian logo">
+        <span>Varian</span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="/studio">Canvas Studio</a>
+        <a href="/notes">Local Notes</a>
         <a href="/privacy">Privacy Policy</a>
         <a href="/terms">Terms of Service</a>
-        <a href="mailto:m.varianwarrick04@gmail.com">Support: m.varianwarrick04@gmail.com</a>
-      </div>
-    </section>
-  </main>
+        <a href="/auth">Sign In</a>
+      </nav>
+    </header>
 
-  <!-- Bundled Mermaid renderer, loaded before Flutter invokes its Web adapter. -->
-  <script src="assets/assets/mermaid/mermaid.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/gh/Knightro63/flutter_angle/assets/gles_bindings.js" crossorigin="anonymous"></script>
-  <script src="viewport_zoom.js"></script>
+    <main>
+      <section class="hero" aria-label="Introduction">
+        <h1>Varian</h1>
+        <p class="lead">
+          Varian is a web-based creative canvas, visual diagramming workspace, and local-first Markdown knowledge studio. Anyone can open the canvas and take local Markdown notes immediately with no login required, or optionally sign in to sync shared cloud projects.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="/studio">Open Varian Studio</a>
+          <a class="btn btn-secondary" href="/notes">Open Local Notes Vault</a>
+          <a class="btn btn-secondary" href="/auth">Sign In with Email or Google</a>
+        </div>
+      </section>
+
+      <section class="grid" aria-label="Core capabilities">
+        <article class="card">
+          <h2>Interactive Visual Canvas</h2>
+          <p>Sketch diagrams, architecture flows, structured tables, charts, cards, and media layouts on an infinite responsive board.</p>
+        </article>
+        <article class="card">
+          <h2>Local-Only Notes Vault</h2>
+          <p>Write Markdown notes with folders, daily notes, templates, wikilinks, backlinks, YAML metadata, and knowledge graphs stored on your device.</p>
+        </article>
+        <article class="card">
+          <h2>Workspace Collaboration</h2>
+          <p>Sign in with Email or Google to organize shared cloud projects, invite team collaborators, and isolate per-account local notes.</p>
+        </article>
+      </section>
+
+      <section class="transparency" aria-label="Google API usage and privacy compliance">
+        <h2>Google Sign-In &amp; API Compliance</h2>
+        <p>
+          <strong>Varian</strong> uses Google OAuth 2.0 solely to authenticate users who choose <strong>Sign in with Google</strong>. Varian requests only basic OpenID identity scopes (<code>openid</code>, <code>email</code>, <code>profile</code>) to display your name, email address, and avatar inside your workspace session.
+        </p>
+        <p>
+          Varian complies with the Google APIs Terms of Service and the Google API Services User Data Policy (including Limited Use requirements). Varian does not sell personal data, does not display third-party ads, and does not use Google APIs for AI-generated non-consensual intimate imagery (NCII).
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <span>&copy; 2026 Varian &middot; <a href="mailto:m.varianwarrick04@gmail.com">m.varianwarrick04@gmail.com</a></span>
+      <nav aria-label="Footer legal links">
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+      </nav>
+    </footer>
+  </div>
+
   <script src="app_shell.js"></script>
-  <script>
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistrations().then(function(registrations) {
-        for (var i = 0; i < registrations.length; i++) {
-          registrations[i].unregister();
-        }
-      });
-    }
-  </script>
-  <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

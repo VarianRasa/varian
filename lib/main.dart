@@ -239,6 +239,24 @@ String _authRedirectFor(GoRouterState state) {
   ).toString();
 }
 
+Future<bool> _onExitGuestCanvas(
+  BuildContext context,
+  GoRouterState state,
+) async {
+  final autosave = ProviderScope.containerOf(
+    context,
+  ).read(autosaveControllerProvider);
+  final projectId = autosave.activeProjectId;
+  if (projectId == null) return true;
+  try {
+    await autosave.flushAndDeactivateProject(projectId);
+    return true;
+  } catch (error) {
+    debugPrint('[Router] Guest canvas exit blocked by local save: $error');
+    return false;
+  }
+}
+
 final _routerRefresh = ValueNotifier<int>(0);
 
 final _router = GoRouter(
@@ -248,22 +266,12 @@ final _router = GoRouter(
   routes: [
     GoRoute(
       path: '/',
-      onExit: (context, state) async {
-        final autosave = ProviderScope.containerOf(
-          context,
-        ).read(autosaveControllerProvider);
-        final projectId = autosave.activeProjectId;
-        if (projectId == null) return true;
-        try {
-          await autosave.flushAndDeactivateProject(projectId);
-          return true;
-        } catch (error) {
-          debugPrint(
-            '[Router] Guest canvas exit blocked by local save: $error',
-          );
-          return false;
-        }
-      },
+      onExit: _onExitGuestCanvas,
+      builder: (context, state) => const GuestCanvasRouteScreen(),
+    ),
+    GoRoute(
+      path: '/studio',
+      onExit: _onExitGuestCanvas,
       builder: (context, state) => const GuestCanvasRouteScreen(),
     ),
     GoRoute(path: '/library', redirect: (context, state) => '/'),
