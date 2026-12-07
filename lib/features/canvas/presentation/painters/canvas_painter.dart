@@ -1775,7 +1775,25 @@ class CanvasPainter extends CustomPainter {
       }
 
       final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-      canvas.drawRect(rect, outlinePaint);
+      final shapeOutlinePath = NodePainter.buildShapeOutlinePath(node);
+      if (shapeOutlinePath != null) {
+        final haloPaint = Paint()
+          ..color = palette.semanticInfo.withValues(alpha: 0.45)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.5 / viewport.zoom
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round;
+        final shapeOutlinePaint = Paint()
+          ..color = outlinePaint.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = outlinePaint.strokeWidth
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round;
+        canvas.drawPath(shapeOutlinePath, haloPaint);
+        canvas.drawPath(shapeOutlinePath, shapeOutlinePaint);
+      } else {
+        canvas.drawRect(rect, outlinePaint);
+      }
 
       final handles = [
         rect.topLeft,
