@@ -224,7 +224,7 @@ void main() {
   );
 
   testWidgets(
-    'WorkspaceStudioSwitcher swaps full page across Canvas, Drawing Studio, Motion, Dev, and Decks',
+    'WorkspaceStudioSwitcher adapts dock and contextual panels inside the live Canvas Page across all 5 studio modes',
     (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -255,8 +255,13 @@ void main() {
         find.byKey(const ValueKey('canvas-toolbar-tool-rectangle')),
         findsOneWidget,
       );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
+        findsOneWidget,
+      );
 
-      // Switching to Drawing replaces page with embedded DrawingStudioScreen.
+      // Switching to Drawing keeps the live Canvas Page and dock mounted while
+      // switching dock items to Drawing/Vector tools (Figma Draw style).
       await tester.tap(
         find.byKey(const ValueKey('workspace-studio-tab-drawing')),
       );
@@ -266,19 +271,32 @@ void main() {
         WorkspaceStudioMode.drawing,
       );
       expect(
-        find.byKey(const ValueKey('drawing-studio-embedded-workspace')),
+        find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-rectangle')),
+        find.byKey(const ValueKey('canvas-toolbar-tool-pen')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-brush')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
         findsNothing,
       );
 
-      // Switching to Dev shows Dev Studio with framework pills.
+      // Switching to Dev keeps the live Canvas Page mounted and opens the right
+      // Dev Inspector rail beside the canvas (Figma Dev Mode style).
       await tester.tap(find.byKey(const ValueKey('workspace-studio-tab-dev')));
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('workspace-studio-view-dev')),
+        find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('dev-inspector-rail-panel')),
         findsOneWidget,
       );
       await tester.tap(
@@ -290,35 +308,52 @@ void main() {
         WorkspaceDevFramework.react,
       );
 
-      // Switching to Motion and Decks adapts the workspace stage.
+      // Switching to Motion keeps Canvas & dock above the bottom timeline strip.
       await tester.tap(
         find.byKey(const ValueKey('workspace-studio-tab-motion')),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('workspace-studio-view-motion')),
-        findsOneWidget,
+      final timeline = find.byKey(const ValueKey('motion-timeline-dock-strip'));
+      expect(timeline, findsOneWidget);
+      final dockRect = tester.getRect(
+        find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
       );
+      final timelineRect = tester.getRect(timeline);
+      expect(dockRect.bottom, lessThanOrEqualTo(timelineRect.top));
 
+      // Switching to Decks keeps Canvas & dock and lets user add Slide frames.
       await tester.tap(
         find.byKey(const ValueKey('workspace-studio-tab-decks')),
       );
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('workspace-studio-view-decks')),
+        find.byKey(const ValueKey('decks-format-dock-strip')),
         findsOneWidget,
       );
+      await tester.tap(
+        find.byKey(const ValueKey('decks-studio-format-slide16x9')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 slides'), findsOneWidget);
 
-      // Returning to Canvas restores the infinite canvas dock.
+      // Returning to Canvas restores the full 1-category dock and closes extra strips.
       await tester.tap(
         find.byKey(const ValueKey('workspace-studio-tab-canvas')),
       );
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-rectangle')),
+        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
         findsOneWidget,
       );
-      expect(container.read(selectionProvider), isEmpty);
+      expect(
+        find.byKey(const ValueKey('motion-timeline-dock-strip')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('decks-format-dock-strip')),
+        findsNothing,
+      );
+      expect(container.read(selectionProvider), isNotEmpty);
     },
   );
 }

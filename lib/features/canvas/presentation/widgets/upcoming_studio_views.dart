@@ -1,515 +1,265 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
-import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
-import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
+import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
-/// Adaptive workspace shell for upcoming studio modes ([WorkspaceStudioMode.motion],
-/// [WorkspaceStudioMode.dev], and [WorkspaceStudioMode.decks]).
-///
-/// Replaces the full page canvas area cleanly when selected from the
-/// [WorkspaceStudioSwitcher], styled consistently with [AppTokens] / shadcn.
-class AdaptiveWorkspaceStudioView extends ConsumerWidget {
-  final WorkspaceStudioMode mode;
+/// Bottom Figma Motion-style timeline strip anchored beneath the live canvas.
+class MotionTimelineDockStrip extends StatefulWidget {
   final List<CanvasNode> nodes;
   final Set<String> selectedNodeIds;
-  final ValueChanged<WorkspaceStudioMode> onSelectMode;
+  final ValueChanged<String>? onSelectNode;
 
-  const AdaptiveWorkspaceStudioView({
+  const MotionTimelineDockStrip({
     super.key,
-    required this.mode,
     required this.nodes,
     required this.selectedNodeIds,
-    required this.onSelectMode,
+    this.onSelectNode,
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = context.appTokens;
-    final selectedNodes = nodes
-        .where((node) => selectedNodeIds.contains(node.id))
-        .toList(growable: false);
-    final compact = MediaQuery.sizeOf(context).width < AppBreakpoints.medium;
-
-    return ColoredBox(
-      key: ValueKey('workspace-studio-view-${mode.id}'),
-      color: tokens.canvas,
-      child: SafeArea(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Column(
-              children: [
-                _buildStudioHeader(context, tokens),
-                Expanded(
-                  child: switch (mode) {
-                    WorkspaceStudioMode.motion => _MotionStudioBody(
-                      nodes: nodes,
-                      selectedNodes: selectedNodes,
-                    ),
-                    WorkspaceStudioMode.dev => _DevStudioBody(
-                      nodes: nodes,
-                      selectedNodes: selectedNodes,
-                    ),
-                    WorkspaceStudioMode.decks => _DecksStudioBody(
-                      nodes: nodes,
-                      selectedNodes: selectedNodes,
-                    ),
-                    _ => const SizedBox.shrink(),
-                  },
-                ),
-                const SizedBox(height: 68),
-              ],
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: AppSpacing.md,
-              child: Center(
-                child: AppFloatingBar(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs,
-                    vertical: AppSpacing.xxs,
-                  ),
-                  child: WorkspaceStudioSwitcher(
-                    selectedMode: mode,
-                    compact: compact,
-                    onSelected: onSelectMode,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStudioHeader(BuildContext context, AppTokens tokens) {
-    return Container(
-      height: 52,
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-      decoration: BoxDecoration(
-        color: tokens.panelElevated,
-        border: Border(
-          bottom: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-        ),
-      ),
-      child: Row(
-        children: [
-          UiButton(
-            key: ValueKey('studio-back-to-canvas-${mode.id}'),
-            variant: UiButtonVariant.secondary,
-            size: UiButtonSize.sm,
-            prefix: const Icon(LucideIcons.chevronLeft, size: 15),
-            onPressed: () => onSelectMode(WorkspaceStudioMode.canvas),
-            child: const Text('Canvas'),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Icon(mode.icon, size: 16, color: tokens.accent),
-          const SizedBox(width: AppSpacing.xs),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  mode.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: tokens.text,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  mode.description,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
-                ),
-              ],
-            ),
-          ),
-          UiBadge('${nodes.length} canvas nodes'),
-        ],
-      ),
-    );
-  }
+  State<MotionTimelineDockStrip> createState() =>
+      _MotionTimelineDockStripState();
 }
 
-class _MotionStudioBody extends StatelessWidget {
-  final List<CanvasNode> nodes;
-  final List<CanvasNode> selectedNodes;
+class _MotionTimelineDockStripState extends State<MotionTimelineDockStrip> {
+  bool _isPlaying = false;
+  double _playheadSeconds = 0.0;
+  static const double _maxDurationSeconds = 12.0;
 
-  const _MotionStudioBody({required this.nodes, required this.selectedNodes});
+  String _formattedTime(double seconds) {
+    final totalMs = (seconds * 1000).round();
+    final mins = (totalMs ~/ 60000).toString().padLeft(2, '0');
+    final secs = ((totalMs % 60000) ~/ 1000).toString().padLeft(2, '0');
+    final ms = (totalMs % 1000).toString().padLeft(3, '0');
+    return '$mins:$secs.$ms ms';
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final trackedNodes = selectedNodes.isNotEmpty
-        ? selectedNodes
-        : nodes.take(6).toList(growable: false);
+    final trackedNodes = widget.selectedNodeIds.isNotEmpty
+        ? widget.nodes
+              .where((node) => widget.selectedNodeIds.contains(node.id))
+              .toList(growable: false)
+        : widget.nodes.take(4).toList(growable: false);
 
-    return Column(
-      children: [
-        Expanded(
-          child: Center(
-            child: Container(
-              margin: const EdgeInsets.all(AppSpacing.lg),
-              constraints: const BoxConstraints(maxWidth: 720, maxHeight: 420),
-              decoration: BoxDecoration(
-                color: tokens.panel,
-                borderRadius: BorderRadius.circular(AppRadius.panel),
-                border: Border.all(
+    return Container(
+      key: const ValueKey('motion-timeline-dock-strip'),
+      height: 156,
+      decoration: BoxDecoration(
+        color: tokens.panelElevated,
+        border: Border(
+          top: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+      ),
+      child: Column(
+        children: [
+          Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
                   color: tokens.panelBorder,
                   width: AppBorder.thin,
                 ),
               ),
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(LucideIcons.film, size: 32, color: tokens.accent),
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      'Motion & Video Stage',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w600,
+            ),
+            child: Row(
+              children: [
+                UiIconButton(
+                  key: const ValueKey('motion-timeline-play-toggle'),
+                  icon: _isPlaying ? LucideIcons.pause : LucideIcons.play,
+                  tooltip: _isPlaying ? 'Pause' : 'Play motion preview',
+                  size: UiButtonSize.sm,
+                  selected: _isPlaying,
+                  onPressed: () => setState(() => _isPlaying = !_isPlaying),
+                ),
+                UiIconButton(
+                  icon: LucideIcons.skipBack,
+                  tooltip: 'Jump to 0s',
+                  size: UiButtonSize.sm,
+                  onPressed: () => setState(() {
+                    _isPlaying = false;
+                    _playheadSeconds = 0.0;
+                  }),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Text(
+                  _formattedTime(_playheadSeconds),
+                  style: AppTypography.mono(
+                    context,
+                    fontSize: 11.5,
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.lg),
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      for (var sec = 0; sec <= 12; sec += 2)
+                        Text(
+                          '${sec}s',
+                          style: AppTypography.mono(
+                            context,
+                            fontSize: 10.5,
+                            color: tokens.textMuted,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 184,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        right: BorderSide(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      'Animate canvas nodes across keyframes, record walkthroughs, and export motion video.',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    Wrap(
-                      spacing: AppSpacing.xs,
-                      runSpacing: AppSpacing.xs,
-                      alignment: WrapAlignment.center,
-                      children: const [
-                        UiBadge('60 FPS Stage'),
-                        UiBadge('Keyframe Easing'),
-                        UiBadge('Canvas Recording'),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-        Container(
-          height: 132,
-          padding: const EdgeInsets.all(AppSpacing.md),
-          decoration: BoxDecoration(
-            color: tokens.panelElevated,
-            border: Border(
-              top: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    LucideIcons.slidersHorizontal,
-                    size: 14,
-                    color: tokens.textMuted,
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Text(
-                    'TIMELINE TRACKS (${trackedNodes.length})',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: tokens.textMuted,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: AppTypography.overlineTracking,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    '00:00.00 / 00:05.00',
-                    style: AppTypography.mono(
-                      context,
-                      fontSize: 11.5,
-                      color: tokens.textMuted,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Expanded(
-                child: trackedNodes.isEmpty
-                    ? Center(
-                        child: Text(
-                          'Add shapes, frames, or text on Canvas to animate them here.',
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: tokens.textMuted),
-                        ),
-                      )
-                    : ListView.separated(
-                        itemCount: trackedNodes.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(height: AppSpacing.xxs),
-                        itemBuilder: (context, index) {
-                          final item = trackedNodes[index];
-                          return Row(
-                            children: [
-                              SizedBox(
-                                width: 148,
-                                child: Text(
-                                  item.name?.isNotEmpty == true
-                                      ? item.name!
-                                      : '${item.type.name} #${index + 1}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(color: tokens.text),
-                                ),
-                              ),
-                              Expanded(
+                    child: trackedNodes.isEmpty
+                        ? Center(
+                            child: Text(
+                              'No layers on canvas',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(color: tokens.textMuted),
+                            ),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: AppSpacing.xs,
+                            ),
+                            itemCount: trackedNodes.length,
+                            itemBuilder: (context, index) {
+                              final node = trackedNodes[index];
+                              final selected = widget.selectedNodeIds.contains(
+                                node.id,
+                              );
+                              return UiPressable(
+                                onTap: () => widget.onSelectNode?.call(node.id),
                                 child: Container(
-                                  height: 16,
-                                  decoration: BoxDecoration(
-                                    color: tokens.panel,
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadius.pill,
-                                    ),
+                                  height: 24,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.md,
                                   ),
+                                  color: selected
+                                      ? tokens.accentSoft
+                                      : Colors.transparent,
                                   alignment: Alignment.centerLeft,
-                                  child: FractionallySizedBox(
-                                    widthFactor: 0.45 + ((index % 3) * 0.15),
+                                  child: Text(
+                                    node.name?.isNotEmpty == true
+                                        ? node.name!
+                                        : '${node.type.name} #${index + 1}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: selected
+                                              ? tokens.text
+                                              : tokens.textMuted,
+                                          fontWeight: selected
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                        ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (details) {
+                      final box = context.findRenderObject() as RenderBox?;
+                      if (box == null) return;
+                      final trackWidth = box.size.width - 184;
+                      if (trackWidth <= 0) return;
+                      final fraction = (details.localPosition.dx / trackWidth)
+                          .clamp(0.0, 1.0);
+                      setState(() {
+                        _playheadSeconds = fraction * _maxDurationSeconds;
+                      });
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xs,
+                      ),
+                      child: trackedNodes.isEmpty
+                          ? Center(
+                              child: Text(
+                                'Add shapes, frames, or text on Canvas to animate keyframes.',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: tokens.textMuted),
+                              ),
+                            )
+                          : ListView.builder(
+                              itemCount: trackedNodes.length,
+                              itemBuilder: (context, index) {
+                                final startFactor = ((index % 3) * 0.08).clamp(
+                                  0.0,
+                                  0.4,
+                                );
+                                final barFactor = (0.35 + ((index % 4) * 0.12))
+                                    .clamp(0.2, 0.85);
+                                return SizedBox(
+                                  height: 24,
+                                  child: Center(
                                     child: Container(
+                                      height: 12,
                                       decoration: BoxDecoration(
-                                        color: tokens.accentSoft,
+                                        color: tokens.panel,
                                         borderRadius: BorderRadius.circular(
                                           AppRadius.pill,
                                         ),
-                                        border: Border.all(
-                                          color: tokens.accent,
-                                          width: AppBorder.thin,
+                                      ),
+                                      alignment: Alignment.centerLeft,
+                                      child: FractionallySizedBox(
+                                        widthFactor: (startFactor + barFactor)
+                                            .clamp(0.1, 1.0),
+                                        child: Container(
+                                          margin: EdgeInsets.only(
+                                            left: startFactor * 120,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: tokens.accentSoft,
+                                            borderRadius: BorderRadius.circular(
+                                              AppRadius.pill,
+                                            ),
+                                            border: Border.all(
+                                              color: tokens.accent.withValues(
+                                                alpha: 0.7,
+                                              ),
+                                              width: AppBorder.thin,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _DevStudioBody extends ConsumerWidget {
-  final List<CanvasNode> nodes;
-  final List<CanvasNode> selectedNodes;
-
-  const _DevStudioBody({required this.nodes, required this.selectedNodes});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = context.appTokens;
-    final framework = ref.watch(workspaceDevFrameworkProvider);
-    final inspectTarget = selectedNodes.isNotEmpty
-        ? selectedNodes.first
-        : (nodes.isNotEmpty ? nodes.first : null);
-
-    return Padding(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: AppSpacing.xs,
-            runSpacing: AppSpacing.xs,
-            children: [
-              for (final fw in WorkspaceDevFramework.values)
-                UiPressable(
-                  key: ValueKey('dev-studio-framework-${fw.name}'),
-                  borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  onTap: () =>
-                      ref.read(workspaceDevFrameworkProvider.notifier).state =
-                          fw,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.xs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: framework == fw
-                          ? tokens.accentSoft
-                          : tokens.panelElevated,
-                      borderRadius: BorderRadius.circular(tokens.controlRadius),
-                      border: Border.all(
-                        color: framework == fw
-                            ? tokens.accent
-                            : tokens.panelBorder,
-                        width: AppBorder.thin,
-                      ),
-                    ),
-                    child: Text(
-                      '${fw.label} · ${fw.subtitle}',
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: framework == fw ? tokens.accent : tokens.text,
-                        fontWeight: framework == fw
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.md),
-          Expanded(
-            child: Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: Container(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: tokens.panelElevated,
-                      borderRadius: BorderRadius.circular(AppRadius.panel),
-                      border: Border.all(
-                        color: tokens.panelBorder,
-                        width: AppBorder.thin,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              LucideIcons.code,
-                              size: 15,
-                              color: tokens.accent,
+                                );
+                              },
                             ),
-                            const SizedBox(width: AppSpacing.xs),
-                            Text(
-                              framework.sampleFileName,
-                              style: AppTypography.mono(
-                                context,
-                                fontSize: 12,
-                                color: tokens.text,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const Spacer(),
-                            UiBadge(framework.label),
-                          ],
-                        ),
-                        const SizedBox(height: AppSpacing.sm),
-                        Expanded(
-                          child: Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(AppSpacing.md),
-                            decoration: BoxDecoration(
-                              color: tokens.panel,
-                              borderRadius: BorderRadius.circular(
-                                tokens.controlRadius,
-                              ),
-                              border: Border.all(
-                                color: tokens.panelBorder,
-                                width: AppBorder.thin,
-                              ),
-                            ),
-                            child: SingleChildScrollView(
-                              child: SelectableText(
-                                _generatePreviewSnippet(
-                                  framework,
-                                  inspectTarget,
-                                ),
-                                style: AppTypography.mono(
-                                  context,
-                                  fontSize: 12,
-                                  color: tokens.text,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.md),
-                Expanded(
-                  flex: 2,
-                  child: Container(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: tokens.panelElevated,
-                      borderRadius: BorderRadius.circular(AppRadius.panel),
-                      border: Border.all(
-                        color: tokens.panelBorder,
-                        width: AppBorder.thin,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'LAYOUT & TOKENS',
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: tokens.textMuted,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: AppTypography.overlineTracking,
-                              ),
-                        ),
-                        const SizedBox(height: AppSpacing.sm),
-                        if (inspectTarget == null)
-                          Text(
-                            'Select or create an element on Canvas to inspect dimensions, spacing, and generated framework code.',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: tokens.textMuted),
-                          )
-                        else ...[
-                          _TokenRow(
-                            label: 'Type',
-                            value: inspectTarget.type.name,
-                          ),
-                          _TokenRow(
-                            label: 'Size',
-                            value:
-                                '${inspectTarget.width.round()} × ${inspectTarget.height.round()} px',
-                          ),
-                          _TokenRow(
-                            label: 'Position',
-                            value:
-                                'X: ${inspectTarget.x.round()}  Y: ${inspectTarget.y.round()}',
-                          ),
-                          _TokenRow(
-                            label: 'Opacity',
-                            value: '${(inspectTarget.opacity * 100).round()}%',
-                          ),
-                          _TokenRow(
-                            label: 'Rotation',
-                            value: '${inspectTarget.rotation.round()}°',
-                          ),
-                        ],
-                      ],
                     ),
                   ),
                 ),
@@ -520,8 +270,313 @@ class _DevStudioBody extends ConsumerWidget {
       ),
     );
   }
+}
 
-  static String _generatePreviewSnippet(
+/// Right-hand Figma Dev Mode inspector rail sitting beside the live canvas.
+class DevInspectorRailPanel extends ConsumerStatefulWidget {
+  final List<CanvasNode> nodes;
+  final Set<String> selectedNodeIds;
+  final double width;
+
+  const DevInspectorRailPanel({
+    super.key,
+    required this.nodes,
+    required this.selectedNodeIds,
+    this.width = 280,
+  });
+
+  @override
+  ConsumerState<DevInspectorRailPanel> createState() =>
+      _DevInspectorRailPanelState();
+}
+
+class _DevInspectorRailPanelState extends ConsumerState<DevInspectorRailPanel> {
+  bool _showTokensTab = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final framework = ref.watch(workspaceDevFrameworkProvider);
+    final selectedNodes = widget.nodes
+        .where((node) => widget.selectedNodeIds.contains(node.id))
+        .toList(growable: false);
+    final inspectTarget = selectedNodes.isNotEmpty ? selectedNodes.first : null;
+    final code = _generateCode(framework, inspectTarget);
+
+    return Container(
+      key: const ValueKey('dev-inspector-rail-panel'),
+      width: widget.width,
+      decoration: BoxDecoration(
+        color: tokens.panelElevated,
+        border: Border(
+          left: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
+            child: Row(
+              children: [
+                _DevTabButton(
+                  label: 'Inspect',
+                  selected: !_showTokensTab,
+                  accent: tokens.success,
+                  onTap: () => setState(() => _showTokensTab = false),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                _DevTabButton(
+                  label: 'Tokens',
+                  selected: _showTokensTab,
+                  accent: tokens.success,
+                  onTap: () => setState(() => _showTokensTab = true),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs + 2,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.success.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(
+                      color: tokens.success.withValues(alpha: 0.45),
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Text(
+                    'DEV',
+                    style: AppTypography.mono(
+                      context,
+                      fontSize: 10.5,
+                      color: tokens.success,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(
+            height: 1,
+            thickness: AppBorder.thin,
+            color: tokens.panelBorder,
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: _showTokensTab
+                  ? _buildTokensSection(context, tokens)
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          inspectTarget == null
+                              ? 'PAGE OVERVIEW'
+                              : (inspectTarget.name?.isNotEmpty == true
+                                    ? inspectTarget.name!
+                                    : inspectTarget.type.name.toUpperCase()),
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: tokens.text,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: AppTypography.overlineTracking,
+                              ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        if (inspectTarget == null)
+                          Text(
+                            'Select any object or frame on the canvas to inspect layout metrics and framework code.',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: tokens.textMuted),
+                          )
+                        else ...[
+                          _MetricRow(
+                            label: 'Size',
+                            value:
+                                '${inspectTarget.width.round()} × ${inspectTarget.height.round()}',
+                          ),
+                          _MetricRow(
+                            label: 'Position',
+                            value:
+                                'X ${inspectTarget.x.round()} · Y ${inspectTarget.y.round()}',
+                          ),
+                          _MetricRow(
+                            label: 'Opacity',
+                            value: '${(inspectTarget.opacity * 100).round()}%',
+                          ),
+                          _MetricRow(
+                            label: 'Rotation',
+                            value: '${inspectTarget.rotation.round()}°',
+                          ),
+                        ],
+                        const SizedBox(height: AppSpacing.md),
+                        Divider(
+                          height: 1,
+                          thickness: AppBorder.thin,
+                          color: tokens.panelBorder,
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        Row(
+                          children: [
+                            Text(
+                              'CODE SETTINGS',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: tokens.textMuted,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing:
+                                        AppTypography.overlineTracking,
+                                  ),
+                            ),
+                            const Spacer(),
+                            UiIconButton(
+                              icon: LucideIcons.copy,
+                              tooltip: 'Copy generated code',
+                              size: UiButtonSize.sm,
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(text: code));
+                                showUiToast(context, 'Code copied');
+                              },
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [
+                            for (final fw in WorkspaceDevFramework.values)
+                              UiPressable(
+                                key: ValueKey(
+                                  'dev-studio-framework-${fw.name}',
+                                ),
+                                borderRadius: BorderRadius.circular(
+                                  tokens.controlRadius,
+                                ),
+                                onTap: () =>
+                                    ref
+                                            .read(
+                                              workspaceDevFrameworkProvider
+                                                  .notifier,
+                                            )
+                                            .state =
+                                        fw,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.sm,
+                                    vertical: AppSpacing.xs,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: framework == fw
+                                        ? tokens.success.withValues(alpha: 0.14)
+                                        : tokens.panel,
+                                    borderRadius: BorderRadius.circular(
+                                      tokens.controlRadius,
+                                    ),
+                                    border: Border.all(
+                                      color: framework == fw
+                                          ? tokens.success
+                                          : tokens.panelBorder,
+                                      width: AppBorder.thin,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    fw.label,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: framework == fw
+                                              ? tokens.success
+                                              : tokens.text,
+                                          fontWeight: framework == fw
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                        ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(AppSpacing.sm),
+                          decoration: BoxDecoration(
+                            color: tokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                            border: Border.all(
+                              color: tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                          child: SelectableText(
+                            code,
+                            style: AppTypography.mono(
+                              context,
+                              fontSize: 11.5,
+                              color: tokens.text,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTokensSection(BuildContext context, AppTokens tokens) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'THEME TOKENS',
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: tokens.textMuted,
+            fontWeight: FontWeight.w600,
+            letterSpacing: AppTypography.overlineTracking,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _MetricRow(
+          label: 'Canvas',
+          value:
+              '#${tokens.canvas.toARGB32().toRadixString(16).substring(2).toUpperCase()}',
+        ),
+        _MetricRow(
+          label: 'Panel',
+          value:
+              '#${tokens.panel.toARGB32().toRadixString(16).substring(2).toUpperCase()}',
+        ),
+        _MetricRow(
+          label: 'Accent',
+          value:
+              '#${tokens.accent.toARGB32().toRadixString(16).substring(2).toUpperCase()}',
+        ),
+        _MetricRow(
+          label: 'Control Radius',
+          value: '${tokens.controlRadius.round()}px',
+        ),
+        _MetricRow(
+          label: 'Panel Radius',
+          value: '${AppRadius.panel.round()}px',
+        ),
+      ],
+    );
+  }
+
+  static String _generateCode(
     WorkspaceDevFramework framework,
     CanvasNode? node,
   ) {
@@ -543,7 +598,7 @@ class _DevStudioBody extends ConsumerWidget {
         return '''export function CanvasSelection() {
   return (
     <div style={{ width: $w, height: $h, borderRadius: 8 }}>
-      {/* Synced from canvas $name */}
+      {/* $name */}
     </div>
   );
 }''';
@@ -561,125 +616,222 @@ class _DevStudioBody extends ConsumerWidget {
   }
 }
 
-class _DecksStudioBody extends ConsumerWidget {
+/// Bottom Canva & Decks format strip for inserting slide/banner/poster frames
+/// and navigating existing frames directly on the live canvas page.
+class DecksFormatToolbarStrip extends ConsumerWidget {
   final List<CanvasNode> nodes;
-  final List<CanvasNode> selectedNodes;
+  final Set<String> selectedNodeIds;
+  final ValueChanged<WorkspaceDeckFormat> onInsertDeckFrame;
+  final ValueChanged<CanvasNode>? onFocusFrame;
 
-  const _DecksStudioBody({required this.nodes, required this.selectedNodes});
+  const DecksFormatToolbarStrip({
+    super.key,
+    required this.nodes,
+    required this.selectedNodeIds,
+    required this.onInsertDeckFrame,
+    this.onFocusFrame,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.appTokens;
-    final format = ref.watch(workspaceDeckFormatProvider);
+    final activeFormat = ref.watch(workspaceDeckFormatProvider);
+    final frames = nodes
+        .where(
+          (node) => node.type == NodeType.frame && node.payload is FramePayload,
+        )
+        .toList(growable: false);
 
-    return Padding(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      child: Column(
+    return Container(
+      key: const ValueKey('decks-format-dock-strip'),
+      height: 54,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+      decoration: BoxDecoration(
+        color: tokens.panelElevated,
+        border: Border(
+          top: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+      ),
+      child: Row(
         children: [
-          Wrap(
-            spacing: AppSpacing.xs,
-            runSpacing: AppSpacing.xs,
-            children: [
-              for (final preset in WorkspaceDeckFormat.values)
-                UiPressable(
-                  key: ValueKey('decks-studio-format-${preset.name}'),
-                  borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  onTap: () =>
-                      ref.read(workspaceDeckFormatProvider.notifier).state =
-                          preset,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.xs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: format == preset
-                          ? tokens.accentSoft
-                          : tokens.panelElevated,
-                      borderRadius: BorderRadius.circular(tokens.controlRadius),
-                      border: Border.all(
-                        color: format == preset
-                            ? tokens.accent
-                            : tokens.panelBorder,
-                        width: AppBorder.thin,
-                      ),
-                    ),
-                    child: Text(
-                      '${preset.label} · ${preset.dimensions}',
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: format == preset ? tokens.accent : tokens.text,
-                        fontWeight: format == preset
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+          Text(
+            'DECKS & PRINT',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: tokens.textMuted,
+              fontWeight: FontWeight.w600,
+              letterSpacing: AppTypography.overlineTracking,
+            ),
           ),
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(width: AppSpacing.md),
           Expanded(
-            child: Center(
-              child: AspectRatio(
-                aspectRatio: format.widthPx / format.heightPx,
-                child: Container(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  decoration: BoxDecoration(
-                    color: tokens.panelElevated,
-                    borderRadius: BorderRadius.circular(AppRadius.panel),
-                    border: Border.all(
-                      color: tokens.panelBorder,
-                      width: AppBorder.thin,
-                    ),
-                    boxShadow: AppShadows.dock(
-                      tokens,
-                      dark: Theme.of(context).brightness == Brightness.dark,
-                    ),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(LucideIcons.layers, size: 32, color: tokens.accent),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(
-                        format.label,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              color: tokens.text,
-                              fontWeight: FontWeight.w600,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final preset in WorkspaceDeckFormat.values) ...[
+                    UiPressable(
+                      key: ValueKey('decks-studio-format-${preset.name}'),
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                      onTap: () {
+                        ref.read(workspaceDeckFormatProvider.notifier).state =
+                            preset;
+                        onInsertDeckFrame(preset);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm + 2,
+                          vertical: AppSpacing.xs + 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: activeFormat == preset
+                              ? tokens.accentSoft
+                              : tokens.panel,
+                          borderRadius: BorderRadius.circular(
+                            tokens.controlRadius,
+                          ),
+                          border: Border.all(
+                            color: activeFormat == preset
+                                ? tokens.accent
+                                : tokens.panelBorder,
+                            width: AppBorder.thin,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.plus,
+                              size: 13,
+                              color: activeFormat == preset
+                                  ? tokens.accent
+                                  : tokens.textMuted,
                             ),
-                      ),
-                      const SizedBox(height: AppSpacing.xxs),
-                      Text(
-                        '${format.dimensions} · Ready for slides, banners & social layouts',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: tokens.textMuted,
+                            const SizedBox(width: 5),
+                            Text(
+                              preset.label,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: tokens.text,
+                                    fontWeight: activeFormat == preset
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                            ),
+                          ],
                         ),
                       ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                  ],
+                  if (frames.isNotEmpty) ...[
+                    Container(
+                      width: AppBorder.thin,
+                      height: 20,
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                      ),
+                      color: tokens.panelBorder,
+                    ),
+                    for (var i = 0; i < frames.length; i++) ...[
+                      UiPressable(
+                        onTap: () => onFocusFrame?.call(frames[i]),
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                            vertical: AppSpacing.xs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selectedNodeIds.contains(frames[i].id)
+                                ? tokens.accentSoft
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                            border: Border.all(
+                              color: selectedNodeIds.contains(frames[i].id)
+                                  ? tokens.accent
+                                  : tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                          child: Text(
+                            (frames[i].payload as FramePayload).name,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(color: tokens.text),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
                     ],
-                  ),
-                ),
+                  ],
+                ],
               ),
             ),
           ),
+          UiBadge('${frames.length} slides'),
         ],
       ),
     );
   }
 }
 
-class _TokenRow extends StatelessWidget {
+class _DevTabButton extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _DevTabButton({
+    required this.label,
+    required this.selected,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return UiPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(tokens.controlRadius),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm + 2,
+          vertical: AppSpacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: selected ? tokens.panel : Colors.transparent,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+          border: selected
+              ? Border.all(color: accent.withValues(alpha: 0.4), width: 1)
+              : null,
+        ),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: selected ? tokens.text : tokens.textMuted,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MetricRow extends StatelessWidget {
   final String label;
   final String value;
 
-  const _TokenRow({required this.label, required this.value});
+  const _MetricRow({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
           Text(

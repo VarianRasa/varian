@@ -786,7 +786,12 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     ),
   ];
 
-  String? _paletteCategoryIdFor(CanvasTool tool, {String? modeId}) {
+  String? _paletteCategoryIdFor(
+    CanvasTool tool, {
+    String? modeId,
+    WorkspaceStudioMode studioMode = WorkspaceStudioMode.canvas,
+  }) {
+    if (studioMode != WorkspaceStudioMode.canvas) return null;
     return _dockGroupForTool(tool, modeId: modeId)?.categoryId;
   }
 
@@ -801,6 +806,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   }
 
   ToolItem? _findToolItem(CanvasTool tool) {
+    if (tool == CanvasTool.zoom) {
+      return const ToolItem(CanvasTool.zoom, LucideIcons.zoomIn, 'Zoom (Z)');
+    }
     for (final category in _categories) {
       for (final item in category.items) {
         if (item.tool == tool) return item;
@@ -829,6 +837,58 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       if (category.id == categoryId) return category;
     }
     return null;
+  }
+
+  List<ToolItem> _dockItemsForStudio(
+    ToolMode mode, {
+    required WorkspaceStudioMode studioMode,
+    required CanvasTool activeTool,
+    required bool showCollaborationTools,
+  }) {
+    if (studioMode == WorkspaceStudioMode.canvas) {
+      return _dockItemsForMode(
+        mode,
+        activeTool: activeTool,
+        showCollaborationTools: showCollaborationTools,
+      );
+    }
+
+    final studioTools = switch (studioMode) {
+      WorkspaceStudioMode.drawing => <CanvasTool>[
+        CanvasTool.pen,
+        CanvasTool.brush,
+        CanvasTool.highlight,
+        CanvasTool.eraser,
+        CanvasTool.frame,
+        CanvasTool.rectangle,
+        CanvasTool.text,
+        CanvasTool.drawingPaper,
+      ],
+      WorkspaceStudioMode.motion => <CanvasTool>[
+        CanvasTool.frame,
+        CanvasTool.rectangle,
+        CanvasTool.arrow,
+        CanvasTool.text,
+        CanvasTool.chart,
+        CanvasTool.document,
+      ],
+      WorkspaceStudioMode.dev => <CanvasTool>[
+        CanvasTool.zoom,
+        if (showCollaborationTools) CanvasTool.comment,
+      ],
+      WorkspaceStudioMode.decks => <CanvasTool>[
+        CanvasTool.frame,
+        CanvasTool.rectangle,
+        CanvasTool.text,
+        CanvasTool.stickyNote,
+        CanvasTool.tableGrid,
+        CanvasTool.chart,
+        CanvasTool.fileCard,
+      ],
+      WorkspaceStudioMode.canvas => const <CanvasTool>[],
+    };
+
+    return [for (final tool in studioTools) ?_findToolItem(tool)];
   }
 
   List<ToolItem> _dockItemsForMode(
@@ -864,10 +924,12 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
 
   void _activateTool(ToolItem item, {bool fromFlyout = false}) {
     final targetModeId = _modes.first.id;
+    final studioMode = ref.read(workspaceStudioModeProvider);
     final group = _dockGroupForTool(item.tool, modeId: targetModeId);
     final paletteCategoryId = _paletteCategoryIdFor(
       item.tool,
       modeId: targetModeId,
+      studioMode: studioMode,
     );
 
     setState(() {
@@ -896,9 +958,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     required bool isActive,
     required AppTokens tokens,
   }) {
+    final studioMode = ref.watch(workspaceStudioModeProvider);
     final paletteCategoryId = _paletteCategoryIdFor(
       item.tool,
       modeId: _modes.first.id,
+      studioMode: studioMode,
     );
     final isExpanded =
         paletteCategoryId != null && _expandedCategoryId == paletteCategoryId;
@@ -1260,15 +1324,17 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final navigationTools = _categories
               .firstWhere((category) => category.id == 'pointer')
               .items;
-          final modeItems = _dockItemsForMode(
+          final modeItems = _dockItemsForStudio(
             mode,
+            studioMode: studioMode,
             activeTool: activeTool,
             showCollaborationTools: widget.showCollaborationTools,
           );
           final expandedCategory =
-              (!widget.showCollaborationTools &&
-                  (_expandedCategoryId == 'collab' ||
-                      _expandedCategoryId == 'activities'))
+              studioMode != WorkspaceStudioMode.canvas ||
+                  (!widget.showCollaborationTools &&
+                      (_expandedCategoryId == 'collab' ||
+                          _expandedCategoryId == 'activities'))
               ? null
               : _findFlyoutCategory(_expandedCategoryId);
           final compactModeSelector =

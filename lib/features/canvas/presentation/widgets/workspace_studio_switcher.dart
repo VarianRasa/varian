@@ -56,6 +56,9 @@ class WorkspaceStudioSwitcher extends StatelessWidget {
     final selectedIndex = modes
         .indexOf(selectedMode)
         .clamp(0, modes.length - 1);
+    final activeAccent = selectedMode == WorkspaceStudioMode.dev
+        ? tokens.success
+        : tokens.accent;
     final slideDuration = AppMotion.durationFor(
       context,
       const Duration(milliseconds: 220),
@@ -102,7 +105,7 @@ class WorkspaceStudioSwitcher extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: isDark
                           ? Color.alphaBlend(
-                              tokens.accent.withValues(alpha: 0.20),
+                              activeAccent.withValues(alpha: 0.20),
                               tokens.panel,
                             )
                           : Color.alphaBlend(
@@ -111,7 +114,7 @@ class WorkspaceStudioSwitcher extends StatelessWidget {
                             ),
                       borderRadius: BorderRadius.circular(tokens.controlRadius),
                       border: Border.all(
-                        color: tokens.accent.withValues(
+                        color: activeAccent.withValues(
                           alpha: isDark ? 0.55 : 0.42,
                         ),
                         width: AppBorder.thin,
@@ -138,6 +141,7 @@ class WorkspaceStudioSwitcher extends StatelessWidget {
                       mode: mode,
                       isSelected: mode == selectedMode,
                       tokens: tokens,
+                      activeAccent: activeAccent,
                       width: itemWidth,
                       duration: slideDuration,
                     ),
@@ -155,6 +159,7 @@ class WorkspaceStudioSwitcher extends StatelessWidget {
     required WorkspaceStudioMode mode,
     required bool isSelected,
     required AppTokens tokens,
+    required Color activeAccent,
     required double width,
     required Duration duration,
   }) => UiFollowerSafeTooltip(
@@ -169,7 +174,7 @@ class WorkspaceStudioSwitcher extends StatelessWidget {
         child: UiPressable(
           borderRadius: BorderRadius.circular(tokens.controlRadius),
           hoverColor: tokens.text.withValues(alpha: 0.08),
-          splashColor: tokens.accent.withValues(alpha: 0.14),
+          splashColor: activeAccent.withValues(alpha: 0.14),
           onTap: () => onSelected(mode),
           child: SizedBox(
             key: ValueKey('workspace-studio-tab-${mode.id}'),
@@ -179,7 +184,7 @@ class WorkspaceStudioSwitcher extends StatelessWidget {
               child: TweenAnimationBuilder<Color?>(
                 key: ValueKey('workspace-studio-visual-${mode.id}'),
                 tween: ColorTween(
-                  end: isSelected ? tokens.accent : tokens.textMuted,
+                  end: isSelected ? activeAccent : tokens.textMuted,
                 ),
                 duration: duration,
                 curve: Curves.easeOutCubic,
