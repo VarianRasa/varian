@@ -24,6 +24,7 @@ import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/presentation/notes_editor.dart';
 import 'package:varian/features/notes/presentation/notes_markdown_syntax.dart';
 import 'package:varian/features/notes/presentation/notes_workspace_screen.dart';
+import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 
 import '../../test_app.dart';
@@ -345,6 +346,11 @@ Future<void> _openEditor(
     ProviderScope(
       overrides: [
         workspaceNotesProvider.overrideWith((ref) => notes),
+        obsidianWorkspaceProvider.overrideWith(
+          (ref) =>
+              ObsidianWorkspaceController()
+                ..setViewMode(ObsidianViewMode.split),
+        ),
         if (repository != null)
           workspaceNoteRepositoryProvider.overrideWithValue(repository),
         if (attachmentRepository != null)
@@ -548,7 +554,7 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('note-properties-action')));
     await tester.pumpAndSettle();
-    expect(find.text('private content'), findsOneWidget);
+    expect(find.text('private content'), findsNWidgets(2));
 
     notes.state = notes.state.copyWith(accountId: 'account-b');
     await tester.pumpAndSettle();
@@ -755,7 +761,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [workspaceNotesProvider.overrideWith((ref) => notes)],
+        overrides: [
+          workspaceNotesProvider.overrideWith((ref) => notes),
+          obsidianWorkspaceProvider.overrideWith(
+            (ref) =>
+                ObsidianWorkspaceController()
+                  ..setViewMode(ObsidianViewMode.split),
+          ),
+        ],
         child: testApp(const SizedBox.shrink()),
       ),
     );
@@ -985,17 +998,21 @@ void main() {
       );
       tester.view.physicalSize = const Size(400, 800);
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('note-markdown-preview')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('note-markdown-source')), findsNothing);
       await tester.tap(
         find.byKey(const ValueKey('note-source-preview-toggle')),
       );
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('note-markdown-source')),
+        find.byKey(const ValueKey('note-markdown-preview')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('note-markdown-editor')), findsNothing);
+      await tester.tap(
+        find.byKey(const ValueKey('note-source-preview-toggle')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('note-markdown-editor')),
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('note-markdown-preview')), findsNothing);
@@ -1665,6 +1682,11 @@ $x$
       ProviderScope(
         overrides: [
           workspaceNotesProvider.overrideWith((ref) => notes),
+          obsidianWorkspaceProvider.overrideWith(
+            (ref) =>
+                ObsidianWorkspaceController()
+                  ..setViewMode(ObsidianViewMode.split),
+          ),
           activeDocumentTabControllerProvider.overrideWith(
             (ref) => _FakeTabController(ref),
           ),
@@ -1697,9 +1719,9 @@ $x$
     notes.pendingOpens[targetId]!.last.complete(target);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byKey(const ValueKey('note-markdown-source')), findsOneWidget);
+    expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
     final sourceEditor = tester.widget<shadcn.TextField>(
-      find.byKey(const ValueKey('note-markdown-source')),
+      find.byKey(const ValueKey('note-markdown-editor')),
     );
     expect(sourceEditor.controller!.selection.extentOffset, 0);
     expect(

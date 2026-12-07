@@ -163,7 +163,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
-    expect(find.text('Private content'), findsNWidgets(2));
+    expect(find.text('Private content'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -229,7 +229,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
     expect(result.notes.openCalls, greaterThan(callsBeforeReload));
-    expect(find.text('Private content'), findsNWidgets(2));
+    expect(find.text('Private content'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -254,7 +254,7 @@ void main() {
     expect(find.text('Private Note'), findsOneWidget);
     expect(find.byTooltip('Back to Canvas'), findsOneWidget);
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
-    expect(find.text('Private content'), findsNWidgets(2));
+    expect(find.text('Private content'), findsOneWidget);
     expect(find.text('Workspace'), findsNothing);
     expect(find.byKey(const ValueKey('canvas-undo')), findsNothing);
     expect(result.notes.openCalls, 2);
@@ -287,8 +287,8 @@ void main() {
     final result = await pumpRoute(tester, routeNote: sharedNote);
 
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
-    expect(find.text('Shared project title'), findsOneWidget);
-    expect(find.text('Shared project content'), findsNWidgets(2));
+    expect(find.text('Shared project title'), findsNWidgets(2));
+    expect(find.text('Shared project content'), findsOneWidget);
     expect(
       result.container.read(activeDocumentTabProvider)?.ownerAccountId,
       'account-1',

@@ -688,8 +688,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('workspace-note-note-1')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('notes-all-notes')));
-    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('notes-actions-note-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Move to Research'));
@@ -704,6 +702,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('notes-bookmarks')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('workspace-note-note-1')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('notes-all-notes')));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Folder actions: Research'));
     await tester.pumpAndSettle();
@@ -858,7 +858,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.byTooltip('Export notes'), findsOneWidget);
-    expect(find.text('All notes'), findsNWidgets(2));
+    expect(find.text('All notes'), findsWidgets);
     expect(find.byKey(const ValueKey('workspace-note-note-6')), findsOneWidget);
     expect(find.byKey(const ValueKey('workspace-note-note-2')), findsOneWidget);
     expect(find.byKey(const ValueKey('workspace-note-note-1')), findsOneWidget);
@@ -910,13 +910,16 @@ void main() {
 
     expect(find.text('Backlinks (1)'), findsOneWidget);
     expect(find.text('Source note'), findsWidgets);
-    expect(find.text('Properties'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-tags')));
+    await tester.pumpAndSettle();
+    expect(find.text('Properties'), findsWidgets);
     expect(find.text('status'), findsOneWidget);
-    expect(find.text('active'), findsOneWidget);
+    expect(find.text('active'), findsWidgets);
     expect(find.text('research'), findsWidgets);
-    expect(find.text('Outline'), findsOneWidget);
-    expect(find.text('Main idea'), findsNWidgets(2));
-    expect(find.text('Detail'), findsNWidgets(2));
+    await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-outline')));
+    await tester.pumpAndSettle();
+    expect(find.text('Main idea'), findsWidgets);
+    expect(find.text('Detail'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 

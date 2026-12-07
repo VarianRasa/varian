@@ -195,7 +195,10 @@ void main() {
     final created = WorkspaceNote.fromJson(api.rows.values.single);
     expect(created.ownerUserId, 'notes-smoke-account');
     expect(created.projectId, isNull);
-    expect(find.text('Private'), findsWidgets);
+    expect(
+      find.byKey(ValueKey('workspace-note-${created.id}')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

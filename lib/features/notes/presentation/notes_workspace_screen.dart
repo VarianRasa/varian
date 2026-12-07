@@ -1,34 +1,53 @@
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
+import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
-import 'package:varian/app/localization/app_localizations.dart';
+import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/notes_export_service.dart';
 import 'package:varian/features/notes/data/notes_import_service.dart';
-import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
-import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/data/notes_key_envelope_repository.dart';
 import 'package:varian/features/notes/data/notes_key_manager.dart';
-import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
-import 'package:varian/features/notes/presentation/notes_import_dialog.dart';
-import 'package:varian/features/notes/presentation/notes_recovery_dialog.dart';
+import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
-import 'package:varian/features/notes/presentation/notes_context_panel.dart';
 import 'package:varian/features/notes/presentation/notes_canvas_screen.dart';
-import 'package:varian/features/notes/presentation/notes_organization_panel.dart';
 import 'package:varian/features/notes/presentation/notes_editor.dart';
+import 'package:varian/features/notes/presentation/notes_import_dialog.dart';
+import 'package:varian/features/notes/presentation/notes_recovery_dialog.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_left_sidebar.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_quick_modals.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_ribbon.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_right_sidebar.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_status_bar.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_tab_bar.dart';
 import 'package:varian/features/notes/presentation/workspace_note_scope_change_dialog.dart';
-import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 import 'package:varian/features/notes/state/notes_offline_provider.dart';
-import 'package:varian/data/remote/supabase_service.dart';
+import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
+import 'package:varian/features/notes/state/workspace_notes_provider.dart';
+
+class _QuickSwitcherIntent extends Intent {
+  const _QuickSwitcherIntent();
+}
+
+class _CommandPaletteIntent extends Intent {
+  const _CommandPaletteIntent();
+}
+
+class _ToggleLeftSidebarIntent extends Intent {
+  const _ToggleLeftSidebarIntent();
+}
 
 class NotesWorkspaceScreen extends ConsumerStatefulWidget {
   const NotesWorkspaceScreen({
@@ -39,6 +58,7 @@ class NotesWorkspaceScreen extends ConsumerStatefulWidget {
 
   final String? selectedNoteId;
   final String? selectedAnchorFragment;
+
   @override
   ConsumerState<NotesWorkspaceScreen> createState() =>
       _NotesWorkspaceScreenState();
@@ -50,12 +70,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
   String? selectedTag;
   String? selectedProjectId;
   String? selectedFolderId;
-  bool showContext = true;
+  bool showNarrowContext = false;
+  String? _syncedRouteNoteId;
 
   @override
   void initState() {
     super.initState();
     selectedId = widget.selectedNoteId;
+    _scheduleSyncRouteNote(widget.selectedNoteId);
   }
 
   @override
@@ -63,6 +85,24 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedNoteId != widget.selectedNoteId) {
       selectedId = widget.selectedNoteId;
+      _scheduleSyncRouteNote(widget.selectedNoteId);
+    }
+  }
+
+  void _scheduleSyncRouteNote(String? noteId) {
+    if (_syncedRouteNoteId == noteId) return;
+    _syncedRouteNoteId = noteId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(obsidianWorkspaceProvider.notifier).syncRouteNote(noteId);
+    });
+  }
+
+  void _goBackToCanvas(BuildContext context) {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/');
     }
   }
 
@@ -86,8 +126,37 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
       return;
     }
+    ref.read(obsidianWorkspaceProvider.notifier).syncRouteNote(note.id);
     setState(() => selectedId = note.id);
     context.go('/notes/${Uri.encodeComponent(note.id)}');
+  }
+
+  Future<void> _createAndOpenNote({String title = 'Untitled Note'}) async {
+    final note = await ref
+        .read(workspaceNotesProvider.notifier)
+        .createNote(title: title, projectId: selectedProjectId);
+    if (note != null && mounted) await _openNote(note.id);
+  }
+
+  Future<void> _closeTab(String noteId) async {
+    final nextId = ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .closeTab(noteId);
+    if (nextId != null && nextId != noteId) {
+      await _openNote(nextId);
+    } else {
+      setState(() => selectedId = null);
+      if (mounted) context.go('/notes');
+    }
+  }
+
+  Future<void> _stepHistory(int delta) async {
+    final targetId = ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .stepHistory(delta);
+    if (targetId == null) return;
+    setState(() => selectedId = targetId);
+    context.go('/notes/${Uri.encodeComponent(targetId)}');
   }
 
   Future<void> _moveSelectedNoteScope(
@@ -296,10 +365,194 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     );
   }
 
+  Future<void> _openQuickSwitcher(
+    List<WorkspaceNote> notes,
+    List<WorkspaceNoteFolder> folders,
+  ) async {
+    await showUiDialog<void>(
+      context: context,
+      builder: (_) => ObsidianQuickSwitcherDialog(
+        notes: notes,
+        folders: folders,
+        onSelectNote: (note) => unawaited(_openNote(note.id)),
+        onCreateNote: (title) => unawaited(_createAndOpenNote(title: title)),
+      ),
+    );
+  }
+
+  Future<void> _openCommandPalette({
+    required WorkspaceNotesState state,
+    required List<WorkspaceNote> scopedNotes,
+    required List<WorkspaceNoteFolder> folderList,
+    required String? selectedScopeProjectId,
+    required WorkspaceNote? selected,
+    required bool localOnly,
+    required bool canManageScopeChange,
+  }) async {
+    final obsidian = ref.read(obsidianWorkspaceProvider);
+    final commands = <ObsidianPaletteCommand>[
+      ObsidianPaletteCommand(
+        id: 'new-note',
+        label: 'Create new note',
+        icon: shadcn.LucideIcons.squarePen,
+        onExecute: () => unawaited(_createAndOpenNote()),
+      ),
+      if (state.accountId != null)
+        ObsidianPaletteCommand(
+          id: 'daily-note',
+          label: 'Open daily note',
+          icon: shadcn.LucideIcons.calendarDays,
+          onExecute: () => unawaited(
+            _openDailyNote(
+              localDate: DateTime.now(),
+              projectId: selectedScopeProjectId,
+              accountId: state.accountId!,
+            ),
+          ),
+        ),
+      ObsidianPaletteCommand(
+        id: 'quick-switcher',
+        label: 'Open quick switcher',
+        icon: shadcn.LucideIcons.search,
+        shortcutHint: 'Ctrl+O',
+        onExecute: () => unawaited(_openQuickSwitcher(scopedNotes, folderList)),
+      ),
+      if (selected != null) ...[
+        ObsidianPaletteCommand(
+          id: 'toggle-reading',
+          label: obsidian.viewMode == ObsidianViewMode.reading
+              ? 'Switch to Editing view'
+              : 'Switch to Reading view',
+          icon: obsidian.viewMode == ObsidianViewMode.reading
+              ? shadcn.LucideIcons.pencil
+              : shadcn.LucideIcons.bookOpen,
+          onExecute: () =>
+              ref.read(obsidianWorkspaceProvider.notifier).toggleReadingMode(),
+        ),
+        ObsidianPaletteCommand(
+          id: 'split-mode',
+          label: 'Split Source & Preview',
+          icon: shadcn.LucideIcons.columns2,
+          onExecute: () => ref
+              .read(obsidianWorkspaceProvider.notifier)
+              .setViewMode(ObsidianViewMode.split),
+        ),
+      ],
+      ObsidianPaletteCommand(
+        id: 'toggle-left',
+        label: obsidian.leftSidebarOpen
+            ? 'Hide left sidebar'
+            : 'Show left sidebar',
+        icon: shadcn.LucideIcons.panelLeft,
+        shortcutHint: 'Ctrl+\\',
+        onExecute: () =>
+            ref.read(obsidianWorkspaceProvider.notifier).toggleLeftSidebar(),
+      ),
+      ObsidianPaletteCommand(
+        id: 'toggle-right',
+        label: obsidian.rightSidebarOpen
+            ? 'Hide right sidebar'
+            : 'Show right sidebar',
+        icon: shadcn.LucideIcons.panelRight,
+        onExecute: () =>
+            ref.read(obsidianWorkspaceProvider.notifier).toggleRightSidebar(),
+      ),
+      ObsidianPaletteCommand(
+        id: 'graph',
+        label: 'Open Knowledge Graph',
+        icon: shadcn.LucideIcons.hexagon,
+        onExecute: () => context.go('/notes/graph'),
+      ),
+      if (state.accountId != null)
+        ObsidianPaletteCommand(
+          id: 'canvas-boards',
+          label: 'Open Notes Canvas',
+          icon: shadcn.LucideIcons.layoutGrid,
+          onExecute: () =>
+              context.go(notesCanvasRoute(projectId: selectedScopeProjectId)),
+        ),
+      if (state.accountId != null)
+        ObsidianPaletteCommand(
+          id: 'templates',
+          label: 'Manage Templates',
+          icon: shadcn.LucideIcons.fileText,
+          onExecute: () => _openTemplates(selectedScopeProjectId),
+        ),
+      ObsidianPaletteCommand(
+        id: 'trash',
+        label: 'Open Notes Trash',
+        icon: shadcn.LucideIcons.trash2,
+        onExecute: () => context.go('/notes/trash'),
+      ),
+      ObsidianPaletteCommand(
+        id: 'import',
+        label: 'Import Markdown or ZIP archive',
+        icon: shadcn.LucideIcons.arrowUpToLine,
+        onExecute: () => unawaited(_importNotes(state)),
+      ),
+      if (scopedNotes.isNotEmpty)
+        ObsidianPaletteCommand(
+          id: 'export-zip',
+          label: 'Export Vault as ZIP',
+          icon: shadcn.LucideIcons.arrowDownToLine,
+          onExecute: () => unawaited(_exportNotes(scopedNotes, folderList)),
+        ),
+      if (selected != null && state.accountId != null && canManageScopeChange)
+        ObsidianPaletteCommand(
+          id: 'move-scope',
+          label: CreativeStudioLocalizations.of(context).notesMoveScopeAction,
+          icon: shadcn.LucideIcons.folder,
+          onExecute: () =>
+              unawaited(_moveSelectedNoteScope(selected, state.accountId!)),
+        ),
+      if (!localOnly && state.accountId != null)
+        ObsidianPaletteCommand(
+          id: 'recovery',
+          label: 'Offline recovery',
+          icon: shadcn.LucideIcons.lock,
+          onExecute: () => unawaited(_recoverNotesKey()),
+        ),
+      ObsidianPaletteCommand(
+        id: 'back-canvas',
+        label: 'Back to Canvas Studio',
+        icon: shadcn.LucideIcons.chevronLeft,
+        onExecute: () => _goBackToCanvas(context),
+      ),
+    ];
+
+    await showUiDialog<void>(
+      context: context,
+      builder: (_) => ObsidianCommandPaletteDialog(commands: commands),
+    );
+  }
+
+  String _breadcrumbFor(
+    WorkspaceNote note,
+    List<WorkspaceNoteFolder> folderList,
+    String accountLabel,
+  ) {
+    final segments = <String>[];
+    final folderById = {for (final f in folderList) f.id: f};
+    var folderId = note.folderId;
+    final visited = <String>{};
+    while (folderId != null && visited.add(folderId)) {
+      final folder = folderById[folderId];
+      if (folder == null) break;
+      segments.insert(0, folder.name);
+      folderId = folder.parentFolderId;
+    }
+    final prefix = note.projectId == null
+        ? 'Private Note'
+        : 'Shared project note';
+    if (segments.isEmpty) return '$prefix · $accountLabel / ${note.title}';
+    return '$prefix · ${segments.join(' / ')} / ${note.title}';
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(workspaceNotesProvider, (previous, next) {
       if (previous?.accountId != next.accountId) {
+        ref.read(obsidianWorkspaceProvider.notifier).resetForAccount();
         setState(() {
           selectedId = widget.selectedNoteId;
           selectedTag = null;
@@ -309,7 +562,10 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         });
       }
     });
+
     final state = ref.watch(workspaceNotesProvider);
+    final obsidian = ref.watch(obsidianWorkspaceProvider);
+    final obsidianCtrl = ref.read(obsidianWorkspaceProvider.notifier);
     final activeNotes = state.notes
         .where((note) => note.deletedAt == null)
         .toList(growable: false);
@@ -330,28 +586,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
               note.ownerUserId == state.accountId;
         })
         .toList(growable: false);
-    final folders = state.accountId == null
-        ? const AsyncData<List<WorkspaceNoteFolder>>([])
-        : ref.watch(
-            workspaceScopedNoteFoldersProvider((
-              state.accountId!,
-              selectedScopeProjectId,
-            )),
-          );
-    final pins = state.accountId == null
-        ? const AsyncData<List<WorkspaceNote>>([])
-        : ref.watch(workspacePinnedNotesProvider(state.accountId!));
-    final pinnedNotes = pins.valueOrNull ?? const <WorkspaceNote>[];
-    final pinnedIds = pinnedNotes.map((note) => note.id).toSet();
-    final index = WorkspaceNotesIndex(scopedNotes);
-    final activeTab = ref.watch(activeDocumentTabProvider);
-    final activeTabId =
-        activeTab?.isNote == true &&
-            activeTab!.ownerAccountId == state.accountId
-        ? activeTab.documentId
-        : null;
-    final effectiveSelectedId =
-        widget.selectedNoteId ?? selectedId ?? activeTabId;
+
     GoRouterState? routerState;
     try {
       routerState = GoRouterState.of(context);
@@ -362,40 +597,43 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         ?.split(',')
         .where((id) => id.isNotEmpty)
         .toSet();
-    final isBookmarks = selectedFolderId == notesBookmarksFilterId;
-    final notes =
-        index
-            .search(query)
-            .where((note) => !isBookmarks || pinnedIds.contains(note.id))
-            .where(
-              (note) =>
-                  selectedFolderId == null ||
-                  isBookmarks ||
-                  note.folderId == selectedFolderId,
-            )
-            .where(
-              (note) =>
-                  selectedTag == null ||
-                  parseNoteMarkdownMetadata(
-                    note.markdownContent,
-                  ).tags.contains(selectedTag),
-            )
-            .where((note) => resolveIds == null || resolveIds.contains(note.id))
-            .toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    final recentNotes =
-        selectedFolderId == null &&
-            query.trim().isEmpty &&
-            selectedTag == null &&
-            resolveIds == null
-        ? notes.take(5).toList(growable: false)
-        : const <WorkspaceNote>[];
-    final allNotes = recentNotes.isEmpty
-        ? notes
-        : notes.skip(recentNotes.length).toList(growable: false);
+
+    final folders = state.accountId == null
+        ? const AsyncData<List<WorkspaceNoteFolder>>([])
+        : ref.watch(
+            workspaceScopedNoteFoldersProvider((
+              state.accountId!,
+              selectedScopeProjectId,
+            )),
+          );
+    final folderList = folders.valueOrNull ?? const <WorkspaceNoteFolder>[];
+    final pins = state.accountId == null
+        ? const AsyncData<List<WorkspaceNote>>([])
+        : ref.watch(workspacePinnedNotesProvider(state.accountId!));
+    final index = WorkspaceNotesIndex(scopedNotes);
+
+    final activeTab = ref.watch(activeDocumentTabProvider);
+    final activeTabId =
+        activeTab?.isNote == true &&
+            activeTab!.ownerAccountId == state.accountId
+        ? activeTab.documentId
+        : null;
+    final effectiveSelectedId =
+        widget.selectedNoteId ?? selectedId ?? activeTabId;
     final selected = activeNotes
         .where((n) => n.id == effectiveSelectedId)
         .firstOrNull;
+
+    final openTabNotes = <WorkspaceNote>[];
+    final byId = {for (final n in activeNotes) n.id: n};
+    for (final tabId in obsidian.openTabIds) {
+      final found = byId[tabId];
+      if (found != null) openTabNotes.add(found);
+    }
+    if (selected != null && !openTabNotes.any((n) => n.id == selected.id)) {
+      openTabNotes.add(selected);
+    }
+
     final localOnly =
         ref.watch(workspaceNoteRepositoryProvider) is LocalNotesVaultRepository;
     final scopeChangeAccess =
@@ -409,480 +647,529 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           );
     final canManageScopeChange = scopeChangeAccess.valueOrNull == true;
     final narrow = AppResponsive.isNarrow(context);
-    final compact = MediaQuery.sizeOf(context).width < 1200;
-    Widget noteTile(WorkspaceNote note) => AppInteractiveRow(
-      key: ValueKey('workspace-note-${note.id}'),
-      selected: effectiveSelectedId == note.id,
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.sm,
-      ),
-      onTap: () => _openNote(note.id),
-      child: Row(
-        children: [
-          Expanded(
+    final compact = MediaQuery.sizeOf(context).width < 1100;
+    final showDesktopRightPanel =
+        obsidian.rightSidebarOpen && MediaQuery.sizeOf(context).width >= 800;
+    final tokens = context.appTokens;
+    final accountLabel = state.accountId == null
+        ? 'Guest'
+        : state.accountId == localNotesGuestAccountId
+        ? 'Guest'
+        : 'Account';
+
+    final actionsMenu = UiMenuButton<String>(
+      tooltip: 'More Notes actions',
+      icon: shadcn.LucideIcons.ellipsis,
+      items: [
+        if (narrow && selected != null)
+          UiMenuAction(
+            value: 'toggleContext',
+            label: showNarrowContext ? 'Hide context panel' : 'Context panel',
+            icon: shadcn.LucideIcons.info,
+          ),
+        if (narrow && selected != null)
+          UiMenuAction(
+            value: 'toggleSplit',
+            label: obsidian.viewMode == ObsidianViewMode.split
+                ? 'Single pane mode'
+                : 'Split Source & Preview',
+            icon: shadcn.LucideIcons.columns2,
+          ),
+        if (narrow)
+          const UiMenuAction(
+            value: 'quickSwitcher',
+            label: 'Quick switcher',
+            icon: shadcn.LucideIcons.search,
+          ),
+        if (narrow)
+          const UiMenuAction(
+            value: 'commandPalette',
+            label: 'Command palette',
+            icon: shadcn.LucideIcons.terminal,
+          ),
+        if (narrow)
+          const UiMenuAction(
+            value: 'import',
+            label: 'Import Markdown notes',
+            icon: shadcn.LucideIcons.arrowUpToLine,
+          ),
+        if (narrow)
+          UiMenuAction(
+            value: 'export',
+            label: 'Export notes',
+            icon: shadcn.LucideIcons.arrowDownToLine,
+            enabled: scopedNotes.isNotEmpty,
+          ),
+        if (state.accountId != null && selected != null && canManageScopeChange)
+          UiMenuAction(
+            value: 'moveScope',
+            label: CreativeStudioLocalizations.of(context).notesMoveScopeAction,
+            icon: shadcn.LucideIcons.folder,
+            enabled: !state.loading,
+          ),
+        if (state.accountId != null)
+          const UiMenuAction(
+            value: 'templates',
+            label: 'Manage templates',
+            icon: shadcn.LucideIcons.fileText,
+          ),
+        if (state.accountId != null && (selected != null || narrow))
+          UiMenuAction(
+            value: 'daily',
+            label: 'Daily note',
+            icon: shadcn.LucideIcons.calendarDays,
+            enabled: !state.loading,
+          ),
+        if (!localOnly && state.accountId != null)
+          const UiMenuAction(
+            value: 'recovery',
+            label: 'Offline recovery',
+            icon: shadcn.LucideIcons.lock,
+          ),
+        if (state.accountId != null)
+          const UiMenuAction(
+            value: 'canvas',
+            label: 'Notes Canvas',
+            icon: shadcn.LucideIcons.layoutGrid,
+          ),
+        const UiMenuAction(
+          value: 'graph',
+          label: 'Knowledge graph',
+          icon: shadcn.LucideIcons.hexagon,
+        ),
+        const UiMenuAction(
+          value: 'trash',
+          label: 'Trash',
+          icon: shadcn.LucideIcons.trash2,
+        ),
+      ],
+      onSelected: (action) async {
+        if (action == 'toggleContext') {
+          setState(() => showNarrowContext = !showNarrowContext);
+        } else if (action == 'toggleSplit') {
+          obsidianCtrl.setViewMode(
+            obsidian.viewMode == ObsidianViewMode.split
+                ? ObsidianViewMode.editing
+                : ObsidianViewMode.split,
+          );
+        } else if (action == 'quickSwitcher') {
+          await _openQuickSwitcher(scopedNotes, folderList);
+        } else if (action == 'commandPalette') {
+          await _openCommandPalette(
+            state: state,
+            scopedNotes: scopedNotes,
+            folderList: folderList,
+            selectedScopeProjectId: selectedScopeProjectId,
+            selected: selected,
+            localOnly: localOnly,
+            canManageScopeChange: canManageScopeChange,
+          );
+        } else if (action == 'import') {
+          await _importNotes(state);
+        } else if (action == 'export') {
+          await _exportNotes(scopedNotes, folderList);
+        } else if (action == 'moveScope' &&
+            selected != null &&
+            state.accountId != null &&
+            canManageScopeChange) {
+          await _moveSelectedNoteScope(selected, state.accountId!);
+        } else if (action == 'templates') {
+          _openTemplates(selectedScopeProjectId);
+        } else if (action == 'daily') {
+          final accountId = state.accountId;
+          if (accountId != null) {
+            await _openDailyNote(
+              localDate: DateTime.now(),
+              projectId: selectedScopeProjectId,
+              accountId: accountId,
+            );
+          }
+        } else if (action == 'recovery') {
+          await _recoverNotesKey();
+        } else if (action == 'canvas') {
+          context.go(notesCanvasRoute(projectId: selectedScopeProjectId));
+        } else if (action == 'graph') {
+          context.go('/notes/graph');
+        } else if (action == 'trash') {
+          context.go('/notes/trash');
+        }
+      },
+    );
+
+    final emptyTabCanvas = ColoredBox(
+      key: const ValueKey('obsidian-empty-tab'),
+      color: tokens.canvas,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.xl),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  note.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: context.appTokens.text),
+                Icon(
+                  shadcn.LucideIcons.fileText,
+                  size: 36,
+                  color: tokens.textMuted,
                 ),
+                const SizedBox(height: AppSpacing.md),
                 Text(
-                  note.projectId == null ? 'Private' : 'Shared project',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: context.appTokens.textMuted,
+                  'Varian Notes',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
                   ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  localOnly
+                      ? 'Your notes live privately on this device. Create a page, jump with Ctrl+O, or run any command with Ctrl+P.'
+                      : 'Choose a note from your vault or start a new page.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    UiButton(
+                      onPressed: () => unawaited(_createAndOpenNote()),
+                      prefix: const Icon(shadcn.LucideIcons.plus, size: 15),
+                      child: const Text('New note'),
+                    ),
+                    if (state.accountId != null)
+                      UiButton(
+                        variant: UiButtonVariant.outline,
+                        onPressed: state.loading
+                            ? null
+                            : () => _openDailyNote(
+                                localDate: DateTime.now(),
+                                projectId: selectedScopeProjectId,
+                                accountId: state.accountId!,
+                              ),
+                        prefix: const Icon(
+                          shadcn.LucideIcons.calendarDays,
+                          size: 15,
+                        ),
+                        child: const Text('Daily note'),
+                      ),
+                    UiButton(
+                      variant: UiButtonVariant.ghost,
+                      onPressed: () => unawaited(
+                        _openQuickSwitcher(scopedNotes, folderList),
+                      ),
+                      prefix: const Icon(shadcn.LucideIcons.search, size: 15),
+                      child: const Text('Quick switcher'),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-          if (state.accountId != null)
-            NotesNoteActions(
-              noteId: note.id,
-              accountId: state.accountId!,
-              isPinned: pinnedIds.contains(note.id),
-              folders:
-                  folders.valueOrNull
-                      ?.where((folder) => folder.projectId == note.projectId)
-                      .toList(growable: false) ??
-                  const [],
-            ),
-        ],
+        ),
       ),
     );
-    final library = Column(
+
+    final centerEditorPane = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (state.accountId != null)
-          SizedBox(
-            height: 240,
-            child: NotesOrganizationPanel(
-              accountId: state.accountId!,
-              projectIds: projectIds,
-              selectedProjectId: selectedScopeProjectId,
-              onProjectSelected: (projectId) => setState(() {
-                selectedProjectId = projectId;
-                selectedFolderId = null;
-              }),
-              selectedFolderId: selectedFolderId,
-              onFolderSelected: (folderId) =>
-                  setState(() => selectedFolderId = folderId),
-            ),
-          ),
-        UiTextField(
-          key: const ValueKey('notes-workspace-search'),
-          prefix: const Icon(shadcn.LucideIcons.search),
-          hint: 'Search notes, tags, properties',
-          onChanged: (v) => setState(() => query = v),
-        ),
-        Expanded(
-          child: ListView(
-            children: [
-              if (index.tags.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.xs,
-                  ),
-                  child: Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.xs,
-                    children: [
-                      for (final tag in index.tags)
-                        UiButton(
-                          variant: selectedTag == tag
-                              ? UiButtonVariant.secondary
-                              : UiButtonVariant.outline,
-                          selected: selectedTag == tag,
-                          onPressed: () => setState(
-                            () => selectedTag = selectedTag == tag ? null : tag,
-                          ),
-                          child: Text('#$tag'),
-                        ),
-                    ],
-                  ),
-                ),
-              if (recentNotes.isNotEmpty) ...[
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.lg,
-                    AppSpacing.lg,
-                    AppSpacing.xs,
-                  ),
-                  child: Text('Recent'),
-                ),
-                for (final note in recentNotes) noteTile(note),
-              ],
-              if (allNotes.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.lg,
-                    AppSpacing.lg,
-                    AppSpacing.xs,
-                  ),
-                  child: Text(
-                    resolveIds != null
-                        ? 'Resolve links'
-                        : query.trim().isNotEmpty || selectedTag != null
-                        ? 'Search results'
-                        : 'All notes',
-                  ),
-                ),
-                for (final note in allNotes) noteTile(note),
-              ],
-              if (isBookmarks && pins.isLoading)
-                const Padding(
-                  padding: EdgeInsets.all(AppSpacing.xl),
-                  child: Text('Loading bookmarks…'),
-                ),
-              if (isBookmarks && pins.hasError)
-                const Padding(
-                  padding: EdgeInsets.all(AppSpacing.xl),
-                  child: Text('Could not load bookmarks.'),
-                ),
-              if (notes.isEmpty &&
-                  !(isBookmarks && (pins.isLoading || pins.hasError)))
-                Padding(
-                  padding: const EdgeInsets.all(AppSpacing.xl),
-                  child: Text(
-                    isBookmarks
-                        ? 'No bookmarked notes in this scope.'
-                        : selectedFolderId == null
-                        ? 'No notes match these filters.'
-                        : 'No notes in this folder.',
-                  ),
+        if (!narrow)
+          ObsidianTabBar(
+            routeLabel: widget.selectedNoteId == null
+                ? 'Notes'
+                : selected?.projectId == null
+                ? 'Private Note'
+                : 'Shared project note',
+            openTabs: openTabNotes,
+            activeNoteId: selected?.id,
+            rightSidebarOpen: showDesktopRightPanel,
+            showLeftSidebarButton: !obsidian.leftSidebarOpen,
+            onToggleLeftSidebar: obsidianCtrl.toggleLeftSidebar,
+            onSelectTab: (id) => unawaited(_openNote(id)),
+            onCloseTab: (id) => unawaited(_closeTab(id)),
+            onNewTab: () => unawaited(_createAndOpenNote()),
+            onToggleRightSidebar: obsidianCtrl.toggleRightSidebar,
+            trailingActions: [
+              if (compact) actionsMenu,
+              if (!localOnly && state.accountId != null)
+                UiIconButton(
+                  tooltip: 'Set up or unlock offline Notes',
+                  icon: shadcn.LucideIcons.lock,
+                  onPressed: _recoverNotesKey,
                 ),
             ],
           ),
-        ),
-      ],
-    );
-    final editor = AppAnimatedSection(
-      contentKey: selected?.id ?? 'empty-note',
-      child: selected == null
-          ? UiEmptyState(
-              icon: shadcn.LucideIcons.fileText,
-              title: 'Select a note to open it',
-              message: localOnly
-                  ? 'Notes are stored in your private local vault on this device. Pick a note or start a new page.'
-                  : 'Choose a note from the sidebar or create a new draft.',
-              action: Wrap(
-                spacing: AppSpacing.sm,
-                runSpacing: AppSpacing.sm,
-                alignment: WrapAlignment.center,
-                children: [
-                  UiButton(
-                    onPressed: () async {
-                      final note = await ref
-                          .read(workspaceNotesProvider.notifier)
-                          .createNote();
-                      if (note != null && mounted) await _openNote(note.id);
-                    },
-                    prefix: const Icon(shadcn.LucideIcons.plus, size: 16),
-                    child: const Text('New note'),
-                  ),
-                  if (state.accountId != null)
-                    UiButton(
-                      variant: UiButtonVariant.outline,
-                      onPressed: state.loading
-                          ? null
-                          : () => _openDailyNote(
-                              localDate: DateTime.now(),
-                              projectId: selectedScopeProjectId,
-                              accountId: state.accountId!,
-                            ),
-                      prefix: const Icon(
-                        shadcn.LucideIcons.calendarDays,
-                        size: 16,
-                      ),
-                      child: const Text('Daily note'),
-                    ),
-                ],
-              ),
-            )
-          : NotesEditor(
-              key: ValueKey('workspace-editor-${selected.id}'),
-              noteId: selected.id,
-              anchorFragment: widget.selectedAnchorFragment,
-            ),
-    );
-    return UiPageScaffold(
-      title: Text(
-        widget.selectedNoteId == null
-            ? 'Notes'
-            : selected?.projectId == null
-            ? 'Private Note'
-            : 'Shared project note',
-      ),
-      leading: UiIconButton(
-        tooltip: 'Back to Canvas',
-        onPressed: () {
-          if (context.canPop()) {
-            context.pop();
-          } else {
-            context.go('/');
-          }
-        },
-        icon: shadcn.LucideIcons.chevronLeft,
-      ),
-      actions: [
-        if (!localOnly && state.accountId != null && !narrow)
-          UiIconButton(
-            tooltip: 'Set up or unlock offline Notes',
-            icon: shadcn.LucideIcons.lock,
-            onPressed: _recoverNotesKey,
-          ),
-        if (state.accountId != null &&
-            selected != null &&
-            canManageScopeChange &&
-            !compact)
-          UiIconButton(
-            key: const ValueKey('notes-move-scope-action'),
-            tooltip: CreativeStudioLocalizations.of(
-              context,
-            ).notesMoveScopeAction,
-            icon: shadcn.LucideIcons.folder,
-            onPressed: state.loading
-                ? null
-                : () => _moveSelectedNoteScope(selected, state.accountId!),
-          ),
-        if (!narrow)
-          UiIconButton(
-            tooltip: 'Import Markdown notes',
-            icon: shadcn.LucideIcons.arrowUpToLine,
-            onPressed: () => _importNotes(state),
-          ),
-        if (state.accountId != null && !compact)
-          UiIconButton(
-            key: const ValueKey('notes-canvas-action'),
-            tooltip: 'Notes Canvas',
-            icon: shadcn.LucideIcons.layoutGrid,
-            onPressed: () =>
-                context.go(notesCanvasRoute(projectId: selectedScopeProjectId)),
-          ),
-        if (state.accountId != null && !compact)
-          UiIconButton(
-            key: const ValueKey('notes-templates-action'),
-            tooltip: 'Manage templates',
-            icon: shadcn.LucideIcons.fileText,
-            onPressed: () => _openTemplates(selectedScopeProjectId),
-          ),
-        if (state.accountId != null && !narrow)
-          UiIconButton(
-            key: const ValueKey('notes-daily-note-action'),
-            tooltip: 'Open Daily Note',
-            icon: shadcn.LucideIcons.calendarDays,
-            onPressed: state.loading
-                ? null
-                : () => _openDailyNote(
-                    localDate: DateTime.now(),
-                    projectId: selectedScopeProjectId,
-                    accountId: state.accountId!,
-                  ),
-          ),
-        if (!narrow)
-          UiIconButton(
-            tooltip: 'Export notes',
-            icon: shadcn.LucideIcons.arrowDownToLine,
-            onPressed: scopedNotes.isEmpty
-                ? null
-                : () => _exportNotes(
-                    scopedNotes,
-                    folders.valueOrNull ?? const <WorkspaceNoteFolder>[],
-                  ),
-          ),
-        if (!narrow || selected == null)
-          UiIconButton(
-            tooltip: 'New note',
-            icon: shadcn.LucideIcons.plus,
-            onPressed: () async {
-              final note = await ref
-                  .read(workspaceNotesProvider.notifier)
-                  .createNote();
-              if (note != null && mounted) await _openNote(note.id);
-            },
-          ),
-        if (narrow && selected != null)
-          UiIconButton(
-            tooltip: 'All notes',
-            icon: shadcn.LucideIcons.list,
-            onPressed: () => context.go('/notes'),
-          ),
-        if (compact)
-          UiMenuButton<String>(
-            tooltip: 'More Notes actions',
-            icon: shadcn.LucideIcons.ellipsis,
-            items: [
-              if (narrow)
-                const UiMenuAction(
-                  value: 'import',
-                  label: 'Import Markdown notes',
-                  icon: shadcn.LucideIcons.arrowUpToLine,
-                ),
-              if (narrow)
-                UiMenuAction(
-                  value: 'export',
-                  label: 'Export notes',
-                  icon: shadcn.LucideIcons.arrowDownToLine,
-                  enabled: scopedNotes.isNotEmpty,
-                ),
-              if (state.accountId != null &&
-                  selected != null &&
-                  canManageScopeChange)
-                UiMenuAction(
-                  value: 'moveScope',
-                  label: CreativeStudioLocalizations.of(
+        if (selected != null)
+          ObsidianPaneSubheader(
+            canGoBack: obsidian.canGoBack,
+            canGoForward: obsidian.canGoForward,
+            onGoBack: () => unawaited(_stepHistory(-1)),
+            onGoForward: () => unawaited(_stepHistory(1)),
+            breadcrumb: _breadcrumbFor(selected, folderList, accountLabel),
+            viewMode: obsidian.viewMode,
+            onToggleReadingMode: obsidianCtrl.toggleReadingMode,
+            onSelectViewMode: obsidianCtrl.setViewMode,
+            isSaving: state.savingNoteIds.contains(selected.id),
+            trailingActions: [
+              if (state.accountId != null && canManageScopeChange)
+                UiIconButton(
+                  key: const ValueKey('notes-move-scope-action'),
+                  tooltip: CreativeStudioLocalizations.of(
                     context,
                   ).notesMoveScopeAction,
                   icon: shadcn.LucideIcons.folder,
-                  enabled: !state.loading,
+                  size: UiButtonSize.sm,
+                  onPressed: state.loading
+                      ? null
+                      : () =>
+                            _moveSelectedNoteScope(selected, state.accountId!),
                 ),
-              if (state.accountId != null)
-                const UiMenuAction(
-                  value: 'templates',
-                  label: 'Manage templates',
-                  icon: shadcn.LucideIcons.fileText,
-                ),
-              if (state.accountId != null && (selected != null || narrow))
-                UiMenuAction(
-                  value: 'daily',
-                  label: 'Daily note',
-                  icon: shadcn.LucideIcons.calendarDays,
-                  enabled: !state.loading,
-                ),
-              if (!localOnly && state.accountId != null)
-                const UiMenuAction(
-                  value: 'recovery',
-                  label: 'Offline recovery',
-                  icon: shadcn.LucideIcons.lock,
-                ),
-              if (state.accountId != null)
-                const UiMenuAction(
-                  value: 'canvas',
-                  label: 'Notes Canvas',
-                  icon: shadcn.LucideIcons.layoutGrid,
-                ),
-              const UiMenuAction(
-                value: 'graph',
-                label: 'Knowledge graph',
-                icon: shadcn.LucideIcons.hexagon,
-              ),
-              const UiMenuAction(
-                value: 'trash',
-                label: 'Trash',
-                icon: shadcn.LucideIcons.trash2,
-              ),
             ],
-            onSelected: (action) async {
-              if (action == 'import') {
-                await _importNotes(state);
-              } else if (action == 'export') {
-                await _exportNotes(
-                  scopedNotes,
-                  folders.valueOrNull ?? const <WorkspaceNoteFolder>[],
-                );
-              } else if (action == 'moveScope' &&
-                  selected != null &&
-                  state.accountId != null &&
-                  canManageScopeChange) {
-                await _moveSelectedNoteScope(selected, state.accountId!);
-              } else if (action == 'templates') {
-                _openTemplates(selectedScopeProjectId);
-              } else if (action == 'daily') {
-                final accountId = state.accountId;
-                if (accountId != null) {
-                  await _openDailyNote(
-                    localDate: DateTime.now(),
-                    projectId: selectedScopeProjectId,
-                    accountId: accountId,
-                  );
-                }
-              } else if (action == 'recovery') {
-                await _recoverNotesKey();
-              } else if (action == 'canvas') {
-                context.go(notesCanvasRoute(projectId: selectedScopeProjectId));
-              } else if (action == 'graph') {
-                context.go('/notes/graph');
-              } else if (action == 'trash') {
-                context.go('/notes/trash');
-              }
-            },
-          )
-        else ...[
-          UiIconButton(
-            tooltip: 'Knowledge graph',
-            icon: shadcn.LucideIcons.hexagon,
-            onPressed: () => context.go('/notes/graph'),
           ),
-          UiIconButton(
-            tooltip: 'Trash',
-            icon: shadcn.LucideIcons.trash2,
-            onPressed: () => context.go('/notes/trash'),
-          ),
-        ],
-        if (narrow && selected != null)
-          UiIconButton(
-            tooltip: 'Context panel',
-            icon: shadcn.LucideIcons.info,
-            onPressed: () => setState(() => showContext = !showContext),
-            selected: showContext,
-          ),
+        Expanded(
+          child: selected == null
+              ? emptyTabCanvas
+              : NotesEditor(
+                  key: ValueKey('workspace-editor-${selected.id}'),
+                  noteId: selected.id,
+                  anchorFragment: widget.selectedAnchorFragment,
+                  embeddedInWorkspace: true,
+                ),
+        ),
       ],
-      child: narrow
-          ? selected == null
-                ? Padding(
-                    padding: AppResponsive.pagePadding(context),
-                    child: library,
-                  )
+    );
+
+    final leftSidebar = ObsidianLeftSidebar(
+      accountId: state.accountId,
+      accountLabel: accountLabel,
+      isLocalVault: localOnly,
+      activeTab: obsidian.leftTab,
+      onSelectTab: obsidianCtrl.setLeftTab,
+      scopedNotes: scopedNotes,
+      resolveIds: resolveIds,
+      folders: folders,
+      pinnedNotes: pins,
+      selectedNoteId: selected?.id,
+      selectedProjectId: selectedScopeProjectId,
+      projectIds: projectIds,
+      onProjectSelected: (projectId) => setState(() {
+        selectedProjectId = projectId;
+        selectedFolderId = null;
+      }),
+      selectedFolderId: selectedFolderId,
+      onFolderSelected: (folderId) =>
+          setState(() => selectedFolderId = folderId),
+      collapsedFolderIds: obsidian.collapsedFolderIds,
+      onToggleFolderCollapsed: obsidianCtrl.toggleFolderCollapsed,
+      onToggleCollapseAll: obsidianCtrl.toggleCollapseAll,
+      sortAlphabetical: obsidian.sortAlphabetical,
+      onToggleSort: obsidianCtrl.toggleSortOrder,
+      query: query,
+      onQueryChanged: (v) => setState(() => query = v),
+      selectedTag: selectedTag,
+      onTagSelected: (tag) => setState(() => selectedTag = tag),
+      onOpenNote: (id) => unawaited(_openNote(id)),
+      onNewNote: () => unawaited(_createAndOpenNote()),
+      onImportNotes: () => unawaited(_importNotes(state)),
+      onExportVault: scopedNotes.isEmpty
+          ? null
+          : () => unawaited(_exportNotes(scopedNotes, folderList)),
+      onOpenTemplates: () => _openTemplates(selectedScopeProjectId),
+      onOpenTrash: () => context.go('/notes/trash'),
+    );
+
+    final body = narrow
+        ? UiPageScaffold(
+            title: Text(
+              widget.selectedNoteId == null
+                  ? 'Notes'
+                  : selected?.projectId == null
+                  ? 'Private Note'
+                  : 'Shared project note',
+            ),
+            leading: UiIconButton(
+              tooltip: 'Back to Canvas',
+              onPressed: () => _goBackToCanvas(context),
+              icon: shadcn.LucideIcons.chevronLeft,
+            ),
+            actions: [
+              if (selected == null)
+                UiIconButton(
+                  tooltip: 'New note',
+                  icon: shadcn.LucideIcons.plus,
+                  onPressed: () => unawaited(_createAndOpenNote()),
+                ),
+              if (selected != null)
+                UiIconButton(
+                  tooltip: 'All notes',
+                  icon: shadcn.LucideIcons.list,
+                  onPressed: () => context.go('/notes'),
+                ),
+              actionsMenu,
+            ],
+            childPad: false,
+            child: selected == null
+                ? leftSidebar
                 : Column(
                     children: [
-                      Expanded(child: editor),
-                      if (showContext)
+                      Expanded(child: centerEditorPane),
+                      if (showNarrowContext)
                         SizedBox(
-                          height: 220,
-                          child: NotesContextPanel(
+                          height: 240,
+                          child: ObsidianRightSidebar(
                             note: selected,
                             index: index,
-                            onOpen: (n) => _openNote(n.id),
+                            activeTab: obsidian.rightTab,
+                            onSelectTab: obsidianCtrl.setRightTab,
+                            onOpenNote: (n) => unawaited(_openNote(n.id)),
                           ),
                         ),
                     ],
-                  )
-          : Row(
-              children: [
-                SizedBox(
-                  width: 264,
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.lg),
-                    child: library,
                   ),
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(child: editor),
-                if (showContext && selected != null)
-                  Container(
-                    width: 320,
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: BorderSide(
-                          color: context.appTokens.panelBorder,
-                          width: AppBorder.thin,
+          )
+        : Scaffold(
+            backgroundColor: tokens.canvas,
+            body: SafeArea(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ObsidianRibbon(
+                          leftSidebarOpen: obsidian.leftSidebarOpen,
+                          onToggleLeftSidebar: obsidianCtrl.toggleLeftSidebar,
+                          onQuickSwitcher: () => unawaited(
+                            _openQuickSwitcher(scopedNotes, folderList),
+                          ),
+                          onNewNote: () => unawaited(_createAndOpenNote()),
+                          onDailyNote: state.accountId == null
+                              ? null
+                              : () => unawaited(
+                                  _openDailyNote(
+                                    localDate: DateTime.now(),
+                                    projectId: selectedScopeProjectId,
+                                    accountId: state.accountId!,
+                                  ),
+                                ),
+                          onOpenGraph: () => context.go('/notes/graph'),
+                          onOpenCanvasBoards: () => context.go(
+                            notesCanvasRoute(projectId: selectedScopeProjectId),
+                          ),
+                          onOpenTemplates: () =>
+                              _openTemplates(selectedScopeProjectId),
+                          onCommandPalette: () => unawaited(
+                            _openCommandPalette(
+                              state: state,
+                              scopedNotes: scopedNotes,
+                              folderList: folderList,
+                              selectedScopeProjectId: selectedScopeProjectId,
+                              selected: selected,
+                              localOnly: localOnly,
+                              canManageScopeChange: canManageScopeChange,
+                            ),
+                          ),
+                          onOpenTrash: () => context.go('/notes/trash'),
+                          onBackToCanvas: () => _goBackToCanvas(context),
+                          loading: state.loading,
                         ),
+                        if (obsidian.leftSidebarOpen) leftSidebar,
+                        Expanded(child: centerEditorPane),
+                        if (showDesktopRightPanel)
+                          ObsidianRightSidebar(
+                            note: selected,
+                            index: index,
+                            activeTab: obsidian.rightTab,
+                            onSelectTab: obsidianCtrl.setRightTab,
+                            onOpenNote: (n) => unawaited(_openNote(n.id)),
+                          ),
+                      ],
+                    ),
+                  ),
+                  ObsidianStatusBar(
+                    accountLabel: accountLabel,
+                    isLocalVault: localOnly,
+                    activeNote: selected,
+                    backlinkCount: selected == null
+                        ? 0
+                        : index.backlinksFor(selected.id).length,
+                    viewMode: obsidian.viewMode,
+                    onBacklinksTap: () =>
+                        obsidianCtrl.setRightTab(ObsidianRightTab.backlinks),
+                    onToggleViewMode: obsidianCtrl.toggleReadingMode,
+                    onOpenQuickSwitcher: () =>
+                        unawaited(_openQuickSwitcher(scopedNotes, folderList)),
+                    onOpenCommandPalette: () => unawaited(
+                      _openCommandPalette(
+                        state: state,
+                        scopedNotes: scopedNotes,
+                        folderList: folderList,
+                        selectedScopeProjectId: selectedScopeProjectId,
+                        selected: selected,
+                        localOnly: localOnly,
+                        canManageScopeChange: canManageScopeChange,
                       ),
                     ),
-                    child: NotesContextPanel(
-                      note: selected,
-                      index: index,
-                      onOpen: (n) => _openNote(n.id),
-                    ),
+                    onBackToCanvas: () => _goBackToCanvas(context),
                   ),
-              ],
+                ],
+              ),
             ),
+          );
+
+    return Shortcuts(
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.keyO, control: true):
+            _QuickSwitcherIntent(),
+        SingleActivator(LogicalKeyboardKey.keyO, meta: true):
+            _QuickSwitcherIntent(),
+        SingleActivator(LogicalKeyboardKey.keyP, control: true):
+            _CommandPaletteIntent(),
+        SingleActivator(LogicalKeyboardKey.keyP, meta: true):
+            _CommandPaletteIntent(),
+        SingleActivator(LogicalKeyboardKey.backslash, control: true):
+            _ToggleLeftSidebarIntent(),
+        SingleActivator(LogicalKeyboardKey.backslash, meta: true):
+            _ToggleLeftSidebarIntent(),
+      },
+      child: Actions(
+        actions: <Type, Action<Intent>>{
+          _QuickSwitcherIntent: CallbackAction<_QuickSwitcherIntent>(
+            onInvoke: (_) {
+              unawaited(_openQuickSwitcher(scopedNotes, folderList));
+              return null;
+            },
+          ),
+          _CommandPaletteIntent: CallbackAction<_CommandPaletteIntent>(
+            onInvoke: (_) {
+              unawaited(
+                _openCommandPalette(
+                  state: state,
+                  scopedNotes: scopedNotes,
+                  folderList: folderList,
+                  selectedScopeProjectId: selectedScopeProjectId,
+                  selected: selected,
+                  localOnly: localOnly,
+                  canManageScopeChange: canManageScopeChange,
+                ),
+              );
+              return null;
+            },
+          ),
+          _ToggleLeftSidebarIntent: CallbackAction<_ToggleLeftSidebarIntent>(
+            onInvoke: (_) {
+              obsidianCtrl.toggleLeftSidebar();
+              return null;
+            },
+          ),
+        },
+        child: body,
+      ),
     );
   }
 }

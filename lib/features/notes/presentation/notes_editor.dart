@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/responsive.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/assets/data/asset_service.dart'
@@ -33,6 +32,7 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/features/notes/presentation/notes_history_panel.dart';
 import 'package:varian/features/notes/presentation/notes_markdown_syntax.dart';
 import 'package:varian/features/notes/presentation/notes_properties_panel.dart';
+import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:go_router/go_router.dart';
@@ -64,6 +64,7 @@ class NotesEditor extends ConsumerStatefulWidget {
     this.anchorFragment,
     this.exportFileSaver,
     this.attachmentPicker,
+    this.embeddedInWorkspace = false,
     super.key,
   });
 
@@ -71,6 +72,7 @@ class NotesEditor extends ConsumerStatefulWidget {
   final String? anchorFragment;
   final ExportFileSaver? exportFileSaver;
   final NotesAttachmentPicker? attachmentPicker;
+  final bool embeddedInWorkspace;
 
   @override
   ConsumerState<NotesEditor> createState() => _NotesEditorState();
@@ -88,7 +90,6 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
   Timer? _saveTimer;
   WorkspaceNote? _note;
   WorkspaceNote? _conflictRemote;
-  bool _sourceMode = false;
   bool _dirty = false;
   bool _historyOpen = false;
   bool _historyLoading = false;
@@ -1537,7 +1538,9 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
     for (var line = 0; line < anchor.line; line++) {
       offset += lines[line].length + 1;
     }
-    _sourceMode = true;
+    ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .setViewMode(ObsidianViewMode.editing);
     _anchorNavigationMessage = null;
     _settingControllers = true;
     _markdownController.value = _markdownController.value.copyWith(
@@ -2113,7 +2116,178 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
       );
     }
     final tokens = context.appTokens;
-    final narrow = AppResponsive.isNarrow(context);
+    final viewMode = ref.watch(obsidianWorkspaceProvider).viewMode;
+    final isReading = viewMode == ObsidianViewMode.reading;
+    final isSplit = viewMode == ObsidianViewMode.split;
+    final metadata = parseNoteMarkdownMetadata(_markdownController.text);
+    final yamlMap = metadata.yaml is Map ? metadata.yaml as Map : null;
+
+    Widget obsidianDocumentFrame(Widget child) => ColoredBox(
+      color: tokens.canvas,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 740),
+          child: child,
+        ),
+      ),
+    );
+
+    final documentHeader = Padding(
+      padding: EdgeInsets.fromLTRB(
+        isSplit ? AppSpacing.md : AppSpacing.xl,
+        AppSpacing.lg,
+        isSplit ? AppSpacing.md : AppSpacing.xl,
+        AppSpacing.xs,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          shadcn.TextField(
+            key: const ValueKey('note-title-field'),
+            controller: _titleController,
+            placeholder: const Text('Untitled'),
+            border: const Border.fromBorderSide(BorderSide.none),
+            filled: false,
+            padding: EdgeInsets.zero,
+            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+              color: tokens.text,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.02,
+            ),
+            textInputAction: TextInputAction.done,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              UiButton(
+                key: const ValueKey('note-properties-action'),
+                onPressed: _openProperties,
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                prefix: Icon(
+                  shadcn.LucideIcons.slidersHorizontal,
+                  size: 13,
+                  color: tokens.textMuted,
+                ),
+                child: Text(
+                  yamlMap != null && yamlMap.isNotEmpty
+                      ? 'Properties (${yamlMap.length})'
+                      : 'Add property',
+                ),
+              ),
+              UiIconButton(
+                key: const ValueKey('note-template-insert-action'),
+                tooltip: 'Insert template',
+                onPressed: _insertTemplate,
+                icon: shadcn.LucideIcons.plus,
+                size: UiButtonSize.sm,
+              ),
+              if (!widget.embeddedInWorkspace)
+                UiIconButton(
+                  key: const ValueKey('note-source-preview-toggle'),
+                  tooltip: isReading
+                      ? 'Switch to Editing view'
+                      : 'Switch to Reading view',
+                  onPressed: () => ref
+                      .read(obsidianWorkspaceProvider.notifier)
+                      .toggleReadingMode(),
+                  icon: isReading
+                      ? shadcn.LucideIcons.pencil
+                      : shadcn.LucideIcons.bookOpen,
+                  selected: isReading,
+                ),
+              UiIconButton(
+                key: const ValueKey('note-history-action'),
+                tooltip: _historyOpen ? 'Hide history' : 'Show history',
+                onPressed: _toggleHistory,
+                icon: shadcn.LucideIcons.clock,
+                selected: _historyOpen,
+              ),
+              UiIconButton(
+                key: const ValueKey('note-export-action'),
+                tooltip: 'Export Markdown',
+                onPressed: _exportNote,
+                icon: shadcn.LucideIcons.arrowDownToLine,
+              ),
+              UiIconButton(
+                key: const ValueKey('note-delete-action'),
+                tooltip: 'Move to Trash',
+                onPressed: _confirmDelete,
+                icon: shadcn.LucideIcons.trash2,
+              ),
+              if (!widget.embeddedInWorkspace) ...[
+                if (notesState.savingNoteIds.contains(_note!.id))
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                    child: UiProgressIndicator(
+                      semanticsLabel: 'Saving note',
+                      size: 14,
+                    ),
+                  )
+                else if (_dirty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.xs,
+                    ),
+                    child: Text(
+                      'Unsaved',
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          if (yamlMap != null && yamlMap.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: InkWell(
+                onTap: _openProperties,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: AppSpacing.xs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.panel,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Wrap(
+                    spacing: AppSpacing.md,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      for (final entry in yamlMap.entries.take(6))
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${entry.key}: ',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(color: tokens.textMuted),
+                            ),
+                            Text(
+                              '${entry.value}',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(color: tokens.text),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
     final editorContent = Shortcuts(
       shortcuts: <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.keyB, control: true):
@@ -2165,92 +2339,7 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              decoration: BoxDecoration(
-                color: tokens.panel,
-                border: Border(bottom: BorderSide(color: tokens.panelBorder)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: shadcn.TextField(
-                      key: const ValueKey('note-title-field'),
-                      controller: _titleController,
-                      placeholder: const Text('Untitled Note'),
-                      border: const Border.fromBorderSide(BorderSide.none),
-                      filled: false,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xs,
-                      ),
-                      style: Theme.of(context).textTheme.titleSmall,
-                      textInputAction: TextInputAction.done,
-                    ),
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('note-template-insert-action'),
-                    tooltip: 'Insert template',
-                    onPressed: _insertTemplate,
-                    icon: shadcn.LucideIcons.plus,
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('note-properties-action'),
-                    tooltip: 'Edit Properties',
-                    onPressed: _openProperties,
-                    icon: shadcn.LucideIcons.slidersHorizontal,
-                  ),
-                  if (narrow)
-                    UiIconButton(
-                      key: const ValueKey('note-source-preview-toggle'),
-                      tooltip: _sourceMode
-                          ? 'Show Markdown preview'
-                          : 'Edit Markdown source',
-                      onPressed: () =>
-                          setState(() => _sourceMode = !_sourceMode),
-                      icon: _sourceMode
-                          ? shadcn.LucideIcons.eye
-                          : shadcn.LucideIcons.code,
-                    ),
-                  UiIconButton(
-                    key: const ValueKey('note-history-action'),
-                    tooltip: _historyOpen ? 'Hide history' : 'Show history',
-                    onPressed: _toggleHistory,
-                    icon: shadcn.LucideIcons.clock,
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('note-export-action'),
-                    tooltip: 'Export Markdown',
-                    onPressed: _exportNote,
-                    icon: shadcn.LucideIcons.arrowDownToLine,
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('note-delete-action'),
-                    tooltip: 'Move to Trash',
-                    onPressed: _confirmDelete,
-                    icon: shadcn.LucideIcons.trash2,
-                  ),
-                  if (notesState.savingNoteIds.contains(_note!.id))
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                      child: UiProgressIndicator(
-                        semanticsLabel: 'Saving note',
-                        size: 16,
-                      ),
-                    )
-                  else if (_dirty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xs,
-                      ),
-                      child: Text(
-                        'Unsaved',
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                    ),
-                ],
-              ),
-            ),
+            isSplit ? documentHeader : obsidianDocumentFrame(documentHeader),
             if (_historyOpen)
               NotesHistoryPanel(
                 versions: _versions,
@@ -2403,206 +2492,265 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
                   ),
                 ),
               ),
-            if (!narrow || _sourceMode)
-              SizedBox(
-                height: AppControlSize.minimumHitTarget,
-                child: Row(
-                  children: [
-                    UiIconButton(
-                      key: const ValueKey('markdown-bold-action'),
-                      tooltip: 'Bold',
-                      onPressed: () => _applyMarkdown('**', '**'),
-                      icon: shadcn.LucideIcons.bold,
+            if (!isReading) ...[
+              (() {
+                final formattingStrip = SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      UiIconButton(
+                        key: const ValueKey('markdown-bold-action'),
+                        tooltip: 'Bold',
+                        onPressed: () => _applyMarkdown('**', '**'),
+                        icon: shadcn.LucideIcons.bold,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-italic-action'),
+                        tooltip: 'Italic',
+                        onPressed: () => _applyMarkdown('*', '*'),
+                        icon: shadcn.LucideIcons.italic,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-undo-action'),
+                        tooltip: 'Undo',
+                        onPressed: _markdownUndoStack.isEmpty
+                            ? null
+                            : _undoMarkdown,
+                        icon: shadcn.LucideIcons.undo,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-redo-action'),
+                        tooltip: 'Redo',
+                        onPressed: _markdownRedoStack.isEmpty
+                            ? null
+                            : _redoMarkdown,
+                        icon: shadcn.LucideIcons.redo,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-heading-action'),
+                        tooltip: 'Heading',
+                        onPressed: () => _applyMarkdown('## ', ''),
+                        icon: shadcn.LucideIcons.type,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('note-attachment-insert-action'),
+                        tooltip: 'Attach image or PDF',
+                        onPressed: _uploadingAttachment
+                            ? null
+                            : _insertNoteAttachment,
+                        icon: shadcn.LucideIcons.paperclip,
+                        iconWidget: _uploadingAttachment
+                            ? const UiProgressIndicator(size: 16)
+                            : const Icon(shadcn.LucideIcons.paperclip),
+                      ),
+                    ],
+                  ),
+                );
+                if (isSplit) {
+                  return Container(
+                    height: AppControlSize.minimumHitTarget,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
                     ),
-                    UiIconButton(
-                      key: const ValueKey('markdown-italic-action'),
-                      tooltip: 'Italic',
-                      onPressed: () => _applyMarkdown('*', '*'),
-                      icon: shadcn.LucideIcons.italic,
+                    child: formattingStrip,
+                  );
+                }
+                return obsidianDocumentFrame(
+                  Container(
+                    margin: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.xl,
                     ),
-                    UiIconButton(
-                      key: const ValueKey('markdown-undo-action'),
-                      tooltip: 'Undo',
-                      onPressed: _markdownUndoStack.isEmpty
-                          ? null
-                          : _undoMarkdown,
-                      icon: shadcn.LucideIcons.undo,
-                    ),
-                    UiIconButton(
-                      key: const ValueKey('markdown-redo-action'),
-                      tooltip: 'Redo',
-                      onPressed: _markdownRedoStack.isEmpty
-                          ? null
-                          : _redoMarkdown,
-                      icon: shadcn.LucideIcons.redo,
-                    ),
-                    UiIconButton(
-                      key: const ValueKey('markdown-heading-action'),
-                      tooltip: 'Heading',
-                      onPressed: () => _applyMarkdown('## ', ''),
-                      icon: shadcn.LucideIcons.type,
-                    ),
-                    UiIconButton(
-                      key: const ValueKey('note-attachment-insert-action'),
-                      tooltip: 'Attach image or PDF',
-                      onPressed: _uploadingAttachment
-                          ? null
-                          : _insertNoteAttachment,
-                      icon: shadcn.LucideIcons.paperclip,
-                      iconWidget: _uploadingAttachment
-                          ? const UiProgressIndicator(size: 18)
-                          : const Icon(shadcn.LucideIcons.paperclip),
-                    ),
-                  ],
-                ),
-              ),
-            if (_wikiQuery != null && (!narrow || _sourceMode))
-              SizedBox(
-                height:
-                    (_wikiSuggestions(notesState.notes).length.clamp(1, 4) * 48)
-                        .toDouble(),
-                child: ColoredBox(
-                  color: tokens.panel,
-                  child: _wikiSuggestions(notesState.notes).isEmpty
-                      ? _wikiQuery!.trim().isEmpty
-                            ? const Center(child: Text('No matching notes'))
-                            : AppInteractiveRow(
-                                key: const ValueKey(
-                                  'wiki-create-target-action',
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.md,
-                                  vertical: AppSpacing.sm,
-                                ),
-                                onTap: _wikiCreateInFlight
-                                    ? null
-                                    : _createWikiTarget,
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      shadcn.LucideIcons.copy,
-                                      size: AppIconSize.regular,
-                                      color: tokens.textMuted,
-                                    ),
-                                    const SizedBox(width: AppSpacing.md),
-                                    Expanded(
-                                      child: Text(
-                                        'Create "${_wikiQuery!.trim()}"',
-                                        style: TextStyle(color: tokens.text),
-                                      ),
-                                    ),
-                                    if (_wikiCreateInFlight)
-                                      const UiProgressIndicator(size: 18),
-                                  ],
-                                ),
-                              )
-                      : ListView(
-                          padding: EdgeInsets.zero,
-                          children: [
-                            for (final suggestion in _wikiSuggestions(
-                              notesState.notes,
-                            ))
-                              AppInteractiveRow(
-                                key: ValueKey(
-                                  'wiki-suggestion-${suggestion.id}',
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.md,
-                                  vertical: AppSpacing.sm,
-                                ),
-                                onTap: () => _insertWikiLink(suggestion),
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      shadcn.LucideIcons.fileText,
-                                      size: AppIconSize.regular,
-                                      color: tokens.textMuted,
-                                    ),
-                                    const SizedBox(width: AppSpacing.md),
-                                    Expanded(
-                                      child: Text(
-                                        suggestion.title,
-                                        style: TextStyle(color: tokens.text),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                          ],
+                    height: AppControlSize.minimumHitTarget + AppBorder.thin,
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: tokens.panelBorder.withValues(alpha: 0.5),
+                          width: AppBorder.thin,
                         ),
+                      ),
+                    ),
+                    child: formattingStrip,
+                  ),
+                );
+              })(),
+            ],
+            if (_wikiQuery != null && !isReading)
+              obsidianDocumentFrame(
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isSplit ? AppSpacing.md : AppSpacing.xl,
+                  ),
+                  child: SizedBox(
+                    height:
+                        (_wikiSuggestions(notesState.notes).length.clamp(1, 4) *
+                                48)
+                            .toDouble(),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: tokens.panelElevated,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: _wikiSuggestions(notesState.notes).isEmpty
+                          ? _wikiQuery!.trim().isEmpty
+                                ? const Center(child: Text('No matching notes'))
+                                : AppInteractiveRow(
+                                    key: const ValueKey(
+                                      'wiki-create-target-action',
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.md,
+                                      vertical: AppSpacing.sm,
+                                    ),
+                                    onTap: _wikiCreateInFlight
+                                        ? null
+                                        : _createWikiTarget,
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          shadcn.LucideIcons.copy,
+                                          size: AppIconSize.regular,
+                                          color: tokens.textMuted,
+                                        ),
+                                        const SizedBox(width: AppSpacing.md),
+                                        Expanded(
+                                          child: Text(
+                                            'Create "${_wikiQuery!.trim()}"',
+                                            style: TextStyle(
+                                              color: tokens.text,
+                                            ),
+                                          ),
+                                        ),
+                                        if (_wikiCreateInFlight)
+                                          const UiProgressIndicator(size: 18),
+                                      ],
+                                    ),
+                                  )
+                          : ListView(
+                              padding: EdgeInsets.zero,
+                              children: [
+                                for (final suggestion in _wikiSuggestions(
+                                  notesState.notes,
+                                ))
+                                  AppInteractiveRow(
+                                    key: ValueKey(
+                                      'wiki-suggestion-${suggestion.id}',
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.md,
+                                      vertical: AppSpacing.sm,
+                                    ),
+                                    onTap: () => _insertWikiLink(suggestion),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          shadcn.LucideIcons.fileText,
+                                          size: AppIconSize.regular,
+                                          color: tokens.textMuted,
+                                        ),
+                                        const SizedBox(width: AppSpacing.md),
+                                        Expanded(
+                                          child: Text(
+                                            suggestion.title,
+                                            style: TextStyle(
+                                              color: tokens.text,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                    ),
+                  ),
                 ),
               ),
             Expanded(
-              child: _sourceMode
-                  ? shadcn.TextField(
-                      key: const ValueKey('note-markdown-source'),
-                      controller: _markdownController,
-                      focusNode: _markdownFocusNode,
-                      undoController: _markdownUndoController,
-                      expands: true,
-                      maxLines: null,
-                      minLines: null,
-                      textAlignVertical: TextAlignVertical.top,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        height: 1.55,
-                      ),
-                      border: const Border.fromBorderSide(BorderSide.none),
-                      filled: false,
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      placeholder: const Text('# Start writing in Markdown…'),
-                    )
-                  : narrow
-                  ? Markdown(
-                      key: const ValueKey('note-markdown-preview'),
-                      data: _renderNotePreviewMarkdown(notesState.notes),
-                      selectable: true,
-                      imageBuilder: _notePreviewImage,
-                      blockSyntaxes: const [NotesBlockMathSyntax()],
-                      inlineSyntaxes: [NotesInlineMathSyntax()],
-                      builders: notesMarkdownElementBuilders,
-                      onTapLink: (text, href, title) => _openPreviewLink(href),
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                    )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: shadcn.TextField(
-                            key: const ValueKey('note-markdown-editor'),
-                            controller: _markdownController,
-                            focusNode: _markdownFocusNode,
-                            undoController: _markdownUndoController,
-                            expands: true,
-                            maxLines: null,
-                            minLines: null,
-                            textAlignVertical: TextAlignVertical.top,
-                            style: const TextStyle(height: 1.55),
-                            border: const Border.fromBorderSide(
-                              BorderSide.none,
-                            ),
-                            filled: false,
-                            padding: const EdgeInsets.all(AppSpacing.lg),
-                            placeholder: const Text('Write your note…'),
-                          ),
-                        ),
-                        VerticalDivider(width: 1, color: tokens.panelBorder),
-                        Expanded(
-                          child: Markdown(
-                            key: const ValueKey('note-markdown-preview'),
-                            data: _renderNotePreviewMarkdown(notesState.notes),
-                            selectable: true,
-                            imageBuilder: _notePreviewImage,
-                            blockSyntaxes: const [NotesBlockMathSyntax()],
-                            inlineSyntaxes: [NotesInlineMathSyntax()],
-                            builders: notesMarkdownElementBuilders,
-                            onTapLink: (text, href, title) =>
-                                _openPreviewLink(href),
-                            padding: const EdgeInsets.all(AppSpacing.lg),
-                          ),
-                        ),
-                      ],
+              child: switch (viewMode) {
+                ObsidianViewMode.editing => obsidianDocumentFrame(
+                  shadcn.TextField(
+                    key: const ValueKey('note-markdown-editor'),
+                    controller: _markdownController,
+                    focusNode: _markdownFocusNode,
+                    undoController: _markdownUndoController,
+                    expands: true,
+                    maxLines: null,
+                    minLines: null,
+                    textAlignVertical: TextAlignVertical.top,
+                    style: const TextStyle(height: 1.65, fontSize: 15),
+                    border: const Border.fromBorderSide(BorderSide.none),
+                    filled: false,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.xl,
+                      AppSpacing.md,
+                      AppSpacing.xl,
+                      AppSpacing.xl,
                     ),
+                    placeholder: const Text('Start writing… (type [[ to link)'),
+                  ),
+                ),
+                ObsidianViewMode.reading => obsidianDocumentFrame(
+                  Markdown(
+                    key: const ValueKey('note-markdown-preview'),
+                    data: _renderNotePreviewMarkdown(notesState.notes),
+                    selectable: true,
+                    imageBuilder: _notePreviewImage,
+                    blockSyntaxes: const [NotesBlockMathSyntax()],
+                    inlineSyntaxes: [NotesInlineMathSyntax()],
+                    builders: notesMarkdownElementBuilders,
+                    onTapLink: (text, href, title) => _openPreviewLink(href),
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.xl,
+                      AppSpacing.md,
+                      AppSpacing.xl,
+                      AppSpacing.xl,
+                    ),
+                  ),
+                ),
+                ObsidianViewMode.split => Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: shadcn.TextField(
+                        key: const ValueKey('note-markdown-editor'),
+                        controller: _markdownController,
+                        focusNode: _markdownFocusNode,
+                        undoController: _markdownUndoController,
+                        expands: true,
+                        maxLines: null,
+                        minLines: null,
+                        textAlignVertical: TextAlignVertical.top,
+                        style: const TextStyle(height: 1.55),
+                        border: const Border.fromBorderSide(BorderSide.none),
+                        filled: false,
+                        padding: const EdgeInsets.all(AppSpacing.lg),
+                        placeholder: const Text('Write your note…'),
+                      ),
+                    ),
+                    VerticalDivider(width: 1, color: tokens.panelBorder),
+                    Expanded(
+                      child: Markdown(
+                        key: const ValueKey('note-markdown-preview'),
+                        data: _renderNotePreviewMarkdown(notesState.notes),
+                        selectable: true,
+                        imageBuilder: _notePreviewImage,
+                        blockSyntaxes: const [NotesBlockMathSyntax()],
+                        inlineSyntaxes: [NotesInlineMathSyntax()],
+                        builders: notesMarkdownElementBuilders,
+                        onTapLink: (text, href, title) =>
+                            _openPreviewLink(href),
+                        padding: const EdgeInsets.all(AppSpacing.lg),
+                      ),
+                    ),
+                  ],
+                ),
+              },
             ),
           ],
         ),

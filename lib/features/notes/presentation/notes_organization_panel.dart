@@ -304,34 +304,14 @@ class _FolderTreeItem extends ConsumerWidget {
                   ],
                 ),
               ),
-              UiMenuButton<String>(
-                buttonKey: ValueKey('notes-folder-menu-${folder.id}'),
-                tooltip: 'Folder actions: ${folder.name}',
-                icon: shadcn.LucideIcons.ellipsis,
-                items: const [
-                  UiMenuAction(
-                    value: 'new',
-                    label: 'New subfolder',
-                    icon: shadcn.LucideIcons.folderPlus,
-                  ),
-                  UiMenuAction(
-                    value: 'rename',
-                    label: 'Rename',
-                    icon: shadcn.LucideIcons.pencil,
-                  ),
-                  UiMenuAction(
-                    value: 'move',
-                    label: 'Move folder',
-                    icon: shadcn.LucideIcons.folder,
-                  ),
-                  UiMenuAction(
-                    value: 'delete',
-                    label: 'Delete folder',
-                    icon: shadcn.LucideIcons.trash2,
-                    destructive: true,
-                  ),
-                ],
-                onSelected: (action) => _handleAction(context, ref, action),
+              NotesFolderMenuButton(
+                folder: folder,
+                allFolders: allFolders,
+                accountId: accountId,
+                selectedFolderId: selectedFolderId,
+                onSelect: onSelect,
+                onChanged: onChanged,
+                onCreate: onCreate,
               ),
             ],
           ),
@@ -352,6 +332,58 @@ class _FolderTreeItem extends ConsumerWidget {
       ],
     );
   }
+}
+
+class NotesFolderMenuButton extends ConsumerWidget {
+  const NotesFolderMenuButton({
+    required this.folder,
+    required this.allFolders,
+    required this.accountId,
+    required this.selectedFolderId,
+    required this.onSelect,
+    required this.onChanged,
+    required this.onCreate,
+    super.key,
+  });
+
+  final WorkspaceNoteFolder folder;
+  final List<WorkspaceNoteFolder> allFolders;
+  final String accountId;
+  final String? selectedFolderId;
+  final ValueChanged<String?> onSelect;
+  final VoidCallback onChanged;
+  final Future<void> Function(String?) onCreate;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => UiMenuButton<String>(
+    buttonKey: ValueKey('notes-folder-menu-${folder.id}'),
+    tooltip: 'Folder actions: ${folder.name}',
+    icon: shadcn.LucideIcons.ellipsis,
+    items: const [
+      UiMenuAction(
+        value: 'new',
+        label: 'New subfolder',
+        icon: shadcn.LucideIcons.folderPlus,
+      ),
+      UiMenuAction(
+        value: 'rename',
+        label: 'Rename',
+        icon: shadcn.LucideIcons.pencil,
+      ),
+      UiMenuAction(
+        value: 'move',
+        label: 'Move folder',
+        icon: shadcn.LucideIcons.folder,
+      ),
+      UiMenuAction(
+        value: 'delete',
+        label: 'Delete folder',
+        icon: shadcn.LucideIcons.trash2,
+        destructive: true,
+      ),
+    ],
+    onSelected: (action) => _handleAction(context, ref, action),
+  );
 
   Future<void> _handleAction(
     BuildContext context,
