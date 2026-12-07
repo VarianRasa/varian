@@ -3,12 +3,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart' hide Viewport;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/viewport.dart';
+import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
 import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
+import 'package:varian/features/canvas/utils/connector_quick_create.dart';
+import 'package:varian/features/canvas/utils/hit_tester.dart';
 
 Future<ByteData> _renderSelectionOnly(CanvasNode node) async {
   final painter = CanvasPainter(
@@ -178,6 +182,76 @@ void main() {
       expect(paraPath.contains(const Offset(80, 50)), isTrue);
     });
 
+    test(
+      'normalizes polygon and star shapes edge-to-edge without extra spacing',
+      () {
+        for (final shapeId in const [
+          'triangle',
+          'invertedTriangle',
+          'polygon',
+          'hexagon',
+          'pentagon',
+          'octagon',
+          'star',
+          'star4',
+          'star6',
+        ]) {
+          final node = CanvasNode(
+            id: 'shape-$shapeId',
+            type: NodeType.rectangle,
+            x: 20,
+            y: 30,
+            width: 156,
+            height: 130,
+            payload: ShapePayload(diagramShapeId: shapeId),
+          );
+          final bounds = CanvasNodeHitGeometry.shapeSelectionLocalBounds(node);
+          expect(bounds.left, closeTo(0, 0.5), reason: shapeId);
+          expect(bounds.top, closeTo(0, 0.5), reason: shapeId);
+          expect(bounds.right, closeTo(156, 0.5), reason: shapeId);
+          expect(bounds.bottom, closeTo(130, 0.5), reason: shapeId);
+        }
+      },
+    );
+
+    test(
+      'tightens selection bounds, handles, and quick-create buttons on inset stencils',
+      () {
+        final actor = CanvasNode(
+          id: 'actor-tight',
+          type: NodeType.rectangle,
+          x: 100,
+          y: 100,
+          width: 200,
+          height: 120,
+          payload: ShapePayload(diagramShapeId: 'uml.actor'),
+        );
+        final tight = CanvasNodeHitGeometry.shapeSelectionLocalBounds(actor);
+        expect(tight.left, greaterThan(10));
+        expect(tight.right, lessThan(190));
+
+        final hitTopLeft = CanvasHitTester.hitTestHandle(
+          [actor],
+          {'actor-tight'},
+          Offset(actor.x + tight.left, actor.y + tight.top),
+          1.0,
+        );
+        expect(hitTopLeft, ('actor-tight', ResizeHandle.topLeft));
+
+        final quickHandles = ConnectorQuickCreateEngine.handlesForNode(
+          actor,
+          offset: 28,
+        );
+        final leftHandle = quickHandles.firstWhere(
+          (h) => h.anchor == AnchorPosition.left,
+        );
+        expect(
+          leftHandle.worldCenter.dx,
+          closeTo(actor.x + tight.left - 28, 0.5),
+        );
+      },
+    );
+
     test('returns null for non-shape nodes', () {
       final sticky = CanvasNode(
         id: 'sticky',
@@ -217,15 +291,14 @@ void main() {
         );
         final rgba = await _renderSelectionOnly(triangle);
 
-        // Top & bottom bounding box edges away from triangle vertices should be empty.
+        // Top bounding box edges away from apex & top corners should be empty.
         expect(_hasVisiblePixelNear(rgba, 75, 40), isFalse);
         expect(_hasVisiblePixelNear(rgba, 165, 40), isFalse);
-        expect(_hasVisiblePixelNear(rgba, 120, 160), isFalse);
 
-        // Left/right sloped sides and bottom base of inscribed triangle should be stroked.
-        expect(_hasVisiblePixelNear(rgba, 94, 85), isTrue);
-        expect(_hasVisiblePixelNear(rgba, 146, 85), isTrue);
-        expect(_hasVisiblePixelNear(rgba, 120, 130), isTrue);
+        // Full-height edge-to-edge triangle sides and bottom base should be stroked.
+        expect(_hasVisiblePixelNear(rgba, 80, 100), isTrue);
+        expect(_hasVisiblePixelNear(rgba, 160, 100), isTrue);
+        expect(_hasVisiblePixelNear(rgba, 120, 160), isTrue);
       },
     );
 

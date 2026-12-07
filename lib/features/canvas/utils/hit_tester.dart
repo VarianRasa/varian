@@ -51,8 +51,12 @@ class CanvasSelectionGeometry {
   }) {
     final safeZoom = zoom.isFinite && zoom > 0 ? zoom : 1.0;
     final rotation = node.rotation.isFinite ? node.rotation : 0.0;
+    final bounds = CanvasNodeHitGeometry.shapeSelectionLocalBounds(node);
     final center = Offset(node.width / 2, node.height / 2);
-    final local = Offset(node.width / 2, -rotationHandleDistance / safeZoom);
+    final local = Offset(
+      bounds.center.dx,
+      bounds.top - rotationHandleDistance / safeZoom,
+    );
     final offset = local - center;
     final cosine = cos(rotation);
     final sine = sin(rotation);
@@ -433,7 +437,7 @@ class CanvasHitTester {
       }
 
       final localPoint = CanvasNodeHitGeometry.toLocal(node, worldPoint);
-      final localRect = Rect.fromLTWH(0, 0, node.width, node.height);
+      final localRect = CanvasNodeHitGeometry.shapeSelectionLocalBounds(node);
 
       final handles = <ResizeHandle, Offset>{
         ResizeHandle.topLeft: localRect.topLeft,
@@ -500,25 +504,25 @@ class CanvasHitTester {
       // midpoint dots. Pick the closest matching edge for small nodes.
       ResizeHandle? closestEdgeHandle;
       double closestEdgeDistance = hitRadius;
-      if (localPoint.dx >= 0 && localPoint.dx <= localRect.width) {
-        final topDist = localPoint.dy.abs();
+      if (localPoint.dx >= localRect.left && localPoint.dx <= localRect.right) {
+        final topDist = (localPoint.dy - localRect.top).abs();
         if (topDist <= closestEdgeDistance) {
           closestEdgeDistance = topDist;
           closestEdgeHandle = ResizeHandle.topCenter;
         }
-        final bottomDist = (localPoint.dy - localRect.height).abs();
+        final bottomDist = (localPoint.dy - localRect.bottom).abs();
         if (bottomDist <= closestEdgeDistance) {
           closestEdgeDistance = bottomDist;
           closestEdgeHandle = ResizeHandle.bottomCenter;
         }
       }
-      if (localPoint.dy >= 0 && localPoint.dy <= localRect.height) {
-        final leftDist = localPoint.dx.abs();
+      if (localPoint.dy >= localRect.top && localPoint.dy <= localRect.bottom) {
+        final leftDist = (localPoint.dx - localRect.left).abs();
         if (leftDist <= closestEdgeDistance) {
           closestEdgeDistance = leftDist;
           closestEdgeHandle = ResizeHandle.centerLeft;
         }
-        final rightDist = (localPoint.dx - localRect.width).abs();
+        final rightDist = (localPoint.dx - localRect.right).abs();
         if (rightDist <= closestEdgeDistance) {
           closestEdgeDistance = rightDist;
           closestEdgeHandle = ResizeHandle.centerRight;

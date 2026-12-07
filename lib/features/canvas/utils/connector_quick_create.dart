@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../../../domain/models/connector_edge.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../domain/canvas_node_hit_geometry.dart';
 
 class QuickCreateHandle {
   final AnchorPosition anchor;
@@ -55,14 +56,26 @@ class ConnectorQuickCreateEngine {
     CanvasNode node, {
     double offset = 28.0,
   }) {
+    final bounds = CanvasNodeHitGeometry.shapeSelectionLocalBounds(node);
     final cx = node.x + node.width / 2.0;
     final cy = node.y + node.height / 2.0;
+    final boundsCenterX = node.x + bounds.center.dx;
+    final boundsCenterY = node.y + bounds.center.dy;
 
     final rawPoints = <(AnchorPosition, Offset)>[
-      (AnchorPosition.top, Offset(cx, node.y - offset)),
-      (AnchorPosition.right, Offset(node.x + node.width + offset, cy)),
-      (AnchorPosition.bottom, Offset(cx, node.y + node.height + offset)),
-      (AnchorPosition.left, Offset(node.x - offset, cy)),
+      (AnchorPosition.top, Offset(boundsCenterX, node.y + bounds.top - offset)),
+      (
+        AnchorPosition.right,
+        Offset(node.x + bounds.right + offset, boundsCenterY),
+      ),
+      (
+        AnchorPosition.bottom,
+        Offset(boundsCenterX, node.y + bounds.bottom + offset),
+      ),
+      (
+        AnchorPosition.left,
+        Offset(node.x + bounds.left - offset, boundsCenterY),
+      ),
     ];
 
     if (!node.rotation.isFinite || node.rotation == 0.0) {

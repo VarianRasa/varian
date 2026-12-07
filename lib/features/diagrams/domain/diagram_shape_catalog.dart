@@ -884,20 +884,73 @@ class DiagramShapeCatalog {
     return path..close();
   }
 
+  static List<Offset> _fitPointsToSize(List<Offset> points, Size size) {
+    if (points.isEmpty) return points;
+    var minX = points.first.dx;
+    var maxX = points.first.dx;
+    var minY = points.first.dy;
+    var maxY = points.first.dy;
+    for (var index = 1; index < points.length; index++) {
+      final point = points[index];
+      if (point.dx < minX) minX = point.dx;
+      if (point.dx > maxX) maxX = point.dx;
+      if (point.dy < minY) minY = point.dy;
+      if (point.dy > maxY) maxY = point.dy;
+    }
+    final spanX = math.max(1e-6, maxX - minX);
+    final spanY = math.max(1e-6, maxY - minY);
+    return [
+      for (final point in points)
+        Offset(
+          (point.dx - minX) / spanX * size.width,
+          (point.dy - minY) / spanY * size.height,
+        ),
+    ];
+  }
+
+  static Path _polygonPathFromPoints(List<Offset> points) {
+    final path = Path();
+    for (var index = 0; index < points.length; index++) {
+      final point = points[index];
+      if (index == 0) {
+        path.moveTo(point.dx, point.dy);
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+    return path..close();
+  }
+
   static List<Offset> _polygonPoints(
     Size size,
     int count, {
     double rotation = -math.pi / 2,
   }) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) / 2;
-    return [
+    final unitPoints = [
       for (var index = 0; index < count; index++)
         Offset(
-          center.dx + math.cos(rotation + index * math.pi * 2 / count) * radius,
-          center.dy + math.sin(rotation + index * math.pi * 2 / count) * radius,
+          math.cos(rotation + index * math.pi * 2 / count),
+          math.sin(rotation + index * math.pi * 2 / count),
         ),
     ];
+    return _fitPointsToSize(unitPoints, size);
+  }
+
+  static List<Offset> _starPoints(
+    Size size,
+    int points, {
+    double innerRadiusRatio = 0.46,
+  }) {
+    final unitPoints = [
+      for (var index = 0; index < points * 2; index++)
+        Offset(
+          math.cos(-math.pi / 2 + index * math.pi / points) *
+              (index.isEven ? 1.0 : innerRadiusRatio),
+          math.sin(-math.pi / 2 + index * math.pi / points) *
+              (index.isEven ? 1.0 : innerRadiusRatio),
+        ),
+    ];
+    return _fitPointsToSize(unitPoints, size);
   }
 
   static List<Offset> _arrowPoints(Size size) => [
@@ -1083,24 +1136,11 @@ class DiagramShapeCatalog {
     return Path()..addOval(offset & Size.square(diameter));
   }
 
-  static Path _polygon(Size size, int count, {double rotation = -math.pi / 2}) {
-    final path = Path();
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) / 2;
-    for (var index = 0; index < count; index++) {
-      final angle = rotation + index * math.pi * 2 / count;
-      final point = Offset(
-        center.dx + math.cos(angle) * radius,
-        center.dy + math.sin(angle) * radius,
-      );
-      if (index == 0) {
-        path.moveTo(point.dx, point.dy);
-      } else {
-        path.lineTo(point.dx, point.dy);
-      }
-    }
-    return path..close();
-  }
+  static Path _polygon(
+    Size size,
+    int count, {
+    double rotation = -math.pi / 2,
+  }) => _polygonPathFromPoints(_polygonPoints(size, count, rotation: rotation));
 
   static Path _starFive(Size size) => _star(size, 5);
 
@@ -1110,26 +1150,10 @@ class DiagramShapeCatalog {
 
   static Path _polygonSix(Size size) => _polygon(size, 6);
 
-  static Path _star(Size size, int points, {double innerRadiusRatio = 0.46}) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final outerRadius = math.min(size.width, size.height) / 2;
-    final innerRadius = outerRadius * innerRadiusRatio;
-    final path = Path();
-    for (var index = 0; index < points * 2; index++) {
-      final radius = index.isEven ? outerRadius : innerRadius;
-      final angle = -math.pi / 2 + index * math.pi / points;
-      final point = Offset(
-        center.dx + math.cos(angle) * radius,
-        center.dy + math.sin(angle) * radius,
+  static Path _star(Size size, int points, {double innerRadiusRatio = 0.46}) =>
+      _polygonPathFromPoints(
+        _starPoints(size, points, innerRadiusRatio: innerRadiusRatio),
       );
-      if (index == 0) {
-        path.moveTo(point.dx, point.dy);
-      } else {
-        path.lineTo(point.dx, point.dy);
-      }
-    }
-    return path..close();
-  }
 
   static Path _triangle(Size size) => _polygon(size, 3);
 

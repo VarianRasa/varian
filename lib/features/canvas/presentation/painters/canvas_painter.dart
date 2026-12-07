@@ -1774,8 +1774,8 @@ class CanvasPainter extends CustomPainter {
         }
       }
 
-      final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-      final shapeOutlinePath = NodePainter.buildShapeOutlinePath(node);
+      final rect = CanvasNodeHitGeometry.shapeSelectionLocalBounds(node);
+      final shapeOutlinePath = CanvasNodeHitGeometry.shapeOutlinePath(node);
       if (shapeOutlinePath != null) {
         final haloPaint = Paint()
           ..color = palette.semanticInfo.withValues(alpha: 0.45)
@@ -1901,10 +1901,11 @@ class CanvasPainter extends CustomPainter {
     final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
         ? viewport.zoom
         : 1.0;
+    final bounds = CanvasNodeHitGeometry.shapeSelectionLocalBounds(node);
     final handleDistance =
         CanvasSelectionGeometry.rotationHandleDistance / safeZoom;
-    final handleCenter = Offset(node.width / 2, -handleDistance);
-    final topCenter = Offset(node.width / 2, 0);
+    final handleCenter = Offset(bounds.center.dx, bounds.top - handleDistance);
+    final topCenter = bounds.topCenter;
     final handleRadius = 7.0 / safeZoom;
     final stemPaint = Paint()
       ..color = palette.selection

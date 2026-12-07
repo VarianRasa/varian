@@ -7,6 +7,7 @@ import '../../../domain/models/drawing_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../../domain/models/vector_path_payload.dart';
+import '../../diagrams/domain/diagram_shape_catalog.dart';
 import '../utils/brush_path_smoother.dart';
 import 'frame_projection.dart';
 
@@ -82,6 +83,11 @@ class CanvasNodeHitGeometry {
     }
 
     if (node.type != NodeType.line && node.type != NodeType.arrow) {
+      final shapeBounds = shapeSelectionLocalBounds(node);
+      final fullBounds = Rect.fromLTWH(0, 0, node.width, node.height);
+      if (shapeBounds != fullBounds) {
+        return _toWorldBounds(node, shapeBounds, 0.0);
+      }
       return node.bounds;
     }
 
@@ -176,6 +182,238 @@ class CanvasNodeHitGeometry {
       }
     }
     return bounds;
+  }
+
+  static const Set<String> primitiveDiagramShapeIds = <String>{
+    'rectangle',
+    'roundedRectangle',
+    'ellipse',
+    'circle',
+    'rhombus',
+    'flowchart.decision',
+    'mxgraph.bpmn.gateway',
+    'cylinder',
+    'database',
+    'flowchart.storedData',
+    'parallelogram',
+    'flowchart.data',
+  };
+
+  /// Returns the local-space contour path for any shape node.
+  static Path? shapeOutlinePath(CanvasNode node) {
+    if (node.width <= 0 || node.height <= 0 || node.payload is! ShapePayload) {
+      return null;
+    }
+    final payload = node.payload as ShapePayload;
+    switch (node.type) {
+      case NodeType.rectangle:
+        return customDiagramShapePath(node, payload) ??
+            shapeRectanglePath(node, payload);
+      case NodeType.ellipse:
+        return customDiagramShapePath(node, payload) ??
+            shapeEllipsePath(node, payload);
+      case NodeType.diamond:
+        return customDiagramShapePath(node, payload) ??
+            shapeDiamondPath(node, payload);
+      case NodeType.cylinder:
+        return customDiagramShapePath(node, payload) ??
+            shapeCylinderPath(node, payload);
+      case NodeType.parallelogram:
+        return customDiagramShapePath(node, payload) ??
+            shapeParallelogramPath(node, payload);
+      default:
+        return null;
+    }
+  }
+
+  /// Returns the tight local-space selection bounds hugging a node's rendered edges.
+  static Rect shapeSelectionLocalBounds(CanvasNode node) {
+    final fullRect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final outlinePath = shapeOutlinePath(node);
+    if (outlinePath == null) return fullRect;
+    final tight = outlinePath.getBounds();
+    if (!tight.isFinite || tight.width <= 1.0 || tight.height <= 1.0) {
+      return fullRect;
+    }
+    return tight;
+  }
+
+  static Path? customDiagramShapePath(CanvasNode node, ShapePayload payload) {
+    final shapeId = payload.diagramShapeId;
+    if (shapeId == null || primitiveDiagramShapeIds.contains(shapeId)) {
+      return null;
+    }
+    return DiagramShapeCatalog.buildEditablePath(
+      shapeId,
+      Size(node.width, node.height),
+      cornerRadius: payload.cornerRadius,
+      polygonSides: payload.polygonSides,
+      starPointCount: payload.starPointCount,
+      starInnerRadiusRatio: payload.starInnerRadiusRatio,
+    );
+  }
+
+  static Offset _interpolateCornerOffset(
+    Offset a,
+    Offset b,
+    double dist, {
+    double maxFraction = 0.5,
+  }) {
+    final total = (b - a).distance;
+    if (total == 0) return a;
+    final t = (dist / total).clamp(0.0, maxFraction);
+    return Offset(a.dx + (b.dx - a.dx) * t, a.dy + (b.dy - a.dy) * t);
+  }
+
+  static RRect shapeRectangleRRect(CanvasNode node, ShapePayload payload) {
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    return payload.independentCorners
+        ? RRect.fromRectAndCorners(
+            rect,
+            topLeft: Radius.circular(payload.topLeftRadius),
+            topRight: Radius.circular(payload.topRightRadius),
+            bottomRight: Radius.circular(payload.bottomRightRadius),
+            bottomLeft: Radius.circular(payload.bottomLeftRadius),
+          )
+        : RRect.fromRectAndRadius(rect, Radius.circular(payload.cornerRadius));
+  }
+
+  static Path shapeRectanglePath(CanvasNode node, ShapePayload payload) =>
+      Path()..addRRect(shapeRectangleRRect(node, payload));
+
+  static Path shapeEllipsePath(CanvasNode node, ShapePayload payload) {
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final start = (payload.startAngle - 90.0) * math.pi / 180.0;
+    final sweepDegrees = payload.sweepAngle.clamp(0.1, 360.0);
+    final sweep = sweepDegrees * math.pi / 180.0;
+    final innerRatio = payload.innerRadiusRatio.clamp(0.0, 0.99);
+    final isFull = sweepDegrees >= 359.999;
+    final path = Path();
+
+    if (isFull && innerRatio == 0) {
+      path.addOval(rect);
+    } else if (innerRatio == 0) {
+      path.moveTo(rect.center.dx, rect.center.dy);
+      path.arcTo(rect, start, sweep, false);
+      path.close();
+    } else {
+      final innerRect = Rect.fromCenter(
+        center: rect.center,
+        width: rect.width * innerRatio,
+        height: rect.height * innerRatio,
+      );
+      path.arcTo(rect, start, sweep, true);
+      final end = start + sweep;
+      path.lineTo(
+        innerRect.center.dx + math.cos(end) * innerRect.width / 2,
+        innerRect.center.dy + math.sin(end) * innerRect.height / 2,
+      );
+      path.arcTo(innerRect, end, -sweep, false);
+      path.close();
+    }
+    return path;
+  }
+
+  static Path shapeDiamondPath(CanvasNode node, ShapePayload payload) {
+    final w = node.width;
+    final h = node.height;
+    final r = payload.cornerRadius.clamp(0.0, math.min(w, h) / 4);
+    final path = Path();
+    if (r <= 0) {
+      path
+        ..moveTo(w / 2, 0)
+        ..lineTo(w, h / 2)
+        ..lineTo(w / 2, h)
+        ..lineTo(0, h / 2)
+        ..close();
+      return path;
+    }
+
+    final pT = Offset(w / 2, 0);
+    final pR = Offset(w, h / 2);
+    final pB = Offset(w / 2, h);
+    final pL = Offset(0, h / 2);
+    final start = _interpolateCornerOffset(pT, pR, r);
+    final rightIn = _interpolateCornerOffset(pR, pT, r);
+    final rightOut = _interpolateCornerOffset(pR, pB, r);
+    final bottomIn = _interpolateCornerOffset(pB, pR, r);
+    final bottomOut = _interpolateCornerOffset(pB, pL, r);
+    final leftIn = _interpolateCornerOffset(pL, pB, r);
+    final leftOut = _interpolateCornerOffset(pL, pT, r);
+    final topIn = _interpolateCornerOffset(pT, pL, r);
+
+    path
+      ..moveTo(start.dx, start.dy)
+      ..lineTo(rightIn.dx, rightIn.dy)
+      ..quadraticBezierTo(pR.dx, pR.dy, rightOut.dx, rightOut.dy)
+      ..lineTo(bottomIn.dx, bottomIn.dy)
+      ..quadraticBezierTo(pB.dx, pB.dy, bottomOut.dx, bottomOut.dy)
+      ..lineTo(leftIn.dx, leftIn.dy)
+      ..quadraticBezierTo(pL.dx, pL.dy, leftOut.dx, leftOut.dy)
+      ..lineTo(topIn.dx, topIn.dy)
+      ..quadraticBezierTo(pT.dx, pT.dy, start.dx, start.dy)
+      ..close();
+    return path;
+  }
+
+  static Path shapeCylinderPath(CanvasNode node, ShapePayload payload) {
+    final w = node.width;
+    final h = node.height;
+    final capRatio = payload.cylinderCapRatio.clamp(0.1, 0.5);
+    final double capHeight = (h * capRatio).clamp(8.0, h * 0.45);
+    final topCapRect = Rect.fromLTWH(0, 0, w, capHeight);
+    final botCapRect = Rect.fromLTWH(0, h - capHeight, w, capHeight);
+    return Path()
+      ..moveTo(0, capHeight / 2)
+      ..arcTo(topCapRect, math.pi, math.pi, false)
+      ..lineTo(w, h - capHeight / 2)
+      ..arcTo(botCapRect, 0, math.pi, false)
+      ..close();
+  }
+
+  static double parallelogramTopLeftX(double w, ShapePayload payload) {
+    final double skew = (payload.skewRatio * w).clamp(-w * 0.45, w * 0.45);
+    return skew >= 0 ? skew : 0.0;
+  }
+
+  static Path shapeParallelogramPath(CanvasNode node, ShapePayload payload) {
+    final w = node.width;
+    final h = node.height;
+    final double skew = (payload.skewRatio * w).clamp(-w * 0.45, w * 0.45);
+    final p1 = Offset(parallelogramTopLeftX(w, payload), 0.0);
+    final p2 = Offset(skew >= 0 ? w : w + skew, 0.0);
+    final p3 = Offset(skew >= 0 ? w - skew : w, h);
+    final p4 = Offset(skew >= 0 ? 0.0 : -skew, h);
+    final r = payload.cornerRadius.clamp(0.0, math.min(w, h) / 4);
+    if (r <= 0) {
+      return Path()
+        ..moveTo(p1.dx, p1.dy)
+        ..lineTo(p2.dx, p2.dy)
+        ..lineTo(p3.dx, p3.dy)
+        ..lineTo(p4.dx, p4.dy)
+        ..close();
+    }
+
+    final start = _interpolateCornerOffset(p1, p2, r, maxFraction: 0.45);
+    final p2In = _interpolateCornerOffset(p2, p1, r, maxFraction: 0.45);
+    final p2Out = _interpolateCornerOffset(p2, p3, r, maxFraction: 0.45);
+    final p3In = _interpolateCornerOffset(p3, p2, r, maxFraction: 0.45);
+    final p3Out = _interpolateCornerOffset(p3, p4, r, maxFraction: 0.45);
+    final p4In = _interpolateCornerOffset(p4, p3, r, maxFraction: 0.45);
+    final p4Out = _interpolateCornerOffset(p4, p1, r, maxFraction: 0.45);
+    final p1In = _interpolateCornerOffset(p1, p4, r, maxFraction: 0.45);
+
+    return Path()
+      ..moveTo(start.dx, start.dy)
+      ..lineTo(p2In.dx, p2In.dy)
+      ..quadraticBezierTo(p2.dx, p2.dy, p2Out.dx, p2Out.dy)
+      ..lineTo(p3In.dx, p3In.dy)
+      ..quadraticBezierTo(p3.dx, p3.dy, p3Out.dx, p3Out.dy)
+      ..lineTo(p4In.dx, p4In.dy)
+      ..quadraticBezierTo(p4.dx, p4.dy, p4Out.dx, p4Out.dy)
+      ..lineTo(p1In.dx, p1In.dy)
+      ..quadraticBezierTo(p1.dx, p1.dy, start.dx, start.dy)
+      ..close();
   }
 
   /// Returns the node's local line or vector path when it has one.
