@@ -17,8 +17,10 @@
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="description" content="Varian Creative Canvas Studio.">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -28,9 +30,15 @@
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg"/>
 
   <title>varian</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      background-color: #0C1C5C;
+    }
+  </style>
 </head>
 <body>
   <!--
@@ -41,8 +49,19 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
-  <!-- Required by three_js WebGL2 bindings. -->
-  <script src="https://cdn.jsdelivr.net/gh/Knightro63/flutter_angle/assets/gles_bindings.js"></script>
+  <!-- Bundled Mermaid renderer, loaded before Flutter invokes its Web adapter. -->
+  <script src="assets/assets/mermaid/mermaid.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/Knightro63/flutter_angle/assets/gles_bindings.js" crossorigin="anonymous"></script>
+  <script src="viewport_zoom.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function(registrations) {
+        for (var i = 0; i < registrations.length; i++) {
+          registrations[i].unregister();
+        }
+      });
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

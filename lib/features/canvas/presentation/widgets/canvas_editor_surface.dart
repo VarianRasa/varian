@@ -6972,6 +6972,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           next != WorkspaceStudioMode.decks) {
         ref.read(activeDeckPresentationIndexProvider.notifier).state = null;
       }
+      if (next == WorkspaceStudioMode.motion &&
+          ref.read(activeToolProvider) != CanvasTool.select &&
+          ref.read(activeToolProvider) != CanvasTool.hand) {
+        ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+      }
       if (next == WorkspaceStudioMode.drawing) {
         final currentTool = ref.read(activeToolProvider);
         if (currentTool != CanvasTool.brush &&
@@ -9799,55 +9804,73 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                             ],
                           ),
                         ),
-                        if (studioMode == WorkspaceStudioMode.motion &&
-                            !focusMode)
-                          Theme(
-                            data: blueprintChromeTheme,
-                            child: MotionTimelineDockStrip(
-                              nodes: nodes,
-                              selectedNodeIds: selectedIds,
-                              onSelectNode: (nodeId) => ref
-                                  .read(selectionProvider.notifier)
-                                  .select(nodeId),
-                              isExporting: _isMotionExporting,
-                              onExportGif: _collaborationReadOnly
-                                  ? null
-                                  : () => unawaited(
-                                      _exportMotionGifClip(
-                                        nodes,
-                                        edges,
-                                        CanvasRenderTokens.fromAppTokens(
-                                          tokens,
-                                        ),
-                                        designTokens,
-                                      ),
+                        ClipRect(
+                          child: AnimatedSize(
+                            duration: AppMotion.durationFor(
+                              context,
+                              AppMotion.settle,
+                            ),
+                            curve: AppMotion.settleCurve,
+                            alignment: Alignment.topCenter,
+                            child:
+                                !focusMode &&
+                                    studioMode == WorkspaceStudioMode.motion
+                                ? Theme(
+                                    data: blueprintChromeTheme,
+                                    child: MotionTimelineDockStrip(
+                                      nodes: nodes,
+                                      selectedNodeIds: selectedIds,
+                                      onSelectNode: (nodeId) => ref
+                                          .read(selectionProvider.notifier)
+                                          .select(nodeId),
+                                      isExporting: _isMotionExporting,
+                                      onExportGif: _collaborationReadOnly
+                                          ? null
+                                          : () => unawaited(
+                                              _exportMotionGifClip(
+                                                nodes,
+                                                edges,
+                                                CanvasRenderTokens.fromAppTokens(
+                                                  tokens,
+                                                ),
+                                                designTokens,
+                                              ),
+                                            ),
                                     ),
-                            ),
+                                  )
+                                : !focusMode &&
+                                      studioMode == WorkspaceStudioMode.decks
+                                ? Theme(
+                                    data: blueprintChromeTheme,
+                                    child: DecksFormatToolbarStrip(
+                                      nodes: nodes,
+                                      selectedNodeIds: selectedIds,
+                                      onInsertDeckFrame: _addDeckPresetFrame,
+                                      onFocusFrame: (frameNode) {
+                                        ref
+                                            .read(selectionProvider.notifier)
+                                            .select(frameNode.id);
+                                        _focusCreatedAiNode(frameNode);
+                                      },
+                                      onDuplicateSelectedFrame:
+                                          _collaborationReadOnly
+                                          ? null
+                                          : () => _duplicateSelectedDeckSlide(
+                                              nodes,
+                                            ),
+                                      onTidyDeckFrames: _collaborationReadOnly
+                                          ? null
+                                          : () => _tidyDeckFrames(nodes),
+                                      onStartPresentation: () =>
+                                          _startDeckPresentation(nodes),
+                                    ),
+                                  )
+                                : const SizedBox(
+                                    width: double.infinity,
+                                    height: 0,
+                                  ),
                           ),
-                        if (studioMode == WorkspaceStudioMode.decks &&
-                            !focusMode)
-                          Theme(
-                            data: blueprintChromeTheme,
-                            child: DecksFormatToolbarStrip(
-                              nodes: nodes,
-                              selectedNodeIds: selectedIds,
-                              onInsertDeckFrame: _addDeckPresetFrame,
-                              onFocusFrame: (frameNode) {
-                                ref
-                                    .read(selectionProvider.notifier)
-                                    .select(frameNode.id);
-                                _focusCreatedAiNode(frameNode);
-                              },
-                              onDuplicateSelectedFrame: _collaborationReadOnly
-                                  ? null
-                                  : () => _duplicateSelectedDeckSlide(nodes),
-                              onTidyDeckFrames: _collaborationReadOnly
-                                  ? null
-                                  : () => _tidyDeckFrames(nodes),
-                              onStartPresentation: () =>
-                                  _startDeckPresentation(nodes),
-                            ),
-                          ),
+                        ),
                       ],
                     ),
                   ),
