@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
@@ -295,7 +296,7 @@ class _BrushWidthFieldState extends State<_BrushWidthField> {
     final tokens = context.appTokens;
     final hasFocus = _focusNode.hasFocus;
     return SizedBox(
-      width: 66,
+      width: 64,
       height: AppControlSize.minimumHitTarget,
       child: Semantics(
         textField: true,
@@ -305,9 +306,10 @@ class _BrushWidthFieldState extends State<_BrushWidthField> {
           alignment: Alignment.center,
           children: [
             AnimatedContainer(
+              key: const ValueKey('custom-brush-width-box'),
               duration: AppMotion.short,
-              width: 66,
-              height: 30,
+              width: 64,
+              height: AppControlSize.compact,
               decoration: BoxDecoration(
                 color: tokens.panel,
                 borderRadius: BorderRadius.circular(tokens.controlRadius),
@@ -317,9 +319,38 @@ class _BrushWidthFieldState extends State<_BrushWidthField> {
                 ),
               ),
             ),
-            SizedBox(
-              width: 66,
-              height: AppControlSize.minimumHitTarget,
+            Theme(
+              data: Theme.of(context).copyWith(
+                inputDecorationTheme: const InputDecorationTheme(
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  disabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  errorBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  focusedErrorBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  filled: false,
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
               child: TextField(
                 key: const ValueKey('custom-brush-width'),
                 controller: _controller,
@@ -328,45 +359,51 @@ class _BrushWidthFieldState extends State<_BrushWidthField> {
                   decimal: true,
                 ),
                 textInputAction: TextInputAction.done,
-                textAlign: TextAlign.right,
+                textAlign: TextAlign.center,
                 textAlignVertical: TextAlignVertical.center,
                 cursorColor: tokens.accent,
                 maxLines: 1,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                ],
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: tokens.text,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  height: 1.2,
+                  height: 1.0,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
                 decoration: const InputDecoration(
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                  errorBorder: InputBorder.none,
-                  focusedErrorBorder: InputBorder.none,
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  disabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  errorBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  focusedErrorBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
                   filled: false,
                   isDense: true,
-                  contentPadding: EdgeInsets.fromLTRB(8, 14, 24, 14),
+                  contentPadding: EdgeInsets.symmetric(vertical: 19.5),
                 ),
                 onSubmitted: (_) => _commit(),
                 onEditingComplete: _commit,
-              ),
-            ),
-            Positioned(
-              right: 8,
-              child: ExcludeSemantics(
-                child: IgnorePointer(
-                  child: Text(
-                    'px',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: tokens.textMuted,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
               ),
             ),
           ],

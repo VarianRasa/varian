@@ -136,6 +136,17 @@ void main() {
             find.byKey(const ValueKey('brush-quick-swatch-1')),
             findsOneWidget,
           );
+          final widthBoxRect = tester.getRect(
+            find.byKey(const ValueKey('custom-brush-width-box')),
+          );
+          final editableRect = tester.getRect(
+            find.descendant(
+              of: find.byKey(const ValueKey('custom-brush-width')),
+              matching: find.byType(EditableText),
+            ),
+          );
+          expect(editableRect.center.dx, closeTo(widthBoxRect.center.dx, 0.5));
+          expect(editableRect.center.dy, closeTo(widthBoxRect.center.dy, 0.5));
           expect(
             find.byKey(const ValueKey('brush-opacity-toggle')),
             findsOneWidget,
