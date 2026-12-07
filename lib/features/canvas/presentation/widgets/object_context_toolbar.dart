@@ -14,6 +14,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
 import 'package:varian/features/canvas/domain/math_node_engine.dart';
+import 'package:varian/features/canvas/domain/nodes/node_morpher.dart';
 import 'package:varian/features/canvas/presentation/dialogs/frame_preset_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/floating_appearance_popover.dart';
 import 'package:varian/features/canvas/presentation/widgets/shape_preset_popover.dart';
@@ -114,7 +115,12 @@ class CanvasObjectContextToolbar extends StatelessWidget {
         ? _buildUniversalSourceControls(context, tokens)
         : const <Widget>[];
     final typeControls = _buildToolSpecificControls(context, tokens);
+    final morphVariants = NodeMorpher.variantsFor(node.type);
     final toolControls = <Widget>[
+      if (morphVariants.isNotEmpty) ...[
+        _buildMorphVariantControl(context, tokens, variants: morphVariants),
+        _divider(tokens),
+      ],
       ...universalSourceControls,
       if (universalSourceControls.isNotEmpty && typeControls.isNotEmpty)
         _divider(tokens),
@@ -506,6 +512,153 @@ class CanvasObjectContextToolbar extends StatelessWidget {
       ),
     ],
   );
+
+  Widget _buildMorphVariantControl(
+    BuildContext context,
+    AppTokens tokens, {
+    required List<NodeMorphVariant> variants,
+  }) {
+    final activeVariant = variants.firstWhere(
+      (v) => v.targetType == node.type,
+      orElse: () => variants.first,
+    );
+    return FloatingPopoverTrigger(
+      selectionKey: '${node.id}-morph',
+      builder: (context, isOpen, toggle) => UiPressable(
+        key: const ValueKey('context-bar-morph-trigger'),
+        onTap: toggle,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: Container(
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: isOpen ? tokens.accentSoft : tokens.panel,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            border: Border.all(
+              color: isOpen
+                  ? tokens.accent.withValues(alpha: 0.45)
+                  : tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                activeVariant.icon,
+                size: 13.5,
+                color: isOpen ? tokens.accent : tokens.text,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                activeVariant.label,
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 3),
+              Icon(LucideIcons.chevronDown, size: 12, color: tokens.textMuted),
+            ],
+          ),
+        ),
+      ),
+      popoverBuilder: (popoverContext, close) => AppFloatingBar(
+        key: const ValueKey('context-bar-morph-popover'),
+        elevated: true,
+        padding: const EdgeInsets.all(AppSpacing.xs),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 240),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs,
+                  vertical: 2,
+                ),
+                child: Text(
+                  NodeMorpher.familyLabelFor(node.type).toUpperCase(),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: tokens.textMuted,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: AppTypography.overlineTracking,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (final variant in variants)
+                    UiPressable(
+                      key: ValueKey(
+                        'context-bar-morph-option-${variant.targetType.name}',
+                      ),
+                      onTap: () {
+                        if (variant.targetType != node.type) {
+                          onUpdateNode(
+                            NodeMorpher.morph(node, variant.targetType),
+                          );
+                        }
+                        close();
+                      },
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: variant.targetType == node.type
+                              ? tokens.accentSoft
+                              : tokens.panel,
+                          borderRadius: BorderRadius.circular(
+                            tokens.controlRadius,
+                          ),
+                          border: Border.all(
+                            color: variant.targetType == node.type
+                                ? tokens.accent
+                                : tokens.panelBorder,
+                            width: AppBorder.thin,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              variant.icon,
+                              size: 13,
+                              color: variant.targetType == node.type
+                                  ? tokens.accent
+                                  : tokens.textMuted,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              variant.label,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: variant.targetType == node.type
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: tokens.text,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   List<Widget> _buildToolSpecificControls(
     BuildContext context,

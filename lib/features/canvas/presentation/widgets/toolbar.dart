@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
@@ -12,7 +11,9 @@ import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/presentation/widgets/color_picker_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/tool_launcher_popover.dart';
+import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
 class ToolItem {
   final CanvasTool tool;
@@ -374,6 +375,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final VoidCallback? onModel3dPressed;
   final VoidCallback? onBulkStickyPressed;
   final ValueChanged<PaperPresetSpec>? onDrawingPaperPresetChanged;
+  final ValueChanged<WorkspaceStudioMode>? onStudioModeChanged;
 
   const CanvasToolbar({
     super.key,
@@ -384,6 +386,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.onModel3dPressed,
     this.onBulkStickyPressed,
     this.onDrawingPaperPresetChanged,
+    this.onStudioModeChanged,
   });
 
   @override
@@ -391,19 +394,12 @@ class CanvasToolbar extends ConsumerStatefulWidget {
 }
 
 class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
-  static const _selectedModePreferenceKey = 'canvas_toolbar_mode_v1';
-
   String? _expandedCategoryId;
   bool _brushPickerOpen = false;
   PaperPresetSpec _selectedPaperPreset = PaperPresetSpec.presets.first;
   final LayerLink _dockLink = LayerLink();
   final LayerLink _brushToolLink = LayerLink();
-  String _selectedModeId = 'design';
   final Map<String, CanvasTool> _lastGroupTools = {};
-  int _modeTransitionDirection = 1;
-  int _modeSelectionRevision = 0;
-  Future<void> _modePersistenceQueue = Future<void>.value();
-  final Map<String, LayerLink> _categoryLinks = {};
   final ScrollController _toolsScrollController = ScrollController();
   bool _canScrollToolsLeft = false;
   bool _canScrollToolsRight = false;
@@ -412,7 +408,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   void initState() {
     super.initState();
     _toolsScrollController.addListener(_syncToolsScrollState);
-    unawaited(_restoreSelectedMode());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncToolsScrollState();
     });
@@ -463,16 +458,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     );
   }
 
-  void _resetToolsScroll() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_toolsScrollController.hasClients) return;
-      _toolsScrollController.jumpTo(
-        _toolsScrollController.position.minScrollExtent,
-      );
-      _syncToolsScrollState();
-    });
-  }
-
   @override
   void didUpdateWidget(covariant CanvasToolbar oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -483,72 +468,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     }
   }
 
-  Future<void> _restoreSelectedMode() async {
-    final selectionRevision = _modeSelectionRevision;
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      final savedModeId = preferences.getString(_selectedModePreferenceKey);
-      if (!mounted ||
-          selectionRevision != _modeSelectionRevision ||
-          savedModeId == null ||
-          !_modes.any((mode) => mode.id == savedModeId) ||
-          savedModeId == _selectedModeId) {
-        return;
-      }
-      _updateModeTransitionDirection(savedModeId);
-      setState(() => _selectedModeId = savedModeId);
-      _resetToolsScroll();
-    } catch (error) {
-      debugPrint('[CanvasToolbar] Could not restore selected mode: $error');
-    }
+  void _selectStudioMode(WorkspaceStudioMode studioMode) {
+    setState(() => _expandedCategoryId = null);
+    ref.read(workspaceStudioModeProvider.notifier).state = studioMode;
+    widget.onStudioModeChanged?.call(studioMode);
   }
-
-  void _setSelectedMode(String modeId) {
-    if (_selectedModeId == modeId) return;
-    _updateModeTransitionDirection(modeId);
-    _selectedModeId = modeId;
-    _modeSelectionRevision++;
-    _modePersistenceQueue = _modePersistenceQueue
-        .then<void>((_) async {
-          final preferences = await SharedPreferences.getInstance();
-          if (_selectedModeId == modeId) {
-            await preferences.setString(_selectedModePreferenceKey, modeId);
-          }
-        })
-        .catchError((Object error) {
-          debugPrint('[CanvasToolbar] Could not save selected mode: $error');
-        });
-  }
-
-  void _updateModeTransitionDirection(String modeId) {
-    final currentIndex = _modes.indexWhere(
-      (mode) => mode.id == _selectedModeId,
-    );
-    final nextIndex = _modes.indexWhere((mode) => mode.id == modeId);
-    if (currentIndex >= 0 && nextIndex >= 0 && currentIndex != nextIndex) {
-      _modeTransitionDirection = nextIndex > currentIndex ? 1 : -1;
-    }
-  }
-
-  void _selectMode(ToolMode mode) {
-    final modeChanged = mode.id != _selectedModeId;
-    final activeTool = ref.read(activeToolProvider);
-    final modeItems = _itemsForMode(
-      mode,
-      showCollaborationTools: widget.showCollaborationTools,
-    );
-    setState(() {
-      _setSelectedMode(mode.id);
-      _expandedCategoryId = null;
-    });
-    if (modeChanged) _resetToolsScroll();
-    if (!modeItems.any((item) => item.tool == activeTool)) {
-      ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
-    }
-  }
-
-  LayerLink _categoryLink(String categoryId) =>
-      _categoryLinks.putIfAbsent(categoryId, LayerLink.new);
 
   Future<void> _openToolLauncher(
     BuildContext context, {
@@ -561,12 +485,10 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         showCollaborationTools: widget.showCollaborationTools,
         onClose: () => Navigator.of(dialogContext).pop(),
         onToolSelected: (tool) {
-          final mode = _modeForTool(tool);
-          if (mode != null && mode.id != _selectedModeId) {
-            setState(() {
-              _setSelectedMode(mode.id);
-            });
-            _resetToolsScroll();
+          if (tool == CanvasTool.drawingPaper ||
+              tool == CanvasTool.sketchCard) {
+            _selectStudioMode(WorkspaceStudioMode.drawing);
+            return;
           }
           ref.read(activeToolProvider.notifier).setTool(tool);
           if (tool == CanvasTool.model3d) {
@@ -722,65 +644,31 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     ),
   ];
 
+  // Single unified category mode for the infinite Canvas workspace.
+  // Drawing tools live separately in the full-page Drawing Studio workspace.
   static const List<ToolMode> _modes = [
     ToolMode(
-      id: 'design',
-      title: 'Design',
+      id: 'canvas',
+      title: 'Canvas Tools',
       icon: LucideIcons.layoutGrid,
-      categoryIds: ['shapes', 'text'],
-      excludedTools: [
-        CanvasTool.stickyNote,
-        CanvasTool.stickyStack,
-        CanvasTool.document,
-        CanvasTool.codeBlock,
-        CanvasTool.flipCard,
+      categoryIds: [
+        'shapes',
+        'text',
+        'org',
+        'diagrams',
+        'charts',
+        'media',
+        'collab',
       ],
-    ),
-    ToolMode(
-      id: 'draw',
-      title: 'Draw',
-      icon: LucideIcons.penLine,
-      categoryIds: ['creative'],
-    ),
-    ToolMode(
-      id: 'diagram_plan',
-      title: 'Diagram & Plan',
-      icon: LucideIcons.gitBranch,
-      categoryIds: ['shapes', 'diagrams', 'charts', 'org'],
       excludedTools: [
-        CanvasTool.frame,
-        CanvasTool.component,
-        CanvasTool.actionButton,
-      ],
-    ),
-    ToolMode(
-      id: 'workshop_collab',
-      title: 'Workshop/Collab',
-      icon: LucideIcons.messageCircle,
-      categoryIds: ['collab', 'text'],
-      includedTools: [
-        CanvasTool.stickyNote,
-        CanvasTool.stickyStack,
-        CanvasTool.flipCard,
-        CanvasTool.comment,
-        CanvasTool.poll,
-        CanvasTool.alignmentScale,
-        CanvasTool.spinnerWheel,
+        CanvasTool.drawingPaper,
+        CanvasTool.sketchCard,
+        CanvasTool.brush,
+        CanvasTool.highlight,
+        CanvasTool.eraser,
+        CanvasTool.pen,
+        CanvasTool.annotate,
         CanvasTool.laser,
-      ],
-    ),
-    ToolMode(
-      id: 'dev_media',
-      title: 'Dev & Media',
-      icon: LucideIcons.images,
-      categoryIds: ['media', 'text', 'org'],
-      includedTools: [
-        CanvasTool.document,
-        CanvasTool.codeBlock,
-        CanvasTool.component,
-        CanvasTool.actionButton,
-        CanvasTool.fileCard,
-        CanvasTool.mapCard,
       ],
     ),
   ];
@@ -789,14 +677,17 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     ToolMode mode, {
     required bool showCollaborationTools,
   }) {
-    final categoryIds = mode.categoryIds.toSet();
-    return _categories
-        .where(
-          (category) =>
-              categoryIds.contains(category.id) &&
-              (showCollaborationTools || category.id != 'collab'),
-        )
-        .expand((category) => category.items)
+    final orderedCategories = <String>[
+      for (final categoryId in mode.categoryIds)
+        if (showCollaborationTools || categoryId != 'collab') categoryId,
+    ];
+    final byId = <String, ToolCategory>{
+      for (final category in _categories) category.id: category,
+    };
+    return [
+          for (final categoryId in orderedCategories)
+            if (byId[categoryId] != null) ...byId[categoryId]!.items,
+        ]
         .where((item) {
           final includedTools = mode.includedTools;
           if (includedTools != null) return includedTools.contains(item.tool);
@@ -804,15 +695,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         })
         .toList(growable: false);
   }
-
-  static const Set<CanvasTool> _legacyConsolidatedMediaTools = {
-    CanvasTool.image,
-    CanvasTool.videoCard,
-    CanvasTool.audioCard,
-    CanvasTool.model3d,
-    CanvasTool.linkCard,
-    CanvasTool.embed,
-  };
 
   static const Set<CanvasTool> _legacyShapeTools = {
     CanvasTool.ellipse,
@@ -822,101 +704,55 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     CanvasTool.diagramShape,
   };
 
-  ToolMode? _modeForTool(CanvasTool tool) {
-    final effectiveTool = _legacyConsolidatedMediaTools.contains(tool)
-        ? CanvasTool.fileCard
-        : _legacyShapeTools.contains(tool)
-        ? CanvasTool.rectangle
-        : tool;
-    final selectedMode = _modes.firstWhere(
-      (mode) => mode.id == _selectedModeId,
-    );
-    if (_itemsForMode(
-      selectedMode,
-      showCollaborationTools: widget.showCollaborationTools,
-    ).any((item) => item.tool == effectiveTool)) {
-      return selectedMode;
-    }
-
-    for (final mode in _modes) {
-      if (_itemsForMode(
-        mode,
-        showCollaborationTools: widget.showCollaborationTools,
-      ).any((item) => item.tool == effectiveTool)) {
-        return mode;
-      }
-    }
-    return null;
-  }
-
   static const List<_DockToolGroup> _dockGroups = [
     _DockToolGroup(
-      modeId: 'design',
+      modeId: 'canvas',
       categoryId: 'links',
-      title: 'Lines & Connectors',
+      title: 'Arrows & Connectors',
       icon: LucideIcons.arrowRight,
       defaultTool: CanvasTool.arrow,
-      tools: [CanvasTool.line, CanvasTool.arrow, CanvasTool.connector],
+      tools: [CanvasTool.arrow, CanvasTool.connector, CanvasTool.line],
     ),
     _DockToolGroup(
-      modeId: 'diagram_plan',
-      categoryId: 'links',
-      title: 'Lines & Connectors',
-      icon: LucideIcons.arrowRight,
-      defaultTool: CanvasTool.arrow,
-      tools: [CanvasTool.line, CanvasTool.arrow, CanvasTool.connector],
-    ),
-    _DockToolGroup(
-      modeId: 'diagram_plan',
-      categoryId: 'diagram_flows',
-      title: 'Diagrams',
-      icon: LucideIcons.gitBranch,
-      defaultTool: CanvasTool.mindMap,
-      tools: [CanvasTool.mindMap, CanvasTool.mermaid, CanvasTool.aiFlowNode],
-    ),
-    _DockToolGroup(
-      modeId: 'diagram_plan',
-      categoryId: 'org',
-      title: 'Structure & Planning',
-      icon: LucideIcons.table,
-      defaultTool: CanvasTool.tableGrid,
-      tools: [
-        CanvasTool.tableGrid,
-        CanvasTool.columnContainer,
-        CanvasTool.todoList,
-        CanvasTool.nestedBoard,
-        CanvasTool.matrix2x2,
-        CanvasTool.timeline,
-      ],
-    ),
-    _DockToolGroup(
-      modeId: 'workshop_collab',
-      categoryId: 'workshop_notes',
-      title: 'Sticky & Cards',
+      modeId: 'canvas',
+      categoryId: 'notes',
+      title: 'Notes & Cards',
       icon: LucideIcons.fileText,
       defaultTool: CanvasTool.stickyNote,
       tools: [
         CanvasTool.stickyNote,
         CanvasTool.stickyStack,
         CanvasTool.flipCard,
+        CanvasTool.comment,
       ],
     ),
     _DockToolGroup(
-      modeId: 'workshop_collab',
-      categoryId: 'workshop_activities',
-      title: 'Activities',
-      icon: LucideIcons.chartColumn,
-      defaultTool: CanvasTool.poll,
+      modeId: 'canvas',
+      categoryId: 'boards',
+      title: 'Boards & Planning',
+      icon: LucideIcons.table,
+      defaultTool: CanvasTool.tableGrid,
       tools: [
-        CanvasTool.poll,
-        CanvasTool.alignmentScale,
-        CanvasTool.spinnerWheel,
+        CanvasTool.tableGrid,
+        CanvasTool.columnContainer,
+        CanvasTool.todoList,
+        CanvasTool.matrix2x2,
+        CanvasTool.timeline,
+        CanvasTool.nestedBoard,
       ],
     ),
     _DockToolGroup(
-      modeId: 'dev_media',
-      categoryId: 'dev_docs',
-      title: 'Docs & Dev',
+      modeId: 'canvas',
+      categoryId: 'diagrams',
+      title: 'Diagrams & AI Flow',
+      icon: LucideIcons.gitBranch,
+      defaultTool: CanvasTool.mindMap,
+      tools: [CanvasTool.mindMap, CanvasTool.mermaid, CanvasTool.aiFlowNode],
+    ),
+    _DockToolGroup(
+      modeId: 'canvas',
+      categoryId: 'blocks',
+      title: 'Blocks & Components',
       icon: LucideIcons.code,
       defaultTool: CanvasTool.document,
       tools: [
@@ -924,6 +760,27 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         CanvasTool.codeBlock,
         CanvasTool.component,
         CanvasTool.actionButton,
+        CanvasTool.colorSwatch,
+      ],
+    ),
+    _DockToolGroup(
+      modeId: 'canvas',
+      categoryId: 'media',
+      title: 'Media, Embed & Map',
+      icon: LucideIcons.images,
+      defaultTool: CanvasTool.fileCard,
+      tools: [CanvasTool.fileCard, CanvasTool.mapCard],
+    ),
+    _DockToolGroup(
+      modeId: 'canvas',
+      categoryId: 'activities',
+      title: 'Interactive Activities',
+      icon: LucideIcons.chartColumn,
+      defaultTool: CanvasTool.poll,
+      tools: [
+        CanvasTool.poll,
+        CanvasTool.alignmentScale,
+        CanvasTool.spinnerWheel,
       ],
     ),
   ];
@@ -953,18 +810,22 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
 
   ToolCategory? _findFlyoutCategory(String? categoryId) {
     if (categoryId == null) return null;
-    for (final category in _categories) {
-      if (category.id == categoryId) return category;
-    }
     for (final group in _dockGroups) {
       if (group.categoryId == categoryId) {
         return ToolCategory(
           id: group.categoryId,
           title: group.title,
           defaultIcon: group.icon,
-          items: [for (final tool in group.tools) ?_findToolItem(tool)],
+          items: [
+            for (final tool in group.tools)
+              if (widget.showCollaborationTools || tool != CanvasTool.comment)
+                ?_findToolItem(tool),
+          ],
         );
       }
+    }
+    for (final category in _categories) {
+      if (category.id == categoryId) return category;
     }
     return null;
   }
@@ -1001,9 +862,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   }
 
   void _activateTool(ToolItem item, {bool fromFlyout = false}) {
-    final mode = _modeForTool(item.tool);
-    final modeChanged = mode != null && mode.id != _selectedModeId;
-    final targetModeId = mode?.id ?? _selectedModeId;
+    final targetModeId = _modes.first.id;
     final group = _dockGroupForTool(item.tool, modeId: targetModeId);
     final paletteCategoryId = _paletteCategoryIdFor(
       item.tool,
@@ -1011,7 +870,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     );
 
     setState(() {
-      if (mode != null) _setSelectedMode(mode.id);
       if (group != null) _lastGroupTools[group.categoryId] = item.tool;
       if (fromFlyout) {
         if (item.tool != CanvasTool.diagramShape) {
@@ -1025,7 +883,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
             : paletteCategoryId;
       }
     });
-    if (modeChanged) _resetToolsScroll();
 
     ref.read(activeToolProvider.notifier).setTool(item.tool);
     if (item.tool == CanvasTool.model3d) widget.onModel3dPressed?.call();
@@ -1039,7 +896,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   }) {
     final paletteCategoryId = _paletteCategoryIdFor(
       item.tool,
-      modeId: _selectedModeId,
+      modeId: _modes.first.id,
     );
     final isExpanded =
         paletteCategoryId != null && _expandedCategoryId == paletteCategoryId;
@@ -1185,254 +1042,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       child: interactiveButton,
     );
   }
-
-  static const double _modeSwitcherSlotWidth = 40.0;
-  static const double _modeSwitcherSlotHeight = 30.0;
-  static const double _modeSwitcherTrackPadding = 3.0;
-  static const double _modeSwitcherRightInset = 2.0;
-
-  double _modeSwitcherWidth(int count) =>
-      (_modeSwitcherSlotWidth * count) +
-      (_modeSwitcherTrackPadding * 2) +
-      (AppBorder.thin * 2) +
-      _modeSwitcherRightInset;
-
-  Widget _buildModeSwitcher(
-    BuildContext context, {
-    required List<ToolMode> visibleModes,
-    required AppTokens tokens,
-  }) {
-    const double slotWidth = _modeSwitcherSlotWidth;
-    const double slotHeight = _modeSwitcherSlotHeight;
-    const double trackPadding = _modeSwitcherTrackPadding;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final selectedIndex = visibleModes
-        .indexWhere((m) => m.id == _selectedModeId)
-        .clamp(0, math.max(0, visibleModes.length - 1));
-    final slideDuration = AppMotion.durationFor(
-      context,
-      const Duration(milliseconds: 220),
-    );
-
-    return Padding(
-      padding: const EdgeInsets.only(right: _modeSwitcherRightInset),
-      child: Container(
-        key: const ValueKey('canvas-toolbar-mode-switcher'),
-        padding: const EdgeInsets.all(trackPadding),
-        decoration: BoxDecoration(
-          color: isDark
-              ? Color.alphaBlend(
-                  Colors.black.withValues(alpha: 0.28),
-                  tokens.panel,
-                )
-              : Color.alphaBlend(
-                  Colors.black.withValues(alpha: 0.06),
-                  tokens.panel,
-                ),
-          borderRadius: BorderRadius.circular(
-            tokens.controlRadius + trackPadding,
-          ),
-          border: Border.all(
-            color: tokens.panelBorder.withValues(alpha: isDark ? 0.65 : 0.8),
-            width: AppBorder.thin,
-          ),
-        ),
-        child: SizedBox(
-          width: slotWidth * visibleModes.length,
-          height: slotHeight,
-          child: Stack(
-            children: [
-              AnimatedPositioned(
-                duration: slideDuration,
-                curve: Curves.easeOutCubic,
-                left: selectedIndex * slotWidth,
-                top: 0,
-                bottom: 0,
-                width: slotWidth,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    key: const ValueKey(
-                      'canvas-toolbar-mode-sliding-highlight',
-                    ),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? Color.alphaBlend(
-                              tokens.accent.withValues(alpha: 0.20),
-                              tokens.panel,
-                            )
-                          : Color.alphaBlend(
-                              Colors.white.withValues(alpha: 0.92),
-                              tokens.panel,
-                            ),
-                      borderRadius: BorderRadius.circular(tokens.controlRadius),
-                      border: Border.all(
-                        color: tokens.accent.withValues(
-                          alpha: isDark ? 0.55 : 0.40,
-                        ),
-                        width: AppBorder.thin,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Theme.of(
-                            context,
-                          ).shadowColor.withValues(alpha: isDark ? 0.34 : 0.14),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final toolbarMode in visibleModes)
-                    _buildModeButton(
-                      context,
-                      mode: toolbarMode,
-                      isSelected: toolbarMode.id == _selectedModeId,
-                      tokens: tokens,
-                      width: slotWidth,
-                      height: slotHeight,
-                      duration: slideDuration,
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildModeButton(
-    BuildContext context, {
-    required ToolMode mode,
-    required bool isSelected,
-    required AppTokens tokens,
-    required double width,
-    required double height,
-    required Duration duration,
-  }) => UiFollowerSafeTooltip(
-    message: '${mode.title} tools',
-    preferBelow: false,
-    child: Semantics(
-      button: true,
-      label: '${mode.title} tools',
-      selected: isSelected,
-      child: Material(
-        color: Colors.transparent,
-        child: UiPressable(
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          hoverColor: tokens.text.withValues(alpha: 0.08),
-          splashColor: tokens.accent.withValues(alpha: 0.14),
-          onTap: () => _selectMode(mode),
-          child: SizedBox(
-            key: ValueKey('canvas-toolbar-mode-target-${mode.id}'),
-            width: width,
-            height: height,
-            child: CompositedTransformTarget(
-              link: _categoryLink(mode.id),
-              child: Center(
-                child: TweenAnimationBuilder<Color?>(
-                  key: ValueKey('canvas-toolbar-mode-visual-${mode.id}'),
-                  tween: ColorTween(
-                    end: isSelected ? tokens.accent : tokens.textMuted,
-                  ),
-                  duration: duration,
-                  curve: Curves.easeOutCubic,
-                  builder: (context, color, _) =>
-                      Icon(mode.icon, size: AppIconSize.regular, color: color),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-
-  Widget _buildCompactModeMenu(
-    BuildContext context, {
-    required ToolMode selectedMode,
-    required AppTokens tokens,
-  }) => UiMenuButton<String>(
-    buttonKey: const ValueKey('canvas-toolbar-mode-menu'),
-    tooltip: '${selectedMode.title} tools',
-    onSelected: (modeId) =>
-        _selectMode(_modes.firstWhere((mode) => mode.id == modeId)),
-    items: [
-      for (final mode in _modes)
-        UiMenuAction<String>(
-          value: mode.id,
-          label: mode.title,
-          icon: mode.icon,
-          selected: mode.id == selectedMode.id,
-        ),
-    ],
-    trigger: SizedBox(
-      key: ValueKey('canvas-toolbar-mode-target-${selectedMode.id}'),
-      width: AppControlSize.minimumHitTarget,
-      height: AppControlSize.minimumHitTarget,
-      child: CompositedTransformTarget(
-        link: _categoryLink(selectedMode.id),
-        child: Center(
-          child: AnimatedContainer(
-            key: ValueKey('canvas-toolbar-mode-visual-${selectedMode.id}'),
-            duration: AppMotion.durationFor(context, AppMotion.hover),
-            curve: AppMotion.snappyCurve,
-            width: AppControlSize.regular + AppSpacing.sm,
-            height: AppControlSize.regular + AppSpacing.sm,
-            decoration: BoxDecoration(
-              color: tokens.accent,
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              border: Border.all(
-                color: tokens.accentForeground.withValues(alpha: 0.16),
-                width: AppBorder.thin,
-              ),
-            ),
-            child: Icon(
-              selectedMode.icon,
-              size: AppIconSize.regular,
-              color: tokens.accentForeground,
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-
-  Widget _buildBulkStickyButton(AppTokens tokens) => UiFollowerSafeTooltip(
-    message: 'Bulk Create Stickies',
-    preferBelow: false,
-    child: Semantics(
-      label: 'Bulk Create Stickies',
-      button: true,
-      key: const ValueKey('canvas-toolbar-bulk-sticky'),
-      child: Material(
-        color: Colors.transparent,
-        child: UiPressable(
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-          onTap: () {
-            setState(() => _expandedCategoryId = null);
-            widget.onBulkStickyPressed?.call();
-          },
-          child: SizedBox(
-            width: AppControlSize.minimumHitTarget,
-            height: AppControlSize.minimumHitTarget,
-            child: Center(
-              child: Icon(
-                LucideIcons.plus,
-                size: AppIconSize.large,
-                color: tokens.textMuted,
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 
   Widget _buildDrawingPaperPresetPanel({
     required AppTokens tokens,
@@ -1617,22 +1226,18 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   @override
   Widget build(BuildContext context) {
     ref.listen(activeToolProvider, (previous, next) {
-      final mode = _modeForTool(next);
-      final targetModeId = mode?.id ?? _selectedModeId;
-      final group = _dockGroupForTool(next, modeId: targetModeId);
-      final modeChanged = mode != null && mode.id != _selectedModeId;
+      final group = _dockGroupForTool(next, modeId: _modes.first.id);
       final groupChanged =
           group != null && _lastGroupTools[group.categoryId] != next;
-      if (modeChanged || groupChanged) {
+      if (groupChanged) {
         setState(() {
-          if (modeChanged) _setSelectedMode(mode.id);
-          if (group != null) _lastGroupTools[group.categoryId] = next;
+          _lastGroupTools[group.categoryId] = next;
         });
-        if (modeChanged) _resetToolsScroll();
       }
     });
 
     final activeTool = ref.watch(activeToolProvider);
+    final studioMode = ref.watch(workspaceStudioModeProvider);
     final brushConfig = ref.watch(activeBrushConfigProvider);
     final tokens = context.appTokens;
 
@@ -1649,10 +1254,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
             0.0,
             constraints.maxWidth - canvasInsets.horizontal,
           );
-          final visibleModes = _modes;
-          final mode = visibleModes.firstWhere(
-            (candidate) => candidate.id == _selectedModeId,
-          );
+          final mode = _modes.first;
           final navigationTools = _categories
               .firstWhere((category) => category.id == 'pointer')
               .items;
@@ -1670,17 +1272,17 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final expandedCategory =
               (!widget.showCollaborationTools &&
                   (_expandedCategoryId == 'collab' ||
-                      _expandedCategoryId == 'workshop_notes' ||
-                      _expandedCategoryId == 'workshop_activities'))
+                      _expandedCategoryId == 'activities'))
               ? null
               : _findFlyoutCategory(_expandedCategoryId);
           final compactModeSelector =
               constraints.maxWidth < AppBreakpoints.medium;
           final showToolLockButton = !compactModeSelector;
           final launcherTargetCount = showToolLockButton ? 2 : 1;
-          final modeGroupWidth = compactModeSelector
-              ? AppControlSize.minimumHitTarget
-              : _modeSwitcherWidth(visibleModes.length);
+          final modeGroupWidth = WorkspaceStudioSwitcher.preferredWidth(
+            count: WorkspaceStudioMode.values.length,
+            compact: compactModeSelector,
+          );
           final navigationWidth =
               navigationTools.length * AppControlSize.minimumHitTarget;
           final fixedDockWidth =
@@ -1692,16 +1294,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final availableToolWidth = math
               .max(0.0, maxDockWidth - fixedDockWidth)
               .toDouble();
-          final totalToolCount =
-              modeItems.length +
-              (mode.id == 'workshop_collab' &&
-                      widget.onBulkStickyPressed != null
-                  ? 1
-                  : 0);
+          final totalToolCount = modeItems.length;
           final totalToolsWidth =
               (totalToolCount * AppControlSize.minimumHitTarget).toDouble();
           final requestedToolWidth =
-              (math.min(totalToolCount, 8) * AppControlSize.minimumHitTarget)
+              (math.min(totalToolCount, 12) * AppControlSize.minimumHitTarget)
                   .toDouble();
           final initialToolViewportWidth = math
               .min(availableToolWidth, requestedToolWidth)
@@ -1839,90 +1436,28 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                         controller: _toolsScrollController,
                                         scrollDirection: Axis.horizontal,
                                         clipBehavior: Clip.none,
-                                        child: AnimatedSwitcher(
-                                          duration: AppMotion.durationFor(
-                                            context,
-                                            AppMotion.standard,
+                                        child: Row(
+                                          key: ValueKey(
+                                            'canvas-toolbar-tools-${mode.id}',
                                           ),
-                                          switchInCurve: AppMotion.smoothCurve,
-                                          switchOutCurve: AppMotion.easeInCurve,
-                                          layoutBuilder:
-                                              (
-                                                currentChild,
-                                                previousChildren,
-                                              ) => Stack(
-                                                alignment: Alignment.centerLeft,
-                                                clipBehavior: Clip.none,
-                                                children: [
-                                                  for (final previousChild
-                                                      in previousChildren)
-                                                    IgnorePointer(
-                                                      key: previousChild.key,
-                                                      child: ExcludeSemantics(
-                                                        child: previousChild,
-                                                      ),
-                                                    ),
-                                                  ?currentChild,
-                                                ],
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            for (final item in modeItems)
+                                              _buildToolButton(
+                                                context,
+                                                item: item,
+                                                isActive:
+                                                    activeTool == item.tool ||
+                                                    (item.tool ==
+                                                            CanvasTool
+                                                                .rectangle &&
+                                                        _legacyShapeTools
+                                                            .contains(
+                                                              activeTool,
+                                                            )),
+                                                tokens: tokens,
                                               ),
-                                          transitionBuilder: (child, animation) {
-                                            const travelDistance = 0.12;
-                                            final outgoing =
-                                                animation.status ==
-                                                AnimationStatus.reverse;
-                                            final slide = outgoing
-                                                ? Tween<Offset>(
-                                                    begin: Offset.zero,
-                                                    end: Offset(
-                                                      0,
-                                                      -_modeTransitionDirection *
-                                                          travelDistance,
-                                                    ),
-                                                  ).animate(animation)
-                                                : Tween<Offset>(
-                                                    begin: Offset(
-                                                      0,
-                                                      _modeTransitionDirection *
-                                                          travelDistance,
-                                                    ),
-                                                    end: Offset.zero,
-                                                  ).animate(animation);
-                                            return FadeTransition(
-                                              opacity: animation,
-                                              child: SlideTransition(
-                                                position: slide,
-                                                child: child,
-                                              ),
-                                            );
-                                          },
-                                          child: Row(
-                                            key: ValueKey(
-                                              'canvas-toolbar-tools-${mode.id}',
-                                            ),
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              for (final item in modeItems)
-                                                _buildToolButton(
-                                                  context,
-                                                  item: item,
-                                                  isActive:
-                                                      activeTool == item.tool ||
-                                                      (item.tool ==
-                                                              CanvasTool
-                                                                  .rectangle &&
-                                                          _legacyShapeTools
-                                                              .contains(
-                                                                activeTool,
-                                                              )),
-                                                  tokens: tokens,
-                                                ),
-                                              if (mode.id ==
-                                                      'workshop_collab' &&
-                                                  widget.onBulkStickyPressed !=
-                                                      null)
-                                                _buildBulkStickyButton(tokens),
-                                            ],
-                                          ),
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -2074,18 +1609,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                             ),
                           ),
                           _buildSeparator(tokens),
-                          if (compactModeSelector)
-                            _buildCompactModeMenu(
-                              context,
-                              selectedMode: mode,
-                              tokens: tokens,
-                            )
-                          else
-                            _buildModeSwitcher(
-                              context,
-                              visibleModes: visibleModes,
-                              tokens: tokens,
-                            ),
+                          WorkspaceStudioSwitcher(
+                            selectedMode: studioMode,
+                            compact: compactModeSelector,
+                            onSelected: _selectStudioMode,
+                          ),
                         ],
                       ),
                     ),
@@ -2247,7 +1775,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                             ),
                                           ),
                                         ),
-                                        if (flyoutCategory.id == 'text' &&
+                                        if (flyoutCategory.id == 'notes' &&
                                             widget.onBulkStickyPressed !=
                                                 null) ...[
                                           const SizedBox(height: AppSpacing.xs),

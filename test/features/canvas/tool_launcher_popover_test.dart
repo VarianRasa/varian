@@ -174,7 +174,7 @@ void main() {
   );
 
   testWidgets(
-    'compact 390px CanvasToolbar exposes launcher inside More Tools flyout',
+    'compact 390px CanvasToolbar exposes launcher button directly on dock',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -182,9 +182,6 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       await tester.pumpWidget(_wrapWithApp(const CanvasToolbar()));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byTooltip('More Tools (Click to open)'));
       await tester.pumpAndSettle();
 
       final launcherButton = find.byKey(

@@ -55,29 +55,38 @@ void main() {
       }
     });
 
-    test('CanvasToolRegistry integrates tools into existing categories', () {
-      expect(
-        CanvasToolRegistry.byTool(CanvasTool.eraser)?.categoryId,
-        'creative',
-      );
-      expect(
-        CanvasToolRegistry.byTool(CanvasTool.highlight)?.categoryId,
-        'creative',
-      );
-      expect(CanvasToolRegistry.byTool(CanvasTool.laser)?.categoryId, 'collab');
-      expect(CanvasToolRegistry.byTool(CanvasTool.zoom)?.categoryId, 'pointer');
-      expect(
-        CanvasToolRegistry.search(
-          'laser',
-        ).any((d) => d.tool == CanvasTool.laser),
-        isTrue,
-      );
-    });
+    test(
+      'CanvasToolRegistry separates drawing studio and unifies canvas tools',
+      () {
+        expect(
+          CanvasToolRegistry.byTool(CanvasTool.eraser)?.categoryId,
+          'drawing_studio',
+        );
+        expect(
+          CanvasToolRegistry.byTool(CanvasTool.highlight)?.categoryId,
+          'drawing_studio',
+        );
+        expect(
+          CanvasToolRegistry.byTool(CanvasTool.laser)?.categoryId,
+          'canvas',
+        );
+        expect(
+          CanvasToolRegistry.byTool(CanvasTool.zoom)?.categoryId,
+          'pointer',
+        );
+        expect(
+          CanvasToolRegistry.search(
+            'laser',
+          ).any((d) => d.tool == CanvasTool.laser),
+          isTrue,
+        );
+      },
+    );
   });
 
-  group('CanvasToolbar existing mode integration & Tool Lock', () {
+  group('CanvasToolbar unified dock, Studio Switcher & Tool Lock', () {
     testWidgets(
-      'omits dedicated tldraw mode and places tools inside Draw, Collab & Tool Lock',
+      'exposes 1-category dock with WorkspaceStudioSwitcher and Tool Lock',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1;
@@ -101,34 +110,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Dedicated tldraw mode & settings bar are removed
+        // Dedicated tldraw mode & separate 5-category dock filters are removed
         expect(
           find.byKey(const ValueKey('canvas-toolbar-mode-target-tldraw')),
           findsNothing,
         );
-
-        // Draw mode hosts Brush, Highlighter & Eraser
-        await tester.tap(
-          find.byKey(const ValueKey('canvas-toolbar-mode-target-draw')),
-        );
-        await tester.pumpAndSettle();
-        for (final expectedTool in const ['brush', 'highlight', 'eraser']) {
-          expect(
-            find.byKey(ValueKey('canvas-toolbar-tool-$expectedTool')),
-            findsOneWidget,
-            reason: 'Expected $expectedTool button in Draw dock',
-          );
-        }
-
-        // Workshop/Collab mode hosts Laser Pointer
-        await tester.tap(
-          find.byKey(
-            const ValueKey('canvas-toolbar-mode-target-workshop_collab'),
-          ),
-        );
-        await tester.pumpAndSettle();
         expect(
-          find.byKey(const ValueKey('canvas-toolbar-tool-laser')),
+          find.byKey(const ValueKey('workspace-studio-switcher')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('workspace-studio-tab-drawing')),
           findsOneWidget,
         );
 

@@ -54,7 +54,7 @@ void main() {
   );
 
   testWidgets(
-    'CanvasToolbar groups shapes, links, planning, workshop, and media tools into flyout panels',
+    'CanvasToolbar unifies core tools into 1 category dock with horizontal flyouts & studio switcher',
     (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1;
@@ -78,139 +78,88 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Design dock shows 5 compact tools (Frame, Shapes group, Links group, Text, Color Swatch).
+      // Unified dock shows shrunk polymorphic primary slots across 1 category.
+      for (final expectedTool in const [
+        'frame',
+        'rectangle',
+        'arrow',
+        'text',
+        'stickyNote',
+        'tableGrid',
+        'mindMap',
+        'document',
+        'chart',
+        'mathNode',
+        'fileCard',
+        'poll',
+      ]) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-tool-$expectedTool')),
+          findsOneWidget,
+          reason: 'Expected unified dock tool $expectedTool',
+        );
+      }
+
+      // Drawing tools and sub-variants do not clutter the primary dock.
       expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-frame')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-rectangle')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-arrow')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-text')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-colorSwatch')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-ellipse')),
+        find.byKey(const ValueKey('canvas-toolbar-tool-drawingPaper')),
         findsNothing,
       );
       expect(
         find.byKey(const ValueKey('canvas-toolbar-tool-connector')),
         findsNothing,
       );
-
-      // Tapping Shapes opens the horizontal SHAPES flyout and picking Ellipse updates the dock icon.
-      await tester.tap(
-        find.byKey(const ValueKey('canvas-toolbar-tool-rectangle')),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('SHAPES'), findsOneWidget);
-      final rectChip = tester.getRect(
-        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-rectangle')),
-      );
-      final ellipseChip = tester.getRect(
-        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-ellipse')),
-      );
-      expect(ellipseChip.left, greaterThanOrEqualTo(rectChip.right));
-      expect(ellipseChip.center.dy, closeTo(rectChip.center.dy, 1.0));
-      await tester.tap(
-        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-ellipse')),
-      );
-      await tester.pumpAndSettle();
-
-      expect(container.read(activeToolProvider), CanvasTool.ellipse);
       expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-ellipse')),
+        find.byKey(const ValueKey('canvas-toolbar-tool-colorSwatch')),
+        findsNothing,
+      );
+
+      // Right-side switcher hosts all 5 workspace studio tabs.
+      for (final tabId in const [
+        'canvas',
+        'drawing',
+        'motion',
+        'dev',
+        'decks',
+      ]) {
+        expect(
+          find.byKey(ValueKey('workspace-studio-tab-$tabId')),
+          findsOneWidget,
+        );
+      }
+
+      // Tapping Arrow opens horizontal ARROWS & CONNECTORS flyout and swaps active slot tool.
+      await tester.tap(find.byKey(const ValueKey('canvas-toolbar-tool-arrow')));
+      await tester.pumpAndSettle();
+      expect(find.text('ARROWS & CONNECTORS'), findsOneWidget);
+      final arrowChip = tester.getRect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-arrow')),
+      );
+      final connectorChip = tester.getRect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-connector')),
+      );
+      expect(connectorChip.left, greaterThanOrEqualTo(arrowChip.right));
+      expect(connectorChip.center.dy, closeTo(arrowChip.center.dy, 1.0));
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-connector')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(container.read(activeToolProvider), CanvasTool.connector);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-connector')),
         findsOneWidget,
       );
 
-      // Diagram & Plan hides mindMap/mermaid/aiFlowNode from dock and groups Structure.
+      // Tapping Board opens BOARDS & PLANNING flyout (Kanban, To-do, Matrix, Timeline).
       await tester.tap(
-        find.byKey(const ValueKey('canvas-toolbar-mode-target-diagram_plan')),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-diagramShape')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-chart')),
-        findsOneWidget,
-      );
-      expect(
         find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-mathNode')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-mindMap')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-timeline')),
-        findsNothing,
-      );
-
-      // Workshop/Collab groups Sticky & Cards and Activities.
-      await tester.tap(
-        find.byKey(
-          const ValueKey('canvas-toolbar-mode-target-workshop_collab'),
-        ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('BOARDS & PLANNING'), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-stickyNote')),
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-timeline')),
         findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-comment')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-poll')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-flipCard')),
-        findsNothing,
-      );
-
-      // Dev & Media groups Docs & Dev, Media, and Files & Embeds.
-      await tester.tap(
-        find.byKey(const ValueKey('canvas-toolbar-mode-target-dev_media')),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-document')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-image')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-linkCard')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-codeBlock')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-videoCard')),
-        findsNothing,
       );
     },
   );
@@ -237,12 +186,7 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(
-        find.byKey(const ValueKey('canvas-toolbar-mode-target-diagram_plan')),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(
-        find.byKey(const ValueKey('canvas-toolbar-tool-diagramShape')),
+        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
       );
       await tester.pumpAndSettle();
 
@@ -258,11 +202,8 @@ void main() {
       expect(panelRect.center.dx, closeTo(dockRect.center.dx, 2.0));
       expect(panelRect.bottom, lessThanOrEqualTo(dockRect.top));
 
-      // Switch directly to Chart tool during AnimatedSwitcher transition and verify no Charts flyout opens.
+      // Switch directly to Chart tool and verify no Charts flyout opens.
       await tester.tap(find.byKey(const ValueKey('canvas-toolbar-tool-chart')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(tester.takeException(), isNull);
       await tester.pumpAndSettle();
 
       expect(

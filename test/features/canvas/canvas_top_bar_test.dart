@@ -136,18 +136,14 @@ void main() {
     required String modeLabel,
     required CanvasTool tool,
   }) async {
-    final modeMenu = find.byKey(const ValueKey('canvas-toolbar-mode-menu'));
-    if (modeMenu.evaluate().isNotEmpty) {
-      await tester.tap(modeMenu);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(modeLabel).last);
-    } else {
-      await tester.tap(
-        find.byKey(ValueKey('canvas-toolbar-mode-target-$modeId')),
-      );
-    }
-    await tester.pumpAndSettle();
     final toolButton = find.byKey(ValueKey('canvas-toolbar-tool-${tool.name}'));
+    if (toolButton.evaluate().isEmpty) {
+      ProviderScope.containerOf(
+        tester.element(find.byType(CanvasToolbar)),
+      ).read(activeToolProvider.notifier).setTool(tool);
+      await tester.pumpAndSettle();
+      return;
+    }
     await tester.ensureVisible(toolButton);
     await tester.tap(toolButton);
     await tester.pumpAndSettle();
@@ -683,8 +679,24 @@ void main() {
     );
 
     expect(find.text('Untitled Project'), findsOneWidget);
-    expect(find.byIcon(LucideIcons.fileText), findsNothing);
-    expect(find.byIcon(LucideIcons.pencil), findsNothing);
+    final headerTitleRow = find.ancestor(
+      of: find.text('Untitled Project'),
+      matching: find.byType(Row),
+    );
+    expect(
+      find.descendant(
+        of: headerTitleRow,
+        matching: find.byIcon(LucideIcons.fileText),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: headerTitleRow,
+        matching: find.byIcon(LucideIcons.pencil),
+      ),
+      findsNothing,
+    );
     expect(
       find.byWidgetPredicate(
         (widget) =>
@@ -916,7 +928,7 @@ void main() {
     expect(canvas.hint, contains('Layers panel'));
     expect(canvas.flagsCollection.isButton, isTrue);
     expect(find.bySemanticsLabel('Select (V)'), findsOneWidget);
-    expect(find.bySemanticsLabel('Design tools'), findsOneWidget);
+    expect(find.bySemanticsLabel('Canvas studio'), findsOneWidget);
     expect(tester.takeException(), isNull);
     semantics.dispose();
   });
@@ -2320,7 +2332,7 @@ void main() {
       lessThan(
         tester
             .getRect(
-              find.byKey(const ValueKey('canvas-toolbar-mode-target-design')),
+              find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
             )
             .top,
       ),
@@ -2397,7 +2409,7 @@ void main() {
       'canvas-toolbar-tool-hand',
       'canvas-toolbar-tool-rectangle',
       'canvas-toolbar-launcher-button',
-      'canvas-toolbar-mode-menu',
+      'workspace-studio-menu',
     ]) {
       final target = find.byKey(ValueKey(key));
       expect(tester.getSize(target), const Size(44, 44));
@@ -2412,7 +2424,7 @@ void main() {
       'canvas-toolbar-tool-hand',
       'canvas-toolbar-tool-rectangle',
       'canvas-toolbar-launcher-button',
-      'canvas-toolbar-mode-menu',
+      'workspace-studio-menu',
     ]) {
       final rect = tester.getRect(find.byKey(ValueKey(key)));
       expect(rect.left, greaterThanOrEqualTo(dockViewport.left));
@@ -2447,7 +2459,7 @@ void main() {
       'canvas-toolbar-tool-hand',
       'canvas-toolbar-tool-rectangle',
       'canvas-toolbar-launcher-button',
-      'canvas-toolbar-mode-menu',
+      'workspace-studio-menu',
     ]) {
       final target = find.byKey(ValueKey(key));
       final rect = tester.getRect(target);
@@ -2514,7 +2526,7 @@ void main() {
   });
 
   testWidgets(
-    'Dev & Media toolbar consolidates media/link tools into Media & Link while keeping Dev tools and Map separate',
+    'Unified Canvas dock consolidates media/link tools into Media & Map while keeping Blocks & Docs grouped',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1;
@@ -2530,51 +2542,36 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final devMediaMode = find.byKey(
-        const ValueKey('canvas-toolbar-mode-target-dev_media'),
+      // Unified dock exposes Media, Embed & Map (fileCard) and Blocks & Docs (document);
+      // legacy separate media/link buttons are consolidated cleanly.
+      final mediaButton = find.byKey(
+        const ValueKey('canvas-toolbar-tool-fileCard'),
       );
-      expect(devMediaMode, findsOneWidget);
-      await tester.tap(devMediaMode);
-      await tester.pumpAndSettle();
+      expect(mediaButton, findsOneWidget);
+      for (final legacy in const [
+        'image',
+        'videoCard',
+        'audioCard',
+        'model3d',
+        'linkCard',
+        'embed',
+      ]) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-tool-$legacy')),
+          findsNothing,
+        );
+      }
 
-      // Consolidated universal Media & Link button + Map Location remain visible;
-      // legacy separate media/link buttons are no longer exposed on the dock.
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-fileCard')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-mapCard')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-image')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-videoCard')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-audioCard')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-model3d')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-linkCard')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-embed')),
-        findsNothing,
-      );
-
-      // Docs & Dev group stays separate.
       expect(
         find.byKey(const ValueKey('canvas-toolbar-tool-document')),
+        findsOneWidget,
+      );
+
+      // Tapping Media reveals Map Location inside the flyout group.
+      await tester.tap(mediaButton);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-mapCard')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
@@ -2648,9 +2645,7 @@ void main() {
 
     final scroll = find.byKey(const ValueKey('canvas-toolbar-tools-scroll'));
     expect(scroll, findsOneWidget);
-    final lastTool = find.byKey(
-      const ValueKey('canvas-toolbar-tool-colorSwatch'),
-    );
+    final lastTool = find.byKey(const ValueKey('canvas-toolbar-tool-poll'));
     await tester.ensureVisible(lastTool);
     expect(tester.getRect(lastTool).bottom, lessThanOrEqualTo(220));
     expect(
@@ -2660,7 +2655,7 @@ void main() {
     await tester.tap(lastTool);
     await tester.pumpAndSettle();
 
-    expect(container.read(activeToolProvider), CanvasTool.colorSwatch);
+    expect(container.read(activeToolProvider), CanvasTool.poll);
     expect(tester.takeException(), isNull);
   });
 

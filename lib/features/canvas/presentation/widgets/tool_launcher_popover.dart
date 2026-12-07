@@ -73,11 +73,15 @@ class _CanvasToolLauncherPopoverState
     final maxWidth = math.min(460.0, math.max(280.0, mediaSize.width - 32));
     final maxHeight = math.min(540.0, math.max(300.0, mediaSize.height - 64));
 
-    final filteredTools = CanvasToolRegistry.search(
-      _query,
-      includeCollaboration: widget.showCollaborationTools,
-    );
     final isSearching = _query.trim().isNotEmpty;
+    final filteredTools = isSearching
+        ? CanvasToolRegistry.search(
+            _query,
+            includeCollaboration: widget.showCollaborationTools,
+          )
+        : CanvasToolRegistry.compactCatalog(
+            includeCollaboration: widget.showCollaborationTools,
+          );
 
     final pinnedDescriptors = pinnedTools
         .map(CanvasToolRegistry.byTool)
@@ -402,6 +406,23 @@ class _ToolCatalogRow extends StatelessWidget {
                                             ),
                                       ),
                                     ),
+                                    if (descriptor.variantGroupLabel !=
+                                        null) ...[
+                                      const SizedBox(width: AppSpacing.xs),
+                                      Flexible(
+                                        child: Text(
+                                          '· ${descriptor.variantGroupLabel!}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall!
+                                              .copyWith(
+                                                color: tokens.textMuted,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
                                     if (descriptor.shortcut != null) ...[
                                       const SizedBox(width: AppSpacing.sm),
                                       Container(

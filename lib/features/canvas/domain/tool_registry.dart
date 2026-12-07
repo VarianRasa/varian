@@ -16,6 +16,8 @@ class CanvasToolDescriptor {
   final List<String> keywords;
   final bool defaultPinned;
   final bool requiresCollaboration;
+  final bool showInCompactCatalog;
+  final String? variantGroupLabel;
 
   const CanvasToolDescriptor({
     required this.tool,
@@ -28,6 +30,8 @@ class CanvasToolDescriptor {
     this.keywords = const [],
     this.defaultPinned = false,
     this.requiresCollaboration = false,
+    this.showInCompactCatalog = false,
+    this.variantGroupLabel,
   });
 }
 
@@ -60,35 +64,44 @@ abstract final class CanvasToolRegistry {
     // Shapes & Links
     CanvasToolDescriptor(
       tool: CanvasTool.frame,
-      categoryId: 'shapes',
-      categoryTitle: 'Shapes & Links',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.focus,
       label: 'Frame Container',
       description: 'Group content into an artboard or presentation frame.',
       shortcut: 'F',
       keywords: ['artboard', 'slide', 'section', 'group', 'container'],
       defaultPinned: true,
+      showInCompactCatalog: true,
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.rectangle,
-      categoryId: 'shapes',
-      categoryTitle: 'Shapes & Links',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.square,
       label: 'Shape',
       description:
-          'Draw a unified Figma & diagram shape that morphs from the floating bar.',
+          'Unified Figma & diagram shape with magnetic arrow anchors and morph presets.',
       shortcut: 'R',
       keywords: [
         'box',
         'square',
         'rect',
         'rectangle',
+        'ellipse',
+        'circle',
+        'diamond',
+        'cylinder',
         'shape',
         'diagram',
         'flowchart',
+        'uml',
+        'bpmn',
         'card',
       ],
       defaultPinned: true,
+      showInCompactCatalog: true,
+      variantGroupLabel: 'Figma + Draw.io Shapes',
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.ellipse,
@@ -139,18 +152,29 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.arrow,
-      categoryId: 'shapes',
-      categoryTitle: 'Shapes & Links',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.arrowRight,
-      label: 'Arrow',
-      description: 'Draw a directional arrow between points.',
+      label: 'Arrow & Connector',
+      description:
+          'Connect objects with magnetic arrows, lines, or smart routes.',
       shortcut: 'A',
-      keywords: ['pointer', 'direction', 'vector', 'line'],
+      keywords: [
+        'pointer',
+        'direction',
+        'vector',
+        'line',
+        'connector',
+        'edge',
+        'link',
+      ],
+      showInCompactCatalog: true,
+      variantGroupLabel: 'Arrow / Connector / Line',
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.connector,
-      categoryId: 'shapes',
-      categoryTitle: 'Shapes & Links',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.hexagon,
       label: 'Smart Connector',
       description: 'Connect nodes with auto-routed smart edges.',
@@ -162,17 +186,28 @@ abstract final class CanvasToolRegistry {
     // Diagrams
     CanvasToolDescriptor(
       tool: CanvasTool.mindMap,
-      categoryId: 'diagrams',
-      categoryTitle: 'Diagrams',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.gitBranch,
-      label: 'Mind Map',
-      description: 'Create branching mind maps with keyboard Tab/Enter flow.',
-      keywords: ['mindmap', 'brainstorm', 'tree', 'branch', 'ideas', 'topic'],
+      label: 'Diagram',
+      description:
+          'Create Mind Maps, Mermaid syntax diagrams, or AI Flow workflows.',
+      keywords: [
+        'mindmap',
+        'brainstorm',
+        'tree',
+        'branch',
+        'mermaid',
+        'ai flow',
+        'workflow',
+      ],
+      showInCompactCatalog: true,
+      variantGroupLabel: 'Mind Map / Mermaid / AI Flow',
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.diagramShape,
-      categoryId: 'shapes',
-      categoryTitle: 'Shapes & Links',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.layoutGrid,
       label: 'Diagram Shape Preset',
       description:
@@ -189,8 +224,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.mermaid,
-      categoryId: 'diagrams',
-      categoryTitle: 'Diagrams',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.gitBranch,
       label: 'Mermaid Diagram',
       description: 'Create and edit diagrams from Mermaid markup.',
@@ -198,8 +233,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.aiFlowNode,
-      categoryId: 'diagrams',
-      categoryTitle: 'Diagrams',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.sparkles,
       label: 'AI Flow',
       description:
@@ -215,42 +250,65 @@ abstract final class CanvasToolRegistry {
       ],
     ),
 
-    // Charts
+    // Charts & Math
     CanvasToolDescriptor(
       tool: CanvasTool.chart,
-      categoryId: 'charts',
-      categoryTitle: 'Charts',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.chartBar,
       label: 'Chart',
-      description: 'Insert bar, line, pie, and other data visualizations.',
+      description: 'Insert bar, line, pie, donut, area, or KPI visualizations.',
       keywords: ['graph', 'plot', 'bar', 'pie', 'analytics', 'data'],
+      showInCompactCatalog: true,
+      variantGroupLabel: 'Bar / Line / Pie / KPI',
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.mathNode,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.sigma,
+      label: 'Math & Formula',
+      description:
+          'Add interactive equations, calculations, and live formulas.',
+      keywords: ['math', 'formula', 'equation', 'calc', 'sigma', 'latex'],
+      showInCompactCatalog: true,
     ),
 
-    // Draw & Vector
+    // Draw & Vector (Separated into dedicated Drawing Studio workspace)
     CanvasToolDescriptor(
       tool: CanvasTool.drawingPaper,
-      categoryId: 'creative',
-      categoryTitle: 'Draw & Vector',
+      categoryId: 'drawing_studio',
+      categoryTitle: 'Drawing Studio',
       icon: LucideIcons.files,
       label: 'Drawing Paper Studio',
-      description: 'Create a dedicated drawing paper surface on the canvas.',
-      keywords: ['paper', 'sheet', 'sketchpad', 'studio', 'draw'],
+      description:
+          'Open full-page Affinity & Procreate-inspired Drawing Studio.',
+      keywords: [
+        'paper',
+        'sheet',
+        'sketchpad',
+        'studio',
+        'draw',
+        'affinity',
+        'procreate',
+      ],
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.brush,
-      categoryId: 'creative',
-      categoryTitle: 'Draw & Vector',
+      categoryId: 'drawing_studio',
+      categoryTitle: 'Drawing Studio',
       icon: LucideIcons.penLine,
       label: 'Brush / Freehand',
-      description: 'Sketch freehand strokes with ink, marker, or eraser.',
+      description:
+          'Sketch freehand strokes in Drawing Studio or quick board markup.',
       shortcut: 'B',
       keywords: ['draw', 'freehand', 'ink', 'sketch', 'paint', 'stylus'],
       defaultPinned: true,
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.pen,
-      categoryId: 'creative',
-      categoryTitle: 'Draw & Vector',
+      categoryId: 'drawing_studio',
+      categoryTitle: 'Drawing Studio',
       icon: LucideIcons.pipette,
       label: 'Vector Pen Tool',
       description: 'Plot precision Bezier vector paths and curves.',
@@ -259,8 +317,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.sketchCard,
-      categoryId: 'creative',
-      categoryTitle: 'Draw & Vector',
+      categoryId: 'drawing_studio',
+      categoryTitle: 'Drawing Studio',
       icon: LucideIcons.penTool,
       label: 'Sketch Card',
       description: 'Place an inline sketch card for quick visual notes.',
@@ -268,8 +326,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.annotate,
-      categoryId: 'creative',
-      categoryTitle: 'Draw & Vector',
+      categoryId: 'drawing_studio',
+      categoryTitle: 'Drawing Studio',
       icon: LucideIcons.pin,
       label: 'Annotate Image',
       description: 'Pin numbered callouts and annotations onto assets.',
@@ -279,30 +337,43 @@ abstract final class CanvasToolRegistry {
     // Text & Notes
     CanvasToolDescriptor(
       tool: CanvasTool.text,
-      categoryId: 'text',
-      categoryTitle: 'Text & Notes',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.type,
       label: 'Text',
       description: 'Add headings, labels, or formatted text blocks.',
       shortcut: 'T',
       keywords: ['type', 'typography', 'heading', 'label', 'font'],
       defaultPinned: true,
+      showInCompactCatalog: true,
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.stickyNote,
-      categoryId: 'text',
-      categoryTitle: 'Text & Notes',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.fileText,
-      label: 'Sticky Note',
-      description: 'Drop a sticky note for brainstorming and ideation.',
+      label: 'Note Card',
+      description:
+          'Create Sticky Notes, Sticky Stacks, or Flip Cards that morph on canvas.',
       shortcut: 'N',
-      keywords: ['postit', 'post-it', 'note', 'brainstorm', 'idea'],
+      keywords: [
+        'sticky',
+        'postit',
+        'post-it',
+        'note',
+        'brainstorm',
+        'idea',
+        'stack',
+        'flip',
+      ],
       defaultPinned: true,
+      showInCompactCatalog: true,
+      variantGroupLabel: 'Sticky / Stack / Flip Card',
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.stickyStack,
-      categoryId: 'text',
-      categoryTitle: 'Text & Notes',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.fileText,
       label: 'Sticky Stack',
       description:
@@ -311,17 +382,28 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.document,
-      categoryId: 'text',
-      categoryTitle: 'Text & Notes',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.fileText,
-      label: 'Document',
-      description: 'Create a rich-text document card on the board.',
-      keywords: ['doc', 'markdown', 'page', 'write', 'article'],
+      label: 'Block / Content',
+      description:
+          'Insert Document, Code Block, Component, Action Button, or Swatch.',
+      keywords: [
+        'doc',
+        'markdown',
+        'page',
+        'code',
+        'component',
+        'button',
+        'swatch',
+      ],
+      showInCompactCatalog: true,
+      variantGroupLabel: 'Doc / Code / Component / Swatch',
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.colorSwatch,
-      categoryId: 'text',
-      categoryTitle: 'Text & Notes',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.paintbrush,
       label: 'Color Swatch',
       description: 'Display a color token swatch with hex value.',
@@ -329,8 +411,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.codeBlock,
-      categoryId: 'text',
-      categoryTitle: 'Text & Notes',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.code,
       label: 'Code Block',
       description: 'Add a syntax-highlighted code snippet card.',
@@ -338,19 +420,19 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.flipCard,
-      categoryId: 'text',
-      categoryTitle: 'Text & Notes',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.arrowLeftRight,
       label: 'Flip Card',
       description: 'Create a two-sided card that flips on double-click.',
       keywords: ['flashcard', 'card', 'front', 'back', 'study', 'reveal'],
     ),
 
-    // Structure
+    // Structure -> Unified Board
     CanvasToolDescriptor(
       tool: CanvasTool.todoList,
-      categoryId: 'org',
-      categoryTitle: 'Structure',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.squareCheck,
       label: 'To-do List',
       description: 'Track tasks with an interactive checklist card.',
@@ -359,18 +441,21 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.tableGrid,
-      categoryId: 'org',
-      categoryTitle: 'Structure',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.table,
-      label: 'Table Matrix',
-      description: 'Organize structured information in rows and columns.',
+      label: 'Board & Planning',
+      description:
+          'Structured Table, To-do List, 2x2 Matrix, Timeline, or Sub-board.',
       shortcut: 'G',
-      keywords: ['grid', 'spreadsheet', 'matrix', 'rows', 'columns'],
+      keywords: ['grid', 'spreadsheet', 'matrix', 'todo', 'timeline', 'board'],
+      showInCompactCatalog: true,
+      variantGroupLabel: 'Table / Kanban / To-do / Matrix / Timeline',
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.columnContainer,
-      categoryId: 'org',
-      categoryTitle: 'Structure',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.columns3,
       label: 'Column Card',
       description: 'Stack cards vertically in a Kanban-style column.',
@@ -379,8 +464,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.nestedBoard,
-      categoryId: 'org',
-      categoryTitle: 'Structure',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.layoutGrid,
       label: 'Nested Board',
       description: 'Link or embed a sub-board inside the current canvas.',
@@ -388,8 +473,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.component,
-      categoryId: 'org',
-      categoryTitle: 'Structure',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.box,
       label: 'Component',
       description: 'Create or instantiate reusable design components.',
@@ -398,8 +483,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.actionButton,
-      categoryId: 'org',
-      categoryTitle: 'Structure',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.pointer,
       label: 'Action Button',
       description: 'Place an interactive shortcut button on the canvas.',
@@ -407,8 +492,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.matrix2x2,
-      categoryId: 'org',
-      categoryTitle: 'Structure',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.layoutGrid,
       label: '2×2 Matrix',
       description:
@@ -425,8 +510,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.timeline,
-      categoryId: 'org',
-      categoryTitle: 'Structure',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.chartBar,
       label: 'Timeline / Roadmap',
       description:
@@ -445,12 +530,12 @@ abstract final class CanvasToolRegistry {
     // Media & Cards
     CanvasToolDescriptor(
       tool: CanvasTool.fileCard,
-      categoryId: 'media',
-      categoryTitle: 'Media & Cards',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.images,
-      label: 'Media & Link',
+      label: 'Media, Link & Map',
       description:
-          'Upload any image, video, audio, 3D GLB, PDF, or file, or paste a URL to embed.',
+          'Upload any image, video, audio, 3D GLB, PDF, or file, or embed links and maps.',
       shortcut: 'I',
       keywords: [
         'media',
@@ -484,23 +569,80 @@ abstract final class CanvasToolRegistry {
         'iframe',
         'youtube',
         'figma',
+        'map',
       ],
+      showInCompactCatalog: true,
+      variantGroupLabel: 'Image / Video / 3D / PDF / Embed / Map',
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.mapCard,
-      categoryId: 'media',
-      categoryTitle: 'Media & Cards',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.map,
       label: 'Map Location',
       description: 'Pin a geographic location card onto the board.',
       keywords: ['location', 'place', 'geo', 'coordinates', 'address'],
     ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.image,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.image,
+      label: 'Image',
+      description: 'Insert an image onto the canvas.',
+      keywords: ['photo', 'picture', 'png', 'jpg', 'media'],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.videoCard,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.video,
+      label: 'Video Clip',
+      description: 'Embed a video playback card onto the board.',
+      keywords: ['movie', 'clip', 'mp4', 'media'],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.audioCard,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.music,
+      label: 'Audio Note',
+      description: 'Place an audio player card on the canvas.',
+      keywords: ['sound', 'music', 'mp3', 'voice', 'media'],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.model3d,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.box,
+      label: '3D Model',
+      description: 'Import and inspect interactive GLB/GLTF 3D assets.',
+      keywords: ['3d', 'glb', 'gltf', 'mesh', 'model'],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.linkCard,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.link,
+      label: 'Link Bookmark',
+      description: 'Save a rich preview bookmark card for any URL.',
+      keywords: ['url', 'web', 'website', 'bookmark'],
+    ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.embed,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.monitor,
+      label: 'Embed / Iframe',
+      description: 'Embed interactive web content, Figma, or videos.',
+      keywords: ['iframe', 'youtube', 'figma', 'web', 'embed'],
+    ),
 
-    // Feedback
+    // Feedback & Interactive Activities
     CanvasToolDescriptor(
       tool: CanvasTool.comment,
-      categoryId: 'collab',
-      categoryTitle: 'Feedback',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.messageCircle,
       label: 'Comment',
       description: 'Leave threaded feedback comments for collaborators.',
@@ -510,17 +652,29 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.poll,
-      categoryId: 'collab',
-      categoryTitle: 'Feedback',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.chartColumn,
-      label: 'Poll',
-      description: 'Run a live team poll with instant vote bars.',
-      keywords: ['poll', 'vote', 'survey', 'feedback', 'engage', 'question'],
+      label: 'Engage Activity',
+      description:
+          'Drop interactive team Polls, Alignment Scales, or Spinner Wheels.',
+      keywords: [
+        'poll',
+        'vote',
+        'survey',
+        'feedback',
+        'engage',
+        'question',
+        'scale',
+        'spinner',
+      ],
+      showInCompactCatalog: true,
+      variantGroupLabel: 'Poll / Alignment Scale / Spinner',
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.alignmentScale,
-      categoryId: 'collab',
-      categoryTitle: 'Feedback',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.slidersHorizontal,
       label: 'Alignment Scale',
       description: 'Gauge team alignment along a continuous consensus scale.',
@@ -535,19 +689,19 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.spinnerWheel,
-      categoryId: 'collab',
-      categoryTitle: 'Feedback',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.box,
       label: 'Spinner Wheel',
       description: 'Spin a wheel to pick a random participant or option.',
       keywords: ['spinner', 'wheel', 'random', 'picker', 'raffle', 'engage'],
     ),
 
-    // Integrated Canvas & Drawing Enhancements
+    // Drawing Studio / Markup helpers
     CanvasToolDescriptor(
       tool: CanvasTool.eraser,
-      categoryId: 'creative',
-      categoryTitle: 'Draw & Vector',
+      categoryId: 'drawing_studio',
+      categoryTitle: 'Drawing Studio',
       icon: LucideIcons.eraser,
       label: 'Eraser',
       description: 'Sweep across strokes and shapes to erase them cleanly.',
@@ -556,8 +710,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.highlight,
-      categoryId: 'creative',
-      categoryTitle: 'Draw & Vector',
+      categoryId: 'drawing_studio',
+      categoryTitle: 'Drawing Studio',
       icon: LucideIcons.penTool,
       label: 'Highlighter',
       description:
@@ -567,8 +721,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.laser,
-      categoryId: 'collab',
-      categoryTitle: 'Feedback',
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
       icon: LucideIcons.wandSparkles,
       label: 'Laser Pointer',
       description:
@@ -606,6 +760,17 @@ abstract final class CanvasToolRegistry {
 
   /// Returns the descriptor for [tool], or `null` if not registered.
   static CanvasToolDescriptor? byTool(CanvasTool tool) => _byToolMap[tool];
+
+  /// Consolidated single-category catalog displayed when browsing `+ Tools`.
+  static List<CanvasToolDescriptor> compactCatalog({
+    bool includeCollaboration = true,
+  }) => all
+      .where(
+        (descriptor) =>
+            descriptor.showInCompactCatalog &&
+            (includeCollaboration || !descriptor.requiresCollaboration),
+      )
+      .toList(growable: false);
 
   /// Searches registered tools using case-insensitive exact, prefix, substring,
   /// and fuzzy subsequence matching across label, description, categoryTitle,

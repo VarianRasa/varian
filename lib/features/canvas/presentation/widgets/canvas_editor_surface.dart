@@ -85,6 +85,8 @@ import 'package:varian/features/canvas/domain/rich_text_editing.dart';
 import 'package:varian/features/canvas/domain/math_node_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_rulers_overlay.dart';
 import 'package:varian/features/canvas/presentation/widgets/math_node_overlay.dart';
+import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/domain/vector_path_editing.dart';
 import 'package:varian/features/canvas/presentation/widgets/table_matrix_editor_modal.dart';
 import 'package:varian/features/canvas/presentation/widgets/todo_list_editor_modal.dart';
@@ -373,6 +375,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   String? _drawingOnSketchCardId;
   List<BezierPoint> _activePenPoints = [];
   PaperPresetSpec _selectedDrawingPaperPreset = PaperPresetSpec.presets.first;
+  DrawingPaperPayload? _fallbackStudioDrawingPayload;
   bool _isDraggingPenHandle = false;
   final CanvasToolbarEditorDockController _dockController =
       CanvasToolbarEditorDockController();
@@ -5796,46 +5799,80 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _openDrawingPaperStudio(CanvasNode node) {
     if (_collaborationReadOnly || node.locked) return;
-    final payload = node.payload as DrawingPaperPayload;
-    VoidCallback? flushDraft;
-    Widget buildStudio(
-      CanvasNode targetNode,
-      DrawingPaperPayload targetPayload, {
-      ValueChanged<VoidCallback?>? onRegisterDraftFlush,
-    }) => DrawingStudioScreen(
-      initialPayload: targetPayload,
-      onRegisterDraftFlush: onRegisterDraftFlush,
-      onSaveAndExit: (updated) {
-        _saveDrawingStudioWorkspace(targetNode, targetPayload, updated);
+    ref.read(activeDrawingStudioNodeIdProvider.notifier).state = node.id;
+    ref.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.drawing;
+  }
+
+  Widget _buildFullPageDrawingStudio(List<CanvasNode> allNodes) {
+    final targetId = ref.read(activeDrawingStudioNodeIdProvider);
+    final selectedIds = ref.read(selectionProvider);
+    CanvasNode? activeNode;
+    for (final candidate in allNodes) {
+      if (candidate.type == NodeType.drawingPaper &&
+          candidate.payload is DrawingPaperPayload &&
+          candidate.id == targetId) {
+        activeNode = candidate;
+        break;
+      }
+    }
+    activeNode ??= allNodes
+        .where(
+          (candidate) =>
+              candidate.type == NodeType.drawingPaper &&
+              candidate.payload is DrawingPaperPayload &&
+              selectedIds.contains(candidate.id),
+        )
+        .firstOrNull;
+    activeNode ??= allNodes
+        .where(
+          (candidate) =>
+              candidate.type == NodeType.drawingPaper &&
+              candidate.payload is DrawingPaperPayload,
+        )
+        .firstOrNull;
+
+    final initialPayload =
+        activeNode?.payload as DrawingPaperPayload? ??
+        (_fallbackStudioDrawingPayload ??= DrawingPaperPayload(
+          presetName: _selectedDrawingPaperPreset.name,
+          dpi: _selectedDrawingPaperPreset.defaultDpi,
+          pixelWidth: _selectedDrawingPaperPreset.pixelWidth.toDouble(),
+          pixelHeight: _selectedDrawingPaperPreset.pixelHeight.toDouble(),
+        ));
+
+    return DrawingStudioScreen(
+      key: ValueKey('workspace-drawing-studio-${activeNode?.id ?? 'project'}'),
+      initialPayload: initialPayload,
+      embeddedInWorkspace: true,
+      onSaveAndExit: (updatedPayload) {
+        if (_collaborationReadOnly) return;
+        final existing = activeNode;
+        if (existing != null) {
+          _saveDrawingStudioWorkspace(existing, initialPayload, updatedPayload);
+          return;
+        }
+        final nodeId = const Uuid().v4();
+        final newNode = CanvasNode(
+          id: nodeId,
+          type: NodeType.drawingPaper,
+          x: 0,
+          y: 0,
+          width: 420,
+          height: 594,
+          payload: updatedPayload.copyWith(compositePreviewRef: null),
+        );
+        ref.read(documentNodesProvider.notifier).addNode(newNode);
+        ref.read(activeDrawingStudioNodeIdProvider.notifier).state = nodeId;
+        _fallbackStudioDrawingPayload = updatedPayload;
+        _prepareDrawingPaperPreview(
+          newNode,
+          newNode.payload as DrawingPaperPayload,
+        );
       },
-    );
-    unawaited(
-      _openDockedEditorPanel<void>(
-        title: 'Drawing Paper Studio',
-        icon: LucideIcons.penLine,
-        preferredWidth: 820,
-        preferredHeight: 540,
-        builder: (_) => buildStudio(
-          node,
-          payload,
-          onRegisterDraftFlush: (cb) => flushDraft = cb,
-        ),
-        onExpandFullScreen: () {
-          flushDraft?.call();
-          final latestNode = ref
-              .read(documentNodesProvider)
-              .firstWhere((n) => n.id == node.id, orElse: () => node);
-          final latestPayload = latestNode.payload is DrawingPaperPayload
-              ? latestNode.payload as DrawingPaperPayload
-              : payload;
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => buildStudio(latestNode, latestPayload),
-            ),
-          );
-        },
-      ),
+      onStudioModeChanged: (nextMode) {
+        ref.read(workspaceStudioModeProvider.notifier).state = nextMode;
+      },
     );
   }
 
@@ -6718,6 +6755,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         : allComments;
     final selectedIds = ref.watch(selectionProvider);
     final activeTool = ref.watch(activeToolProvider);
+    final studioMode = ref.watch(workspaceStudioModeProvider);
     final activeDiagramShape = ref.watch(activeDiagramShapeProvider);
     final brushConfig = ref.watch(activeBrushConfigProvider);
     final history = ref.watch(historyProvider);
@@ -6798,7 +6836,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       child: DropTarget(
         onDragDone: (detail) => _handleFileDrop(detail),
         child: UiPageScaffold(
-          showHeader: widget.services.showProjectHeader && !focusMode,
+          showHeader:
+              widget.services.showProjectHeader &&
+              !focusMode &&
+              studioMode == WorkspaceStudioMode.canvas,
           useCompactActionsMenu: true,
           compactActionsMenuAlways: true,
           compactActionsMenuTooltip: 'More canvas actions',
@@ -7509,6 +7550,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ],
           child: LayoutBuilder(
             builder: (context, editorConstraints) {
+              if (studioMode == WorkspaceStudioMode.drawing) {
+                return _buildFullPageDrawingStudio(allNodes);
+              }
+              if (studioMode != WorkspaceStudioMode.canvas) {
+                return AdaptiveWorkspaceStudioView(
+                  mode: studioMode,
+                  nodes: nodes,
+                  selectedNodeIds: selectedIds,
+                  onSelectMode: (nextMode) {
+                    ref.read(workspaceStudioModeProvider.notifier).state =
+                        nextMode;
+                  },
+                );
+              }
               final layersVisible =
                   !focusMode &&
                   _showLayers &&
