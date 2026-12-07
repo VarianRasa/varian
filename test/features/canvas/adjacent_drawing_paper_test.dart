@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/state/autosave_controller.dart';
+import 'package:varian/features/collaboration/state/collaboration_session_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 
@@ -16,13 +18,13 @@ class _NoopAutosaveController extends AutosaveController {
   _NoopAutosaveController(super.ref);
 
   @override
-  void init(String projectId) {}
+  void init(String projectId, {bool syncCloud = true}) {}
 
   @override
-  Future<void> saveImmediately() async {}
+  Future<void> saveImmediately({bool syncCloud = true}) async {}
 
   @override
-  void dispose() {}
+  Future<void> dispose() async {}
 }
 
 void main() {
@@ -58,11 +60,15 @@ void main() {
           autosaveControllerProvider.overrideWith(
             (ref) => _NoopAutosaveController(ref),
           ),
+          collaborationVerifiedRoleForTestingProvider.overrideWithValue(
+            CollaborationRole.owner,
+          ),
         ],
-        child: testForuiApp(
+        child: testApp(
           const CanvasScreen(
             projectId: 'adjacent-paper-test',
             projectName: 'Adjacent paper test',
+            collaborationRole: CollaborationRole.owner,
           ),
         ),
       ),

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 44" fill="none">
+  <defs>
+    <linearGradient id="bristles" x1="8" y1="2" x2="28" y2="18" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" />
+      <stop offset=".45" stop-color="#D7DFEC" />
+      <stop offset="1" stop-color="#7B879E" />
+    </linearGradient>
+    <linearGradient id="bristleTip" x1="18" y1="2" x2="18" y2="11" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" />
+      <stop offset="1" stop-color="#CBD5E1" stop-opacity=".2" />
+    </linearGradient>
+    <linearGradient id="ferrule" x1="8" y1="18" x2="28" y2="25" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E2E8F0" />
+      <stop offset=".35" stop-color="#94A3B8" />
+      <stop offset=".7" stop-color="#F8FAFC" />
+      <stop offset="1" stop-color="#64748B" />
+    </linearGradient>
+    <linearGradient id="handle" x1="9" y1="25" x2="27" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F8FAFC" />
+      <stop offset=".55" stop-color="#E2E8F0" />
+      <stop offset="1" stop-color="#94A3B8" />
+    </linearGradient>
+  </defs>
+  <!-- Soft drop shadow -->
+  <path d="M9.5 19h17l-1.5 23H11L9.5 19Z" transform="translate(1 1.2)" fill="#0F172A" opacity=".28" />
+  <!-- Full-width Figma-style flat brush bristles -->
+  <path d="M8.5 5.2C8.5 3.4 10 2 11.8 2h12.4c1.8 0 3.3 1.4 3.3 3.2L28.5 19h-21L8.5 5.2Z" fill="url(#bristles)" stroke="#475569" stroke-width="1" />
+  <path d="M9.5 4.8C13 3.5 23 3.5 26.5 4.8L27.2 10.5C22.5 9.2 13.5 9.2 8.8 10.5L9.5 4.8Z" fill="url(#bristleTip)" />
+  <path d="M12 4.5v13.5M15.5 3.8v14.2M18 3.6v14.4M20.5 3.8v14.2M24 4.5v13.5" stroke="#64748B" stroke-linecap="round" stroke-width=".8" opacity=".55" />
+  <!-- Metallic ferrule -->
+  <rect x="7.5" y="18.2" width="21" height="7" rx="1.6" fill="url(#ferrule)" stroke="#475569" stroke-width="1" />
+  <path d="M9 20.4h18M9 23.2h18" stroke="#FFFFFF" stroke-linecap="round" stroke-width=".8" opacity=".75" />
+  <!-- Clean white/silver handle peeking from dock -->
+  <path d="M9.2 25.2h17.6l-1.4 17.8H10.6L9.2 25.2Z" fill="url(#handle)" stroke="#475569" stroke-width="1" />
+  <rect x="15.5" y="30" width="5" height="9" rx="1.2" fill="#CBD5E1" stroke="#94A3B8" stroke-width=".7" />
+</svg>

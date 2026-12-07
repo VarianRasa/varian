@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_type.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import '../../test_app.dart';
 
 const _minimalPngBytes = <int>[
@@ -82,7 +84,7 @@ const _minimalPngBytes = <int>[
 
 void main() {
   Widget screen(FilePayload payload, FilePreviewType type) =>
-      testForuiApp(FilePreviewScreen(payload: payload, previewType: type));
+      testApp(FilePreviewScreen(payload: payload, previewType: type));
 
   testWidgets('shows file metadata in the app bar', (tester) async {
     await tester.pumpWidget(
@@ -100,6 +102,32 @@ void main() {
 
     expect(find.text('notes.txt'), findsOneWidget);
     expect(find.text('TXT • 12 KB'), findsOneWidget);
+  });
+
+  testWidgets('long file names remain discoverable in a compact header', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const fileName =
+        'Quarterly-creative-review-assets-master-file-version-2026.txt';
+
+    await tester.pumpWidget(
+      screen(
+        FilePayload(
+          fileName: fileName,
+          fileExtension: 'TXT',
+          fileSizeText: '12 KB',
+          base64Data: base64Encode(utf8.encode('hello')),
+        ),
+        FilePreviewType.text,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip(fileName), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('shows an error when no source is available', (tester) async {
@@ -131,7 +159,8 @@ void main() {
     await tester.pump();
 
     expect(find.byType(InteractiveViewer), findsOneWidget);
-    expect(find.byType(Image), findsOneWidget);
+    final image = tester.widget<Image>(find.byType(Image));
+    expect(image.semanticLabel, 'pixel.png');
   });
 
   testWidgets('renders UTF-8 text with search and copy controls', (
@@ -179,6 +208,12 @@ void main() {
 
     expect(find.text('Proposal Skripsi'), findsOneWidget);
     expect(find.text('OPEN EXTERNALLY'), findsOneWidget);
+    final editorText = tester.widget<EditableText>(
+      find.byType(EditableText).first,
+    );
+    expect(editorText.style.fontFamily, AppTypography.primaryFamily);
+    expect(editorText.style.fontSize, AppTypography.bodySize);
+    expect(editorText.style.height, 1.5);
   });
 
   testWidgets('shows an external fallback action for unsupported files', (
@@ -257,6 +292,9 @@ void main() {
 
   testWidgets('displays banner when text exceeds 1MB limit', (tester) async {
     final hugeText = 'A' * ((1024 * 1024) + 128);
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       screen(
         FilePayload(
@@ -269,9 +307,27 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(MaterialBanner), findsOneWidget);
+    expect(find.byType(UiAlert), findsOneWidget);
     expect(find.text('Preview limited to the first 1 MB.'), findsOneWidget);
     expect(find.text('OPEN FULL FILE'), findsOneWidget);
+    final alertRect = tester.getRect(find.byType(UiAlert));
+    expect(alertRect.left, greaterThanOrEqualTo(0));
+    expect(alertRect.right, lessThanOrEqualTo(320));
+    expect(alertRect.top, greaterThanOrEqualTo(0));
+    expect(alertRect.bottom, lessThanOrEqualTo(568));
+    for (final action in [
+      find.byTooltip('Back'),
+      find.byTooltip('Search text'),
+      find.byTooltip('Copy text'),
+      find.text('OPEN FULL FILE'),
+    ]) {
+      final rect = tester.getRect(action);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(320));
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(568));
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('invalid remote URL shows fallback error without crashing', (
@@ -317,7 +373,7 @@ void main() {
         Object(),
         null,
       );
-      await tester.pumpWidget(testForuiApp(Scaffold(body: errorWidget)));
+      await tester.pumpWidget(testApp(Scaffold(body: errorWidget)));
       await tester.pumpAndSettle();
 
       expect(find.text('The preview could not be rendered.'), findsOneWidget);

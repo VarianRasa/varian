@@ -31,14 +31,37 @@ void main() {
     );
   });
 
-  test('keeps image-to-video in generation and scopes video AI to it', () {
+  test('scopes image-to-video to the Video AI category', () {
     expect(
       aiCapabilitiesForCategory(AICreativeCategory.generation),
-      contains(AICapability.imageToVideo),
+      isNot(contains(AICapability.imageToVideo)),
     );
     expect(aiCapabilitiesForCategory(AICreativeCategory.videoAI), [
       AICapability.imageToVideo,
     ]);
+  });
+
+  test('panel exposes only implemented capability groups', () {
+    expect(
+      aiCapabilitiesForCategory(AICreativeCategory.generation),
+      isNot(contains(AICapability.imageToVideo)),
+    );
+    expect(aiCapabilitiesForCategory(AICreativeCategory.enhancement), isEmpty);
+    expect(aiCapabilitiesForCategory(AICreativeCategory.aiAssistant), [
+      AICapability.understandCanvas,
+      AICapability.understandSelection,
+      AICapability.summarizeNotes,
+    ]);
+    expect(
+      aiCapabilitiesForCategory(AICreativeCategory.compositionAI),
+      containsAll(const [
+        AICapability.populate,
+        AICapability.compositionRemove,
+        AICapability.rearrange,
+        AICapability.expandScene,
+        AICapability.smartCutout,
+      ]),
+    );
   });
 
   test('selects image-to-video when opening the video AI category', () {

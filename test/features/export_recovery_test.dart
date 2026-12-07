@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:forui/forui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/features/export/export_presets.dart';
 import 'package:varian/features/history/presentation/recovery_browser.dart';
 import 'package:varian/features/history/snapshot_manager.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
 import '../test_app.dart';
 
 void main() {
@@ -27,20 +28,28 @@ void main() {
     );
     expect(
       ExportPresetRegistry.all.map((preset) => preset.id),
-      containsAll(<String>['json', 'svg', 'png', 'markdown', 'text', 'pdf']),
+      containsAll(<String>[
+        'json',
+        'svg',
+        'png',
+        'markdown',
+        'text',
+        'drawio',
+        'pdf',
+      ]),
     );
   });
 
   testWidgets('recovery browser renders loading and empty states', (
     tester,
   ) async {
-    Widget wrap(Widget child) => testForuiApp(child);
+    Widget wrap(Widget child) => testApp(child);
 
     await tester.pumpWidget(
       wrap(const RecoveryBrowser(versions: AsyncValue.loading())),
     );
     expect(find.text('Loading recovery history'), findsOneWidget);
-    expect(find.byType(FCircularProgress), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
     await tester.pumpWidget(
       wrap(const RecoveryBrowser(versions: AsyncValue.data([]))),
@@ -64,7 +73,7 @@ void main() {
     DocumentSnapshotRecord? deleted;
 
     await tester.pumpWidget(
-      testForuiApp(
+      testApp(
         RecoveryBrowser(
           versions: AsyncValue.data([snapshot]),
           onRestore: (value) => restored = value,
@@ -80,5 +89,64 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(restored, same(snapshot));
     expect(deleted, same(snapshot));
+  });
+  testWidgets('recovery history scrolls records in a short panel', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 300);
+    tester.view.devicePixelRatio = 1;
+    DocumentSnapshotRecord? restored;
+    final versions = List.generate(
+      20,
+      (index) => DocumentSnapshotRecord(
+        id: 'snapshot-$index',
+        description: 'Snapshot $index',
+        timestamp: DateTime(2026, 8, 26, 9, 30).add(Duration(minutes: index)),
+        document: CanvasDocument(
+          projectId: 'project-1',
+          updatedAt: DateTime(2026, 8, 26),
+          nodes: [
+            CanvasNode(
+              id: 'node-$index',
+              type: NodeType.rectangle,
+              x: 0,
+              y: 0,
+              width: 40,
+              height: 30,
+              payload: ShapePayload(),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      testApp(
+        SizedBox(
+          width: 320,
+          height: 220,
+          child: RecoveryBrowser(
+            versions: AsyncValue.data(versions),
+            onRestore: (record) => restored = record,
+          ),
+        ),
+      ),
+    );
+
+    final scrollable = find.descendant(
+      of: find.byType(RecoveryBrowser),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Snapshot 19'),
+      -240,
+      scrollable: scrollable,
+    );
+
+    final restoreAction = find.byTooltip('Restore Snapshot 19');
+    await tester.ensureVisible(restoreAction);
+    await tester.tap(restoreAction);
+    expect(restored, same(versions.last));
+    expect(tester.takeException(), isNull);
   });
 }

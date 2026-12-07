@@ -1,0 +1,61 @@
+- generic [ref=f1e5] [cursor=pointer]:
+  - generic:
+    - generic:
+      - group:
+        - generic: Charts (Click to open)
+        - generic:
+          - generic:
+            - group "OBJECT TREE No elements on canvas NO SELECTION Pick an element to adjust parameters":
+              - generic:
+                - button "Show AI prompt" [ref=f1e6]
+                - button "Show Workspace panel" [ref=f1e52]
+                - banner:
+                  - 'textbox "Rename document title: Untitled Project" [ref=f1e9]'
+                  - button "Switch document" [ref=f1e10]
+                  - generic [ref=f1e11]: Canvas sync status LOCAL ONLY
+                - button "More canvas actions" [ref=f1e12]
+                - button "Undo (Ctrl/Cmd+Z)" [disabled] [ref=f1e13]
+                - button "Redo (Ctrl/Cmd+Y)" [disabled] [ref=f1e14]
+                - button "Search (Ctrl/Cmd+F or /)" [ref=f1e15]
+                - button "Settings" [ref=f1e16]
+              - button "Canvas workspace" [ref=f1e17]
+              - button "Selection mode" [ref=f1e53]
+              - button "Hide Layers panel" [ref=f1e54]
+              - textbox "Filter layers..." [ref=f1e56]
+              - button "Hide Inspector panel" [ref=f1e58]
+              - group:
+                - generic [ref=f1e60]: CHARTS
+                - button "Close Charts tools" [ref=f1e61]
+                - button "Chart types" [ref=f1e62]
+                - generic [ref=f1e63]: CHART TYPES
+                - generic [ref=f1e64]: 6 types
+                - generic [ref=f1e65]: Drag a chart to the canvas or tap to select it.
+                - generic "Line":
+                  - button "Line" [ref=f1e66]
+                - generic "Bar / Column":
+                  - button "Bar / Column" [ref=f1e67]
+                - generic "Pie":
+                  - button "Pie" [ref=f1e68]
+                - generic "Doughnut":
+                  - button "Doughnut" [ref=f1e69]
+                - generic "Scatter":
+                  - button "Scatter" [ref=f1e70]
+                - generic "Radar":
+                  - button "Radar" [ref=f1e71]
+              - button "Zoom out" [ref=f1e20]
+              - button "Zoom 100%" [ref=f1e21]
+              - button "Zoom in" [ref=f1e22]
+              - group:
+                - button "Select (V)" [ref=f1e23]
+                - button "Hand / Pan (H)" [ref=f1e24]
+                - button "Shapes & Links tools" [ref=f1e25]
+                - button "Diagrams tools" [ref=f1e26]
+                - button "Charts tools Charts (Click to open)" [expanded] [active] [ref=f1e72]: Charts tools
+                - button "Draw & Vector tools" [ref=f1e28]
+                - button "Text & Notes tools" [ref=f1e29]
+                - button "Structure tools" [ref=f1e30]
+                - button "Media & Cards tools" [ref=f1e31]
+              - button "Expand minimap Expand minimap. Current zoom 100%" [ref=f1e32]
+        - group "Cloud services are not configured. Local projects remain available. Cloud services are not configured. Local projects remain available.":
+          - button "Retry" [ref=f1e33]
+          - button "Dismiss" [ref=f1e34]

@@ -1,0 +1,49 @@
+- generic [ref=e5] [cursor=pointer]:
+  - generic:
+    - generic:
+      - generic:
+        - generic:
+          - generic "Expand minimap" [active]:
+            - generic:
+              - button "Show AI prompt" [ref=e6]
+              - button "Show Workspace panel" [ref=e7]
+              - banner:
+                - 'textbox "Rename document title: Untitled Project" [ref=e9]'
+              - button "More canvas actions" [ref=e10]
+              - button "Search (Ctrl/Cmd+F or /)" [ref=e13]
+            - button "Canvas workspace" [ref=e14]
+            - button "Show Layers panel" [ref=e15]
+            - generic [ref=e18]: Cloud services are not configured. Local projects remain available.
+            - button "Retry" [ref=e16]
+            - button "Dismiss" [ref=e17]
+            - group:
+              - generic [ref=e132]: CHARTS
+              - button "Close Charts tools" [ref=e133]
+              - button "Chart types" [ref=e134]
+              - generic [ref=e135]: CHART TYPES
+              - generic [ref=e136]: 6 types
+              - generic [ref=e137]: Drag a chart to the canvas or tap to select it.
+              - generic "Line":
+                - button "Line" [ref=e138]
+              - generic "Bar / Column":
+                - button "Bar / Column" [ref=e139]
+              - generic "Pie":
+                - button "Pie" [ref=e140]
+              - generic "Doughnut":
+                - button "Doughnut" [ref=e141]
+              - generic "Scatter":
+                - button "Scatter" [ref=e142]
+              - generic "Radar":
+                - button "Radar" [ref=e143]
+            - button "Show Inspector panel" [ref=e19]
+            - button "Show menu Zoom controls, 100%" [ref=e130]
+            - group:
+              - button "Select (V)" [ref=e23]
+              - button "Hand / Pan (H)" [ref=e24]
+              - button "Shapes & Links tools" [ref=e25]
+              - button "Diagrams tools" [ref=e144]
+              - button "Charts tools" [expanded] [ref=e145]
+              - button "Draw & Vector tools" [ref=e28]
+              - button "Text & Notes tools" [ref=e29]
+              - button "More Tools tools" [ref=e131]
+            - button "Expand minimap. Current zoom 100%" [ref=e32]

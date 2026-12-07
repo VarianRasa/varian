@@ -1,0 +1,47 @@
+- generic [ref=e5]:
+  - generic:
+    - generic:
+      - generic:
+        - generic:
+          - group "Cloud services are not configured. Local projects remain available." [active]:
+            - generic:
+              - button "Show AI prompt" [ref=e6]
+              - button "Show Workspace panel" [ref=e7]
+              - banner:
+                - 'textbox "Rename document title: Untitled Project" [ref=e9]'
+              - button "More canvas actions" [ref=e10]
+              - button "Search (Ctrl/Cmd+F or /)" [ref=e11]
+            - button "Canvas workspace" [ref=e12]
+            - button "Show Layers panel" [ref=e13]
+            - button "Retry" [ref=e15]
+            - button "Dismiss" [ref=e16]
+            - button "Show Inspector panel" [ref=e14]
+            - group:
+              - generic [ref=e27]: MORE TOOLS
+              - button "Close More Tools tools" [ref=e28]
+              - generic [ref=e29]: STRUCTURE
+              - button "To-do List (X)" [ref=e30]
+              - button "Table Matrix (G)" [ref=e31]
+              - button "Column Card (U)" [ref=e32]
+              - button "Nested Board" [ref=e33]
+              - button "Component (K)" [ref=e34]
+              - generic [ref=e35]: MEDIA & CARDS
+              - button "Image Asset (I)" [ref=e36]
+              - button "File Card" [ref=e37]
+              - button "3D Model (GLB)" [ref=e38]
+              - button "Link Card" [ref=e39]
+              - button "Video Card" [ref=e40]
+              - button "Audio Card" [ref=e41]
+              - button "Map Location" [ref=e42]
+              - button "Embed Media" [ref=e43]
+            - button "Show menu Zoom controls, 100%" [ref=e17]
+            - group:
+              - button "Select (V)" [ref=e18]
+              - button "Hand / Pan (H)" [ref=e19]
+              - button "Shapes & Links tools" [ref=e20]
+              - button "Diagrams tools" [ref=e21]
+              - button "Charts tools" [ref=e22]
+              - button "Draw & Vector tools" [ref=e23]
+              - button "Text & Notes tools" [ref=e24]
+              - button "More Tools tools" [expanded] [ref=e44]
+            - button "Expand minimap Expand minimap. Current zoom 100%" [ref=e26]

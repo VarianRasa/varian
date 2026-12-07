@@ -39,9 +39,11 @@ void main() {
       expect(restored.fileName, equals('Invoice_2026.pdf'));
       expect(restored.fileExtension, equals('PDF'));
       expect(restored.fileSizeText, equals('450 KB'));
-      expect(restored.localPath, equals('/downloads/invoice.pdf'));
-      expect(restored.base64Data, equals('dGVzdA=='));
-      expect(restored.remoteUrl, equals('https://example.com/invoice.pdf'));
+      // Runtime paths, inline bytes, and delivery URLs must not survive the
+      // durable payload round trip.
+      expect(restored.localPath, isNull);
+      expect(restored.base64Data, isNull);
+      expect(restored.remoteUrl, isNull);
       expect(restored.description, equals('Quarterly financial report'));
       expect(
         restored.customBadgeColor?.toARGB32(),

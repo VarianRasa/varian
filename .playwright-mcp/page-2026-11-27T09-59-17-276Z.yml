@@ -1,0 +1,21 @@
+- generic [ref=e5] [cursor=pointer]:
+  - generic:
+    - generic:
+      - group:
+        - generic:
+          - generic:
+            - dialog:
+              - generic:
+                - generic [ref=e229]:
+                  - generic [active]: Color Theme
+                - generic [ref=e230]: Choose the color palette for the studio workspace.
+                - button [ref=e231]:
+                  - text: Close
+                  - generic: Close
+                - group:
+                  - button "Blueprint Navy with cool periwinkle accents ACTIVE ACTIVE" [ref=e233]
+                  - button "Midnight Deep navy with sky accents" [ref=e234]
+                  - button "Forest Pine surfaces with mint highlights" [ref=e235]
+                  - button "Slate Charcoal surfaces with ice accents" [ref=e236]
+                  - button "Indigo Royal indigo with lavender highlights" [ref=e237]
+                  - button "Crimson Oxblood surfaces with coral accents" [ref=e238]

@@ -1,0 +1,217 @@
+- generic [ref=f3e7] [cursor=pointer]:
+  - generic:
+    - generic:
+      - generic:
+        - generic:
+          - group "Expand minimap OBJECT TREE No elements on canvas NO SELECTION Pick an element to adjust parameters" [active]:
+            - generic:
+              - button "Show AI prompt" [ref=f3e157]
+              - button "Show Workspace panel" [ref=f3e130]
+              - banner "COLLAB OFF COLLAB OFF · 0":
+                - 'textbox "Rename document title: 2026-11-27 19:24" [ref=f3e132]'
+                - button "Switch document" [ref=f3e133]
+                - generic [ref=f3e158]: Canvas sync status LOCAL ONLY
+              - button "More canvas actions" [ref=f3e135]
+              - button "Undo (Ctrl/Cmd+Z)" [disabled] [ref=f3e159]
+              - button "Redo (Ctrl/Cmd+Y)" [disabled] [ref=f3e160]
+              - button "Search (Ctrl/Cmd+F or /)" [ref=f3e138]
+              - button "Settings" [ref=f3e139]
+            - button "Canvas workspace" [ref=f3e140]
+            - button "Selection mode" [ref=f3e172]
+            - button "Hide Layers panel" [ref=f3e173]
+            - textbox "Filter layers..." [ref=f3e175]
+            - button "Hide Inspector panel" [ref=f3e177]
+            - group:
+              - generic [ref=f3e204]: DIAGRAMS
+              - button "Close Diagrams tools" [ref=f3e205]
+              - button "Native diagram shapes" [ref=f3e206]
+              - button "Mermaid source" [ref=f3e207]
+              - generic [ref=f3e208]: DIAGRAM SHAPES
+              - generic [ref=f3e209]: 78 shapes
+              - generic [ref=f3e210]:
+                - textbox "Search shapes" [ref=f3e211]
+                - button "Clear" [ref=f3e212]
+              - group:
+                - button "All" [ref=f3e213]
+                - button "Basic" [ref=f3e214]
+                - button "Flowchart" [ref=f3e215]
+                - button "UML" [ref=f3e216]
+                - button "BPMN" [ref=f3e217]
+                - button "Network" [ref=f3e218]
+                - button "Data" [ref=f3e219]
+                - button "People" [ref=f3e220]
+                - button "Containers" [ref=f3e221]
+                - button "Notes" [ref=f3e222]
+                - button "Arrows" [ref=f3e223]
+              - group:
+                - generic "Rectangle":
+                  - button "Rectangle" [ref=f3e224]
+                - generic "Rounded rectangle":
+                  - button "Rounded rectangle" [ref=f3e225]
+                - generic "Ellipse":
+                  - button "Ellipse" [ref=f3e226]
+                - generic "Circle":
+                  - button "Circle" [ref=f3e227]
+                - generic "Triangle":
+                  - button "Triangle" [ref=f3e228]
+                - generic "Inverted triangle":
+                  - button "Inverted triangle" [ref=f3e229]
+                - generic "Hexagon":
+                  - button "Hexagon" [ref=f3e230]
+                - generic "Pentagon":
+                  - button "Pentagon" [ref=f3e231]
+                - generic "Octagon":
+                  - button "Octagon" [ref=f3e232]
+                - generic "Parallelogram":
+                  - button "Parallelogram" [ref=f3e233]
+                - generic "Trapezoid":
+                  - button "Trapezoid" [ref=f3e234]
+                - generic "Right triangle":
+                  - button "Right triangle" [ref=f3e235]
+                - generic "Rhombus":
+                  - button "Rhombus" [ref=f3e236]
+                - generic "Process":
+                  - button "Process" [ref=f3e237]
+                - generic "Decision":
+                  - button "Decision" [ref=f3e238]
+                - generic "Terminator":
+                  - button "Terminator" [ref=f3e239]
+                - generic "Start / end":
+                  - button "Start / end" [ref=f3e240]
+                - generic "Predefined process":
+                  - button "Predefined process" [ref=f3e241]
+                - generic "Document":
+                  - button "Document" [ref=f3e242]
+                - generic "Multiple documents":
+                  - button "Multiple documents" [ref=f3e243]
+                - generic "Data":
+                  - button "Data" [ref=f3e244]
+                - generic "Manual input":
+                  - button "Manual input" [ref=f3e245]
+                - generic "Manual operation":
+                  - button "Manual operation" [ref=f3e246]
+                - generic "Delay":
+                  - button "Delay" [ref=f3e247]
+                - generic "Preparation":
+                  - button "Preparation" [ref=f3e248]
+                - generic "Internal storage":
+                  - button "Internal storage" [ref=f3e249]
+                - generic "Off-page connector":
+                  - button "Off-page connector" [ref=f3e250]
+                - generic "Display":
+                  - button "Display" [ref=f3e251]
+                - generic "Merge":
+                  - button "Merge" [ref=f3e252]
+                - generic "Extract":
+                  - button "Extract" [ref=f3e253]
+                - generic "Or":
+                  - button "Or" [ref=f3e254]
+                - generic "Summing junction":
+                  - button "Summing junction" [ref=f3e255]
+                - generic "Stored data":
+                  - button "Stored data" [ref=f3e256]
+                - generic "Cylinder":
+                  - button "Cylinder" [ref=f3e257]
+                - generic "Database":
+                  - button "Database" [ref=f3e258]
+                - generic "Internal storage":
+                  - button "Internal storage" [ref=f3e259]
+                - generic "UML class":
+                  - button "UML class" [ref=f3e260]
+                - generic "UML interface":
+                  - button "UML interface" [ref=f3e261]
+                - generic "UML component":
+                  - button "UML component" [ref=f3e262]
+                - generic "UML package":
+                  - button "UML package" [ref=f3e263]
+                - generic "UML object":
+                  - button "UML object" [ref=f3e264]
+                - generic "UML use case":
+                  - button "UML use case" [ref=f3e265]
+                - generic "UML actor":
+                  - button "UML actor" [ref=f3e266]
+                - generic "UML boundary":
+                  - button "UML boundary" [ref=f3e267]
+                - generic "UML control":
+                  - button "UML control" [ref=f3e268]
+                - generic "UML entity":
+                  - button "UML entity" [ref=f3e269]
+                - generic "BPMN event":
+                  - button "BPMN event" [ref=f3e270]
+                - generic "BPMN gateway":
+                  - button "BPMN gateway" [ref=f3e271]
+                - generic "BPMN task":
+                  - button "BPMN task" [ref=f3e272]
+                - generic "BPMN subprocess":
+                  - button "BPMN subprocess" [ref=f3e273]
+                - generic "BPMN pool":
+                  - button "BPMN pool" [ref=f3e274]
+                - generic "BPMN lane":
+                  - button "BPMN lane" [ref=f3e275]
+                - generic "BPMN data object":
+                  - button "BPMN data object" [ref=f3e276]
+                - generic "BPMN message":
+                  - button "BPMN message" [ref=f3e277]
+                - generic "BPMN timer":
+                  - button "BPMN timer" [ref=f3e278]
+                - generic "Server":
+                  - button "Server" [ref=f3e279]
+                - generic "Router":
+                  - button "Router" [ref=f3e280]
+                - generic "Cloud":
+                  - button "Cloud" [ref=f3e281]
+                - generic "Client":
+                  - button "Client" [ref=f3e282]
+                - generic "Mobile device":
+                  - button "Mobile device" [ref=f3e283]
+                - generic "Firewall":
+                  - button "Firewall" [ref=f3e284]
+                - generic "Network switch":
+                  - button "Network switch" [ref=f3e285]
+                - generic "Internet cloud":
+                  - button "Internet cloud" [ref=f3e286]
+                - generic "Person":
+                  - button "Person" [ref=f3e287]
+                - generic "User":
+                  - button "User" [ref=f3e288]
+                - generic "Actor":
+                  - button "Actor" [ref=f3e289]
+                - generic "Note":
+                  - button "Note" [ref=f3e290]
+                - generic "Callout":
+                  - button "Callout" [ref=f3e291]
+                - generic "Speech bubble":
+                  - button "Speech bubble" [ref=f3e292]
+                - generic "Cloud":
+                  - button "Cloud" [ref=f3e293]
+                - generic "Container":
+                  - button "Container" [ref=f3e294]
+                - generic "Swimlane":
+                  - button "Swimlane" [ref=f3e295]
+                - generic "Folder":
+                  - button "Folder" [ref=f3e296]
+                - generic "Package":
+                  - button "Package" [ref=f3e297]
+                - generic "Arrow":
+                  - button "Arrow" [ref=f3e298]
+                - generic "Double arrow":
+                  - button "Double arrow" [ref=f3e299]
+                - generic "Left-right arrow":
+                  - button "Left-right arrow" [ref=f3e300]
+                - generic "Up-down arrow":
+                  - button "Up-down arrow" [ref=f3e301]
+            - button "Zoom out" [ref=f3e143]
+            - button "Zoom 100%" [ref=f3e144]
+            - button "Zoom in" [ref=f3e145]
+            - group:
+              - button "Select (V)" [ref=f3e162]
+              - button "Hand / Pan (H)" [ref=f3e163]
+              - button "Shapes & Links tools" [ref=f3e190]
+              - button "Diagrams tools" [expanded] [ref=f3e302]
+              - button "Charts tools" [ref=f3e303]
+              - button "Draw & Vector tools" [ref=f3e167]
+              - button "Text & Notes tools" [ref=f3e168]
+              - button "Structure tools" [ref=f3e169]
+              - button "Media & Cards tools" [ref=f3e170]
+              - button "Feedback tools" [ref=f3e171]
+            - button "Expand minimap. Current zoom 100%" [ref=f3e156]

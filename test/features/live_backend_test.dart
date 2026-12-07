@@ -13,7 +13,7 @@ String _openAiKey() =>
 void main() {
   group('Live Backend & AI Integration Tests', () {
     test('BackendConfig defaults and getters', () {
-      const emptyConfig = BackendConfig();
+      const emptyConfig = BackendConfig(supabaseUrl: '', supabaseAnonKey: '');
       expect(emptyConfig.isSupabaseConfigured, isFalse);
       expect(emptyConfig.isOpenAiConfigured, isFalse);
 

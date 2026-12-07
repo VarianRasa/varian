@@ -72,6 +72,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   bool _passwordVisible = false;
   String? _error;
   String? _message;
+  String? _pendingConfirmationEmail;
   late final PasswordResetCooldown _resetCooldown;
   Timer? _cooldownTimer;
   Duration _cooldownRemaining = Duration.zero;
@@ -125,7 +126,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     if (!mounted) return;
     final client = ref.read(supabaseClientProvider);
     final session = client?.auth.currentSession;
-    if (session == null) return;
+    if (session == null || !isSignedInUser(session.user)) return;
     if (widget.embedded) {
       widget.onAuthenticated?.call();
       return;
@@ -153,6 +154,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       _passwordVisible = false;
       _error = null;
       _message = null;
+      if (mode == _AuthMode.reset) _pendingConfirmationEmail = null;
       _passwordController.clear();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -168,8 +170,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
       return copy.authInvalidEmail;
     }
-    if (_needsPassword && _passwordController.text.length < 8) {
-      return copy.authWeakPassword;
+    if (_needsPassword) {
+      final password = _passwordController.text;
+      if (_mode == _AuthMode.signUp) {
+        final issue = validateStrongPassword(password);
+        if (issue != null) {
+          return issue == PasswordPolicyIssue.tooShort
+              ? copy.authWeakPassword
+              : copy.authPasswordComplexity;
+        }
+      } else if (password.length < 8) {
+        return copy.authWeakPassword;
+      }
     }
     return null;
   }
@@ -291,6 +303,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           }
         } else {
           setState(() {
+            _pendingConfirmationEmail = _emailController.text.trim();
             _message = CreativeStudioLocalizations.of(
               context,
             ).authSignupConfirmation;
@@ -315,16 +328,22 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       }
     } catch (error) {
       if (mounted) {
+        final english = AuthService.friendlyError(error);
         final message = AuthService.friendlyErrorFor(
           error,
           Localizations.localeOf(context).languageCode,
         );
         if (_mode == _AuthMode.reset &&
-            AuthService.friendlyError(error) ==
-                'Too many attempts. Try again in a moment.') {
+            english == 'Too many attempts. Try again in a moment.') {
           _startResetCooldown(retryAfter: AuthService.retryAfter(error));
         }
-        setState(() => _error = message);
+        setState(() {
+          if (_mode == _AuthMode.signIn &&
+              english == 'Confirm your email address before signing in.') {
+            _pendingConfirmationEmail = _emailController.text.trim();
+          }
+          _error = message;
+        });
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -367,6 +386,35 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resendConfirmation() async {
+    final email = (_pendingConfirmationEmail ?? _emailController.text).trim();
+    if (_busy || email.isEmpty || !_isConfigured) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _message = null;
+    });
+    try {
+      await ref.read(authServiceProvider).resendSignupConfirmation(email);
+      if (!mounted) return;
+      setState(() {
+        _message = CreativeStudioLocalizations.of(
+          context,
+        ).authConfirmationResent;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(
+        () => _error = AuthService.friendlyErrorFor(
+          error,
+          Localizations.localeOf(context).languageCode,
+        ),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -755,7 +803,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             controller: _passwordController,
             focusNode: _passwordFocusNode,
             label: copy.authPassword,
-            autofillHints: const [AutofillHints.password],
+            autofillHints: _mode == _AuthMode.signUp
+                ? const [AutofillHints.newPassword]
+                : const [AutofillHints.password],
             obscureText: !_passwordVisible,
             textInputAction: TextInputAction.done,
             suffix: UiIconButton(
@@ -797,6 +847,19 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         if (_message != null) ...[
           const SizedBox(height: AppSpacing.md),
           _buildNotice(context, icon: LucideIcons.check, text: _message!),
+        ],
+        if (_pendingConfirmationEmail != null && _mode != _AuthMode.reset) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Align(
+            alignment: Alignment.centerRight,
+            child: UiButton(
+              key: const ValueKey('auth-resend-confirmation'),
+              onPressed: _busy ? null : _resendConfirmation,
+              variant: UiButtonVariant.ghost,
+              size: UiButtonSize.sm,
+              child: Text(copy.authResendConfirmation),
+            ),
+          ),
         ],
         const SizedBox(height: AppSpacing.sm),
         UiButton(

@@ -1,0 +1,60 @@
+- generic [active] [ref=e1] [box=0,0,914,1096]:
+  - generic [ref=e5] [cursor=pointer] [box=1573,10,331,58]:
+    - heading [level=3] [ref=e11] [box=1604,19,170,17]: Your app is being rebuilt.
+    - paragraph [ref=e12] [box=1581,46,315,14]: A non-hot-reloadable change occurred and we must rebuild.
+  - main [ref=e14] [box=0,0,914,1096]:
+    - generic [ref=e15] [box=48,0,818,82]:
+      - link "Varian home" [ref=e16] [cursor=pointer] [box=48,24,124,34]:
+        - /url: "#probe-app"
+        - generic [ref=e17] [box=48,24,34,34]: V
+        - generic [ref=e18] [box=93,30,79,21]: VARIAN
+      - generic [ref=e19] [box=671,35,195,12]: RUST MIGRATION / PLATFORM SPIKE
+    - region [ref=e20] [box=48,82,818,213]:
+      - generic [ref=e21] [box=48,140,562,121]:
+        - paragraph [ref=e22] [box=48,140,562,12]: NATIVE FOUNDATION
+        - heading "One canvas. Every platform." [level=1] [ref=e23] [box=48,160,562,40]
+        - paragraph [ref=e24] [box=48,211,562,50]: A small interaction probe for validating Dioxus rendering, input, files, and media on Web and Windows.
+      - complementary "Runtime platform" [ref=e25] [box=650,173,216,88]:
+        - generic [ref=e27] [box=690,189,81,56]:
+          - paragraph [ref=e28] [box=690,189,81,10]: CURRENT TARGET
+          - strong [ref=e29] [box=690,204,81,17]: Web browser
+          - text: Rust · Dioxus 0.7
+    - region "Interactive platform probes" [ref=e30] [box=48,295,818,720]:
+      - article [ref=e31] [box=48,295,480,617]:
+        - generic [ref=e32] [box=71,318,434,41]:
+          - generic [ref=e33] [box=71,318,150,41]:
+            - paragraph [ref=e34] [box=71,318,150,12]: INPUT + RENDERING
+            - heading "Canvas interaction" [level=2] [ref=e35] [box=71,335,150,24]
+          - generic [ref=e36] [box=447,318,58,24]: 01 / 03
+        - img "Interactive 2D canvas. Drag to select a rectangle or use arrow keys to move it." [ref=e38] [box=72,378,432,358]
+        - paragraph [ref=e39] [box=71,752,434,36]: Drag within the canvas, or focus it and use the arrow keys. Resize the canvas frame from its lower-right corner.
+        - status [ref=e40] [box=71,796,434,36]: Selected rectangle at x 72, y 62; 118 by 78 pixels. Canvas ready. Drag to select, or use the arrow keys.
+        - generic [ref=e41] [box=71,850,434,39]:
+          - button "Reset selection" [ref=e42] [cursor=pointer] [box=71,850,114,39]
+          - generic [ref=e43] [box=412,863,93,12]: "Keyboard: ← ↑ → ↓"
+      - generic [ref=e44] [box=546,295,320,720]:
+        - article [ref=e45] [box=546,295,320,413]:
+          - generic [ref=e46] [box=569,318,274,41]:
+            - generic [ref=e47] [box=569,318,135,41]:
+              - paragraph [ref=e48] [box=569,318,135,12]: LOCAL FILES
+              - heading "Import & export" [level=2] [ref=e49] [box=569,335,135,24]
+            - generic [ref=e50] [box=785,318,58,24]: 02 / 03
+          - paragraph [ref=e51] [box=569,377,274,37]: Select a local image or text file. The preview remains in memory and is never uploaded.
+          - generic [ref=e52] [box=569,430,274,15]: Choose a local file
+          - button "Choose a local file" [ref=e53] [box=569,453,274,43]
+          - status [ref=e54] [box=569,506,274,33]: Choose a local image, text, or JSON file. Files stay on this device.
+          - generic [ref=e55] [box=569,539,274,15]: Export label
+          - textbox "Export label" [ref=e56] [box=569,562,274,40]: Rust migration platform probe
+          - button "Export sample JSON" [ref=e57] [cursor=pointer] [box=569,618,274,39]
+          - status [ref=e58] [box=569,667,274,18]: Export starts only when you press the button.
+        - article [ref=e59] [box=546,726,320,289]:
+          - generic [ref=e60] [box=569,749,274,41]:
+            - generic [ref=e61] [box=569,749,180,41]:
+              - paragraph [ref=e62] [box=569,749,180,12]: BUNDLED ASSET
+              - heading "Offline media preview" [level=2] [ref=e63] [box=569,766,180,24]
+            - generic [ref=e64] [box=785,749,58,24]: 03 / 03
+          - img "Abstract sample illustration of a canvas and note card" [ref=e65] [box=569,808,274,145]
+          - paragraph [ref=e66] [box=569,964,274,34]: This image is packaged with the app and loads without a network connection.
+    - generic [ref=e67] [box=48,1039,818,27]:
+      - generic [ref=e68] [box=48,1056,125,10]: VARIAN RUST FOUNDATION
+      - generic [ref=e69] [box=571,1056,295,10]: No backend calls · no credentials · local-only probe

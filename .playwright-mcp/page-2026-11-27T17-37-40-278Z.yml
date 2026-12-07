@@ -1,0 +1,48 @@
+- generic [ref=f5e5] [cursor=pointer]:
+  - generic:
+    - generic:
+      - generic:
+        - generic:
+          - generic "Expand minimap" [active]:
+            - generic:
+              - button "Show AI prompt" [ref=f5e271]
+              - button "Show Workspace panel" [ref=f5e272]
+              - banner "COLLAB OFF COLLAB OFF · 0":
+                - 'textbox "Rename document title: 2026-11-28 00:37" [ref=f5e274]'
+                - button "Switch document" [ref=f5e275]
+                - generic [ref=f5e276]: Canvas sync status LOCAL ONLY
+              - button "More canvas actions" [ref=f5e277]
+              - button "Undo (Ctrl/Cmd+Z)" [disabled] [ref=f5e278]
+              - button "Redo (Ctrl/Cmd+Y)" [disabled] [ref=f5e279]
+              - button "Search (Ctrl/Cmd+F or /)" [ref=f5e280]
+              - button "Settings" [ref=f5e281]
+            - button "Canvas workspace" [ref=f5e282]
+            - button "Show Layers panel" [ref=f5e283]
+            - group:
+              - generic [ref=f5e299]: SHAPES & LINKS
+              - button "Close Shapes & Links tools" [ref=f5e300]
+              - button "Frame Container (F)" [ref=f5e301]
+              - button "Rectangle (R)" [ref=f5e302]
+              - button "Ellipse (O)" [ref=f5e303]
+              - button "Diamond (Decision)" [ref=f5e304]
+              - button "Cylinder (Database)" [ref=f5e305]
+              - button "Data / IO" [ref=f5e306]
+              - button "Line (L)" [ref=f5e307]
+              - button "Arrow (A)" [ref=f5e308]
+              - button "Smart Connector (C)" [ref=f5e309]
+            - button "Show Inspector panel" [ref=f5e284]
+            - button "Zoom out" [ref=f5e285]
+            - button "Zoom 100%" [ref=f5e286]
+            - button "Zoom in" [ref=f5e287]
+            - group:
+              - button "Select (V)" [ref=f5e288]
+              - button "Hand / Pan (H)" [ref=f5e289]
+              - button "Shapes & Links tools" [expanded] [ref=f5e310]
+              - button "Diagrams tools" [ref=f5e291]
+              - button "Charts tools" [ref=f5e292]
+              - button "Draw & Vector tools" [ref=f5e293]
+              - button "Text & Notes tools" [ref=f5e294]
+              - button "Structure tools" [ref=f5e295]
+              - button "Media & Cards tools" [ref=f5e296]
+              - button "Feedback tools" [ref=f5e297]
+            - button "Expand minimap. Current zoom 100%" [ref=f5e298]

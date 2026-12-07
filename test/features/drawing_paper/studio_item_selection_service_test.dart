@@ -8,35 +8,35 @@ import 'package:varian/features/drawing_paper/domain/models/studio_item_selectio
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 
 void main() {
-  final stroke = DrawingStroke(
+  const stroke = DrawingStroke(
     id: 'stroke-1',
     brush: StudioBrushCategory.gPen,
     color: Colors.black,
     size: 4,
     opacity: 1,
-    points: const [
+    points: [
       DrawingStrokePoint(x: 10, y: 10),
       DrawingStrokePoint(x: 20, y: 10),
     ],
   );
-  final shape = const VectorShapeObject(
+  const shape = VectorShapeObject(
     id: 'shape-1',
     kind: ShapeKind.rectangle,
     points: [Offset(30, 10), Offset(50, 30)],
     strokeWidth: 2,
   );
-  final text = const TextObjectData(
+  const text = TextObjectData(
     id: 'text-1',
     x: 60,
     y: 10,
     width: 40,
     fontSize: 10,
   );
-  final panel = const MangaPanelCut(
+  const panel = MangaPanelCut(
     id: 'panel-1',
     rect: Rect.fromLTWH(10, 60, 40, 30),
   );
-  final balloon = const SpeechBalloon(
+  const balloon = SpeechBalloon(
     id: 'balloon-1',
     position: Offset(60, 60),
     size: Size(40, 30),
@@ -48,7 +48,7 @@ void main() {
       pixelWidth: 160,
       pixelHeight: 160,
       layers: [
-        DrawingLayer(
+        const DrawingLayer(
           id: 'top',
           name: 'Top',
           texts: [text],
@@ -75,7 +75,10 @@ void main() {
             ],
           ),
       ],
-      mangaStructure: MangaStructure(panels: [panel], balloons: [balloon]),
+      mangaStructure: const MangaStructure(
+        panels: [panel],
+        balloons: [balloon],
+      ),
     );
   }
 
@@ -142,7 +145,7 @@ void main() {
   });
 
   test('applies updates, removes items, and inserts clipboard clones', () {
-    final shapeRef = FocusStudioItemReference.vectorShapeObject(
+    const shapeRef = FocusStudioItemReference.vectorShapeObject(
       layerId: 'top',
       objectId: 'shape-1',
     );
@@ -156,7 +159,7 @@ void main() {
 
     final removed = FocusStudioItemCatalog.remove(updated, {
       shapeRef,
-      FocusStudioItemReference.mangaPanelCut(objectId: 'panel-1'),
+      const FocusStudioItemReference.mangaPanelCut(objectId: 'panel-1'),
     });
     expect(removed.layers.first.shapes, isEmpty);
     expect(removed.mangaStructure!.panels, isEmpty);

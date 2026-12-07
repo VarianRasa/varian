@@ -45,6 +45,15 @@ void main() {
     );
   });
 
+  test('recognizes direct image URLs while ignoring query strings', () {
+    expect(
+      isDirectImageUrl('https://i.pinimg.com/736x/reference.jpg?width=1024'),
+      isTrue,
+    );
+    expect(isDirectImageUrl('https://example.com/article'), isFalse);
+    expect(isDirectImageUrl('file:///tmp/image.jpg'), isFalse);
+  });
+
   test('accepts public image CDN URLs', () {
     expect(
       normalizeLinkUrl('https://i.pinimg.com/736x/example.jpg').host,

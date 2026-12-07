@@ -1,10 +1,16 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/document.dart';
+import 'package:varian/domain/models/document_asset.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
+import 'package:varian/domain/models/model3d_studio.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/export/export_service.dart';
@@ -13,6 +19,34 @@ import 'package:varian/features/model3d/data/model3d_glb_compatibility.dart';
 import 'package:varian/features/model3d/data/model3d_import_service.dart';
 import 'package:varian/features/model3d/data/model3d_validation.dart';
 import 'package:varian/features/search/search_service.dart';
+
+String _testKey() => 'test-key';
+
+Future<void> _authenticate(SupabaseClient client, String userId) async {
+  final expiration =
+      DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
+      1000;
+  String encodePart(Object value) =>
+      base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
+  final token =
+      '${encodePart({'alg': 'HS256'})}.${encodePart({'sub': userId, 'exp': expiration})}.signature';
+  await client.auth.recoverSession(
+    jsonEncode({
+      'access_token': token,
+      'token_type': 'bearer',
+      'expires_at': expiration,
+      'expires_in': 3600,
+      'refresh_token': 'refresh-token',
+      'user': {
+        'id': userId,
+        'app_metadata': {},
+        'user_metadata': {},
+        'aud': 'authenticated',
+        'created_at': '2026-01-01T00:00:00Z',
+      },
+    }),
+  );
+}
 
 void main() {
   test('validates a GLB header and sanitizes its file name', () {
@@ -65,6 +99,51 @@ void main() {
     expect(identical(normalizeModel3DGlbForThreeJs(bytes), bytes), isTrue);
   });
 
+  test(
+    'preserves the local GLB and skips cloud upload when owner is foreign',
+    () async {
+      var uploadRequests = 0;
+      final client = SupabaseClient(
+        'https://example.supabase.co',
+        _testKey(),
+        httpClient: MockClient((request) async {
+          if (request.url.path.startsWith('/storage/v1/object/')) {
+            uploadRequests++;
+            fail('GLB upload must not occur before owner verification.');
+          }
+          expect(request.method, 'GET');
+          expect(request.url.path, '/rest/v1/projects');
+          expect(request.url.queryParameters['id'], 'eq.project-1');
+          expect(request.url.queryParameters['select'], 'owner_id');
+          return http.Response(
+            jsonEncode({'owner_id': 'another-account'}),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+      await _authenticate(client, 'model-user');
+      final store = MemoryModel3DArtifactStore();
+
+      final result =
+          await Model3DImportService(
+            artifactStore: store,
+            syncService: SupabaseSyncService(client),
+          ).importBytes(
+            _minimalGlb(),
+            fileName: 'chair.glb',
+            projectId: 'project-1',
+          );
+
+      expect(result.storagePath, isNull);
+      expect(await store.exists(result.artifact), isTrue);
+      expect(await store.read(result.artifact), _minimalGlb());
+      expect(uploadRequests, 0);
+    },
+  );
+
   test('imports GLB bytes into a durable artifact store', () async {
     final store = MemoryModel3DArtifactStore();
     final result = await Model3DImportService(
@@ -76,6 +155,22 @@ void main() {
     expect(await store.exists(result.artifact), isTrue);
     expect((await store.read(result.artifact))!.length, _minimalGlb().length);
   });
+
+  test(
+    'disposed handles cannot read embedded bytes but durable hydration survives',
+    () async {
+      final store = MemoryModel3DArtifactStore();
+      final bytes = _minimalGlb();
+      final artifact = await store.save(bytes);
+
+      await store.dispose(artifact);
+
+      expect(await store.read(artifact), isNull);
+      final rehydrated = await store.hydrate(artifact.reference!);
+      expect(rehydrated, isNotNull);
+      expect(await store.read(rehydrated!), bytes);
+    },
+  );
 
   test('rejects non-GLB names before storing bytes', () async {
     final store = MemoryModel3DArtifactStore();
@@ -98,6 +193,20 @@ void main() {
     );
   });
 
+  test(
+    'accepts an uppercase GLB suffix and normalizes the file name',
+    () async {
+      final store = MemoryModel3DArtifactStore();
+
+      final result = await Model3DImportService(
+        artifactStore: store,
+      ).importBytes(_minimalGlb(), fileName: 'chair.GLB');
+
+      expect(result.fileName, 'chair.glb');
+      expect(result.artifact.reference, startsWith('varian-model3d://'));
+    },
+  );
+
   test('filters transient runtime sources from serialized payload', () {
     final payload = Model3DPayload(
       modelPath: r'C:\runtime\chair.glb',
@@ -113,6 +222,61 @@ void main() {
     expect(json['artifactReference'], isNull);
   });
 
+  test('imports a remote GLB into the durable artifact store', () async {
+    final client = MockClient((request) async {
+      expect(request.url.toString(), 'https://cdn.example.test/chair.glb');
+      return http.Response.bytes(
+        _minimalGlb(),
+        200,
+        headers: {'content-type': 'model/gltf-binary'},
+      );
+    });
+    final store = MemoryModel3DArtifactStore();
+
+    final result = await Model3DImportService(artifactStore: store)
+        .importRemoteUrl(
+          'https://cdn.example.test/chair.glb',
+          client: client,
+          fileName: 'chair.glb',
+        );
+
+    expect(result.fileName, 'chair.glb');
+    expect(result.byteLength, _minimalGlb().length);
+    expect(await store.exists(result.artifact), isTrue);
+  });
+
+  test('round trips a model asset manifest without runtime paths', () {
+    final now = DateTime.utc(2026, 9, 24);
+    final document = CanvasDocument(
+      projectId: 'project-1',
+      assets: DocumentAssetManifest(
+        entries: {
+          'model-1': DocumentAsset(
+            id: 'model-1',
+            kind: DocumentAssetKind.model3d,
+            storage: DocumentAssetStorage.local,
+            name: 'chair.glb',
+            mimeType: 'model/gltf-binary',
+            sizeBytes: 24,
+            durableReference: 'varian-model3d://chair-asset',
+            localPath: r'C:\\runtime\\chair.glb',
+            remoteUrl: 'https://cdn.example/chair.glb?token=secret',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        },
+      ),
+      updatedAt: now,
+    );
+
+    final restored = CanvasDocument.fromJson(document.toPersistenceJson());
+    final asset = restored.assets['model-1'];
+    expect(asset, isNotNull);
+    expect(asset!.durableReference, 'varian-model3d://chair-asset');
+    expect(asset.localPath, isNull);
+    expect(asset.remoteUrl, isNull);
+  });
+
   test('round trips a model node payload without runtime paths', () {
     final node = CanvasNode(
       id: 'model-1',
@@ -124,6 +288,7 @@ void main() {
       payload: Model3DPayload(
         fileName: 'chair.glb',
         fileSizeText: '24 B',
+        storagePath: 'project-1/models3d/chair.glb',
         modelPath: r'C:\\private\\chair.glb',
         artifactReference: r'C:\\app-data\\chair.glb',
         autoRotate: true,
@@ -135,8 +300,9 @@ void main() {
 
     expect(restored.type, NodeType.model3d);
     expect(payload.fileName, 'chair.glb');
+    expect(payload.storagePath, 'project-1/models3d/chair.glb');
     expect(payload.modelPath, isNull);
-    expect(payload.artifactReference, r'C:\\app-data\\chair.glb');
+    expect(payload.artifactReference, isNull);
     expect(payload.autoRotate, isTrue);
   });
 
@@ -194,6 +360,23 @@ void main() {
     );
   });
 
+  test('persists a snapshot manifest identity across payload round trips', () {
+    const snapshot = Model3DSnapshot(
+      id: 'snapshot-1',
+      assetId: 'snapshot-asset-1',
+      artifactReference: 'varian-image://snapshotasset',
+      width: 640,
+      height: 480,
+    );
+
+    final restored = Model3DSnapshot.fromJson(snapshot.toJson());
+
+    expect(restored.assetId, 'snapshot-asset-1');
+    expect(restored.artifactReference, 'varian-image://snapshotasset');
+    expect(restored.width, 640);
+    expect(restored.height, 480);
+  });
+
   test('searches and exports model metadata without runtime sources', () {
     final node = CanvasNode(
       id: 'model-2',
@@ -220,7 +403,7 @@ void main() {
     final markdown = ExportService.exportMarkdown(document);
 
     expect(results.single.title, 'chair.glb');
-    expect(results.single.icon, Icons.view_in_ar_outlined);
+    expect(results.single.icon, LucideIcons.package);
     expect(svg, contains('chair.glb'));
     expect(markdown, contains('**3D Model:** chair.glb'));
     expect(svg, isNot(contains('C:\\private')));

@@ -1,0 +1,38 @@
+- generic [ref=f3e3]:
+  - generic: Loading
+  - generic [active] [ref=f3e7]:
+    - generic:
+      - generic:
+        - generic:
+          - generic:
+            - generic "Expand minimap":
+              - generic:
+                - button "Show AI prompt" [ref=f3e129]
+                - button "Show Workspace panel" [ref=f3e130]
+                - banner "COLLAB OFF COLLAB OFF · 0":
+                  - 'textbox "Rename document title: 2026-11-27 19:24" [ref=f3e132]'
+                  - button "Switch document" [ref=f3e133]
+                  - generic [ref=f3e134]: Canvas sync status LOCAL SAVED
+                - button "More canvas actions" [ref=f3e135]
+                - button "Undo (Ctrl/Cmd+Z)" [disabled] [ref=f3e136]
+                - button "Redo (Ctrl/Cmd+Y)" [disabled] [ref=f3e137]
+                - button "Search (Ctrl/Cmd+F or /)" [ref=f3e138]
+                - button "Settings" [ref=f3e139]
+              - button "Canvas workspace" [ref=f3e140]
+              - button "Show Layers panel" [ref=f3e141]
+              - button "Show Inspector panel" [ref=f3e142]
+              - button "Zoom out" [ref=f3e143]
+              - button "Zoom 100%" [ref=f3e144]
+              - button "Zoom in" [ref=f3e145]
+              - group:
+                - button "Select (V)" [ref=f3e146]
+                - button "Hand / Pan (H)" [ref=f3e147]
+                - button "Shapes & Links tools" [ref=f3e148]
+                - button "Diagrams tools" [ref=f3e149]
+                - button "Charts tools" [ref=f3e150]
+                - button "Draw & Vector tools" [ref=f3e151]
+                - button "Text & Notes tools" [ref=f3e152]
+                - button "Structure tools" [ref=f3e153]
+                - button "Media & Cards tools" [ref=f3e154]
+                - button "Feedback tools" [ref=f3e155]
+              - button "Expand minimap. Current zoom 100%" [ref=f3e156]

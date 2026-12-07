@@ -369,6 +369,33 @@ void main() {
     },
   );
 
+  test(
+    'keeps Storage-backed catalog uploads pending when remote sync is unavailable',
+    () async {
+      final service = AssetLibraryService(
+        scopeId: 'project-1',
+        localStorage: LocalStorageService(),
+      );
+      final item = await service.save(
+        AssetLibraryItem(
+          id: 'storage-with-local-fallback',
+          scopeId: 'project-1',
+          kind: AssetLibraryItemKind.image,
+          source: AssetLibrarySource.upload,
+          name: 'Cloud logo',
+          localPath: r'C:\\assets\\cloud-logo.png',
+          storagePath: 'project-1/library/cloud-logo.png',
+          mimeType: 'image/png',
+          createdAt: DateTime.utc(2026, 9, 15),
+          updatedAt: DateTime.utc(2026, 9, 15),
+        ),
+      );
+
+      expect(item.status, AssetLibraryItemStatus.syncing);
+      expect(service.isOffline, isTrue);
+    },
+  );
+
   test('rejects binary and remote URLs passed as local upload paths', () async {
     final service = AssetLibraryService(
       scopeId: 'project-1',

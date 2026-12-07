@@ -57,4 +57,20 @@ void main() {
     expect(artifact.reference, artifact.path);
     expect(artifact.reference, isNot(contains('base64')));
   });
+
+  test(
+    'disposed handles cannot read embedded bytes but durable hydration survives',
+    () async {
+      final store = MemoryVideoArtifactStore();
+      final bytes = _minimalMp4();
+      final artifact = await store.save(bytes);
+
+      await store.dispose(artifact);
+
+      expect(await store.read(artifact), isNull);
+      final rehydrated = await store.hydrate(artifact.reference!);
+      expect(rehydrated, isNotNull);
+      expect(await store.read(rehydrated!), bytes);
+    },
+  );
 }

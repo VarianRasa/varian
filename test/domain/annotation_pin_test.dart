@@ -48,6 +48,8 @@ void main() {
 
     test('AnnotatedImagePayload serialization and defaults', () {
       final payload = AnnotatedImagePayload(
+        assetId: 'annotation-fixture',
+        imageArtifactReference: 'varian-image://annotation-fixture',
         imagePath: 'assets/demo.png',
         showCornerBadge: true,
         showLeaderLines: true,
@@ -61,12 +63,22 @@ void main() {
       );
 
       final json = payload.toJson();
+      expect(json['assetId'], 'annotation-fixture');
+      expect(
+        json['imageArtifactReference'],
+        'varian-image://annotation-fixture',
+      );
       expect(json['imagePath'], 'assets/demo.png');
       expect(json['showCornerBadge'], true);
       expect(json['showLeaderLines'], true);
       expect((json['pins'] as List).length, 1);
 
       final restored = AnnotatedImagePayload.fromJson(json);
+      expect(restored.assetId, 'annotation-fixture');
+      expect(
+        restored.imageArtifactReference,
+        'varian-image://annotation-fixture',
+      );
       expect(restored.imagePath, 'assets/demo.png');
       expect(restored.showCornerBadge, true);
       expect(restored.pins.length, 1);

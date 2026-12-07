@@ -42,4 +42,24 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test('rejects archive entries with traversal paths', () {
+    final bytes = zipped({'../outside.xml': '<root>unsafe</root>'});
+
+    expect(() => parseDocumentPreview(bytes, 'docx'), throwsFormatException);
+  });
+
+  test('rejects archives with oversized expanded entries', () {
+    final archive = Archive()
+      ..addFile(
+        ArchiveFile(
+          'word/document.xml',
+          maxDocumentArchiveEntryBytes + 1,
+          List<int>.filled(maxDocumentArchiveEntryBytes + 1, 0),
+        ),
+      );
+    final bytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+    expect(() => parseDocumentPreview(bytes, 'docx'), throwsFormatException);
+  });
 }

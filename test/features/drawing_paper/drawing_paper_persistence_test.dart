@@ -116,9 +116,10 @@ void main() {
       final loaded = await storage.loadDocument(document.projectId);
       final loadedPayload = loaded!.nodes.single.payload as DrawingPaperPayload;
       expect(loadedPayload.rasterDocumentId, 'paper_node');
-      final reference = loadedPayload.compositePreviewRef!;
-      expect(reference, startsWith('raster://paper_node/0/'));
-      expect(assets.assets, contains(reference));
+      // Raster cache references are local runtime metadata and are not part
+      // of the portable document envelope. Editable content remains durable.
+      expect(loadedPayload.compositePreviewRef, isNull);
+      expect(assets.assets.keys.single, startsWith('raster://paper_node/0/'));
       expect(loadedPayload.studioPages, hasLength(1));
       expect(
         loadedPayload.studioPages.single.payload.layers.single.shapes.single.id,

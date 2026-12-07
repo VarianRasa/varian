@@ -36,7 +36,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          child: testForuiApp(
+          child: testApp(
             const SizedBox(width: 0, height: 640, child: HomeScreen()),
           ),
         ),
@@ -46,6 +46,7 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
   testWidgets('keeps project cards out of the first startup frame', (
     tester,
   ) async {
@@ -60,9 +61,7 @@ void main() {
       'ccs_local_projects_list': jsonEncode([project.toJson()]),
     });
 
-    await tester.pumpWidget(
-      ProviderScope(child: testForuiApp(const HomeScreen())),
-    );
+    await tester.pumpWidget(ProviderScope(child: testApp(const HomeScreen())));
 
     expect(find.byKey(const ValueKey('project-grid-active')), findsNothing);
 

@@ -1,21 +1,25 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
+import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
+import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/model3d/presentation/model3d_node_widget.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
@@ -49,6 +53,56 @@ void main() {
     });
     SharedPreferences.setMockInitialValues({});
     CanvasImageCache.instance.clear();
+  });
+
+  testWidgets('opens Inspector when a canvas object becomes selected', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final node = CanvasNode(
+      id: 'auto-inspector-shape',
+      type: NodeType.rectangle,
+      x: 40,
+      y: 40,
+      width: 120,
+      height: 80,
+      payload: ShapePayload(),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([node]);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          CanvasEditorSurface(
+            projectId: 'auto-inspector-selection-test',
+            services: const CanvasEditorServices(
+              showProjectHeader: true,
+              showLayersByDefault: false,
+              enableAutosave: false,
+              enableCloudSync: false,
+              enableCollaboration: false,
+              enableAiStudio: false,
+              trackVideoObjectUrls: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(InspectorPanel), findsNothing);
+    container.read(selectionProvider.notifier).select(node.id);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(InspectorPanel), findsOneWidget);
+    expect(find.text('COORDINATES & SIZE'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -92,7 +146,7 @@ void main() {
                 (ref) => DocumentNodesNotifier(ref, initialNodes: [node]),
               ),
             ],
-            child: testForuiApp(
+            child: testApp(
               const CanvasEditorSurface(
                 projectId: 'preview-test',
                 services: CanvasEditorServices.embedded,
@@ -109,7 +163,10 @@ void main() {
         find.byKey(const ValueKey('canvas-node-layer-paper')),
         findsOneWidget,
       );
-      final preview = CanvasImageCache.instance.getImage(expectedReference);
+      final surfaceState = tester.state(find.byType(CanvasEditorSurface));
+      final preview =
+          (surfaceState as dynamic).debugImageCache.getImage(expectedReference)
+              as ui.Image?;
       expect(preview, isNotNull);
       final previewColor = await tester.runAsync(() async {
         final raw = await preview!.toByteData(
@@ -151,7 +208,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: testForuiApp(
+        child: testApp(
           const CanvasEditorSurface(
             projectId: 'model-preview-test',
             services: CanvasEditorServices.embedded,
@@ -209,7 +266,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: testForuiApp(
+        child: testApp(
           const CanvasEditorSurface(
             projectId: 'selected-model-wheel-test',
             services: CanvasEditorServices.embedded,
@@ -255,7 +312,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: testForuiApp(
+        child: testApp(
           const CanvasEditorSurface(
             projectId: 'scaled-model-test',
             services: CanvasEditorServices.embedded,
@@ -271,6 +328,326 @@ void main() {
     expect(tester.getSize(modelWidget), const Size(240, 180));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Ctrl + scroll zooms canvas in and out while plain scroll pans', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'ctrl-scroll-zoom-test',
+            services: CanvasEditorServices.embedded,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final canvasRect = tester.getRect(
+      find.byKey(const ValueKey('canvas-pointer-surface')),
+    );
+    final pointerPos = canvasRect.center;
+    final initialViewport = container.read(viewportProvider);
+
+    // Plain scroll without Ctrl pans without changing zoom.
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: pointerPos,
+        scrollDelta: const Offset(0, 60),
+      ),
+    );
+    await tester.pump();
+    final afterPlainScroll = container.read(viewportProvider);
+    expect(afterPlainScroll.zoom, initialViewport.zoom);
+    expect(afterPlainScroll.y, lessThan(initialViewport.y));
+
+    // Ctrl + scroll forward zooms in.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    addTearDown(() async {
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    });
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: pointerPos,
+        scrollDelta: const Offset(0, -100),
+      ),
+    );
+    await tester.pump();
+    final afterZoomIn = container.read(viewportProvider);
+    expect(afterZoomIn.zoom, greaterThan(afterPlainScroll.zoom));
+
+    // Ctrl + scroll backward zooms back out.
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        position: pointerPos,
+        scrollDelta: const Offset(0, 100),
+      ),
+    );
+    await tester.pump();
+    final afterZoomOut = container.read(viewportProvider);
+    expect(afterZoomOut.zoom, lessThan(afterZoomIn.zoom));
+    expect(afterZoomOut.zoom, closeTo(afterPlainScroll.zoom, 0.001));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+
+    // Web Ctrl + wheel / pinch PointerScaleEvent also zooms in and out.
+    await tester.sendEventToBinding(
+      PointerScaleEvent(position: pointerPos, scale: 1.2),
+    );
+    await tester.pump();
+    expect(
+      container.read(viewportProvider).zoom,
+      closeTo(afterZoomOut.zoom * 1.2, 0.001),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('middle and right mouse drag pan the canvas like the hand tool', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'mouse-button-pan-test',
+            services: CanvasEditorServices.embedded,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final canvasCenter = tester
+        .getRect(find.byKey(const ValueKey('canvas-pointer-surface')))
+        .center;
+
+    // Middle mouse button drag pans the canvas.
+    final middleDrag = await tester.startGesture(
+      canvasCenter,
+      kind: PointerDeviceKind.mouse,
+      buttons: kMiddleMouseButton,
+    );
+    await middleDrag.moveBy(const Offset(80, 45));
+    await tester.pump();
+    await middleDrag.up();
+    await tester.pump();
+    expect(container.read(viewportProvider).x, closeTo(80, 0.01));
+    expect(container.read(viewportProvider).y, closeTo(45, 0.01));
+
+    // Right mouse button drag pans the canvas without opening a context menu.
+    final rightDrag = await tester.startGesture(
+      canvasCenter,
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await rightDrag.moveBy(const Offset(-30, 25));
+    await tester.pump();
+    await rightDrag.up();
+    await tester.pumpAndSettle();
+    expect(container.read(viewportProvider).x, closeTo(50, 0.01));
+    expect(container.read(viewportProvider).y, closeTo(70, 0.01));
+    expect(find.text('Paste'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unselected brush strokes stay visible when zooming past 272%', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final brushNode = CanvasNode(
+      id: 'brush-stroke',
+      type: NodeType.drawing,
+      x: 560,
+      y: 360,
+      width: 120,
+      height: 110,
+      payload: DrawingPayload(
+        points: const [
+          Offset(0, 0),
+          Offset(40, 35),
+          Offset(20, 65),
+          Offset(120, 110),
+        ],
+        brushType: BrushType.ink,
+        strokeColor: Colors.orange,
+        strokeWidth: 4.0,
+      ),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([brushNode]);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'brush-high-zoom-visibility-test',
+            services: CanvasEditorServices.embedded,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    const focalPoint = Offset(600, 400);
+    for (final targetZoom in [1.0, 1.95, 2.72, 8.0, 256.0]) {
+      final currentZoom = container.read(viewportProvider).zoom;
+      container
+          .read(viewportProvider.notifier)
+          .zoomBy(targetZoom / currentZoom, focalPoint);
+      await tester.pump();
+
+      expect(
+        find.byKey(const ValueKey('canvas-node-layer-brush-stroke')),
+        findsOneWidget,
+        reason:
+            'Brush node must remain visible at ${(targetZoom * 100).round()}% zoom',
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets(
+    'newly drawn canvas elements default to crisp white blueprint ink',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const CanvasEditorSurface(
+              projectId: 'blueprint-defaults-test',
+              services: CanvasEditorServices.embedded,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final canvasCenter = tester
+          .getRect(find.byKey(const ValueKey('canvas-pointer-surface')))
+          .center;
+
+      // Draw a rectangle by drag.
+      container.read(activeToolProvider.notifier).setTool(CanvasTool.rectangle);
+      await tester.pump();
+      final rectDrag = await tester.startGesture(
+        canvasCenter - const Offset(120, 60),
+      );
+      await rectDrag.moveBy(const Offset(100, 70));
+      await tester.pump();
+      await rectDrag.up();
+      await tester.pump();
+
+      // Draw an arrow by drag.
+      container.read(activeToolProvider.notifier).setTool(CanvasTool.arrow);
+      await tester.pump();
+      final arrowDrag = await tester.startGesture(
+        canvasCenter + const Offset(20, -40),
+      );
+      await arrowDrag.moveBy(const Offset(110, 0));
+      await tester.pump();
+      await arrowDrag.up();
+      await tester.pump();
+
+      // Create a frame node by drag.
+      container.read(activeToolProvider.notifier).setTool(CanvasTool.frame);
+      await tester.pump();
+      final frameDrag = await tester.startGesture(
+        canvasCenter + const Offset(0, 60),
+      );
+      await frameDrag.moveBy(const Offset(140, 80));
+      await tester.pump();
+      await frameDrag.up();
+      await tester.pump();
+
+      // Tap-place blueprint cards & structural items.
+      for (final (tool, offset) in const [
+        (CanvasTool.tableGrid, Offset(-160, -120)),
+        (CanvasTool.todoList, Offset(160, -120)),
+        (CanvasTool.columnContainer, Offset(-160, 120)),
+        (CanvasTool.document, Offset(160, 120)),
+      ]) {
+        container.read(activeToolProvider.notifier).setTool(tool);
+        await tester.pump();
+        await tester.tapAt(canvasCenter + offset);
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+      await tester.pumpAndSettle();
+
+      final nodes = container.read(documentNodesProvider);
+      final rectNode = nodes.firstWhere((n) => n.type == NodeType.rectangle);
+      final arrowNode = nodes.firstWhere((n) => n.type == NodeType.arrow);
+      final frameNode = nodes.firstWhere((n) => n.type == NodeType.frame);
+      final tableNode = nodes.firstWhere((n) => n.type == NodeType.tableGrid);
+      final todoNode = nodes.firstWhere((n) => n.type == NodeType.todoList);
+      final columnNode = nodes.firstWhere(
+        (n) => n.type == NodeType.columnContainer,
+      );
+      final docNode = nodes.firstWhere((n) => n.type == NodeType.document);
+
+      final rectPayload = rectNode.payload as ShapePayload;
+      final arrowPayload = arrowNode.payload as ShapePayload;
+      final framePayload = frameNode.payload as FramePayload;
+      final tablePayload = tableNode.payload as TablePayload;
+      final todoPayload = todoNode.payload as TodoListPayload;
+      final columnPayload = columnNode.payload as ColumnPayload;
+      final docPayload = docNode.payload as DocumentPayload;
+
+      expect(rectPayload.stroke, CanvasBlueprintDefaults.shapeStroke);
+      expect(rectPayload.fill, CanvasBlueprintDefaults.shapeFill);
+      expect(rectPayload.fill.a, 1.0);
+      expect(rectPayload.fillOpacity, 1.0);
+      expect(rectPayload.labelColor, CanvasBlueprintDefaults.shapeLabelInk);
+      expect(arrowPayload.stroke, CanvasBlueprintDefaults.ink);
+      expect(framePayload.borderColor, CanvasBlueprintDefaults.frameBorder);
+      expect(framePayload.background, CanvasBlueprintDefaults.frameBackground);
+      expect(framePayload.background.a, 1.0);
+      expect(tablePayload.headerTextColor, CanvasBlueprintDefaults.ink);
+      expect(tablePayload.backgroundColor.a, 1.0);
+      expect(tablePayload.headerBgColor.a, 1.0);
+      expect(tablePayload.zebraColor.a, 1.0);
+      expect(todoPayload.accentColor, CanvasBlueprintDefaults.ink);
+      expect(todoPayload.borderColor, CanvasBlueprintDefaults.ink);
+      expect(todoPayload.backgroundColor.a, 1.0);
+      expect(columnPayload.headerColor, CanvasBlueprintDefaults.ink);
+      expect(columnPayload.borderColor, CanvasBlueprintDefaults.ink);
+      expect(columnPayload.backgroundColor.a, 1.0);
+      expect(docPayload.borderColor, CanvasBlueprintDefaults.ink);
+      expect(docPayload.backgroundColor.a, 1.0);
+      expect(CanvasBlueprintDefaults.shapeFillElevated.a, 1.0);
+      expect(CanvasBlueprintDefaults.vectorFill.a, 1.0);
+      expect(CanvasBlueprintDefaults.stickyNoteBackground.a, 1.0);
+      expect(TextPayload().color, CanvasBlueprintDefaults.ink);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 Color _pixel(ByteData data, int width, int x, int y) {

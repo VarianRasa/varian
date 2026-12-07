@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
-import 'package:varian/features/export/export_presets.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/export/presentation/export_center_dialog.dart';
+import 'package:varian/features/export/export_presets.dart';
 
 import '../../test_app.dart';
 
@@ -17,18 +17,20 @@ void main() {
     ExportPreset? preset;
 
     await tester.pumpWidget(
-      testForuiApp(
-        _DialogLauncher(
-          dialog: ExportCenterDialog(
-            initialPreset: ExportPresetRegistry.json,
-            initialTarget: ExportTarget.selection,
-            hasSelection: true,
-            hasSelectedFrame: true,
-            onExport: (selectedTarget, selectedPreset) async {
-              target = selectedTarget;
-              preset = selectedPreset;
-              return ExportSaveOutcome.saved;
-            },
+      ProviderScope(
+        child: testApp(
+          _DialogLauncher(
+            dialog: ExportCenterDialog(
+              initialPreset: ExportPresetRegistry.json,
+              initialTarget: ExportTarget.selection,
+              hasSelection: true,
+              hasSelectedFrame: true,
+              onExport: (selectedTarget, selectedPreset) async {
+                target = selectedTarget;
+                preset = selectedPreset;
+                return ExportSaveOutcome.saved;
+              },
+            ),
           ),
         ),
       ),
@@ -39,14 +41,21 @@ void main() {
 
     expect(find.text('EXPORT CENTER'), findsOneWidget);
     expect(find.text('Export JSON'), findsOneWidget);
-    final radios = tester.widgetList<FRadio>(find.byType(FRadio)).toList();
+    final radios = tester
+        .widgetList<UiRadioChoice>(find.byType(UiRadioChoice))
+        .toList();
     expect(radios[1].value, isTrue);
 
     await tester.tap(find.bySemanticsLabel('Current canvas').first);
-    await tester.tap(find.text('Export JSON'));
+    final formatSelector = find.byType(UiSelect<String>);
+    await tester.ensureVisible(formatSelector);
+    await tester.tap(formatSelector);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Export SVG Vector'));
+    final svgOption = find.text('Export SVG Vector').last;
+    await tester.ensureVisible(svgOption);
+    await tester.tap(svgOption);
     await tester.pumpAndSettle();
+    expect(find.text('Export SVG Vector'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Save export'));
     await tester.pumpAndSettle();
 
@@ -58,13 +67,15 @@ void main() {
     ExportTarget? target;
 
     await tester.pumpWidget(
-      testForuiApp(
-        _DialogLauncher(
-          dialog: ExportCenterDialog(
-            onExport: (selectedTarget, _) async {
-              target = selectedTarget;
-              return ExportSaveOutcome.saved;
-            },
+      ProviderScope(
+        child: testApp(
+          _DialogLauncher(
+            dialog: ExportCenterDialog(
+              onExport: (selectedTarget, _) async {
+                target = selectedTarget;
+                return ExportSaveOutcome.saved;
+              },
+            ),
           ),
         ),
       ),
@@ -73,7 +84,9 @@ void main() {
     await tester.tap(find.text('Open export center'));
     await tester.pumpAndSettle();
 
-    final radios = tester.widgetList<FRadio>(find.byType(FRadio)).toList();
+    final radios = tester
+        .widgetList<UiRadioChoice>(find.byType(UiRadioChoice))
+        .toList();
     expect(radios[1].enabled, isFalse);
     expect(radios[2].enabled, isFalse);
 
@@ -92,13 +105,15 @@ void main() {
     var calls = 0;
 
     await tester.pumpWidget(
-      testForuiApp(
-        _DialogLauncher(
-          dialog: ExportCenterDialog(
-            onExport: (_, _) {
-              calls++;
-              return saveCompleter.future;
-            },
+      ProviderScope(
+        child: testApp(
+          _DialogLauncher(
+            dialog: ExportCenterDialog(
+              onExport: (_, _) {
+                calls++;
+                return saveCompleter.future;
+              },
+            ),
           ),
         ),
       ),
@@ -115,19 +130,21 @@ void main() {
 
     saveCompleter.complete(ExportSaveOutcome.saved);
     await tester.pumpAndSettle();
-    expect(find.byType(FDialog), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
   });
 
   testWidgets('catches export failures and keeps the dialog open', (
     tester,
   ) async {
     await tester.pumpWidget(
-      testForuiApp(
-        _DialogLauncher(
-          dialog: ExportCenterDialog(
-            onExport: (_, _) async {
-              throw StateError('save failed');
-            },
+      ProviderScope(
+        child: testApp(
+          _DialogLauncher(
+            dialog: ExportCenterDialog(
+              onExport: (_, _) async {
+                throw StateError('save failed');
+              },
+            ),
           ),
         ),
       ),
@@ -138,9 +155,70 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Save export'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(FDialog), findsOneWidget);
+    expect(find.byType(Dialog), findsOneWidget);
     expect(find.text('Export failed. Please try again.'), findsOneWidget);
     expect(find.bySemanticsLabel('Save export'), findsOneWidget);
+  });
+  testWidgets('export dialog stays within compact viewport bounds', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          _DialogLauncher(
+            dialog: ExportCenterDialog(
+              onExport: (_, _) async => ExportSaveOutcome.canceled,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open export center'));
+    await tester.pumpAndSettle();
+
+    final dialogRect = tester.getRect(find.byType(Dialog));
+    expect(dialogRect.left, greaterThanOrEqualTo(0));
+    expect(dialogRect.right, lessThanOrEqualTo(320));
+    expect(dialogRect.top, greaterThanOrEqualTo(0));
+    expect(dialogRect.bottom, lessThanOrEqualTo(480));
+    final saveAction = find.bySemanticsLabel('Save export');
+    await tester.ensureVisible(saveAction);
+    final saveRect = tester.getRect(saveAction);
+    expect(saveRect.left, greaterThanOrEqualTo(dialogRect.left));
+    expect(saveRect.right, lessThanOrEqualTo(dialogRect.right));
+    expect(saveRect.bottom, lessThanOrEqualTo(dialogRect.bottom));
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('export actions remain available on a compact viewport', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          _DialogLauncher(
+            dialog: ExportCenterDialog(
+              hasSelection: true,
+              onExport: (_, _) async => ExportSaveOutcome.saved,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open export center'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.bySemanticsLabel('Save export'));
+    expect(find.bySemanticsLabel('Cancel export'), findsOneWidget);
+    expect(find.bySemanticsLabel('Save export'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 

@@ -48,15 +48,15 @@ void main() {
       ),
     );
 
-    final strokeRef = const FocusStudioItemReference.drawingStroke(
+    const strokeRef = FocusStudioItemReference.drawingStroke(
       layerId: 'layer-1',
       objectId: 'stroke-1',
     );
-    final textRef = const FocusStudioItemReference.textObject(
+    const textRef = FocusStudioItemReference.textObject(
       layerId: 'layer-1',
       objectId: 'text-1',
     );
-    final balloonRef = const FocusStudioItemReference.speechBalloon(
+    const balloonRef = FocusStudioItemReference.speechBalloon(
       objectId: 'balloon-1',
     );
 
@@ -240,14 +240,14 @@ void main() {
     const shape = VectorShapeObject(
       id: 'shape-1',
       kind: ShapeKind.rectangle,
-      points: const [Offset(2, 2), Offset(12, 12)],
+      points: [Offset(2, 2), Offset(12, 12)],
     );
     final notifier = DrawingStudioNotifier(
       DrawingPaperPayload(
         pixelWidth: 32,
         pixelHeight: 32,
         layers: [
-          DrawingLayer(id: 'layer-1', name: 'Layer', shapes: [shape]),
+          const DrawingLayer(id: 'layer-1', name: 'Layer', shapes: [shape]),
         ],
       ),
     );

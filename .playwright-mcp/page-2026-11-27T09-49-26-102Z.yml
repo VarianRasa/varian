@@ -1,0 +1,23 @@
+- generic [active] [ref=e5] [cursor=pointer]:
+  - generic:
+    - generic:
+      - generic:
+        - generic:
+          - generic:
+            - heading "Settings" [level=2] [ref=e164]
+            - group:
+              - button "Close" [ref=e165]
+          - generic:
+            - group:
+              - generic:
+                - button "Overview" [ref=e166]
+                - button "Appearance" [ref=e167]
+                - button "Accessibility" [ref=e168]
+                - button "Integrations" [ref=e169]
+              - group "Accessibility Adjust motion, contrast, focus, layout direction, and text size.":
+                - switch "Reduced motion" [ref=e172]
+                - switch "High contrast" [ref=e173]
+                - switch "Keyboard-only navigation" [ref=e174]
+                - switch "Always show focus indicator" [checked] [ref=e175]
+                - switch "Force right-to-left layout" [ref=e176]
+                - switch "Larger text" [checked] [ref=e177]

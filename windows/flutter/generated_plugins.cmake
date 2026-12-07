@@ -4,13 +4,17 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   app_links
+  audio_decoder
+  connectivity_plus
   desktop_drop
   file_selector_windows
   flutter_angle
   flutter_secure_storage_windows
-  media_kit_libs_windows_audio
+  flutter_webrtc
+  livekit_client
   media_kit_libs_windows_video
   media_kit_video
+  merman
   screen_retriever_windows
   url_launcher_windows
   window_manager
@@ -18,7 +22,6 @@ list(APPEND FLUTTER_PLUGIN_LIST
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
   jni
-  pdfrx
 )
 
 set(PLUGIN_BUNDLED_LIBRARIES)

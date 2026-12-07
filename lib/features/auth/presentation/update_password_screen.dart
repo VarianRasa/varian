@@ -36,9 +36,12 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
     final password = _passwordController.text;
     final confirmation = _confirmationController.text;
     final copy = CreativeStudioLocalizations.of(context);
-    if (password.length < 8) {
+    final passwordIssue = validateStrongPassword(password);
+    if (passwordIssue != null) {
       setState(() {
-        _error = copy.authWeakPassword;
+        _error = passwordIssue == PasswordPolicyIssue.tooShort
+            ? copy.authWeakPassword
+            : copy.authPasswordComplexity;
         _message = null;
       });
       return;

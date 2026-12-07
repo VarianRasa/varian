@@ -1,0 +1,17 @@
+- generic [ref=e5]:
+  - generic:
+    - generic:
+      - group:
+        - generic:
+          - generic:
+            - heading "Settings" [active] [level=2] [ref=e241]
+            - group:
+              - button "Close" [ref=e242]
+          - generic:
+            - group:
+              - generic:
+                - button "Overview" [ref=e243]
+                - button "Appearance" [ref=e244]
+                - button "Accessibility" [ref=e245]
+                - button "Integrations" [ref=e246]
+              - button "Appearance Choose the palette for workspace and canvas surfaces. Active palette Blueprint Change palette" [ref=e248]

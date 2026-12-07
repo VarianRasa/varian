@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "active_work_id": "varian-codebase-understanding",
+  "works": {
+    "varian-codebase-understanding": {
+      "work_id": "varian-codebase-understanding",
+      "active_plan": ".omo/plans/varian-codebase-understanding.md",
+      "plan_name": "varian-codebase-understanding",
+      "session_ids": ["senpi:01a16957-542b-731d-b19b-d87756a9d758"],
+      "status": "blocked",
+      "worktree_path": null
+    }
+  }
+}

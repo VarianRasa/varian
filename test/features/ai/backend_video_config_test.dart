@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/data/remote/backend_config.dart';
+import 'package:varian/features/ai/data/comfy_ui_bridge_manager.dart';
 import 'package:varian/features/ai/data/video_provider.dart';
 
 String _testKey() => String.fromCharCodes(const [
@@ -33,6 +34,68 @@ void main() {
     expect(
       const BackendConfig().videoProviderMode,
       VideoProviderMode.openAiVideos,
+    );
+  });
+
+  test('bridge mode keeps its token separate from the OpenAI key', () {
+    const config = BackendConfig(
+      openAiApiKey: 'openai-key',
+      videoApiKey: 'video-key',
+      videoBridgeToken: 'bridge-token-12345678901234567890',
+      videoModel: comfyUiBridgeModel,
+      videoProviderMode: VideoProviderMode.comfyUiBridge,
+    );
+
+    expect(config.effectiveVideoApiKey, 'bridge-token-12345678901234567890');
+    expect(config.effectiveVideoBaseUrl, 'http://127.0.0.1:20129/v1');
+    expect(config.isVideoConfigured, isTrue);
+  });
+
+  test('bridge mode ignores a remote video base override', () {
+    const config = BackendConfig(
+      videoApiBaseUrl: 'https://paid-provider.test/v1',
+      videoBridgeToken: 'bridge-token-12345678901234567890',
+      videoModel: comfyUiBridgeModel,
+      videoProviderMode: VideoProviderMode.comfyUiBridge,
+    );
+
+    expect(config.effectiveVideoBaseUrl, 'http://127.0.0.1:20129/v1');
+  });
+
+  test('Wan mode uses its own Hugging Face Space and token', () {
+    const config = BackendConfig(
+      openAiApiKey: 'general-api-key',
+      videoApiKey: 'video-api-key',
+      wanHfToken: 'hf_access_token',
+      videoProviderMode: VideoProviderMode.wanGradio,
+    );
+
+    expect(config.wanHfSpaceUrl, WanGradioVideoProviderClient.defaultSpaceUrl);
+    expect(config.effectiveVideoBaseUrl, config.wanHfSpaceUrl);
+    expect(config.effectiveVideoApiKey, 'hf_access_token');
+    expect(config.isVideoConfigured, isTrue);
+    expect(
+      config
+          .copyWith(wanHfSpaceUrl: ' https://my-space.hf.space ')
+          .normalized()
+          .wanHfSpaceUrl,
+      'https://my-space.hf.space',
+    );
+  });
+
+  test('Wan mode requires a configured Hugging Face Space URL', () {
+    const config = BackendConfig(
+      wanHfSpaceUrl: '',
+      videoProviderMode: VideoProviderMode.wanGradio,
+    );
+
+    expect(config.isVideoConfigured, isFalse);
+  });
+
+  test('unknown persisted video mode fails closed', () {
+    expect(
+      BackendConfig.parseVideoProviderMode('future-provider'),
+      VideoProviderMode.invalid,
     );
   });
 

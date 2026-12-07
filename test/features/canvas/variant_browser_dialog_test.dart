@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/dialogs/variant_browser_dialog.dart';
@@ -19,7 +20,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      testForuiApp(
+      testApp(
         VariantBrowserDialog(
           anchorNode: anchorNode,
           nodes: nodes,
@@ -52,9 +53,31 @@ void main() {
       nodes: [unrelated, siblingVariant, source, selectedVariant],
     );
 
-    expect(find.text('Original Source'), findsOneWidget);
+    final thumbnail = find.byWidgetPredicate(
+      (widget) =>
+          widget is Container &&
+          (widget.decoration as BoxDecoration?)?.color ==
+              AppTokens.dark.canvas &&
+          (widget.decoration as BoxDecoration?)?.borderRadius ==
+              BorderRadius.circular(AppRadius.control),
+    );
+    expect(thumbnail, findsNWidgets(3));
+    for (final frame in tester.widgetList<Container>(thumbnail)) {
+      final border = (frame.decoration! as BoxDecoration).border! as Border;
+      expect(border.top.width, AppBorder.thin);
+    }
+    expect(
+      tester
+          .widget<Material>(
+            find.byKey(const ValueKey('variant-row-surface-sibling-variant')),
+          )
+          .borderRadius,
+      const BorderRadius.all(Radius.circular(AppRadius.control)),
+    );
     expect(find.text('Selected Variant'), findsOneWidget);
     expect(find.text('Sibling Variant'), findsOneWidget);
+    expect(find.byTooltip('Selected Variant'), findsOneWidget);
+    expect(find.byTooltip('Sibling Variant'), findsOneWidget);
     expect(find.text('Unrelated Image'), findsNothing);
     expect(find.text('Image'), findsNWidgets(3));
   });
@@ -104,12 +127,12 @@ void main() {
     final thirdCheckbox = find.byKey(
       const ValueKey('compare-checkbox-third-variant'),
     );
-    tester.widget<FCheckbox>(thirdCheckbox).onChange?.call(true);
+    tester.widget<UiCheckbox>(thirdCheckbox).onChange?.call(true);
     await tester.pumpAndSettle();
 
     expect(
       tester
-          .widget<FCheckbox>(
+          .widget<UiCheckbox>(
             find.byKey(const ValueKey('compare-checkbox-first-variant')),
           )
           .value,
@@ -117,7 +140,7 @@ void main() {
     );
     expect(
       tester
-          .widget<FCheckbox>(
+          .widget<UiCheckbox>(
             find.byKey(const ValueKey('compare-checkbox-second-variant')),
           )
           .value,
@@ -125,13 +148,29 @@ void main() {
     );
     expect(
       tester
-          .widget<FCheckbox>(
+          .widget<UiCheckbox>(
             find.byKey(const ValueKey('compare-checkbox-third-variant')),
           )
           .value,
       isFalse,
     );
     expect(find.text('SIDE-BY-SIDE COMPARE'), findsOneWidget);
+    expect(
+      (tester
+                  .widget<Container>(
+                    find.byKey(const ValueKey('variant-compare-panel')),
+                  )
+                  .decoration
+              as BoxDecoration)
+          .borderRadius,
+      BorderRadius.circular(AppRadius.panel),
+    );
+    final comparePanel = tester.widget<Container>(
+      find.byKey(const ValueKey('variant-compare-panel')),
+    );
+    final comparePanelBorder =
+        (comparePanel.decoration! as BoxDecoration).border! as Border;
+    expect(comparePanelBorder.top.width, AppBorder.thin);
     expect(find.text('2 of 2 images selected'), findsOneWidget);
     expect(selectedNodeId, isEmpty);
   });

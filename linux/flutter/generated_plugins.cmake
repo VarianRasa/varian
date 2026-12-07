@@ -3,11 +3,16 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  audio_decoder
   desktop_drop
   file_selector_linux
+  flutter_angle
   flutter_secure_storage_linux
+  flutter_webrtc
   gtk
+  livekit_client
   media_kit_video
+  merman
   open_file_linux
   screen_retriever_linux
   url_launcher_linux
@@ -16,7 +21,6 @@ list(APPEND FLUTTER_PLUGIN_LIST
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST
   jni
-  pdfrx
 )
 
 set(PLUGIN_BUNDLED_LIBRARIES)

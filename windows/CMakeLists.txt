@@ -57,6 +57,11 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Bundle the Windows CLI beside the desktop executable so it can locate the
+# sibling app without searching PATH.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cli/windows"
+  "${CMAKE_CURRENT_BINARY_DIR}/cli")
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
@@ -74,6 +79,8 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 include(libreoffice.cmake)
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
+  COMPONENT Runtime)
+install(TARGETS varian_cli RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"

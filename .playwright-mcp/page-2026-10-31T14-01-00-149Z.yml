@@ -1,0 +1,63 @@
+- generic [ref=e12]:
+  - generic [ref=e4] [cursor=pointer]:
+    - heading [level=3] [ref=e10]: Your app is being rebuilt.
+    - paragraph [ref=e11]: A non-hot-reloadable change occurred and we must rebuild.
+  - main [ref=e14]:
+    - generic [ref=e15]:
+      - link "Varian home" [ref=e16] [cursor=pointer]:
+        - /url: "#probe-app"
+        - generic [ref=e17]: V
+        - generic [ref=e18]: VARIAN
+      - generic [ref=e19]: RUST MIGRATION / PLATFORM SPIKE
+    - region [ref=e20]:
+      - generic [ref=e21]:
+        - paragraph [ref=e22]: NATIVE FOUNDATION
+        - heading "One canvas. Every platform." [level=1] [ref=e23]
+        - paragraph [ref=e24]: A small interaction probe for validating Dioxus rendering, input, files, and media on Web and Windows.
+      - complementary "Runtime platform" [ref=e25]:
+        - generic [ref=e27]:
+          - paragraph [ref=e28]: CURRENT TARGET
+          - strong [ref=e29]: Web browser
+          - text: Rust · Dioxus 0.7
+    - region "Interactive platform probes" [ref=e30]:
+      - article [ref=e31]:
+        - generic [ref=e32]:
+          - generic [ref=e33]:
+            - paragraph [ref=e34]: INPUT + RENDERING
+            - heading "Canvas interaction" [level=2] [ref=e35]
+          - generic [ref=e36]: 01 / 03
+        - img "Interactive 2D canvas. Drag to select a rectangle or use arrow keys to move it." [ref=e38]
+        - paragraph [ref=e39]: Drag within the canvas, or focus it and use the arrow keys. Resize the canvas frame from its lower-right corner.
+        - status [ref=e40]: Selected rectangle at x 72, y 62; 118 by 78 pixels. Selection reset to its starting position.
+        - generic [ref=e41]:
+          - button "Reset selection" [ref=e42] [cursor=pointer]
+          - generic [ref=e43]: "Keyboard: ← ↑ → ↓"
+      - generic [ref=e44]:
+        - article [ref=e45]:
+          - generic [ref=e46]:
+            - generic [ref=e47]:
+              - paragraph [ref=e48]: LOCAL FILES
+              - heading "Import & export" [level=2] [ref=e49]
+            - generic [ref=e50]: 02 / 03
+          - paragraph [ref=e51]: Select a local image or text file. The preview remains in memory and is never uploaded.
+          - generic [ref=e52]: Choose a local file
+          - button "Choose a local file" [ref=e53]
+          - status [ref=e54]: Loaded crdt_state.json locally (10666 bytes).
+          - generic [ref=e55]: Export label
+          - textbox "Export label" [ref=e56]: Local runtime smoke 2026-10-31
+          - generic [ref=e70]:
+            - strong [ref=e71]: crdt_state.json
+            - generic [ref=e72]: "{ \"operation\": { \"dependencies\": {}, \"dot\": { \"actorId\": \"replica-fixture\", \"counter\": 1 }, \"field\": null, \"kind\": \"nodeUpsert\", \"opId\": \"replica-fixture:1\", \"projectId\": \"project-fixture\", \"targetId\": \"node-fixture\", \"v\": 1, \"value\": { \"node\": { \"height\": 96.0, \"id\": \"node-fixture\", \"locked\": false, \"name\": null, \"opacity\": 1.0, \"pageId\": null, \"parentId\": null, \"payload\": { \"backgroundColor\": null, \"backgroundPadding\": 8.0, \"backgroundRadius\": 4.0, \"blocks\": null, \"color\": 4294967295, \"fontAxes\": {}, \"fontFamily\": \"Inter\", \"fontSize\": 20.0, \"fontStyle\": \"normal\", \"fontWeight\": \"400\", \"letterSpacing\": 0.0, \"lineHeight\": 1.2, \"localeTag\": null, \"renderMode\": \"plain\", \"shadowBlurRadius\": 0.0, \"shadowColor\": null, \"shadowOffsetX\": 0.0, \"shadowOffsetY\": 2.0, \"sizeMode\": \"fixed\", \"spellCheckEnabled\": true, \"strikethrough\": false, \"strokeColor\": null, \"strokeWidth\": 0.0, \"text\": \"Rust fixture note\", \"textAlign\": \"left\", \"textPathAlignment\": \"start\", \"textPathNodeId\": null, \"textPathOffset\": 0.0, \"textPathReversed\": false, \"textTransform\": \"none\", \"underline\": false, \"verticalAlign\": \"top\", \"wrapMode\": \"wrap\" }, \"pins\": [], \"prototypeInteractions\": [], \"prototypeStateId\": null, \"rotation\": 0.0, \"type\": \"text\", \"variantOfNodeId\": null, \"visible\": true, \"width\": 320.0, \"x\": 24.5, \"y\": 16.0, \"zIndex\": 0 } } }, \"state\": { \"assetDots\": {}, \"assetTombstones\": {}, \"assets\": { \"asset-fixture\": { \"checksum\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"createdAt\": \"2026-10-31T12:00:00.000Z\", \"durableReference\": \"varian-image://fixture-asset\", \"id\": \"asset-fixture\", \"kind\": \"image\", \"metadata\": { \"source\": \"compatibility-fixture\" }, \"mimeType\": \"image/png\", \"name\": \"fixture.png\", \"sizeBytes\": 12, \"storage\": \"local\", \"updatedAt\": \"2026-10-31T12:00:00.000Z\", \"version\": 1 } }, \"commentDots\": {}, \"commentReactionRegisters\": {}, \"commentReplyDots\": {}, \"commentReplyTombstones\": {}, \"commentResolveRegisters\": {}, \"commentTombstones\": {}, \"edgeDots\": {}, \"edgeTombstones\": {}, \"edges\": {}, \"fieldRegisters\": {}, \"nodeDots\": {}, \"nodeGenerationDots\": {}, \"nodeTombstones\": {}, \"nodes\": { \"node-fixture\": { \"height\": 96.0, \"id\": \"node-fixture\", \"locked\": false, \"name"
+          - button "Export sample JSON" [active] [ref=e57] [cursor=pointer]
+          - status [ref=e58]: JSON download initiated; cannot verify completion in the browser.
+        - article [ref=e59]:
+          - generic [ref=e60]:
+            - generic [ref=e61]:
+              - paragraph [ref=e62]: BUNDLED ASSET
+              - heading "Offline media preview" [level=2] [ref=e63]
+            - generic [ref=e64]: 03 / 03
+          - img "Abstract sample illustration of a canvas and note card" [ref=e65]
+          - paragraph [ref=e66]: This image is packaged with the app and loads without a network connection.
+    - generic [ref=e67]:
+      - generic [ref=e68]: VARIAN RUST FOUNDATION
+      - generic [ref=e69]: No backend calls · no credentials · local-only probe

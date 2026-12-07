@@ -26,6 +26,19 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
 
+  auto* agent_cli_registrar = flutter_controller_->engine()->GetRegistrarForPlugin(
+      "VarianAgentCli");
+  FlutterDesktopMessengerRef desktop_messenger =
+      agent_cli_registrar == nullptr
+          ? nullptr
+          : FlutterDesktopPluginRegistrarGetMessenger(agent_cli_registrar);
+  agent_cli_bridge_ = std::make_unique<AgentCliChannelBridge>(
+      flutter_controller_->engine()->messenger(), desktop_messenger);
+  if (!agent_cli_bridge_->Start()) {
+    ::OutputDebugStringW(
+        L"Varian Agent CLI named-pipe host failed to start.\n");
+  }
+
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -41,6 +54,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (agent_cli_bridge_) {
+    agent_cli_bridge_->Stop();
+    agent_cli_bridge_.reset();
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

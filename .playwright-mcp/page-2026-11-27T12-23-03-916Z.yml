@@ -1,0 +1,36 @@
+- generic [ref=f3e7]:
+  - generic:
+    - generic:
+      - generic:
+        - generic:
+          - generic "Expand minimap" [active]:
+            - generic:
+              - button "Show AI prompt" [ref=f3e42]
+              - button "Show Workspace panel" [ref=f3e43]
+              - banner:
+                - 'textbox "Rename document title: Untitled Project" [ref=f3e45]'
+                - button "Switch document" [ref=f3e46]
+                - generic [ref=f3e47]: Canvas sync status LOCAL ONLY
+              - button "More canvas actions" [ref=f3e48]
+              - button "Undo (Ctrl/Cmd+Z)" [disabled] [ref=f3e49]
+              - button "Redo (Ctrl/Cmd+Y)" [disabled] [ref=f3e50]
+              - button "Search (Ctrl/Cmd+F or /)" [ref=f3e51]
+              - button "Settings" [ref=f3e52]
+            - button "Canvas workspace" [ref=f3e53]
+            - button "Show Layers panel" [ref=f3e54]
+            - button "Show Inspector panel" [ref=f3e55]
+            - button "Zoom out" [ref=f3e56]
+            - button "Zoom 100%" [ref=f3e57]
+            - button "Zoom in" [ref=f3e58]
+            - group:
+              - button "Select (V)" [ref=f3e59]
+              - button "Hand / Pan (H)" [ref=f3e60]
+              - button "Shapes & Links tools" [ref=f3e61]
+              - button "Diagrams tools" [ref=f3e62]
+              - button "Charts tools" [ref=f3e63]
+              - button "Draw & Vector tools" [ref=f3e64]
+              - button "Text & Notes tools" [ref=f3e65]
+              - button "Structure tools" [ref=f3e66]
+              - button "Media & Cards tools" [ref=f3e67]
+              - button "Feedback tools" [ref=f3e68]
+            - button "Expand minimap. Current zoom 100%" [ref=f3e69]

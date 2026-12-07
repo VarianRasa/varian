@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:varian/data/remote/backend_config.dart';
+import 'package:varian/domain/models/ai_artifact.dart';
 import 'package:varian/domain/models/ai_job.dart';
 import 'package:varian/features/ai/data/ai_service.dart';
 import 'package:varian/features/ai/data/video_artifact_store.dart';
@@ -123,6 +124,9 @@ void main() {
     );
 
     expect(result.status, AIJobStatus.completed);
-    expect(result.resultVideoPath, startsWith('memory://'));
+    expect(result.resultVideoPath, isNull);
+    expect(result.resultVideoUrl, isNull);
+    expect(result.resultVideoReference, startsWith('varian-video://'));
+    expect(result.resultArtifact?.kind, AIArtifactKind.video);
   });
 }

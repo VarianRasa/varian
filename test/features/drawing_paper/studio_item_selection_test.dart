@@ -55,11 +55,11 @@ void main() {
     });
 
     test('keeps rotated balloon tails in world-space geometry', () {
-      final balloon = SpeechBalloon(
+      const balloon = SpeechBalloon(
         id: 'balloon-1',
-        position: const Offset(10, 10),
-        size: const Size(30, 20),
-        tailTarget: const Offset(60, 70),
+        position: Offset(10, 10),
+        size: Size(30, 20),
+        tailTarget: Offset(60, 70),
         rotation: math.pi / 2,
       );
 

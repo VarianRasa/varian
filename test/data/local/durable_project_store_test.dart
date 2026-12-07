@@ -5,6 +5,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/data/local/durable/durable_project_store.dart';
+import 'package:varian/features/assets/domain/asset_library.dart';
+import 'package:varian/features/history/snapshot_manager.dart';
 
 void main() {
   late Directory tempDirectory;
@@ -148,6 +150,71 @@ void main() {
     },
   );
 
+  test('purges every durable record for one project only', () async {
+    final store = await openStore();
+    addTearDown(store.close);
+
+    await store.writeProjectSnapshot(
+      projectId: 'purge-me',
+      documentJson: jsonEncode({'projectId': 'purge-me', 'kind': 'document'}),
+      recoveryJson: jsonEncode({'projectId': 'purge-me', 'kind': 'recovery'}),
+      viewportJson: jsonEncode({'projectId': 'purge-me'}),
+      assetIndexJson: jsonEncode({'projectId': 'purge-me'}),
+    );
+    await store.writeHistory(
+      projectId: 'purge-me',
+      historyJson: jsonEncode([
+        {'projectId': 'purge-me'},
+      ]),
+    );
+    await store.writeAutoCheckpoint(
+      projectId: 'purge-me',
+      checkpointJson: jsonEncode([
+        {'projectId': 'purge-me'},
+      ]),
+    );
+    await store.saveAssetLibrary('purge-me', const []);
+    await store.writeAssetQueue(
+      projectId: 'purge-me',
+      queueJson: jsonEncode({'projectId': 'purge-me'}),
+    );
+    await store.writeCollaborationQueue(
+      projectId: 'purge-me',
+      queueJson: jsonEncode({'projectId': 'purge-me', 'queue': 'default'}),
+    );
+    await store.writeCollaborationQueue(
+      projectId: 'purge-me',
+      accountId: 'account-a',
+      generation: 2,
+      queueJson: jsonEncode({'projectId': 'purge-me', 'queue': 'scoped'}),
+    );
+    await store.writeDocument(
+      projectId: 'keep-me',
+      documentJson: jsonEncode({'projectId': 'keep-me'}),
+    );
+
+    await store.purgeProject('purge-me');
+
+    expect(await store.readDocument('purge-me'), isNull);
+    expect(await store.readRecovery('purge-me'), isNull);
+    expect(await store.readHistory('purge-me'), isNull);
+    expect(await store.readAutoCheckpoint('purge-me'), isNull);
+    expect(await store.readViewport('purge-me'), isNull);
+    expect(await store.readAssetIndex('purge-me'), isNull);
+    expect(await store.loadAssetLibrary('purge-me'), isEmpty);
+    expect(await store.readAssetQueue('purge-me'), isNull);
+    expect(await store.readCollaborationQueue('purge-me'), isNull);
+    expect(
+      await store.readCollaborationQueue(
+        'purge-me',
+        accountId: 'account-a',
+        generation: 2,
+      ),
+      isNull,
+    );
+    expect(await store.readDocument('keep-me'), isNotNull);
+  });
+
   test(
     'legacy migration keeps the legacy value and resumes after verification failure',
     () async {
@@ -230,4 +297,266 @@ void main() {
       );
     },
   );
+
+  test(
+    'saveCanvasDocument keeps the prior validated document as recovery',
+    () async {
+      final store = await openStore();
+      addTearDown(store.close);
+      final first = CanvasDocument(
+        projectId: 'project-recovery',
+        metadata: const {'revision': 1},
+        updatedAt: DateTime.utc(2026, 1, 2),
+      );
+      final second = first.copyWith(
+        metadata: const {'revision': 2},
+        updatedAt: DateTime.utc(2026, 1, 3),
+      );
+
+      await store.saveCanvasDocument(first);
+      await store.saveCanvasDocument(second);
+      await store.writeDocument(
+        projectId: 'project-recovery',
+        documentJson: '{corrupt',
+      );
+
+      final recovered = await store.loadCanvasDocument('project-recovery');
+      expect(recovered?.metadata['revision'], 1);
+    },
+  );
+
+  test('rejects a document payload embedded for another project', () async {
+    final store = await openStore();
+    addTearDown(store.close);
+
+    expect(
+      () => store.writeDocument(
+        projectId: 'project-a',
+        documentJson: jsonEncode(
+          CanvasDocument(
+            projectId: 'project-b',
+            updatedAt: DateTime.utc(2026, 1, 2),
+          ).toJson(),
+        ),
+      ),
+      throwsA(isA<FormatException>()),
+    );
+    expect(await store.readDocument('project-a'), isNull);
+  });
+
+  test('rejects history and checkpoint records for another project', () async {
+    final store = await openStore();
+    addTearDown(store.close);
+    final record = DocumentSnapshotRecord(
+      id: 'snapshot-b',
+      description: 'wrong project',
+      timestamp: DateTime.utc(2026, 1, 2),
+      document: CanvasDocument(
+        projectId: 'project-b',
+        updatedAt: DateTime.utc(2026, 1, 2),
+      ),
+    );
+
+    await expectLater(
+      store.saveHistory('project-a', [record]),
+      throwsA(isA<StateError>()),
+    );
+    await expectLater(
+      store.saveAutoCheckpoints('project-a', [record]),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  test('keeps asset catalog items scoped to their project', () async {
+    final store = await openStore();
+    addTearDown(store.close);
+    final itemA = AssetLibraryItem(
+      id: 'asset-a',
+      scopeId: 'project-a',
+      kind: AssetLibraryItemKind.image,
+      source: AssetLibrarySource.upload,
+      name: 'Project A asset',
+      createdAt: DateTime.utc(2026, 1, 2),
+      updatedAt: DateTime.utc(2026, 1, 2),
+    );
+    final itemB = AssetLibraryItem(
+      id: 'asset-b',
+      scopeId: 'project-b',
+      kind: AssetLibraryItemKind.image,
+      source: AssetLibrarySource.upload,
+      name: 'Project B asset',
+      createdAt: DateTime.utc(2026, 1, 2),
+      updatedAt: DateTime.utc(2026, 1, 2),
+    );
+
+    await store.saveAssetLibrary('project-a', [itemA, itemB]);
+
+    expect((await store.loadAssetLibrary('project-a')).map((item) => item.id), [
+      'asset-a',
+    ]);
+    expect(await store.loadAssetLibrary('project-b'), isEmpty);
+  });
+
+  test('rejects an asset catalog item with another project scope', () async {
+    final store = await openStore();
+    addTearDown(store.close);
+    final item = AssetLibraryItem(
+      id: 'asset-b',
+      scopeId: 'project-b',
+      kind: AssetLibraryItemKind.image,
+      source: AssetLibrarySource.upload,
+      name: 'Project B asset',
+      createdAt: DateTime.utc(2026, 1, 2),
+      updatedAt: DateTime.utc(2026, 1, 2),
+    );
+
+    await store.saveAssetLibrary('project-a', [item]);
+    expect(await store.loadAssetLibrary('project-a'), isEmpty);
+  });
+
+  test('asset library persistence keeps only matching typed items', () async {
+    final store = await openStore();
+    addTearDown(store.close);
+    final itemA = AssetLibraryItem(
+      id: 'asset-a',
+      scopeId: 'project-a',
+      kind: AssetLibraryItemKind.image,
+      source: AssetLibrarySource.upload,
+      name: 'Project A asset',
+      createdAt: DateTime.utc(2026, 1, 2),
+      updatedAt: DateTime.utc(2026, 1, 2),
+    );
+    final itemB = itemA.copyWith(id: 'asset-b', scopeId: 'project-b');
+
+    await store.saveAssetLibrary('project-a', [itemA, itemB]);
+    expect((await store.loadAssetLibrary('project-a')).map((item) => item.id), [
+      'asset-a',
+    ]);
+  });
+
+  test(
+    'rejects a mismatched recovery payload before it is persisted',
+    () async {
+      final store = await openStore();
+      addTearDown(store.close);
+
+      expect(
+        () => store.writeRecovery(
+          projectId: 'project-a',
+          recoveryJson: jsonEncode(
+            CanvasDocument(
+              projectId: 'project-b',
+              updatedAt: DateTime.utc(2026, 1, 2),
+            ).toJson(),
+          ),
+        ),
+        throwsA(isA<FormatException>()),
+      );
+    },
+  );
+
+  test(
+    'keeps collaboration queues isolated by account and lifecycle generation',
+    () async {
+      final store = await openStore();
+      addTearDown(store.close);
+      final accountAQueue = jsonEncode([
+        {'projectId': 'project-a', 'op': 'account-a'},
+      ]);
+      final accountBQueue = jsonEncode([
+        {'projectId': 'project-a', 'op': 'account-b'},
+      ]);
+
+      await store.writeCollaborationQueue(
+        projectId: 'project-a',
+        queueJson: accountAQueue,
+        accountId: 'account-a',
+        generation: 1,
+      );
+      await store.writeCollaborationQueue(
+        projectId: 'project-a',
+        queueJson: accountBQueue,
+        accountId: 'account-b',
+        generation: 1,
+      );
+
+      expect(
+        await store.readCollaborationQueue(
+          'project-a',
+          accountId: 'account-a',
+          generation: 1,
+        ),
+        accountAQueue,
+      );
+      expect(
+        await store.readCollaborationQueue(
+          'project-a',
+          accountId: 'account-b',
+          generation: 1,
+        ),
+        accountBQueue,
+      );
+
+      await store.clearCollaborationQueue(
+        'project-a',
+        accountId: 'account-a',
+        generation: 1,
+      );
+
+      expect(
+        await store.readCollaborationQueue(
+          'project-a',
+          accountId: 'account-a',
+          generation: 1,
+        ),
+        isNull,
+      );
+      expect(
+        await store.readCollaborationQueue(
+          'project-a',
+          accountId: 'account-b',
+          generation: 1,
+        ),
+        accountBQueue,
+      );
+    },
+  );
+
+  test('an old lifecycle clear cannot erase a newer queue', () async {
+    final store = await openStore();
+    addTearDown(store.close);
+    final oldQueue = jsonEncode([
+      {'projectId': 'project-a', 'op': 'old'},
+    ]);
+    final currentQueue = jsonEncode([
+      {'projectId': 'project-a', 'op': 'current'},
+    ]);
+
+    await store.writeCollaborationQueue(
+      projectId: 'project-a',
+      queueJson: oldQueue,
+      accountId: 'account-a',
+      generation: 1,
+    );
+    await store.writeCollaborationQueue(
+      projectId: 'project-a',
+      queueJson: currentQueue,
+      accountId: 'account-a',
+      generation: 2,
+    );
+    await store.clearCollaborationQueue(
+      'project-a',
+      accountId: 'account-a',
+      generation: 1,
+    );
+
+    expect(
+      await store.readCollaborationQueue(
+        'project-a',
+        accountId: 'account-a',
+        generation: 2,
+      ),
+      currentQueue,
+    );
+  });
 }

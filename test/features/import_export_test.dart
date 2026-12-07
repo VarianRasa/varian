@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/connector_edge.dart';
@@ -6,13 +8,14 @@ import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
+import 'package:varian/features/export/export_presets.dart';
 import 'package:varian/features/export/export_service.dart';
 import 'package:varian/features/import/import_service.dart';
 
 void main() {
   group('Format Importer & SVG Exporter Tests', () {
     test(
-      'ImportService parses Mermaid flowchart with diamond, circle, rectangle, and labeled edges',
+      'ImportService preserves Mermaid source as one editable canvas node',
       () {
         const sampleMermaid = '''
 graph TD
@@ -23,31 +26,167 @@ B -->|No| D[Show Error]
 
         final result = ImportService.importFromMermaid(sampleMermaid);
         expect(result.isSuccess, isTrue);
-        expect(result.nodes.length, 4);
-        expect(result.edges.length, 3);
-
+        expect(result.nodes.length, 1);
+        expect(result.edges, isEmpty);
+        expect(result.nodes.single.type, NodeType.mermaid);
         expect(
-          result.nodes.any((n) => n.id == 'A' && n.type == NodeType.rectangle),
-          isTrue,
+          (result.nodes.single.payload as MermaidPayload).source,
+          sampleMermaid.trim(),
         );
-        expect(
-          result.nodes.any((n) => n.id == 'B' && n.type == NodeType.diamond),
-          isTrue,
-        );
-        expect(
-          result.nodes.any((n) => n.id == 'C' && n.type == NodeType.ellipse),
-          isTrue,
-        );
-        expect(
-          result.nodes.any((n) => n.id == 'D' && n.type == NodeType.rectangle),
-          isTrue,
-        );
-
-        final labeledEdge = result.edges.firstWhere((e) => e.label == 'Yes');
-        expect(labeledEdge.sourceNodeId, 'B');
-        expect(labeledEdge.targetNodeId, 'C');
       },
     );
+
+    test('ExportService exports canonical Mermaid sources only', () {
+      const firstSource = 'flowchart TD\n  A[Start] --> B[End]';
+      const secondSource = 'graph LR\n  C[Left] --> D[Right]';
+      final first = CanvasNode(
+        id: 'mermaid_1',
+        type: NodeType.mermaid,
+        x: 0,
+        y: 0,
+        width: 240,
+        height: 160,
+        zIndex: 1,
+        payload: MermaidPayload(source: firstSource),
+      );
+      final second = CanvasNode(
+        id: 'mermaid_2',
+        type: NodeType.mermaid,
+        x: 0,
+        y: 200,
+        width: 240,
+        height: 160,
+        zIndex: 2,
+        visible: false,
+        payload: MermaidPayload(
+          source: secondSource,
+          renderMode: MermaidRenderMode.native,
+          conversionStatus: MermaidConversionStatus.converted,
+          nativeNodeIds: const ['native_1'],
+        ),
+      );
+      final generated = CanvasNode(
+        id: 'native_1',
+        type: NodeType.rectangle,
+        x: 0,
+        y: 200,
+        width: 120,
+        height: 60,
+        payload: ShapePayload(fill: const Color(0xFF2563EB)),
+      );
+
+      final exported = ExportService.exportMermaid(
+        CanvasDocument(
+          projectId: 'test_p',
+          nodes: [generated, second, first],
+          updatedAt: DateTime.now(),
+        ),
+      );
+
+      expect(exported, startsWith('%% Canvas Mermaid source bundle'));
+      expect(exported, contains(firstSource));
+      expect(exported, contains(secondSource));
+      expect(
+        exported.indexOf(firstSource),
+        lessThan(exported.indexOf(secondSource)),
+      );
+      expect(exported, isNot(contains('native_1')));
+    });
+
+    test('Mermaid export preset returns UTF-8 source data', () async {
+      const source = 'flowchart LR\n  A[One] --> B[Two]';
+      final document = CanvasDocument(
+        projectId: 'test_p',
+        nodes: [
+          CanvasNode(
+            id: 'mermaid_1',
+            type: NodeType.mermaid,
+            x: 0,
+            y: 0,
+            width: 240,
+            height: 160,
+            payload: MermaidPayload(source: source),
+          ),
+        ],
+        updatedAt: DateTime.now(),
+      );
+
+      final result = await ExportPresetRegistry.mermaid.export(document);
+
+      expect(result, isNotNull);
+      expect(result!.text, contains(source));
+      expect(result.data, utf8.encode(result.text!));
+      expect(
+        ExportPresetRegistry.lookup('MERMAID'),
+        same(ExportPresetRegistry.mermaid),
+      );
+    });
+
+    test('native JSON export omits transient file delivery sources', () {
+      final document = CanvasDocument(
+        projectId: 'runtime-file-export',
+        nodes: [
+          CanvasNode(
+            id: 'brief-file',
+            type: NodeType.fileCard,
+            x: 0,
+            y: 0,
+            width: 240,
+            height: 160,
+            payload: FilePayload(
+              fileName: 'brief.pdf',
+              fileExtension: 'PDF',
+              localPath: r'C:\\runtime\\brief.pdf',
+              base64Data: 'c2Vuc2l0aXZl',
+              remoteUrl: 'https://cdn.example/brief.pdf',
+            ),
+          ),
+        ],
+        updatedAt: DateTime.utc(2026, 9, 26),
+      );
+
+      final exported =
+          jsonDecode(ExportService.exportNativeJson(document))
+              as Map<String, dynamic>;
+      final payload =
+          ((exported['nodes'] as List).single
+                  as Map<String, dynamic>)['payload']
+              as Map<String, dynamic>;
+
+      expect(payload['fileName'], 'brief.pdf');
+      expect(payload.containsKey('localPath'), isFalse);
+      expect(payload.containsKey('base64Data'), isFalse);
+      expect(payload.containsKey('remoteUrl'), isFalse);
+    });
+
+    test('Draw.io export preset returns native XML', () async {
+      final document = CanvasDocument(
+        projectId: 'drawio-export-test',
+        nodes: [
+          CanvasNode(
+            id: 'hexagon',
+            type: NodeType.rectangle,
+            x: 10,
+            y: 20,
+            width: 120,
+            height: 80,
+            payload: ShapePayload(diagramShapeId: 'hexagon', label: 'Service'),
+          ),
+        ],
+        updatedAt: DateTime.now(),
+      );
+
+      final result = await ExportPresetRegistry.drawio.export(document);
+
+      expect(result, isNotNull);
+      expect(result!.text, contains('<mxGraphModel'));
+      expect(result.text, contains('shape=hexagon'));
+      expect(result.data, utf8.encode(result.text!));
+      expect(
+        ExportPresetRegistry.lookup('DRAWIO'),
+        same(ExportPresetRegistry.drawio),
+      );
+    });
 
     test(
       'ExportService exportVectorSvg generates well-formed SVG XML string',

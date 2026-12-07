@@ -14,24 +14,8 @@ void main() {
   test('one corrupt legacy project does not block a later project', () async {
     final legacy = LocalStorageService();
     final now = DateTime.utc(2026, 1, 2);
-    await legacy.saveProjectMetadata(
-      LocalProjectMetadata(
-        id: 'project-bad',
-        name: 'Bad',
-        createdAt: now,
-        updatedAt: now,
-      ),
-    );
-    await legacy.saveProjectMetadata(
-      LocalProjectMetadata(
-        id: 'project-good',
-        name: 'Good',
-        createdAt: now,
-        updatedAt: now,
-      ),
-    );
     SharedPreferences.setMockInitialValues({
-      'ccs_projects': jsonEncode([
+      'ccs_local_projects_list': jsonEncode([
         {
           'id': 'project-bad',
           'name': 'Bad',
@@ -47,8 +31,8 @@ void main() {
           'status': 'active',
         },
       ]),
-      'ccs_canvas_document_project-bad': '{bad-json',
-      'ccs_canvas_document_project-good': jsonEncode(
+      'ccs_doc_project-bad': '{bad-json',
+      'ccs_doc_project-good': jsonEncode(
         CanvasDocument(projectId: 'project-good', updatedAt: now).toJson(),
       ),
     });

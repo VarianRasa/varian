@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/features/auth/state/auth_recovery.dart';
@@ -278,6 +280,23 @@ void main() {
     );
   });
 
+  test('stores return path and owner in one envelope key', () async {
+    SharedPreferences.setMockInitialValues({});
+    await AuthReturnPathStore.save(
+      '/project/account-a',
+      ownerAccountId: 'account-a',
+    );
+
+    final prefs = await SharedPreferences.getInstance();
+    final envelope = jsonDecode(prefs.getString('auth_return_path')!);
+    expect(envelope, {
+      'version': 1,
+      'path': '/project/account-a',
+      'owner': 'account-a',
+    });
+    expect(prefs.getString('auth_return_path_owner'), isNull);
+  });
+
   test('does not consume a return path owned by another account', () async {
     SharedPreferences.setMockInitialValues({});
     await AuthReturnPathStore.save(
@@ -290,6 +309,31 @@ void main() {
       await AuthReturnPathStore.consume(accountId: 'account-a'),
       '/project/account-a',
     );
+  });
+
+  test('migrates legacy return path keys when consumed', () async {
+    SharedPreferences.setMockInitialValues({
+      'auth_return_path': '/project/legacy',
+      'auth_return_path_owner': 'account-a',
+    });
+
+    expect(
+      await AuthReturnPathStore.consume(accountId: 'account-a'),
+      '/project/legacy',
+    );
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('auth_return_path'), isNull);
+    expect(prefs.getString('auth_return_path_owner'), isNull);
+  });
+
+  test('clears malformed return path envelopes safely', () async {
+    SharedPreferences.setMockInitialValues({
+      'auth_return_path': '{"version":1,"owner":"account-a"}',
+    });
+
+    expect(await AuthReturnPathStore.consume(accountId: 'account-a'), isNull);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('auth_return_path'), isNull);
   });
 
   test('clears a matching explicit return path after authentication', () async {

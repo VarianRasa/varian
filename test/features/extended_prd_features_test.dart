@@ -39,6 +39,26 @@ void main() {
         },
       );
 
+      test('ImportService rejects Draw.io edges with dangling endpoints', () {
+        const xml = '''<mxGraphModel>
+  <root>
+    <mxCell id="0"/>
+    <mxCell id="1" parent="0"/>
+    <mxCell id="v1" value="Start" vertex="1" parent="1">
+      <mxGeometry x="100" y="100" width="120" height="60" as="geometry"/>
+    </mxCell>
+    <mxCell id="dangling" edge="1" parent="1" source="v1" target="missing"/>
+  </root>
+</mxGraphModel>''';
+
+        final result = ImportService.importFromDrawioXml(xml);
+
+        expect(result.isSuccess, isFalse);
+        expect(result.nodes, isEmpty);
+        expect(result.edges, isEmpty);
+        expect(result.error, contains('unknown target node'));
+      });
+
       test('ImportService parses PlantUML diagram syntax', () {
         const puml = '''@startuml
 auth -> dashboard : Logged In

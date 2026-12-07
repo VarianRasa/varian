@@ -1,0 +1,60 @@
+- generic [ref=f5e5] [cursor=pointer]:
+  - generic:
+    - generic:
+      - generic:
+        - generic:
+          - generic:
+            - group "Configure a chat API provider or choose a local agent to use canvas AI. AI AGENT 1 agent · Ask before changes Configure a chat-compatible BYOK endpoint to ask about the canvas." [active]:
+              - generic:
+                - generic:
+                  - button "Hide AI prompt" [ref=f5e69]
+                  - generic: Hide AI prompt
+                - button "Show Workspace panel" [ref=f5e71]
+                - banner:
+                  - 'textbox "Rename document title: Untitled Project" [ref=f5e9]'
+                  - button "Switch document" [ref=f5e114]
+                  - generic [ref=f5e115]: Canvas sync status LOCAL ONLY
+                - button "More canvas actions" [ref=f5e12]
+                - button "Undo (Ctrl/Cmd+Z)" [disabled] [ref=f5e116]
+                - button "Redo (Ctrl/Cmd+Y)" [disabled] [ref=f5e117]
+                - button "Search (Ctrl/Cmd+F or /)" [ref=f5e15]
+                - button "Settings" [ref=f5e118]
+              - button "Canvas workspace" [ref=f5e17]
+              - button "Show Layers panel" [ref=f5e72]
+              - button "Close AI panel" [ref=f5e146]
+              - button "Create mode" [ref=f5e120]
+              - button "Agent mode" [ref=f5e121]
+              - button "AI governance policy" [ref=f5e122]
+              - 'button "Open AI backend settings: PROVIDER REQUIRED" [ref=f5e123]'
+              - generic:
+                - group:
+                  - group "New chat":
+                    - button "Show options" [ref=f5e124]
+                  - group "Start a canvas conversation Ask about the canvas, review a selection, or describe a change. Use + to attach a reference. Design mode and canvas access can be adjusted in the composer.":
+                    - button "Summarize this canvas Summarize this canvas" [ref=f5e126]
+                    - button "Review the current selection Review the current selection" [ref=f5e127]
+                    - button "Improve the visual hierarchy Improve the visual hierarchy" [ref=f5e128]
+                    - button "Plan a section that fits this design Plan a section that fits this design" [ref=f5e129]
+              - button "Provider usage" [ref=f5e147]
+              - button "gpt-6.2-sol · Choose an AI agent or model gpt-6.2-sol" [ref=f5e135]
+              - button "Explore a distinct visual direction while preserving the content and layout where possible. Style" [ref=f5e148]
+              - textbox "Ask anything about this canvas..." [ref=f5e137]
+              - button "Add image, context, or command" [ref=f5e138]
+              - button "Configure a chat-compatible BYOK endpoint to ask about the canvas. Ask" [disabled] [ref=f5e149]
+              - button "Choose canvas context Project" [ref=f5e139]
+              - button "Canvas changes become previews. Apply or reject each preview in the conversation. Ask" [ref=f5e140]
+              - button "Show Inspector panel" [ref=f5e94]
+              - button "Zoom out" [ref=f5e141]
+              - button "Zoom 100%" [ref=f5e142]
+              - button "Zoom in" [ref=f5e143]
+              - group:
+                - button "Select (V)" [ref=f5e23]
+                - button "Hand / Pan (H)" [ref=f5e24]
+                - button "Shapes & Links tools" [ref=f5e51]
+                - button "Diagrams tools" [ref=f5e26]
+                - button "Charts tools" [ref=f5e27]
+                - button "Draw & Vector tools" [ref=f5e28]
+                - button "Text & Notes tools" [ref=f5e29]
+                - button "Structure tools" [ref=f5e144]
+                - button "Media & Cards tools" [ref=f5e145]
+              - button "Expand minimap. Current zoom 100%" [ref=f5e32]

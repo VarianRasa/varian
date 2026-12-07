@@ -91,6 +91,16 @@ void main() {
     expect(result.mediaType.name, 'file');
   });
 
+  test('builds an Edge Function URL for a remote image asset', () {
+    expect(
+      LinkPreviewProxy.assetUriFor(
+        'https://project.supabase.co',
+        Uri.parse('https://i.pinimg.com/736x/reference.jpg'),
+      ).toString(),
+      'https://project.supabase.co/functions/v1/link-preview?asset=https%3A%2F%2Fi.pinimg.com%2F736x%2Freference.jpg',
+    );
+  });
+
   test('builds the Supabase Edge Function endpoint', () {
     expect(
       LinkPreviewProxy.endpointFor('https://project.supabase.co').toString(),

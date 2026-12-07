@@ -1,0 +1,32 @@
+- generic [active] [ref=e5]:
+  - generic:
+    - generic:
+      - generic:
+        - menu "Popup menu":
+          - group:
+            - menuitem "PROJECT & PRESENTATION" [disabled] [ref=e40]
+            - menuitem "Import Diagram / JSON" [ref=e41]
+            - menuitem "Board History" [ref=e42]
+            - menuitem "Play Presentation Mode" [ref=e43]
+            - menuitem "TOOLS & ASSETS" [disabled] [ref=e44]
+            - menuitem "Quick Capture (Ctrl/Cmd+K)" [ref=e45]
+            - menuitem "Asset Library" [ref=e46]
+            - menuitem "Design Tokens" [ref=e47]
+            - menuitem "Component Library" [ref=e48]
+            - menuitem "Insert Flowchart Template" [ref=e49]
+            - menuitem "Save Selection as Template" [ref=e50]
+            - menuitem "PANELS" [disabled] [ref=e51]
+            - generic [ref=e52]: Workspace
+            - button "Enable Workspace button" [ref=e53]
+            - button "Disable Workspace button" [ref=e54]
+            - generic [ref=e55]: Layers
+            - button "Enable Layers button" [ref=e56]
+            - button "Disable Layers button" [ref=e57]
+            - generic [ref=e58]: Inspector
+            - button "Enable Inspector button" [ref=e59]
+            - button "Disable Inspector button" [ref=e60]
+            - menuitem "PREFERENCES & HELP" [disabled] [ref=e61]
+            - 'menuitem "Theme: Blueprint" [ref=e62]'
+            - menuitem "Settings" [ref=e63]
+            - menuitem "Resume quick start" [ref=e64]
+            - menuitem "Backend & Live Integrations" [ref=e65]

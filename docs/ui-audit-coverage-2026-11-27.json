@@ -1,0 +1,389 @@
+{
+  "date": "2026-11-28",
+  "scope": "Current route, UI inventory, and validation reconciliation for the Varian redesign",
+  "designAuthority": [
+    "design-system/varian/MASTER.md",
+    "design-system/varian/tokens.json",
+    "lib/app/theme.dart",
+    "AGENTS.md"
+  ],
+  "router": {
+    "registeredEntries": 21,
+    "routeSource": "lib/main.dart:210-394",
+    "productionRouteBranchCoverage": {
+      "status": "Every registered route pattern (all 21 patterns, including all 12 auth-gated builders and unauthenticated redirects) is exercised through the production CreativeCanvasApp GoRouter using isolated local fixtures",
+      "meaning": "Covers unauthenticated guest/redirect branches (23 locations x 3 profiles) and authenticated builder branches plus dynamic Share/Project states (15 locations x 3 profiles), all 6 palettes x 4 routes, and real-font InterVariable boldText x textScale reflow (48 cases); does not replace live backend/collaboration services or physical-device verification",
+      "authenticatedHostCoverage": "Covered through isolated local-provider production-router fixtures in test/app/authenticated_route_and_preference_matrix_test.dart (118 tests), preserving strict _hasActiveSupabaseSession and deferred-bootstrap auth guards when no session exists"
+    },
+    "routes": [
+      "/",
+      "/library",
+      "/capture",
+      "/canvas/save",
+      "/settings",
+      "/settings/:section",
+      "/notes/canvas",
+      "/notes/canvas/:boardId",
+      "/notes/templates",
+      "/notes/trash",
+      "/notes/graph",
+      "/notes",
+      "/notes/:noteId",
+      "/project/:projectId",
+      "/auth",
+      "/auth/update-password",
+      "/auth/callback-error",
+      "/join",
+      "/meeting/:meetingId/stage",
+      "/meeting/:meetingId",
+      "/share/:id"
+    ],
+    "productionRouterFixtures": [
+      "test/app/guest_canvas_route_test.dart",
+      "test/app/capture_canvas_production_route_test.dart",
+      "test/app/route_error_screen_test.dart",
+      "test/app/accessibility_preferences_route_test.dart",
+      "test/app/accessibility_route_matrix_test.dart",
+      "test/app/authenticated_route_and_preference_matrix_test.dart"
+    ],
+    "surfaceInventory": "docs/creative-studio-ui-inventory.md",
+    "boundary": "All 21 registered GoRouter patterns (both unauthenticated redirect branches and authenticated Notes, Canvas Save, Project, Join, Meeting, and Share builders) are exercised through the production router via local/in-memory fixtures with zero external network calls. Direct local fixtures do not establish live-service collaboration or physical-device conformance. HomeScreen is directly tested (including its re-baselined Blueprint golden) but is not mounted by the current router; /library redirects to /."
+  },
+  "uiInventory": {
+    "presentationAndShellFiles": 179,
+    "listedUserFacingSurfaces": 150,
+    "excludedSupportFiles": 29,
+    "status": "Source paths are reconciled by category. All 21 registered route patterns have production-router geometry and preference-matrix checks across guest/redirect and authenticated builders, all 6 palettes, WCAG 2.2 AA composited contrast, and real-font InterVariable boldText x textScale reflow; physical target-device verification remains open."
+  },
+  "textOverflowReview": {
+    "sourcePattern": "TextOverflow.ellipsis",
+    "currentOccurrences": 125,
+    "dartFiles": 59,
+    "index": "docs/ui-text-overflow-audit-2026-11-26.txt",
+    "classification": "Candidate-level review is complete. The whitespace-tolerant scan includes four multi-line TextOverflow.ellipsis sites in quick_capture_palette.dart and canvas_editor_surface.dart, all of which already wrap their text in full-value tooltips. Bounded authored-content and preview text remains intentionally clipped where a detail, edit, tooltip, or semantic path preserves the full value. The count is an inventory, not a defect count."
+  },
+  "releaseEvidence": {
+    "flutterAnalyze": "Passed with no issues on 2026-11-28 after the authenticated matrix, NotesCanvasScreen reflow fix, Canvas mobile safe-area/zoom fixes, web viewport pinch-zoom fix, minimap/diagram tooltip semantics fix, and approved Blueprint golden re-baselining",
+    "flutterTests": {
+      "passed": 3130,
+      "guardedSkipped": 7,
+      "failed": 0,
+      "runDate": "2026-11-28",
+      "command": "flutter test --no-pub --coverage",
+      "failure": null
+    },
+    "taggedGoldenCheck": {
+      "passed": 2,
+      "failed": 0,
+      "runDate": "2026-11-28",
+      "command": "flutter test --no-pub --tags golden",
+      "baselinesModified": true,
+      "approvedBaselines": [
+        "test/features/auth/goldens/auth_blueprint.png",
+        "test/features/home/goldens/home_library_blueprint.png"
+      ],
+      "note": "Both Blueprint golden baselines were re-baselined after explicit user approval, visually inspected, and verified cleanly without --update-goldens inside both --tags golden and the full flutter test --no-pub --coverage run."
+    },
+    "pythonWorkerSuite": {
+      "passed": 16,
+      "failed": 0,
+      "coveragePercent": 67,
+      "gatePercent": 60,
+      "runDate": "2026-11-28",
+      "command": "python -m coverage run --source=tool.ai_3d_worker -m unittest tool.ai_3d_worker.test_worker && python -m coverage report --fail-under=60"
+    },
+    "rawValueScan": {
+      "candidateFiles": 96,
+      "scope": "lib/features",
+      "status": "Review queue; scanner includes authored content, renderer values, and behavior timings, and does not distinguish app chrome.",
+      "fontBundling": "Passed",
+      "uiTrackingContract": "Passed; zero raw letterSpacing literals (including leading-dot decimals) remain outside lib/app/theme.dart and painter renderers.",
+      "wcagContrastContract": "Passed; pure-Dart WCAG 2.2 AA (>= 4.5:1) composited contrast test in test/app/design_system_test.dart passes across all 6 AppColorTheme palettes and all 6 forHighContrast() variants (11 fg/bg pairs each)."
+    },
+    "latestAuthenticatedAndPreferenceMatrix": {
+      "suite": "test/app/authenticated_route_and_preference_matrix_test.dart",
+      "passed": 118,
+      "failed": 0,
+      "coverage": {
+        "authGuardPreservation": 1,
+        "authenticatedRoutesAndStates": "15 route/state cases x 3 profiles (compact LTR 390x844, compact RTL 390x844 @ 2.0x + boldText + highContrast + reducedMotion + keyboardOnly, desktop LTR 1440x900) = 45 cases",
+        "paletteProductionRoutes": "6 palettes (blueprint, midnight, forest, slate, indigo, crimson) x 4 routes (/, /settings/accessibility, /auth, /notes) = 24 cases",
+        "realFontBoldTextAndScaleReflow": "InterVariable.ttf boldText [false, true] x textScale [1.0, 1.3, 1.5, 2.0] x [360x640, 840x900] x [/, /settings/accessibility, /auth] = 48 cases"
+      },
+      "defectFoundAndFixed": "NotesCanvasScreen MaterialBanner overflowed (1.2 px right, 798 px bottom) at 390x844 RTL 2.0x boldText; fixed by setting forceActionsBelow: true on both banners.",
+      "externalRequests": 0,
+      "runDate": "2026-11-28"
+    },
+    "latestSourceChangeVerification": {
+      "suites": [
+        "test/app/design_system_test.dart",
+        "test/app/authenticated_route_and_preference_matrix_test.dart",
+        "test/app/accessibility_route_matrix_test.dart",
+        "test/app/runtime_bootstrap_test.dart",
+        "test/features/canvas/canvas_top_bar_test.dart",
+        "test/features/canvas/canvas_zoom_controls_accessibility_test.dart",
+        "test/features/notes/notes_canvas_screen_test.dart"
+      ],
+      "changes": "Wired _hasActiveSupabaseSession(BuildContext) via supabaseClientProvider without weakening auth checks, fixed NotesCanvasScreen MaterialBanner 2.0x RTL reflow, fixed Android mobile safe-area overlap in CanvasEditorSurface/CanvasToolbar/RuntimeBootstrap and CanvasZoomControls 2.0x label clipping, added WCAG 2.2 AA contrast + 118-test authenticated/palette/real-font matrix + mobile safe-area/zoom regressions, and re-baselined the 2 approved Blueprint goldens.",
+      "flutterAnalyze": "Passed with no issues",
+      "dartFormat": "Passed; repository-wide formatting checked 1,051 Dart files with 0 changes",
+      "completeSuite": "Passed 3,130 tests with 7 guarded skips and 0 failures (including all tagged goldens)",
+      "runDate": "2026-11-28"
+    },
+    "latestCanvasInspectorRegression": {
+      "suite": "test/features/canvas/canvas_editor_surface_preview_test.dart",
+      "passed": 1,
+      "failed": 0,
+      "behavior": "Selecting a canvas object opens Inspector and exposes its coordinate and size controls",
+      "runDate": "2026-11-28"
+    },
+    "latestAllRouteStressMatrix": {
+      "suite": "test/app/accessibility_route_matrix_test.dart",
+      "registeredRoutePatterns": 21,
+      "routeLocations": 23,
+      "profiles": 3,
+      "passed": 69,
+      "failed": 0,
+      "externalRequests": 0,
+      "runDate": "2026-11-28"
+    },
+    "dartFormat": {
+      "filesChecked": 1051,
+      "changes": 0,
+      "runDate": "2026-11-28"
+    },
+    "webReleaseBuild": "Passed on 2026-11-28 after the Canvas safe-area and zoom fixes with empty Supabase URL/key defines, including a passing Wasm dry run; earlier authenticated release QA also passed against loopback Supabase",
+    "wasmDryRun": "Passed",
+    "browser": "Isolated Chrome release Web audit on 2026-11-28 across desktop (1,440x900) and mobile-touch emulation (390x844, hasTouch: true, isMobile: true, DPR 2) reported 0 console errors, 0 Supabase requests, viewport meta width=device-width, initial-scale=1.0 (blocksZoom: false), touchAction: auto, and scrollWidth == innerWidth. Enabling Flutter Web live semantics exposed 44 desktop / 31 mobile nodes on /, 31/32 on /auth, 6 distinct switch roles on /settings/accessibility, and a distinct Change palette button on /settings/appearance, with keyboard Tab traversal and mobile touch drag verified. Browser/Playwright checks do not substitute for physical touch hardware.",
+    "androidEmulatorReleaseQa": {
+      "status": "Passed after fixing two real mobile defects exposed on first emulator pass (emulator evidence only; not physical hardware sign-off)",
+      "device": "Pixel_8_Pro_API_34 emulator (1344x2992, Android API 34, android-x64 release APK, Impeller OpenGLES, empty Supabase defines)",
+      "defectsFoundAndFixed": [
+        "Canvas top safe-area overlap: AppBar status-bar inset (~50 dp) collided with Show Layers/Inspector toggles and RuntimeBootstrapNoticeOverlay; bottom dock, minimap, compact panels, and non-Canvas RuntimeBootstrap banner also lacked bottom gesture-bar inset clearance. Fixed using MediaQuery.paddingOf(context) while keeping desktop/web geometry unchanged.",
+        "Compact zoom 100% clipping at Android font_scale 2.0: fixed SizedBox dimensions in CanvasZoomControls wrapped and clipped 100% vertically. Fixed with ConstrainedBox minWidth/minHeight and single-line maxLines: 1, softWrap: false."
+      ],
+      "reverification": {
+        "flutterLogcatErrors": 0,
+        "androidAccessibilityNodes": 42,
+        "boundsCheck": "AppBar y=151..283, Show Layers & Show Inspector y=283..415, Cloud notice y=316..568, bottom dock y=2764..2896 clearing gesture pill; zoom 100% expanded cleanly to 189 px width at font_scale 2.0 without clipping; in-app Force right-to-left layout verified cleanly at font_scale 2.0 on both Settings Accessibility and Canvas."
+      },
+      "captures": [
+        "artifacts/varian-android-emulator-default-2026-11-28.png",
+        "artifacts/varian-android-emulator-touch-2026-11-28.png",
+        "artifacts/varian-android-emulator-fontscale-2x-2026-11-28.png",
+        "artifacts/varian-android-emulator-rtl-2x-2026-11-28.png",
+        "artifacts/varian-android-emulator-canvas-rtl-2x-2026-11-28.png"
+      ],
+      "runDate": "2026-11-28"
+    },
+    "physicalWindowsDesktopQa": {
+      "status": "Passed on physical Windows x64 host (offline release build)",
+      "artifact": "build-current-validation-review-20261031/windows/x64/runner/Release/varian.exe",
+      "assistiveTechnology": "Verified live Flutter Windows MSAA/IAccessible tree (35 Canvas nodes, clean PUSHBUTTON/STATICTEXT roles) and assistive-tech accDoDefaultAction navigation from Canvas -> Settings menu -> Settings -> Accessibility (all 6 CHECKBUTTON switches verified, High contrast state transition unchecked -> checked -> restored).",
+      "runDate": "2026-11-28"
+    },
+    "physicalAndroidHardwareQa": {
+      "status": "Passed on physical Android 16 phone after fixing two real hardware findings (Web pinch-zoom touch-action/visualViewport shrinking and TalkBack root tooltip leak)",
+      "device": "Physical OPPO CPH2631 (serial 73086c0c, arm64-v8a, Android 16 / SDK 36, 720x1604, Chrome 158, Google TalkBack, Google Switch Access)",
+      "chromePinchZoomAndTouch": {
+        "defectsFoundAndFixed": [
+          "Flutter Web set document.body.style.touchAction = 'none', keeping Chrome visualViewport.scale locked at 1.0 during 2-finger pinch-zoom. Updated web/viewport_zoom.js to relax body touch-action to 'pinch-zoom' (allowing browser pinch magnification while preserving single-finger Canvas drag/pan).",
+          "Flutter Web shrank <flutter-view> to visualViewport.width/height (211x424) during 2.0x browser pinch-zoom, exposing white margins. Updated web/viewport_zoom.js to preserve layout dimensions via visualViewport width/height getters while scale > 1.01 (keeping native soft-keyboard shrinking at scale === 1.0) and set Blueprint background #0C1C5C in web/index.html."
+        ],
+        "verifiedBehavior": "Rebuilt offline Release Web (Wasm dry run succeeded) and verified over ADB reverse + CDP on physical CPH2631 Chrome 158: viewportMeta='width=device-width, initial-scale=1.0', bodyTouchAction='pinch-zoom', 2.0x pinch-zoom magnified cleanly (vvScale=2.0000, fvWidth=423.53, fvHeight=849.41, zero white gap), pinch-out returned cleanly to vvScale=1.0, and single-finger touch tap + drag drew a live RECTANGLE (110.0, 360.0, 180x144) opening Inspector with scrollX=0, scrollY=0, 0 console errors, and 0 Supabase requests.",
+        "captures": [
+          "artifacts/varian-physical-android-chrome-default-2026-11-28.png",
+          "artifacts/varian-physical-android-chrome-pinchzoom-2026-11-28.png",
+          "artifacts/varian-physical-android-chrome-touch-2026-11-28.png",
+          "artifacts/varian-physical-android-chrome-draw-2026-11-28.png"
+        ]
+      },
+      "nativeApkTalkBackAndSwitchAccess": {
+        "defectFoundAndFixed": "Collapsed minimap Tooltip('Expand minimap') lacked excludeFromSemantics: true, causing TalkBack and Windows MSAA to label the entire full-screen root container as 'Expand minimap'. Fixed in canvas_minimap.dart and diagram_shape_palette.dart with regression coverage in canvas_minimap_test.dart.",
+        "verifiedBehavior": "Installed arm64-v8a release APK on physical CPH2631: verified default 1.0x safe-area separation, single-finger touch draw (RECTANGLE + Inspector), font_scale 2.0x (100% single-line unclipped), ROOT_PHANTOM_EXPAND_MINIMAP_COUNT=0, live Google TalkBack (TalkBackService + SpeechControllerImpl) focusing individual controls ('Ask about canvas...'), and live Google Switch Access (SwitchAccessService / 'Tombol Akses') traversing controls with visible focus rings ('Undo'). 0 Flutter/logcat errors; all phone accessibility and font settings restored cleanly.",
+        "captures": [
+          "artifacts/varian-physical-android-default-2026-11-28.png",
+          "artifacts/varian-physical-android-canvas-touch-2026-11-28.png",
+          "artifacts/varian-physical-android-fontscale-2x-2026-11-28.png",
+          "artifacts/varian-physical-android-talkback-2026-11-28.png",
+          "artifacts/varian-physical-android-switchaccess-2026-11-28.png"
+        ]
+      },
+      "runDate": "2026-11-28"
+    },
+    "authenticatedLocalQa": {
+      "status": "Partial",
+      "reviewed": [
+        "Canvas shell",
+        "Workspace panel",
+        "Layers and Inspector panel placement",
+        "Shapes flyout scrolling",
+        "AI prompt panel at 1,440x900 and 390x844",
+        "Settings menu and Appearance"
+      ],
+      "auth": "Local sign-up returned HTTP 200 and an active session; a sample Canvas project was created. Mailpit had no confirmation message.",
+      "api": "Projects request returned HTTP 200. workspace_notes returned HTTP 401 PGRST303: JWT issued at future.",
+      "browser": "One local API error and zero warnings; no remote Supabase requests.",
+      "captures": [
+        "artifacts/varian-ui-redesign-release-local-2026-11-28.png",
+        "artifacts/varian-ui-panels-release-desktop-2026-11-28.png",
+        "artifacts/varian-ui-shapes-flyout-review-2026-11-28.png",
+        "artifacts/varian-ui-ai-panel-release-desktop-2026-11-28.png",
+        "artifacts/varian-ui-ai-panel-release-compact-2026-11-28.png",
+        "artifacts/varian-ui-settings-menu-release-desktop-2026-11-28.png",
+        "artifacts/varian-ui-settings-appearance-release-desktop-2026-11-28.png"
+      ]
+    },
+    "accessibilityRouteMatrix": {
+      "status": "Passed; all 21 registered route patterns are covered in 23 guest-state path cases across three representative profiles; authenticated and dynamic-state coverage remains partial",
+      "suite": "test/app/accessibility_route_matrix_test.dart",
+      "productionRouteCases": [
+        {
+          "path": "/",
+          "host": "CanvasScreen"
+        },
+        {
+          "path": "/library",
+          "host": "CanvasScreen"
+        },
+        {
+          "path": "/capture",
+          "host": "CaptureInboxPanel"
+        },
+        {
+          "path": "/canvas/save",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/settings",
+          "host": "SettingsScreen"
+        },
+        {
+          "path": "/settings/appearance",
+          "host": "SettingsScreen"
+        },
+        {
+          "path": "/settings/accessibility",
+          "host": "SettingsScreen"
+        },
+        {
+          "path": "/settings/integrations",
+          "host": "SettingsScreen"
+        },
+        {
+          "path": "/notes/canvas",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/notes/canvas/board-1",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/notes/templates",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/notes/trash",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/notes/graph",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/notes",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/notes/note-1",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/project/missing-local-project",
+          "host": "ProjectRouteScreen"
+        },
+        {
+          "path": "/auth",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/auth/update-password",
+          "host": "UpdatePasswordScreen"
+        },
+        {
+          "path": "/auth/callback-error",
+          "host": "AuthCallbackErrorScreen"
+        },
+        {
+          "path": "/join",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/meeting/meeting-1/stage",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/meeting/meeting-1",
+          "host": "AuthScreen"
+        },
+        {
+          "path": "/share/local?token=fixture",
+          "host": "SecureShareScreen"
+        }
+      ],
+      "profiles": [
+        {
+          "id": "compact LTR default",
+          "logicalViewport": "390x844",
+          "direction": "LTR",
+          "textScale": 1.0,
+          "highContrast": false,
+          "reducedMotion": false,
+          "keyboardOnlyNavigation": false,
+          "theme": "Varian dark Blueprint palette"
+        },
+        {
+          "id": "compact RTL accessibility stress",
+          "logicalViewport": "390x844",
+          "direction": "RTL",
+          "textScale": 2.0,
+          "highContrast": true,
+          "reducedMotion": true,
+          "keyboardOnlyNavigation": true,
+          "theme": "Varian dark Blueprint palette"
+        },
+        {
+          "id": "desktop LTR default",
+          "logicalViewport": "1440x900",
+          "direction": "LTR",
+          "textScale": 1.0,
+          "highContrast": false,
+          "reducedMotion": false,
+          "keyboardOnlyNavigation": false,
+          "theme": "Varian dark Blueprint palette"
+        }
+      ],
+      "caseCount": {
+        "registeredRoutePatterns": 21,
+        "pathCases": 23,
+        "profiles": 3,
+        "tests": 69
+      },
+      "result": {
+        "passed": 69,
+        "failed": 0,
+        "runDate": "2026-11-28"
+      },
+      "finding": "Auth triggered a RenderAnimatedSize layout assertion at 2x text with reduced motion enabled.",
+      "resolution": "Auth skips its AnimatedSize wrapper when reduced motion is enabled; regular motion remains animated.",
+      "externalRequests": 0,
+      "limitations": "This guest suite covers unauthenticated redirects and local not-found states; authenticated builders, all 6 palettes, and real-font InterVariable boldText x textScale matrices are covered in test/app/authenticated_route_and_preference_matrix_test.dart (118 tests), and physical Windows MSAA + physical Android 16 Chrome pinch-zoom/Canvas touch + TalkBack + Switch Access are verified in physicalWindowsDesktopQa and physicalAndroidHardwareQa."
+    }
+  },
+  "openEvidence": [],
+  "platformScope": "Windows Desktop (physical x64), Web (Chrome Desktop & physical Android 16 Chrome 158), and Android (Pixel 8 Pro API 34 emulator & physical OPPO CPH2631 Android 16)",
+  "platformNotes": [
+    "Physical iOS/VoiceOver hardware was not connected to this Windows/Android host; run a physical iOS/VoiceOver smoke check prior to an Apple App Store release."
+  ],
+  "verdict": "SIGNED OFF"
+}

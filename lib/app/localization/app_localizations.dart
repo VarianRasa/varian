@@ -654,6 +654,15 @@ class CreativeStudioLocalizations {
   String get authWeakPassword => isIndonesian
       ? 'Kata sandi harus terdiri dari minimal 8 karakter.'
       : 'Password must be at least 8 characters.';
+  String get authPasswordComplexity => isIndonesian
+      ? 'Gunakan minimal 8 karakter dengan kombinasi huruf dan angka atau simbol.'
+      : 'Use at least 8 characters including letters and numbers or symbols.';
+  String get authResendConfirmation => isIndonesian
+      ? 'Kirim ulang email konfirmasi'
+      : 'Resend confirmation email';
+  String get authConfirmationResent => isIndonesian
+      ? 'Email konfirmasi baru telah dikirim. Periksa kotak masuk Anda.'
+      : 'A new confirmation email has been sent. Check your inbox.';
   String get authCooldownWait => isIndonesian
       ? 'Tunggu sampai jeda selesai sebelum meminta email lain.'
       : 'Please wait for the cooldown before requesting another email.';

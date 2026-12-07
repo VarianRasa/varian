@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -9,7 +11,7 @@ import '../../test_app.dart';
 
 void main() {
   Widget app(FilePayload payload, {ExternalFileOpener? openExternal}) =>
-      testForuiApp(
+      testApp(
         Builder(
           builder: (context) => Scaffold(
             body: TextButton(
@@ -65,9 +67,11 @@ void main() {
         FilePayload(
           fileName: 'archive.zip',
           fileExtension: 'zip',
-          remoteUrl: 'https://example.com/archive.zip',
+          base64Data: base64Encode([1, 2, 3]),
         ),
-        openExternal: (_, __) async {
+        openExternal: (bytes, fileName) async {
+          expect(bytes, [1, 2, 3]);
+          expect(fileName, 'archive.zip');
           opened = true;
           return true;
         },

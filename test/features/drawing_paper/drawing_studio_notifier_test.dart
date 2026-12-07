@@ -185,8 +185,19 @@ void main() {
       ],
       texts: [TextObjectData(id: 'text_1')],
     );
+    const raster = RasterEditOperation(
+      id: 'raster_1',
+      kind: RasterEditKind.bucketFill,
+      seedPoint: Offset(6, 6),
+      color: Color(0xFF00FF00),
+    );
     final notifier = DrawingStudioNotifier(
-      DrawingPaperPayload(pixelWidth: 64, pixelHeight: 64, layers: [layer]),
+      DrawingPaperPayload(
+        pixelWidth: 64,
+        pixelHeight: 64,
+        layers: [layer],
+        rasterOperations: [raster],
+      ),
     );
 
     notifier.clearActiveLayer();
@@ -195,6 +206,7 @@ void main() {
     expect(cleared.strokes, isEmpty);
     expect(cleared.shapes, isEmpty);
     expect(cleared.texts, isEmpty);
+    expect(notifier.state.payload.rasterOperations, isEmpty);
   });
 
   test('new layers created with a folder active are parented to it', () {

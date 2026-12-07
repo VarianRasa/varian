@@ -1,12 +1,100 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/supabase_bootstrap.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/features/canvas/presentation/secure_share_screen.dart';
 import 'package:varian/features/publishing/domain/published_snapshot.dart';
+import '../../test_app.dart';
 
 void main() {
+  testWidgets('compact password share surface keeps its controls bounded', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          SecureShareScreen(
+            projectId: 'compact-password',
+            token: 'fixture-share-token',
+            reader:
+                ({
+                  required projectId,
+                  required token,
+                  String? passwordDigest,
+                }) async => throw const SharedCanvasPasswordRequired(
+                  snapshotId: 'compact-snapshot',
+                ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final surface = tester.getRect(find.byType(UiSurface).first);
+    expect(surface.left, greaterThanOrEqualTo(0));
+    expect(surface.right, lessThanOrEqualTo(320));
+    expect(surface.top, greaterThanOrEqualTo(0));
+    expect(surface.bottom, lessThanOrEqualTo(480));
+    for (final control in [
+      find.byKey(const ValueKey('secure-share-password')),
+      find.byKey(const ValueKey('secure-share-password-submit')),
+    ]) {
+      final bounds = tester.getRect(control);
+      expect(bounds.left, greaterThanOrEqualTo(surface.left));
+      expect(bounds.right, lessThanOrEqualTo(surface.right));
+      expect(bounds.top, greaterThanOrEqualTo(surface.top));
+      expect(bounds.bottom, lessThanOrEqualTo(surface.bottom));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact share error surface bounds its retry action', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          SecureShareScreen(
+            projectId: 'compact-error',
+            token: 'fixture-share-token',
+            reader:
+                ({
+                  required projectId,
+                  required token,
+                  String? passwordDigest,
+                }) async => throw const SyncException('Local share failure.'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final surface = tester.getRect(find.byType(UiSurface).first);
+    expect(surface.left, greaterThanOrEqualTo(0));
+    expect(surface.right, lessThanOrEqualTo(320));
+    expect(surface.top, greaterThanOrEqualTo(0));
+    expect(surface.bottom, lessThanOrEqualTo(480));
+    final retry = tester.getRect(
+      find.byKey(const ValueKey('secure-share-retry')),
+    );
+    expect(retry.left, greaterThanOrEqualTo(surface.left));
+    expect(retry.right, lessThanOrEqualTo(surface.right));
+    expect(retry.top, greaterThanOrEqualTo(surface.top));
+    expect(retry.bottom, lessThanOrEqualTo(surface.bottom));
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('password-protected share retries with the snapshot digest', (
     tester,
   ) async {
@@ -18,6 +106,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: SecureShareScreen(
           projectId: projectId,
           token: token,
@@ -72,6 +161,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: SecureShareScreen(
           projectId: 'cold-share-project',
           token: 'fixture-share-token',

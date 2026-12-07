@@ -1,45 +1,330 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/app/theme.dart';
 import 'package:three_js/three_js.dart' as three;
+import 'package:varian/domain/models/model3d_studio.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/model3d/presentation/model3d_inspector.dart';
 import 'package:varian/features/model3d/data/model3d_texture_upload.dart';
 import 'package:varian/features/model3d/presentation/model3d_node_widget.dart';
 import 'package:varian/features/model3d/presentation/model3d_preview.dart';
 import 'package:varian/features/model3d/presentation/model3d_rendering.dart';
 
 void main() {
+  testWidgets('model inspector metadata meets compact text tokens', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(480, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final payload = Model3DPayload(
+      fileName: 'Chair.glb',
+      annotations: const [
+        Model3DAnnotation(id: 'note-1', label: 'Leg', text: 'Front leg'),
+      ],
+      snapshots: const [Model3DSnapshot(id: 'snapshot-1', label: 'Top view')],
+    );
+    final node = CanvasNode(
+      id: 'model-1',
+      type: NodeType.model3d,
+      x: 0,
+      y: 0,
+      width: 180,
+      height: 120,
+      payload: payload,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: AppThemeScope(
+            data: AppTheme.darkTheme,
+            child: Scaffold(
+              body: SingleChildScrollView(
+                child: Model3DInspectorControls(
+                  node: node,
+                  payload: payload,
+                  onReset: () {},
+                  onRetry: () {},
+                  onReplace: () async {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final label in [
+      'Front leg',
+      '1 snapshot(s) recorded',
+      'GLB source is unavailable.',
+    ]) {
+      final text = tester.widget<Text>(find.text(label));
+      expect(
+        text.style?.fontSize,
+        greaterThanOrEqualTo(AppTypography.metadataSize),
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('model inspector labels reflow at 2x text scale', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    const longFileName =
+        'A very long architectural model filename that should remain readable.glb';
+    const longAnnotationLabel = 'Front support bracket connection';
+    const longAnnotationText =
+        'Review the fastener alignment and check the clearance before approving this assembly.';
+    final payload = Model3DPayload(
+      fileName: longFileName,
+      annotations: const [
+        Model3DAnnotation(
+          id: 'note-large-text',
+          label: longAnnotationLabel,
+          text: longAnnotationText,
+        ),
+      ],
+    );
+    final node = CanvasNode(
+      id: 'model-large-text',
+      type: NodeType.model3d,
+      x: 0,
+      y: 0,
+      width: 180,
+      height: 120,
+      payload: payload,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2)),
+              child: AppThemeScope(
+                data: AppTheme.darkTheme,
+                child: Scaffold(
+                  body: SingleChildScrollView(
+                    child: SizedBox(
+                      width: 360,
+                      child: Model3DInspectorControls(
+                        node: node,
+                        payload: payload,
+                        onReset: () {},
+                        onRetry: () {},
+                        onReplace: () async {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final label in [
+      longFileName,
+      longAnnotationLabel,
+      longAnnotationText,
+      'Reset view',
+      'Retry preview',
+      'Replace GLB',
+      'Save snapshot metadata',
+    ]) {
+      final labelFinder = find.text(label);
+      expect(labelFinder, findsOneWidget);
+      final text = tester.widget<Text>(labelFinder);
+      expect(text.maxLines, isNull);
+      expect(text.overflow, isNull);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shows an actionable fallback when interactive preview fails', (
     tester,
   ) async {
     var retryCount = 0;
+    const errorMessage =
+        'Interactive preview is unavailable because the graphics renderer did not start. '
+        'You can continue working and retry the preview after checking device support.';
     await tester.pumpWidget(
       MaterialApp(
-        home: SizedBox(
-          width: 320,
-          height: 240,
-          child: Model3DFallbackCard(
-            payload: Model3DPayload(fileName: 'chair.glb'),
-            error: 'Renderer unavailable',
-            selected: true,
-            canvasColor: Colors.black,
-            panelColor: const Color(0xFF151B2B),
-            borderColor: Colors.lightBlue,
-            textColor: Colors.white,
-            mutedColor: Colors.blueGrey,
-            onRetry: () => retryCount++,
+        theme: AppTheme.darkTheme,
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: SizedBox(
+            width: 320,
+            height: 240,
+            child: Model3DFallbackCard(
+              payload: Model3DPayload(fileName: 'chair.glb'),
+              error: errorMessage,
+              selected: true,
+              canvasColor: Colors.black,
+              panelColor: const Color(0xFF151B2B),
+              borderColor: Colors.lightBlue,
+              textColor: Colors.white,
+              mutedColor: Colors.blueGrey,
+              onRetry: () => retryCount++,
+            ),
           ),
         ),
       ),
     );
 
+    final fallbackSurface = tester.widget<Container>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Container &&
+            widget.color == const Color(0xFF151B2B) &&
+            widget.padding != null,
+      ),
+    );
+    expect(
+      fallbackSurface.padding,
+      const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppControlSize.regular,
+        AppSpacing.lg,
+        AppSpacing.md,
+      ),
+    );
     expect(find.text('chair.glb'), findsOneWidget);
-    expect(find.text('Renderer unavailable'), findsOneWidget);
+    expect(find.byTooltip('chair.glb'), findsOneWidget);
+    expect(find.byTooltip('Retry preview'), findsOneWidget);
+    final errorFinder = find.text(errorMessage);
+    expect(errorFinder, findsOneWidget);
     expect(find.text('Retry preview'), findsOneWidget);
+    final errorText = tester.widget<Text>(errorFinder);
+    expect(errorText.maxLines, isNull);
+    expect(errorText.overflow, isNull);
+    expect(
+      tester.widget<Text>(find.text('chair.glb')).style?.fontSize,
+      AppTheme.darkTheme.textTheme.labelMedium?.fontSize,
+    );
+    expect(
+      errorText.style?.fontSize,
+      AppTheme.darkTheme.textTheme.bodySmall?.fontSize,
+    );
+    final retryLabel = tester.widget<Text>(find.text('Retry preview'));
+    expect(retryLabel.style?.color, Colors.white);
 
+    await tester.ensureVisible(find.text('Retry preview'));
     await tester.tap(find.text('Retry preview'));
+    await tester.pumpAndSettle();
     expect(retryCount, 1);
+  });
+
+  testWidgets('shows the native renderer capability fallback on Android', (
+    tester,
+  ) async {
+    final previousPlatform = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: SizedBox(
+            width: 320,
+            height: 240,
+            child: Model3DNodeWidget(
+              payload: Model3DPayload(
+                fileName: 'chair.glb',
+                artifactReference: 'varian-model3d://chair1234',
+              ),
+              readOnly: false,
+              canMove: false,
+              selected: true,
+              width: 320,
+              height: 240,
+              canvasColor: Colors.black,
+              panelColor: const Color(0xFF151B2B),
+              borderColor: Colors.lightBlue,
+              textColor: Colors.white,
+              mutedColor: Colors.blueGrey,
+              nativeRendererAvailableOverride: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.text(
+          'Android native renderer is unavailable on this device. The project library remains usable. Retry preview when a supported renderer is available.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Retry preview'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = previousPlatform;
+    }
+  });
+
+  test(
+    'a native runtime path alone is unavailable at the durable boundary',
+    () {
+      final payload = Model3DPayload(modelPath: 'chair.glb');
+
+      expect(payload.hasSource, isFalse);
+      expect(payload.toPersistenceJson().containsKey('modelPath'), isFalse);
+    },
+  );
+
+  testWidgets('storage-only models show an explicit materialization fallback', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: SizedBox(
+          width: 320,
+          height: 240,
+          child: Model3DNodeWidget(
+            payload: Model3DPayload(
+              fileName: 'chair.glb',
+              storagePath: 'project-1/models3d/chair.glb',
+            ),
+            readOnly: true,
+            canMove: false,
+            selected: false,
+            interactive: false,
+            width: 320,
+            height: 240,
+            canvasColor: Colors.black,
+            panelColor: const Color(0xFF151B2B),
+            borderColor: Colors.lightBlue,
+            textColor: Colors.white,
+            mutedColor: Colors.blueGrey,
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      find.text(
+        'This GLB is stored in private project storage and needs materialization before preview. Retry when the project storage is available.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Retry preview'), findsOneWidget);
   });
 
   test('selection changes do not require an ANGLE viewer restart', () {
@@ -81,18 +366,27 @@ void main() {
     expect(model3DViewerClearColor(const Color(0xFF0A0A0A)), 0x000A0A0A);
   });
 
-  test('keeps ACES tone mapping on the ANGLE-safe viewer surface', () {
+  test('keeps ANGLE-safe viewer settings and gates animation state', () {
     final settings = model3DViewerSettings(
       clearColor: 0x000A0A0A,
       clearAlpha: 0,
+      animate: false,
     );
 
     expect(settings.alpha, isTrue);
     expect(settings.premultipliedAlpha, isFalse);
     expect(settings.useSurfaceProducer, isTrue);
     expect(settings.enableShadowMap, isFalse);
+    expect(settings.animate, isFalse);
     expect(settings.toneMapping, three.ACESFilmicToneMapping);
     expect(settings.toneMappingExposure, 1.1);
+
+    final interactive = model3DViewerSettings(
+      clearColor: 0x000A0A0A,
+      clearAlpha: 1,
+      animate: true,
+    );
+    expect(interactive.animate, isTrue);
   });
 
   test('builds a bounded direct-light studio rig', () {
@@ -113,15 +407,20 @@ void main() {
   testWidgets('renders each configured viewport mode in the node', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(320, 240);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     var payload = Model3DPayload(fileName: 'chair.glb');
+    var selectionCount = 0;
+    final dragDeltas = <Offset>[];
 
     Widget buildNode() => SizedBox(
       width: 320,
       height: 240,
       child: Model3DNodeWidget(
         payload: payload,
-        readOnly: true,
-        canMove: false,
+        readOnly: false,
+        canMove: true,
         selected: false,
         interactive: false,
         width: 320,
@@ -131,15 +430,74 @@ void main() {
         borderColor: Colors.lightBlue,
         textColor: Colors.white,
         mutedColor: Colors.blueGrey,
+        onSelect: () => selectionCount++,
+        onDragDelta: dragDeltas.add,
       ),
     );
 
-    await tester.pumpWidget(MaterialApp(home: buildNode()));
+    await tester.pumpWidget(
+      MaterialApp(theme: AppTheme.darkTheme, home: buildNode()),
+    );
+    final header = find.byWidgetPredicate(
+      (widget) =>
+          widget is Container &&
+          widget.color == const Color(0xFF151B2B).withValues(alpha: 0.76),
+    );
+    expect(header, findsOneWidget);
+    expect(tester.getSize(header).height, AppControlSize.minimumHitTarget);
+    final headerRect = tester.getRect(header);
+    final headerTarget = find.byKey(
+      const ValueKey('model3d-drag-header-target'),
+    );
+    expect(tester.getRect(headerTarget), headerRect);
+    final semantics = tester.ensureSemantics();
+    expect(
+      tester.getSemantics(headerTarget),
+      matchesSemantics(
+        isButton: true,
+        isFocusable: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        hasTapAction: true,
+        label: '3D model chair.glb',
+        hint: 'Drag to move this model.',
+      ),
+    );
+    semantics.dispose();
+    await tester.tapAt(headerRect.bottomRight - const Offset(1, 1));
+    await tester.pump();
+    expect(selectionCount, 1);
+
+    final headerDrag = await tester.startGesture(headerRect.center);
+    await tester.pump();
+    await headerDrag.moveBy(const Offset(10, 7));
+    await tester.pump();
+    await headerDrag.moveBy(const Offset(30, 21));
+    await tester.pump();
+    await headerDrag.up();
+    await tester.pump();
+    await tester.pump();
+    expect(dragDeltas, isNotEmpty);
+    final totalDragDelta = dragDeltas.fold(
+      Offset.zero,
+      (sum, delta) => sum + delta,
+    );
+    expect(totalDragDelta.dx, greaterThan(0));
+    expect(totalDragDelta.dy, greaterThan(0));
+
+    final headerFocus = Focus.of(tester.element(headerTarget));
+    headerFocus.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(selectionCount, 2);
     expect(find.byKey(const ValueKey('model3d-viewport-3d')), findsOneWidget);
     expect(find.byType(Model3DPreviewPane), findsNothing);
 
     payload = payload.copyWith(viewportMode: Model3DViewportMode.threeDAndTwoD);
-    await tester.pumpWidget(MaterialApp(home: buildNode()));
+    await tester.pumpWidget(
+      MaterialApp(theme: AppTheme.darkTheme, home: buildNode()),
+    );
+    expect(tester.getSize(header).height, AppControlSize.minimumHitTarget);
     expect(
       find.byKey(const ValueKey('model3d-viewport-3d-and-2d')),
       findsOneWidget,
@@ -149,7 +507,10 @@ void main() {
     expect(tester.takeException(), isNull);
 
     payload = payload.copyWith(viewportMode: Model3DViewportMode.twoD);
-    await tester.pumpWidget(MaterialApp(home: buildNode()));
+    await tester.pumpWidget(
+      MaterialApp(theme: AppTheme.darkTheme, home: buildNode()),
+    );
+    expect(tester.getSize(header).height, AppControlSize.minimumHitTarget);
     expect(find.byKey(const ValueKey('model3d-viewport-2d')), findsOneWidget);
     expect(
       find.byKey(const ValueKey('model3d-viewport-3d-and-2d')),
@@ -160,8 +521,12 @@ void main() {
   });
 
   testWidgets('renders UV and texture channel preview data', (tester) async {
+    tester.view.physicalSize = const Size(240, 180);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: SizedBox(
           width: 240,
           height: 180,
@@ -185,6 +550,13 @@ void main() {
         ),
       ),
     );
+    final previewBounds = tester.getRect(find.byType(Model3DPreviewPane));
+    expect(previewBounds.size, const Size(240, 180));
+    final channelLabel = tester.getRect(find.text('Base Color • 1×1'));
+    expect(channelLabel.left, greaterThanOrEqualTo(previewBounds.left));
+    expect(channelLabel.right, lessThanOrEqualTo(previewBounds.right));
+    expect(channelLabel.top, greaterThanOrEqualTo(previewBounds.top));
+    expect(channelLabel.bottom, lessThanOrEqualTo(previewBounds.bottom));
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(tester.takeException(), isNull);
@@ -212,6 +584,7 @@ void main() {
     for (final theme in themes) {
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: SizedBox(
             width: 240,
             height: 180,
@@ -237,14 +610,55 @@ void main() {
         decoration.border!.top.color,
         theme.border.withValues(alpha: 0.64),
       );
+      final channelLabel = tester.widget<Text>(
+        find.text('Base Color • scalar fallback'),
+      );
+      expect(channelLabel.style?.fontSize, AppTypography.metadataSize);
+      final unavailableLabel = tester.widget<Text>(
+        find.text('UV layout unavailable'),
+      );
+      expect(
+        unavailableLabel.style?.fontSize,
+        greaterThanOrEqualTo(AppTypography.metadataSize),
+      );
     }
   });
 
+  testWidgets('scrolls fallback content in short node layouts', (tester) async {
+    var retryCount = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: SizedBox(
+          width: 110,
+          height: 100,
+          child: Model3DFallbackCard(
+            payload: Model3DPayload(fileName: 'chair.glb'),
+            error: 'Renderer unavailable',
+            selected: true,
+            canvasColor: Colors.black,
+            panelColor: const Color(0xFF151B2B),
+            borderColor: Colors.lightBlue,
+            textColor: Colors.white,
+            mutedColor: Colors.blueGrey,
+            onRetry: () => retryCount++,
+          ),
+        ),
+      ),
+    );
+
+    await tester.ensureVisible(find.text('Retry preview'));
+    await tester.tap(find.text('Retry preview'));
+
+    expect(retryCount, 1);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('uses a compact retry action for narrow fallback cards', (
     tester,
   ) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: SizedBox(
           width: 110,
           height: 160,

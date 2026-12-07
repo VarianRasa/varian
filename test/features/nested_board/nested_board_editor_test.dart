@@ -1,10 +1,9 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/theme_mode_provider.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -13,9 +12,11 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surfac
 import 'package:varian/features/canvas/presentation/widgets/column_card_editor_modal.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/nested_board_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_editor_host.dart';
 import 'package:varian/features/canvas/presentation/widgets/todo_list_editor_modal.dart';
 import 'package:varian/features/history/history_provider.dart';
+import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
@@ -51,6 +52,27 @@ void main() {
     expect(imported.edges.single.id, isNot('edge'));
   });
 
+  test('NestedDocumentCodec preserves detached edge endpoints', () {
+    const source = '''
+{
+  "nodes": [
+    {"id":"target","type":"rectangle","x":180,"y":0,"width":100,"height":80,"payload":{}}
+  ],
+  "edges": [
+    {"id":"edge","sourcePoint":{"x":24,"y":48},"targetNodeId":"target","targetAnchor":"left","waypoints":[{"x":100,"y":48}]}
+  ]
+}
+''';
+
+    final imported = NestedDocumentCodec.parse(source);
+    final edge = imported.edges.single;
+
+    expect(edge.sourceNodeId, isNull);
+    expect(edge.sourcePoint, const Offset(24, 48));
+    expect(edge.targetNodeId, imported.nodes.single.id);
+    expect(edge.waypoints, [const Offset(100, 48)]);
+  });
+
   test('NestedDocumentCodec remaps group child references', () {
     const source = '''
 {
@@ -76,6 +98,472 @@ void main() {
     expect(
       (group.payload as GroupPayload).childNodeIds,
       everyElement(isNot(anyOf('a', 'b'))),
+    );
+  });
+
+  test('NestedDocumentCodec recursively remaps nested board references', () {
+    const source = '''
+{
+  "nodes": [
+    {
+      "id": "board",
+      "type": "nestedBoard",
+      "x": 0,
+      "y": 0,
+      "width": 320,
+      "height": 220,
+      "payload": {
+        "boardName": "Imported board",
+        "subNodes": [
+          {
+            "id": "child-a",
+            "type": "rectangle",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 80,
+            "payload": {}
+          },
+          {
+            "id": "child-b",
+            "type": "stickyNote",
+            "x": 120,
+            "y": 0,
+            "width": 100,
+            "height": 80,
+            "parentId": "child-a",
+            "variantOfNodeId": "child-a",
+            "payload": {"text": "Nested child"}
+          },
+          {
+            "id": "child-group",
+            "type": "group",
+            "x": 0,
+            "y": 0,
+            "width": 240,
+            "height": 80,
+            "payload": {"childNodeIds": ["child-a", "child-b"]}
+          }
+        ],
+        "subEdges": [
+          {
+            "id": "nested-edge",
+            "sourceNodeId": "child-a",
+            "targetNodeId": "child-b",
+            "parentId": "child-group"
+          }
+        ]
+      }
+    }
+  ],
+  "edges": []
+}
+''';
+
+    final imported = NestedDocumentCodec.parse(
+      source,
+      existingNodeIds: const ['existing-node'],
+      existingEdgeIds: const ['existing-edge'],
+    );
+    final board = imported.nodes.single.payload as NestedBoardPayload;
+    final childA = board.subNodes[0];
+    final childB = board.subNodes[1];
+    final group = board.subNodes[2];
+    final edge = board.subEdges.single;
+
+    expect(imported.nodes.single.id, isNot('board'));
+    expect(
+      board.subNodes.map((node) => node.id),
+      everyElement(isNot(anyOf('child-a', 'child-b', 'child-group'))),
+    );
+    expect(childB.parentId, childA.id);
+    expect(childB.variantOfNodeId, childA.id);
+    expect((group.payload as GroupPayload).childNodeIds, [
+      childA.id,
+      childB.id,
+    ]);
+    expect(edge.id, isNot('nested-edge'));
+    expect(edge.sourceNodeId, childA.id);
+    expect(edge.targetNodeId, childB.id);
+    expect(edge.parentId, group.id);
+  });
+
+  test(
+    'NestedDocumentCodec remaps references at multiple nested-board depths',
+    () {
+      const source = '''
+{
+  "nodes": [
+    {
+      "id": "outer-board",
+      "type": "nestedBoard",
+      "x": 0,
+      "y": 0,
+      "width": 320,
+      "height": 220,
+      "payload": {
+        "subNodes": [
+          {
+            "id": "inner-board",
+            "type": "nestedBoard",
+            "x": 0,
+            "y": 0,
+            "width": 240,
+            "height": 180,
+            "payload": {
+              "subNodes": [
+                {"id":"child-a","type":"rectangle","x":0,"y":0,"width":100,"height":80,"payload":{}},
+                {"id":"child-b","type":"stickyNote","x":120,"y":0,"width":100,"height":80,"parentId":"child-a","variantOfNodeId":"child-a","payload":{"text":"Deep child"}},
+                {"id":"child-group","type":"group","x":0,"y":0,"width":240,"height":80,"payload":{"childNodeIds":["child-a","child-b"]}}
+              ],
+              "subEdges": [
+                {"id":"deep-edge","sourceNodeId":"child-a","targetNodeId":"child-b","parentId":"child-group"}
+              ]
+            }
+          }
+        ],
+        "subEdges": []
+      }
+    }
+  ],
+  "edges": []
+}
+''';
+
+      final imported = NestedDocumentCodec.parse(source);
+      final outer = imported.nodes.single.payload as NestedBoardPayload;
+      final innerBoardNode = outer.subNodes.single;
+      final inner = innerBoardNode.payload as NestedBoardPayload;
+      final childA = inner.subNodes[0];
+      final childB = inner.subNodes[1];
+      final group = inner.subNodes[2];
+      final edge = inner.subEdges.single;
+
+      expect(imported.nodes.single.id, isNot('outer-board'));
+      expect(innerBoardNode.id, isNot('inner-board'));
+      expect(
+        inner.subNodes.map((node) => node.id),
+        everyElement(isNot(anyOf('child-a', 'child-b', 'child-group'))),
+      );
+      expect(childB.parentId, childA.id);
+      expect(childB.variantOfNodeId, childA.id);
+      expect((group.payload as GroupPayload).childNodeIds, [
+        childA.id,
+        childB.id,
+      ]);
+      expect(edge.id, isNot('deep-edge'));
+      expect(edge.sourceNodeId, childA.id);
+      expect(edge.targetNodeId, childB.id);
+      expect(edge.parentId, group.id);
+    },
+  );
+
+  test('NestedDocumentCodec rejects invalid nested-board references', () {
+    const unknownParent = '''
+{
+  "nodes": [
+    {
+      "id": "board",
+      "type": "nestedBoard",
+      "x": 0,
+      "y": 0,
+      "width": 320,
+      "height": 220,
+      "payload": {
+        "subNodes": [
+          {
+            "id": "child",
+            "type": "rectangle",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 80,
+            "parentId": "missing",
+            "payload": {}
+          }
+        ]
+      }
+    }
+  ],
+  "edges": []
+}
+''';
+    const unknownEdgeEndpoint = '''
+{
+  "nodes": [
+    {
+      "id": "board",
+      "type": "nestedBoard",
+      "x": 0,
+      "y": 0,
+      "width": 320,
+      "height": 220,
+      "payload": {
+        "subNodes": [
+          {
+            "id": "child",
+            "type": "rectangle",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 80,
+            "payload": {}
+          }
+        ],
+        "subEdges": [
+          {"id": "edge", "sourceNodeId": "child", "targetNodeId": "missing"}
+        ]
+      }
+    }
+  ],
+  "edges": []
+}
+''';
+    const duplicateNestedId = '''
+{
+  "nodes": [
+    {
+      "id": "board",
+      "type": "nestedBoard",
+      "x": 0,
+      "y": 0,
+      "width": 320,
+      "height": 220,
+      "payload": {
+        "subNodes": [
+          {
+            "id": "duplicate",
+            "type": "rectangle",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 80,
+            "payload": {}
+          },
+          {
+            "id": "duplicate",
+            "type": "stickyNote",
+            "x": 120,
+            "y": 0,
+            "width": 100,
+            "height": 80,
+            "payload": {}
+          }
+        ]
+      }
+    }
+  ],
+  "edges": []
+}
+''';
+
+    expect(
+      () => NestedDocumentCodec.parse(unknownParent),
+      throwsA(isA<FormatException>()),
+    );
+    expect(
+      () => NestedDocumentCodec.parse(unknownEdgeEndpoint),
+      throwsA(isA<FormatException>()),
+    );
+    expect(
+      () => NestedDocumentCodec.parse(duplicateNestedId),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
+  test('NestedDocumentCodec remaps prototype interaction targets', () {
+    const source = '''
+{
+  "nodes": [
+    {
+      "id":"source-frame","type":"frame","x":0,"y":0,"width":400,"height":300,"payload":{},
+      "prototypeInteractions":[
+        {"id":"navigate","action":"navigate","targetFrameId":"source-frame"},
+        {"id":"overlay","action":"overlay","targetNodeId":"source-frame"}
+      ]
+    },
+    {"id":"source-card","type":"rectangle","x":0,"y":0,"width":100,"height":80,"payload":{}}
+  ],
+  "edges": []
+}
+''';
+
+    final imported = NestedDocumentCodec.parse(
+      source,
+      existingNodeIds: const ['source-frame'],
+    );
+    final importedFrame = imported.nodes.first;
+    final interactions = importedFrame.prototypeInteractions;
+
+    expect(importedFrame.id, isNot('source-frame'));
+    expect(interactions[0].targetFrameId, importedFrame.id);
+    expect(interactions[1].targetNodeId, importedFrame.id);
+  });
+
+  test('NestedDocumentCodec rejects unknown Mermaid native node IDs', () {
+    const source = '''
+{
+  "nodes": [
+    {
+      "id":"diagram","type":"mermaid","x":0,"y":0,"width":240,"height":160,
+      "payload":{"nativeNodeIds":["missing-node"]}
+    }
+  ],
+  "edges": []
+}
+''';
+
+    expect(
+      () => NestedDocumentCodec.parse(source),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
+  test('NestedDocumentCodec remaps Mermaid and nested identity references', () {
+    const source = '''
+{
+  "nodes": [
+    {
+      "id":"diagram","type":"mermaid","x":0,"y":0,"width":240,"height":160,
+      "payload":{
+        "nativeNodeIds":["diagram__mermaid_node_7"],
+        "nativeEdgeIds":["diagram__mermaid_edge_5"],
+        "hotspotTargetFrameId":"frame"
+      }
+    },
+    {
+      "id":"frame","type":"frame","x":0,"y":200,"width":240,"height":180,
+      "payload":{},
+      "prototypeInteractions":[
+        {"id":"navigate","action":"navigate","targetFrameId":"frame"},
+        {"id":"overlay","action":"overlay","targetNodeId":"diagram__mermaid_node_7"}
+      ]
+    },
+    {
+      "id":"diagram__mermaid_node_7","type":"rectangle","x":20,"y":20,"width":80,"height":60,
+      "mermaidSourceId":"diagram","payload":{}
+    },
+    {
+      "id":"nested","type":"nestedBoard","x":300,"y":0,"width":240,"height":180,
+      "payload":{
+        "subCanvasId":"",
+        "subNodes":[
+          {
+            "id":"nested-frame","type":"frame","x":0,"y":0,"width":200,"height":140,
+            "payload":{}
+          },
+          {
+            "id":"nested-action","type":"rectangle","x":0,"y":160,"width":80,"height":60,
+            "payload":{},
+            "prototypeInteractions":[
+              {"id":"nested-navigation","action":"navigate","targetFrameId":"nested-frame"}
+            ]
+          }
+        ],
+        "subEdges":[]
+      }
+    }
+  ],
+  "edges": [
+    {"id":"diagram__mermaid_edge_5","sourceNodeId":"diagram__mermaid_node_7","targetNodeId":"frame","mermaidSourceId":"diagram"}
+  ]
+}
+''';
+
+    final imported = NestedDocumentCodec.parse(
+      source,
+      existingNodeIds: const [],
+      existingEdgeIds: const ['diagram__mermaid_edge_5'],
+    );
+    final diagram = imported.nodes.firstWhere(
+      (node) => node.type == NodeType.mermaid,
+    );
+    final frame = imported.nodes.firstWhere(
+      (node) => node.type == NodeType.frame,
+    );
+    final nativeNode = imported.nodes.firstWhere(
+      (node) => node.mermaidSourceId != null,
+    );
+    final nested =
+        imported.nodes
+                .firstWhere((node) => node.type == NodeType.nestedBoard)
+                .payload
+            as NestedBoardPayload;
+    final nestedFrame = nested.subNodes.first;
+    final nestedAction = nested.subNodes.last;
+    final mermaid = diagram.payload as MermaidPayload;
+
+    expect(diagram.id, isNot('diagram'));
+    expect(frame.id, isNot('frame'));
+    expect(mermaid.hotspotTargetFrameId, frame.id);
+    expect(mermaid.nativeNodeIds, [nativeNode.id]);
+    expect(mermaid.nativeEdgeIds, [imported.edges.single.id]);
+    expect(nativeNode.mermaidSourceId, diagram.id);
+    expect(
+      nativeNode.id,
+      matches(RegExp('^${RegExp.escape(diagram.id)}__mermaid_node_\\d+\$')),
+    );
+    expect(imported.edges.single.mermaidSourceId, diagram.id);
+    expect(
+      imported.edges.single.id,
+      matches(RegExp('^${RegExp.escape(diagram.id)}__mermaid_edge_\\d+\$')),
+    );
+    expect(imported.edges.single.sourceNodeId, nativeNode.id);
+    expect(imported.edges.single.targetNodeId, frame.id);
+    expect(frame.prototypeInteractions[0].targetFrameId, frame.id);
+    expect(frame.prototypeInteractions[1].targetNodeId, nativeNode.id);
+    expect(nested.subCanvasId, isEmpty);
+    expect(
+      nestedAction.prototypeInteractions.single.targetFrameId,
+      nestedFrame.id,
+    );
+  });
+
+  test('NestedDocumentCodec rejects malformed group child references', () {
+    const nonStringReference = '''
+{
+  "nodes": [
+    {"id":"123","type":"rectangle","x":0,"y":0,"width":100,"height":80,"payload":{}},
+    {"id":"group","type":"group","x":0,"y":0,"width":100,"height":80,"payload":{"childNodeIds":[123]}}
+  ],
+  "edges": []
+}
+''';
+    const duplicateReferences = '''
+{
+  "nodes": [
+    {"id":"child","type":"rectangle","x":0,"y":0,"width":100,"height":80,"payload":{}},
+    {"id":"group","type":"group","x":0,"y":0,"width":100,"height":80,"payload":{"childNodeIds":["child","child"]}}
+  ],
+  "edges": []
+}
+''';
+    const nestedNonStringReference = '''
+{
+  "nodes": [
+    {
+      "id":"board","type":"nestedBoard","x":0,"y":0,"width":200,"height":160,
+      "payload":{"subNodes":[
+        {"id":"123","type":"rectangle","x":0,"y":0,"width":100,"height":80,"payload":{}},
+        {"id":"group","type":"group","x":0,"y":0,"width":100,"height":80,"payload":{"childNodeIds":[123]}}
+      ]}
+    }
+  ],
+  "edges": []
+}
+''';
+
+    expect(
+      () => NestedDocumentCodec.parse(nonStringReference),
+      throwsA(isA<FormatException>()),
+    );
+    expect(
+      () => NestedDocumentCodec.parse(duplicateReferences),
+      throwsA(isA<FormatException>()),
+    );
+    expect(
+      () => NestedDocumentCodec.parse(nestedNonStringReference),
+      throwsA(isA<FormatException>()),
     );
   });
 
@@ -148,9 +636,8 @@ void main() {
         container: parentContainer,
         child: MaterialApp(
           theme: AppTheme.darkTheme,
-          home: FTheme(
-            data: AppTheme.darkForui,
-            platform: resolveForuiPlatform(),
+          home: AppThemeScope(
+            data: AppTheme.darkTheme,
             child: NestedBoardEditorHost(node: parent, onSave: (_) {}),
           ),
         ),
@@ -216,6 +703,149 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'rejects malformed nested references before mutating the active editor',
+    (tester) async {
+      final existingNode = CanvasNode(
+        id: 'existing-child',
+        type: NodeType.rectangle,
+        x: 20,
+        y: 30,
+        width: 100,
+        height: 80,
+        payload: ShapePayload(),
+      );
+      final saved = await _pumpNestedBoard(tester, [existingNode]);
+      final nestedContainer = ProviderScope.containerOf(
+        tester.element(find.byType(CanvasEditorSurface)),
+      );
+      final beforeNodes = nestedContainer.read(documentNodesProvider);
+      final beforeEdges = nestedContainer.read(documentEdgesProvider);
+      saved.value = null;
+
+      await tester.tap(find.text('Import JSON'));
+      await tester.pumpAndSettle();
+      final importField = find.byWidgetPredicate(
+        (widget) =>
+            widget is UiTextField &&
+            widget.hint == 'Paste Canvas / Nested Board JSON here...',
+      );
+      await tester.enterText(importField, '''
+{
+  "nodes": [
+    {
+      "id": "imported-board",
+      "type": "nestedBoard",
+      "x": 0,
+      "y": 0,
+      "width": 240,
+      "height": 180,
+      "payload": {
+        "subNodes": [
+          {
+            "id": "orphan",
+            "type": "rectangle",
+            "x": 0,
+            "y": 0,
+            "width": 100,
+            "height": 80,
+            "parentId": "missing-parent",
+            "payload": {}
+          }
+        ]
+      }
+    }
+  ],
+  "edges": []
+}
+''');
+      await tester.tap(find.text('Import').last);
+      await tester.pumpAndSettle();
+
+      expect(saved.value, isNull);
+      expect(
+        nestedContainer.read(documentNodesProvider).map((node) => node.id),
+        beforeNodes.map((node) => node.id),
+      );
+      expect(nestedContainer.read(documentEdgesProvider), beforeEdges);
+      expect(find.text('Import Sub-Board JSON'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('rejects asset-bearing nested JSON before mutating the board', (
+    tester,
+  ) async {
+    final saved = await _pumpNestedBoard(tester, const []);
+
+    await tester.tap(find.text('Import JSON'));
+    await tester.pumpAndSettle();
+    final importField = find.byWidgetPredicate(
+      (widget) =>
+          widget is UiTextField &&
+          widget.hint == 'Paste Canvas / Nested Board JSON here...',
+    );
+    await tester.enterText(importField, '''
+{
+  "nodes": [
+    {
+      "id": "imported-image",
+      "type": "image",
+      "x": 0,
+      "y": 0,
+      "width": 120,
+      "height": 80,
+      "payload": {"assetId": "asset-from-import"}
+    }
+  ],
+  "edges": []
+}
+''');
+    await tester.tap(find.text('Import').last);
+    await tester.pumpAndSettle();
+
+    expect(saved.value, isNull);
+    expect(find.text('Import Sub-Board JSON'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('rejects unsupported nested asset envelope fields', (
+    tester,
+  ) async {
+    final saved = await _pumpNestedBoard(tester, const []);
+
+    await tester.tap(find.text('Import JSON'));
+    await tester.pumpAndSettle();
+    final importField = find.byWidgetPredicate(
+      (widget) =>
+          widget is UiTextField &&
+          widget.hint == 'Paste Canvas / Nested Board JSON here...',
+    );
+    await tester.enterText(importField, '''
+{
+  "nodes": [
+    {
+      "id": "imported-note",
+      "type": "stickyNote",
+      "x": 0,
+      "y": 0,
+      "width": 120,
+      "height": 80,
+      "payload": {"text": "No asset dependency"}
+    }
+  ],
+  "edges": [],
+  "assets": {}
+}
+''');
+    await tester.tap(find.text('Import').last);
+    await tester.pumpAndSettle();
+
+    expect(saved.value, isNull);
+    expect(find.text('Import Sub-Board JSON'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('nested board settings update tags safely', (tester) async {
     final saved = await _pumpNestedBoard(tester, const []);
 
@@ -237,12 +867,103 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('nested-board show route hosts the compact editor', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final theme = AppTheme.darkTheme;
+    final parent = CanvasNode(
+      id: 'route-parent-board',
+      type: NodeType.nestedBoard,
+      name: 'Route Board',
+      x: 0,
+      y: 0,
+      width: 500,
+      height: 400,
+      payload: NestedBoardPayload(boardName: 'Route Board'),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: theme,
+          home: AppThemeScope(
+            data: theme,
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  key: const ValueKey('open-nested-board-route'),
+                  onPressed: () => NestedBoardScreen.show(
+                    context,
+                    node: parent,
+                    onUpdate: (_) {},
+                  ),
+                  child: const Text('Open nested board'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('open-nested-board-route')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NestedBoardEditorHost), findsOneWidget);
+    expect(find.text('Route Board'), findsWidgets);
+    final compactTopBar = find.byWidgetPredicate(
+      (widget) =>
+          widget is UiSurface &&
+          widget.padding ==
+              EdgeInsets.symmetric(
+                horizontal: AppSpacing.md - AppSpacing.xxs,
+                vertical: AppSpacing.xs + AppSpacing.xxs,
+              ) &&
+          widget.borderRadius == BorderRadius.zero,
+    );
+    expect(compactTopBar, findsOneWidget);
+    final topBarRect = tester.getRect(compactTopBar);
+    expect(topBarRect.left, greaterThanOrEqualTo(0));
+    expect(topBarRect.right, lessThanOrEqualTo(420));
+    final saveAndClose = find.widgetWithText(UiButton, 'Save & Close');
+    expect(saveAndClose, findsOneWidget);
+    expect(tester.getRect(saveAndClose).right, lessThanOrEqualTo(420));
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('Return to Main Canvas'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open nested board'), findsOneWidget);
+    expect(find.byType(NestedBoardEditorHost), findsNothing);
+  });
   testWidgets('nested top bar keeps one title and toggles editor panels', (
     tester,
   ) async {
     await _pumpNestedBoard(tester, const []);
     tester.view.physicalSize = const Size(420, 900);
     await tester.pumpAndSettle();
+    final compactTopBar = find.byWidgetPredicate(
+      (widget) =>
+          widget is UiSurface &&
+          widget.padding ==
+              EdgeInsets.symmetric(
+                horizontal: AppSpacing.md - AppSpacing.xxs,
+                vertical: AppSpacing.xs + AppSpacing.xxs,
+              ) &&
+          widget.borderRadius == BorderRadius.zero,
+    );
+    expect(compactTopBar, findsOneWidget);
+    final compactTopBarRect = tester.getRect(compactTopBar);
+    expect(compactTopBarRect.left, greaterThanOrEqualTo(0));
+    expect(compactTopBarRect.right, lessThanOrEqualTo(420));
+    final compactTopBarWrap = find.descendant(
+      of: compactTopBar,
+      matching: find.byType(Wrap),
+    );
+    expect(tester.widget<Wrap>(compactTopBarWrap).spacing, 6);
+    expect(tester.widget<Wrap>(compactTopBarWrap).runSpacing, 6);
 
     expect(
       find.byWidgetPredicate(
@@ -258,20 +979,55 @@ void main() {
     );
     expect(find.byType(LayersPanel), findsOneWidget);
     expect(find.byType(InspectorPanel), findsOneWidget);
+    final compactLayersRect = tester.getRect(find.byType(LayersPanel));
+    final compactInspectorRect = tester.getRect(find.byType(InspectorPanel));
+    for (final panelRect in [compactLayersRect, compactInspectorRect]) {
+      expect(panelRect.left, greaterThanOrEqualTo(0));
+      expect(panelRect.right, lessThanOrEqualTo(420));
+      expect(panelRect.top, greaterThanOrEqualTo(0));
+      expect(panelRect.bottom, lessThanOrEqualTo(900));
+      expect(panelRect.width, greaterThan(0));
+      expect(panelRect.height, greaterThan(0));
+    }
+    expect(
+      compactLayersRect.bottom,
+      lessThanOrEqualTo(compactInspectorRect.top),
+    );
 
-    await tester.tap(find.byKey(const ValueKey('nested-toggle-object-tree')));
+    final objectTreeToggle = find.byKey(
+      const ValueKey('nested-toggle-object-tree'),
+    );
+    final inspectorToggle = find.byKey(
+      const ValueKey('nested-toggle-inspector'),
+    );
+    expect(
+      find.descendant(
+        of: objectTreeToggle,
+        matching: find.byType(SidebarPanelToggleIcon),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: inspectorToggle,
+        matching: find.byType(SidebarPanelToggleIcon),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(objectTreeToggle);
     await tester.pumpAndSettle();
     expect(find.byType(LayersPanel), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('nested-toggle-object-tree')));
+    await tester.tap(objectTreeToggle);
     await tester.pumpAndSettle();
     expect(find.byType(LayersPanel), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('nested-toggle-inspector')));
+    await tester.tap(inspectorToggle);
     await tester.pumpAndSettle();
     expect(find.byType(InspectorPanel), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('nested-toggle-inspector')));
+    await tester.tap(inspectorToggle);
     await tester.pumpAndSettle();
     expect(find.byType(InspectorPanel), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -329,6 +1085,29 @@ void main() {
       tester.getRect(find.byKey(const ValueKey('card-long'))).right,
       lessThanOrEqualTo(420),
     );
+    final card = tester.widget<Container>(
+      find.byKey(const ValueKey('card-long')),
+    );
+    final cardRow = card.child! as Row;
+    final checkboxIndex = cardRow.children.indexWhere(
+      (child) => child is UiCheckbox,
+    );
+    final handleIndex = cardRow.children.indexWhere(
+      (child) => child is Icon && child.icon == LucideIcons.menu,
+    );
+    final contentIndex = cardRow.children.indexWhere(
+      (child) => child is Expanded,
+    );
+    expect(checkboxIndex, handleIndex + 2);
+    expect(
+      (cardRow.children[handleIndex + 1] as SizedBox).width,
+      AppSpacing.xs + AppSpacing.xxs,
+    );
+    expect(contentIndex, checkboxIndex + 2);
+    expect(
+      (cardRow.children[checkboxIndex + 1] as SizedBox).width,
+      AppSpacing.xs,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -354,9 +1133,8 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: AppTheme.darkTheme,
-          home: FTheme(
-            data: AppTheme.darkForui,
-            platform: resolveForuiPlatform(),
+          home: AppThemeScope(
+            data: AppTheme.darkTheme,
             child: const InspectorPanel(),
           ),
         ),
@@ -365,7 +1143,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(UiSelect<FillType>), findsOneWidget);
-    expect(find.byType(FDialog), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -403,14 +1181,15 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.darkTheme,
-        home: FTheme(
-          data: AppTheme.darkForui,
-          platform: resolveForuiPlatform(),
-          child: NestedBoardEditorHost(
-            node: parent,
-            onSave: (node) => savedNode = node,
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: AppThemeScope(
+            data: AppTheme.darkTheme,
+            child: NestedBoardEditorHost(
+              node: parent,
+              onSave: (node) => savedNode = node,
+            ),
           ),
         ),
       ),
@@ -421,6 +1200,26 @@ void main() {
     expect(find.byType(CanvasEditorSurface), findsOneWidget);
     expect(find.byType(CanvasScreen), findsNothing);
     expect(find.byType(CanvasToolbar), findsOneWidget);
+    final nestedTopBar = find.byWidgetPredicate(
+      (widget) =>
+          widget is UiSurface &&
+          widget.padding ==
+              const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md - AppSpacing.xxs,
+                vertical: AppSpacing.xs + AppSpacing.xxs,
+              ) &&
+          widget.borderRadius == BorderRadius.zero,
+    );
+    expect(nestedTopBar, findsOneWidget);
+    final topBarRect = tester.getRect(nestedTopBar);
+    expect(topBarRect.left, greaterThanOrEqualTo(0));
+    expect(topBarRect.right, lessThanOrEqualTo(1280));
+    final topBarWrap = find.descendant(
+      of: nestedTopBar,
+      matching: find.byType(Wrap),
+    );
+    expect(tester.widget<Wrap>(topBarWrap).spacing, 6);
+    expect(tester.widget<Wrap>(topBarWrap).runSpacing, 6);
     final canvas = tester.getRect(
       find.byKey(const ValueKey('canvas-render-stack')),
     );
@@ -625,22 +1424,14 @@ Future<_SavedNode> _pumpNestedBoard(
   );
 
   await tester.pumpWidget(
-    MaterialApp(
-      theme: AppTheme.darkTheme,
-      home: FTheme(
-        data: AppTheme.darkForui,
-        platform: resolveForuiPlatform(),
-        child: FAccessibilityScope(
-          data: const FAccessibility(
-            accessibleNavigation: false,
-            motion: FAccessibilityMotion.all,
-            focusHighlight: true,
-          ),
-          child: FToaster(
-            child: NestedBoardEditorHost(
-              node: parent,
-              onSave: (node) => saved.value = node,
-            ),
+    ProviderScope(
+      child: MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: AppThemeScope(
+          data: AppTheme.darkTheme,
+          child: NestedBoardEditorHost(
+            node: parent,
+            onSave: (node) => saved.value = node,
           ),
         ),
       ),

@@ -1,0 +1,25 @@
+- generic [active] [ref=e5] [cursor=pointer]:
+  - generic:
+    - generic:
+      - group "Cloud services are not configured. Local projects remain available.":
+        - generic:
+          - generic:
+            - heading "Settings" [level=2] [ref=e164]
+            - group:
+              - button "Close" [ref=e165]
+          - generic:
+            - group:
+              - generic:
+                - button "Overview" [ref=e185]
+                - button "Appearance" [ref=e186]
+                - button "Accessibility" [ref=e187]
+                - button "Integrations" [ref=e188]
+              - group "Accessibility Adjust motion, contrast, focus, layout direction, and text size.":
+                - switch "Reduced motion" [ref=e190]
+                - switch "High contrast" [checked] [ref=e191]
+                - switch "Keyboard-only navigation" [ref=e192]
+                - switch "Always show focus indicator" [checked] [ref=e193]
+                - switch "Force right-to-left layout" [ref=e194]
+                - switch "Larger text" [ref=e195]
+        - button "Retry" [ref=e196]
+        - button "Dismiss" [ref=e197]

@@ -1,0 +1,3 @@
+- generic [ref=e3]:
+  - button "Enable accessibility" [ref=e4]
+  - textbox [active] [ref=e8]

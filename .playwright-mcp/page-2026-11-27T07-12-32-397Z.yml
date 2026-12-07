@@ -1,0 +1,47 @@
+- generic [ref=f1e5]:
+  - generic:
+    - generic:
+      - generic:
+        - generic:
+          - group "Cloud services are not configured. Local projects remain available." [active]:
+            - generic:
+              - button "Show AI prompt" [ref=f1e6]
+              - button "Show Workspace panel" [ref=f1e7]
+              - banner:
+                - 'textbox "Rename document title: Untitled Project" [ref=f1e9]'
+              - button "More canvas actions" [ref=f1e10]
+              - button "Search (Ctrl/Cmd+F or /)" [ref=f1e11]
+            - button "Canvas workspace" [ref=f1e12]
+            - button "Show Layers panel" [ref=f1e13]
+            - button "Retry" [ref=f1e14]
+            - button "Dismiss" [ref=f1e15]
+            - button "Show Inspector panel" [ref=f1e16]
+            - group:
+              - generic [ref=f1e27]: MORE TOOLS
+              - button "Close More Tools tools" [ref=f1e28]
+              - generic [ref=f1e29]: STRUCTURE
+              - button "To-do List (X)" [ref=f1e30]
+              - button "Table Matrix (G)" [ref=f1e31]
+              - button "Column Card (U)" [ref=f1e32]
+              - button "Nested Board" [ref=f1e33]
+              - button "Component (K)" [ref=f1e34]
+              - generic [ref=f1e35]: MEDIA & CARDS
+              - button "Image Asset (I)" [ref=f1e36]
+              - button "File Card" [ref=f1e37]
+              - button "3D Model (GLB)" [ref=f1e38]
+              - button "Link Card" [ref=f1e39]
+              - button "Video Card" [ref=f1e40]
+              - button "Audio Card" [ref=f1e41]
+              - button "Map Location" [ref=f1e42]
+              - button "Embed Media" [ref=f1e43]
+            - button "Show menu Zoom controls, 100%" [ref=f1e17]
+            - group:
+              - button "Select (V)" [ref=f1e18]
+              - button "Hand / Pan (H)" [ref=f1e19]
+              - button "Shapes & Links tools" [ref=f1e20]
+              - button "Diagrams tools" [ref=f1e21]
+              - button "Charts tools" [ref=f1e22]
+              - button "Draw & Vector tools" [ref=f1e23]
+              - button "Text & Notes tools" [ref=f1e24]
+              - button "More Tools tools" [expanded] [ref=f1e44]
+            - button "Expand minimap Expand minimap. Current zoom 100%" [ref=f1e26]

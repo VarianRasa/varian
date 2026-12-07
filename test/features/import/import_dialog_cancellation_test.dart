@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:varian/app/widgets/forui_primitives.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/document_package.dart';
 import 'package:varian/domain/models/node.dart';
@@ -12,44 +12,49 @@ import 'package:varian/features/import/presentation/import_dialog.dart';
 import '../../test_app.dart';
 
 void main() {
-  testWidgets('cancelling an import preview leaves the current project intact',
-      (tester) async {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final existing = _node('existing');
-    final rawJson = CanvasDocumentPackage(
-      document: CanvasDocument(
-        projectId: 'import-cancel-test',
-        nodes: [_node('imported')],
-        updatedAt: DateTime.utc(2026, 9, 13),
-      ),
-    ).encode();
-    container.read(documentNodesProvider.notifier).setNodes([existing]);
+  testWidgets(
+    'cancelling an import preview leaves the current project intact',
+    (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final existing = _node('existing');
+      final rawJson = CanvasDocumentPackage(
+        document: CanvasDocument(
+          projectId: 'import-cancel-test',
+          nodes: [_node('imported')],
+          updatedAt: DateTime.utc(2026, 9, 13),
+        ),
+      ).encode();
+      container.read(documentNodesProvider.notifier).setNodes([existing]);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: testForuiApp(const _DialogLauncher()),
-      ),
-    );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(const _DialogLauncher()),
+        ),
+      );
 
-    await tester.tap(find.text('Open import dialog'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('CANVAS JSON'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, rawJson);
-    await tester.tap(find.text('Preview Import'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Open import dialog'));
+      await tester.pumpAndSettle();
+      final canvasJsonTab = find.text('CANVAS JSON');
+      await tester.ensureVisible(canvasJsonTab);
+      await tester.pumpAndSettle();
+      await tester.tap(canvasJsonTab);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, rawJson);
+      await tester.tap(find.text('Preview Import'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('IMPORT PREVIEW'), findsOneWidget);
-    expect(container.read(documentNodesProvider), [existing]);
+      expect(find.text('IMPORT PREVIEW'), findsOneWidget);
+      expect(container.read(documentNodesProvider), [existing]);
 
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('IMPORT DIAGRAM / DOCUMENT'), findsNothing);
-    expect(container.read(documentNodesProvider), [existing]);
-  });
+      expect(find.text('IMPORT DIAGRAM / DOCUMENT'), findsNothing);
+      expect(container.read(documentNodesProvider), [existing]);
+    },
+  );
 }
 
 CanvasNode _node(String id) => CanvasNode(
@@ -69,7 +74,8 @@ class _DialogLauncher extends StatelessWidget {
   Widget build(BuildContext context) => UiButton(
     onPressed: () => showUiDialog<void>(
       context: context,
-      builder: (_) => const ImportDialog(),
+      builder: (_) =>
+          ImportDialog(projectId: 'import-cancel-test', onImport: (_) async {}),
     ),
     child: const Text('Open import dialog'),
   );

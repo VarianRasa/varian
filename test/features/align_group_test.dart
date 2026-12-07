@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/utils/align_engine.dart';
 
@@ -187,6 +189,75 @@ void main() {
       final nodesAfterUndo = container.read(documentNodesProvider);
       expect(nodesAfterUndo.length, 3);
       expect(nodesAfterUndo.any((n) => n.id == groupId), isTrue);
+    });
+
+    test('duplicates selected nodes and connectors as one undoable action', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(documentNodesProvider.notifier);
+      final source = CanvasNode(
+        id: 'duplicate-source',
+        type: NodeType.rectangle,
+        x: 20,
+        y: 30,
+        width: 100,
+        height: 60,
+        payload: ShapePayload(label: 'Source'),
+      );
+      final target = CanvasNode(
+        id: 'duplicate-target',
+        type: NodeType.ellipse,
+        x: 260,
+        y: 30,
+        width: 100,
+        height: 60,
+        payload: ShapePayload(label: 'Target'),
+      );
+      notifier.addNode(source);
+      notifier.addNode(target);
+      container.read(documentEdgesProvider.notifier).setEdges([
+        const CanvasEdge(
+          id: 'duplicate-edge',
+          sourceNodeId: 'duplicate-source',
+          targetNodeId: 'duplicate-target',
+          waypoints: [Offset(180, 60)],
+        ),
+      ]);
+      container.read(historyProvider.notifier).clear();
+
+      final duplicatedBySource = notifier.duplicateNodesWithMap([
+        source.id,
+        target.id,
+      ]);
+      final newIds = duplicatedBySource.values.toList(growable: false);
+
+      expect(duplicatedBySource.keys, containsAll([source.id, target.id]));
+      expect(newIds, hasLength(2));
+      expect(container.read(documentNodesProvider), hasLength(4));
+      final duplicatedNodes = container
+          .read(documentNodesProvider)
+          .where((node) => newIds.contains(node.id))
+          .toList();
+      expect(duplicatedNodes.map((node) => node.x), [40, 280]);
+      expect(container.read(documentEdgesProvider), hasLength(2));
+      expect(
+        container.read(documentEdgesProvider).last.sourceNodeId,
+        newIds.first,
+      );
+      expect(
+        container.read(documentEdgesProvider).last.targetNodeId,
+        newIds.last,
+      );
+      expect(container.read(historyProvider).undoStack, hasLength(1));
+
+      notifier.undo();
+      expect(container.read(documentNodesProvider), hasLength(2));
+      expect(container.read(documentEdgesProvider), hasLength(1));
+
+      notifier.redo();
+      expect(container.read(documentNodesProvider), hasLength(4));
+      expect(container.read(documentEdgesProvider), hasLength(2));
     });
   });
 }

@@ -7,6 +7,8 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/sprint34_node_editors.dart';
 
+import '../../test_app.dart';
+
 Future<void> _pumpDialogHost<T>(
   WidgetTester tester, {
   required Widget Function() dialogBuilder,
@@ -14,9 +16,8 @@ Future<void> _pumpDialogHost<T>(
 }) async {
   await tester.pumpWidget(
     ProviderScope(
-      child: MaterialApp(
-        theme: AppTheme.lightTheme,
-        home: Scaffold(
+      child: testApp(
+        Scaffold(
           body: Builder(
             builder: (context) => Center(
               child: ElevatedButton(
@@ -32,6 +33,7 @@ Future<void> _pumpDialogHost<T>(
             ),
           ),
         ),
+        data: AppTheme.lightTheme,
       ),
     ),
   );

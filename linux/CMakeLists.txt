@@ -57,6 +57,11 @@ pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/resources/com.example.varian.png"
+  DESTINATION "share/icons/hicolor/512x512/apps")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/com.example.varian.desktop"
+  DESTINATION "share/applications")
+
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
 

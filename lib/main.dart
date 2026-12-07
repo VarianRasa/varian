@@ -182,7 +182,8 @@ bool _hasActiveSupabaseSession(BuildContext context) {
       listen: false,
     ).read(supabaseClientProvider);
     if (client != null) {
-      return client.auth.currentSession != null;
+      final session = client.auth.currentSession;
+      return session != null && isSignedInUser(session.user);
     }
     return false;
   } catch (_) {
@@ -190,7 +191,8 @@ bool _hasActiveSupabaseSession(BuildContext context) {
   }
   if (!isSupabaseInitialized()) return false;
   try {
-    return Supabase.instance.client.auth.currentSession != null;
+    final session = Supabase.instance.client.auth.currentSession;
+    return session != null && isSignedInUser(session.user);
   } catch (_) {
     return false;
   }

@@ -1,0 +1,32 @@
+- generic [ref=f5e5]:
+  - generic:
+    - generic:
+      - generic:
+        - menu "Popup menu":
+          - group:
+            - menuitem "PROJECT & PRESENTATION" [disabled] [ref=f5e151]
+            - menuitem "Import Diagram / JSON" [ref=f5e152]
+            - menuitem "Board History" [ref=f5e153]
+            - menuitem "Play Presentation Mode" [ref=f5e154]
+            - menuitem "TOOLS & ASSETS" [disabled] [ref=f5e155]
+            - menuitem "Quick Capture (Ctrl/Cmd+K)" [ref=f5e156]
+            - menuitem "Asset Library" [ref=f5e157]
+            - menuitem "Design Tokens" [ref=f5e158]
+            - menuitem "Component Library" [ref=f5e159]
+            - menuitem "Insert Flowchart Template" [ref=f5e160]
+            - menuitem "Save Selection as Template" [ref=f5e161]
+            - menuitem "PANELS" [disabled] [ref=f5e162]
+            - generic [ref=f5e163]: Workspace
+            - button "Enable Workspace button" [ref=f5e164]
+            - button "Disable Workspace button" [ref=f5e165]
+            - generic [ref=f5e166]: Layers
+            - button "Enable Layers button" [ref=f5e167]
+            - button "Disable Layers button" [ref=f5e168]
+            - generic [ref=f5e169]: Inspector
+            - button "Enable Inspector button" [ref=f5e170]
+            - button "Disable Inspector button" [ref=f5e171]
+            - menuitem "PREFERENCES & HELP" [disabled] [ref=f5e172]
+            - 'menuitem "Theme: Blueprint" [ref=f5e173]'
+            - menuitem "Settings" [active] [ref=f5e174]
+            - menuitem "Resume quick start" [ref=f5e175]
+            - menuitem "Backend & Live Integrations" [ref=f5e176]

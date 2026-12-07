@@ -1,6 +1,8 @@
 import 'dart:ui';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/document.dart';
+import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/domain/models/media_timeline.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/viewport.dart';
@@ -43,6 +45,7 @@ void main() {
         projectId: 'test_project',
         nodes: [textNode, shapeNode, stickyNode],
         viewport: const Viewport(x: 10, y: 20, zoom: 1.5),
+        navigation: const {'schemaVersion': 2, 'activePageId': 'page-1'},
         updatedAt: DateTime.now(),
       );
 
@@ -59,6 +62,7 @@ void main() {
       expect(deserialized.nodes[1].type, NodeType.rectangle);
       expect(deserialized.nodes[1].variantOfNodeId, 'source-node');
       expect(deserialized.viewport.zoom, 1.5);
+      expect(deserialized.navigation['activePageId'], 'page-1');
     });
 
     test('legacy node JSON defaults variant provenance to null', () {
@@ -75,7 +79,7 @@ void main() {
       expect(node.variantOfNodeId, isNull);
     });
 
-    test('persists a video artifact reference without MP4 bytes', () {
+    test('persists stable Storage metadata without MP4 bytes', () {
       final node = CanvasNode(
         id: 'video',
         type: NodeType.videoCard,
@@ -84,6 +88,7 @@ void main() {
         width: 200,
         height: 120,
         payload: VideoPayload(
+          storagePath: 'test_project/videos/artifact-1.mp4',
           videoArtifactReference: 'varian-video://artifact-1',
           videoUrl: 'blob:https://example.test/runtime-url',
         ),
@@ -92,32 +97,99 @@ void main() {
       final restored = CanvasNode.fromJson(json).payload as VideoPayload;
 
       expect(json.toString(), isNot(contains('Uint8List')));
+      expect(restored.storagePath, 'test_project/videos/artifact-1.mp4');
       expect(restored.videoArtifactReference, 'varian-video://artifact-1');
       expect(restored.videoUrl, isNull);
     });
 
     test(
-      'keeps durable references when temporary runtime sources are omitted',
+      'keeps stable Storage references when temporary runtime sources are omitted',
       () {
         final json = VideoPayload(
+          storagePath: 'test_project/videos/artifact-2.mp4',
           videoArtifactReference: 'varian-video://artifact-2',
           videoUrl: 'blob:https://example.test/runtime-url',
           videoPath: 'C:\\temp\\video.mp4',
           isTemporary: true,
         ).toJson();
 
+        expect(json['storagePath'], 'test_project/videos/artifact-2.mp4');
         expect(json['videoArtifactReference'], 'varian-video://artifact-2');
         expect(json['videoUrl'], isNull);
         expect(json['videoPath'], isNull);
       },
     );
 
-    test('does not serialize an in-memory artifact reference', () {
-      final json = VideoPayload(
-        videoArtifactReference: 'memory://1/video.mp4',
-      ).toJson();
+    test('omits runtime audio sources and non-durable timeline artifacts', () {
+      final payload = AudioPayload(
+        audioPath: r'C:\\temp\\voice.mp3',
+        audioUrl: 'https://storage.example.test/signed.mp3?token=secret',
+        mediaTimeline: const MediaTimeline(
+          artifacts: MediaArtifactManifest(
+            items: [
+              MediaArtifact(
+                kind: MediaArtifactKind.proxy,
+                reference: 'varian-media://cache/checksum/proxy',
+              ),
+            ],
+          ),
+        ),
+      );
 
-      expect(json['videoArtifactReference'], isNull);
+      final json = payload.toPersistenceJson();
+
+      expect(json['audioPath'], isNull);
+      expect(json['audioUrl'], isNull);
+      expect(json['mediaTimeline']['artifacts']['items'], isEmpty);
+    });
+
+    test(
+      'durable document metadata does not retain runtime artifact values',
+      () {
+        final document = CanvasDocument(
+          projectId: 'metadata-boundary',
+          metadata: {
+            'localPath': r'C:\\Users\\tester\\image.png',
+            'signedUrl': 'https://storage.example.test/image.png?token=secret',
+            'inlineBytes': 'data:image/png;base64,AAECAw==',
+            'safeLabel': 'Reference image',
+          },
+          updatedAt: DateTime.utc(2026, 9, 26),
+        );
+
+        final metadata =
+            document.toPersistenceJson()['metadata'] as Map<String, dynamic>;
+
+        expect(metadata, {'safeLabel': 'Reference image'});
+      },
+    );
+
+    test('annotated images and drawing paper omit runtime image sources', () {
+      final annotated = AnnotatedImagePayload(
+        assetId: 'annotated-asset',
+        imageArtifactReference: 'blob:https://example.test/runtime',
+        imagePath: r'C:\\temp\\annotated.png',
+      );
+      final drawingPaper = DrawingPaperPayload(
+        compositePreviewRef: 'data:image/png;base64,AAECAw==',
+        referenceConfig: const ReferenceImageConfig(
+          storagePath: 'project/reference/source.png',
+          localPath: r'C:\\temp\\reference.png',
+          url: 'https://storage.example.test/reference.png?token=secret',
+        ),
+      );
+
+      final annotatedJson = annotated.toPersistenceJson();
+      final drawingJson = drawingPaper.toPersistenceJson();
+      final referenceJson =
+          drawingJson['referenceConfig'] as Map<String, dynamic>;
+
+      expect(annotatedJson['imageArtifactReference'], isNull);
+      expect(annotatedJson['imagePath'], isNull);
+      expect(drawingJson['compositePreviewRef'], isNull);
+      expect(referenceJson['storagePath'], 'project/reference/source.png');
+      expect(referenceJson['localPath'], isNull);
+      expect(referenceJson['url'], isNull);
     });
   });
 }

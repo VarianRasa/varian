@@ -1,0 +1,367 @@
+{
+  "version": 1,
+  "jobId": "931ce041-abe5-490e-b71d-930f8d33a489",
+  "sessionId": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+  "scopeKey": "000740ad4fe337d8d7b7cbd4e160d730a8be8f1b72faf804f2e5f50af2750462",
+  "revision": 69,
+  "createdAt": "2026-10-24T09:04:12.354Z",
+  "updatedAt": "2026-10-24T09:04:46.012Z",
+  "producerGraceExpiresAt": "2026-10-24T09:04:42.354Z",
+  "bestEffortDeadlineAt": "2026-10-24T09:05:35.354Z",
+  "producers": {
+    "core": {
+      "state": "sealed",
+      "intentKey": "99d52ef1520868d10b9976e63f1e36b630b4aa6a14863a8947d3c1ff2665fd80",
+      "payloadDigest": "99d52ef1520868d10b9976e63f1e36b630b4aa6a14863a8947d3c1ff2665fd80",
+      "sealedAt": "2026-10-24T09:04:43.283Z",
+      "sealedBy": "recovery"
+    },
+    "wiki": {
+      "state": "no-op",
+      "sealedAt": "2026-10-24T09:04:12.383Z",
+      "sealedBy": "wiki-producer"
+    }
+  },
+  "actions": {
+    "foreground-cleanup": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "120f940e1987158624cfe0c537e5bcc263e5202dc7d6e01e1ee34522cedcbb38",
+      "payload": {
+        "transcriptPath": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+        "cwd": "E:\\Flutter Proyek\\varian",
+        "reason": "prompt_input_exit",
+        "input": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "transcript_path": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+          "cwd": "E:\\Flutter Proyek\\varian",
+          "prompt_id": "51cc47cd-e50d-4269-82e6-31b942600dd2",
+          "hook_event_name": "SessionEnd",
+          "reason": "prompt_input_exit"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "ended_at": "2026-10-24T09:04:42.825Z",
+          "reason": "prompt_input_exit",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 9000,
+      "claimedAt": "2026-10-24T09:04:42.555Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "889f3c31-b898-4c8e-95d9-912b073c91bd",
+        "phase": "terminal",
+        "deadlineAt": "2026-10-24T09:04:52.365Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-10-24T09:04:43.277Z"
+    },
+    "wiki-capture": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 0,
+      "idempotencyKey": "68730f633aaa364c9bf5f3c1748e5393b388d7baa0779b151b6c71d1b9476cd0",
+      "payload": {
+        "transcriptPath": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+        "cwd": "E:\\Flutter Proyek\\varian",
+        "reason": "prompt_input_exit",
+        "input": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "transcript_path": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+          "cwd": "E:\\Flutter Proyek\\varian",
+          "prompt_id": "51cc47cd-e50d-4269-82e6-31b942600dd2",
+          "hook_event_name": "SessionEnd",
+          "reason": "prompt_input_exit"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {}
+      },
+      "budgetMs": 9000,
+      "completedAt": "2026-10-24T09:04:12.383Z"
+    },
+    "team-cleanup": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "11bcc0ce39126d6e767862e8e965cb3423ea9b52f2568f6f3f75882ae9233b15",
+      "payload": {
+        "transcriptPath": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+        "cwd": "E:\\Flutter Proyek\\varian",
+        "reason": "prompt_input_exit",
+        "input": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "transcript_path": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+          "cwd": "E:\\Flutter Proyek\\varian",
+          "prompt_id": "51cc47cd-e50d-4269-82e6-31b942600dd2",
+          "hook_event_name": "SessionEnd",
+          "reason": "prompt_input_exit"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "ended_at": "2026-10-24T09:04:42.825Z",
+          "reason": "prompt_input_exit",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 9000,
+      "claimedAt": "2026-10-24T09:04:43.304Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "d5e1dc34-faa6-482b-b081-7e90646ddba8",
+        "phase": "terminal",
+        "deadlineAt": "2026-10-24T09:04:52.365Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-10-24T09:04:43.613Z"
+    },
+    "python-cleanup": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "fed1644db06a893035ebee236f85d7ff531e11023ff068caba7dbda3a6d0a321",
+      "payload": {
+        "transcriptPath": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+        "cwd": "E:\\Flutter Proyek\\varian",
+        "reason": "prompt_input_exit",
+        "input": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "transcript_path": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+          "cwd": "E:\\Flutter Proyek\\varian",
+          "prompt_id": "51cc47cd-e50d-4269-82e6-31b942600dd2",
+          "hook_event_name": "SessionEnd",
+          "reason": "prompt_input_exit"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "ended_at": "2026-10-24T09:04:42.825Z",
+          "reason": "prompt_input_exit",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 9000,
+      "claimedAt": "2026-10-24T09:04:43.624Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "76f75e8f-a9fa-4a7e-9cd5-fa7be264c341",
+        "phase": "terminal",
+        "deadlineAt": "2026-10-24T09:04:52.365Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-10-24T09:04:43.957Z"
+    },
+    "reply-cleanup": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "a589ad921ac4dfca30352e81b890106a72ec9f5afe09a6f54db37839f48d2d77",
+      "payload": {
+        "transcriptPath": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+        "cwd": "E:\\Flutter Proyek\\varian",
+        "reason": "prompt_input_exit",
+        "input": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "transcript_path": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+          "cwd": "E:\\Flutter Proyek\\varian",
+          "prompt_id": "51cc47cd-e50d-4269-82e6-31b942600dd2",
+          "hook_event_name": "SessionEnd",
+          "reason": "prompt_input_exit"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {}
+      },
+      "budgetMs": 9000,
+      "claimedAt": "2026-10-24T09:04:43.969Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "89857b9e-e947-4fe6-9cb2-81326715470e",
+        "phase": "terminal",
+        "deadlineAt": "2026-10-24T09:04:52.365Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-10-24T09:04:44.290Z"
+    },
+    "callback": {
+      "class": "best-effort",
+      "phase": "deferred-best-effort",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "a4a612c9bd74426aaa52509608bf11b96b2c90837b0c608030bbb7148502f48f",
+      "payload": {
+        "transcriptPath": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+        "cwd": "E:\\Flutter Proyek\\varian",
+        "reason": "prompt_input_exit",
+        "input": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "transcript_path": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+          "cwd": "E:\\Flutter Proyek\\varian",
+          "prompt_id": "51cc47cd-e50d-4269-82e6-31b942600dd2",
+          "hook_event_name": "SessionEnd",
+          "reason": "prompt_input_exit"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "ended_at": "2026-10-24T09:04:42.825Z",
+          "reason": "prompt_input_exit",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 2000,
+      "claimedAt": "2026-10-24T09:04:44.305Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "7cabbc4a-059e-46da-b68f-1e772ca9c868",
+        "phase": "terminal",
+        "deadlineAt": "2026-10-24T09:04:52.365Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-10-24T09:04:44.638Z"
+    },
+    "notification": {
+      "class": "best-effort",
+      "phase": "deferred-best-effort",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "1490dd0192e95a635a9eeb856de183523d32be4326ed7f6b5ab70792f4f449d6",
+      "payload": {
+        "transcriptPath": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+        "cwd": "E:\\Flutter Proyek\\varian",
+        "reason": "prompt_input_exit",
+        "input": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "transcript_path": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+          "cwd": "E:\\Flutter Proyek\\varian",
+          "prompt_id": "51cc47cd-e50d-4269-82e6-31b942600dd2",
+          "hook_event_name": "SessionEnd",
+          "reason": "prompt_input_exit"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "ended_at": "2026-10-24T09:04:42.825Z",
+          "reason": "prompt_input_exit",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 2000,
+      "claimedAt": "2026-10-24T09:04:44.662Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "1d3c15a6-cfba-45ca-ba0c-3630da35ef83",
+        "phase": "terminal",
+        "deadlineAt": "2026-10-24T09:04:52.365Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-10-24T09:04:45.087Z"
+    },
+    "openclaw": {
+      "class": "best-effort",
+      "phase": "deferred-best-effort",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "b88d49b1f2593997836e26bf6c72b7dae5452dfc9c48e2cb9b533cfe61714084",
+      "payload": {
+        "transcriptPath": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+        "cwd": "E:\\Flutter Proyek\\varian",
+        "reason": "prompt_input_exit",
+        "input": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "transcript_path": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+          "cwd": "E:\\Flutter Proyek\\varian",
+          "prompt_id": "51cc47cd-e50d-4269-82e6-31b942600dd2",
+          "hook_event_name": "SessionEnd",
+          "reason": "prompt_input_exit"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "ended_at": "2026-10-24T09:04:42.825Z",
+          "reason": "prompt_input_exit",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 2000,
+      "claimedAt": "2026-10-24T09:04:45.102Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "6bf35a1e-fd8c-4a65-a231-7d38762b9f95",
+        "phase": "terminal",
+        "deadlineAt": "2026-10-24T09:04:52.365Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-10-24T09:04:45.591Z"
+    },
+    "spawn-next": {
+      "class": "best-effort",
+      "phase": "deferred-best-effort",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "0093add6b7f095d1fad4d1c1a18ce407cd37cc026368e12149fe385a4bf75ecb",
+      "payload": {
+        "transcriptPath": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+        "cwd": "E:\\Flutter Proyek\\varian",
+        "reason": "prompt_input_exit",
+        "input": {
+          "session_id": "bf6e18b1-be69-49a6-81a2-7a5e2f809915",
+          "transcript_path": "C:\\Users\\MP2N2\\.claude\\projects\\E--Flutter-Proyek-varian\\bf6e18b1-be69-49a6-81a2-7a5e2f809915.jsonl",
+          "cwd": "E:\\Flutter Proyek\\varian",
+          "prompt_id": "51cc47cd-e50d-4269-82e6-31b942600dd2",
+          "hook_event_name": "SessionEnd",
+          "reason": "prompt_input_exit"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {}
+      },
+      "budgetMs": 2000,
+      "claimedAt": "2026-10-24T09:04:45.608Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "fdc1c692-bc67-472c-b02a-25e725629561",
+        "phase": "terminal",
+        "deadlineAt": "2026-10-24T09:04:52.365Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-10-24T09:04:45.995Z"
+    }
+  },
+  "owner": null,
+  "phase": "complete",
+  "recoverableFailure": {
+    "reason": "actions-settled",
+    "releasedAt": "2026-10-24T09:04:46.004Z",
+    "ownerNonce": "77819fe5-eb93-462b-91d2-8b269c648502"
+  },
+  "completion": {
+    "completedAt": "2026-10-24T09:04:46.004Z",
+    "terminalDigest": "324f0946ebd4bc0128505ea024cd472bf728b5d8aec388be3eddfcdc3af1225d",
+    "terminalRevision": 68
+  }
+}

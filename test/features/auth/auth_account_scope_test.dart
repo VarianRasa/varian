@@ -126,7 +126,14 @@ void main() {
       await clearAccountScopedAuthState(expectedAccountId: 'fixture-a');
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('auth_return_path'), '/project/replacement');
+      final rawPath = prefs.getString('auth_return_path')!;
+      final decodedPath = rawPath.startsWith('{')
+          ? (jsonDecode(rawPath) as Map<String, dynamic>)['path'] as String?
+          : rawPath;
+      expect(
+        AuthCallbackParser.safeLocalPath(decodedPath),
+        '/project/replacement',
+      );
     },
   );
 
@@ -144,7 +151,14 @@ void main() {
       ]);
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('auth_return_path'), '/project/replacement');
+      final rawPath = prefs.getString('auth_return_path')!;
+      final decodedPath = rawPath.startsWith('{')
+          ? (jsonDecode(rawPath) as Map<String, dynamic>)['path'] as String?
+          : rawPath;
+      expect(
+        AuthCallbackParser.safeLocalPath(decodedPath),
+        '/project/replacement',
+      );
       expect(prefs.getString('auth_return_path_owner'), isNull);
     },
   );
@@ -162,7 +176,14 @@ void main() {
       await Future.wait([replacement, cleanup]);
 
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('auth_return_path'), '/project/replacement');
+      final rawPath = prefs.getString('auth_return_path')!;
+      final decodedPath = rawPath.startsWith('{')
+          ? (jsonDecode(rawPath) as Map<String, dynamic>)['path'] as String?
+          : rawPath;
+      expect(
+        AuthCallbackParser.safeLocalPath(decodedPath),
+        '/project/replacement',
+      );
       expect(prefs.getString('auth_return_path_owner'), isNull);
     },
   );
@@ -281,10 +302,7 @@ void main() {
       await clearAccountScopedAuthState(expectedAccountId: 'fixture-a');
 
       final prefs = await SharedPreferences.getInstance();
-      expect(
-        prefs.getString('ccs_collab_queue_replacement-project'),
-        '[]',
-      );
+      expect(prefs.getString('ccs_collab_queue_replacement-project'), '[]');
       expect(
         prefs.getInt('ccs_collab_queue_replacement-project_generation'),
         7,

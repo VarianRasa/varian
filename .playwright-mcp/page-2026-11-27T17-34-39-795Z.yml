@@ -1,0 +1,18 @@
+- generic [active] [ref=f5e5] [cursor=pointer]:
+  - generic:
+    - generic:
+      - generic:
+        - generic:
+          - generic:
+            - heading "Settings" [level=2] [ref=f5e177]
+            - group:
+              - button "Close" [ref=f5e178]
+          - group:
+            - button "Overview" [ref=f5e179]
+            - button "Appearance" [ref=f5e180]
+            - button "Accessibility" [ref=f5e181]
+            - button "Integrations" [ref=f5e182]
+            - generic [ref=f5e183]: Overview
+            - generic [ref=f5e184]: Manage the workspace palette and accessibility preferences.
+            - button "Appearance" [ref=f5e185]
+            - button "Accessibility" [ref=f5e186]

@@ -1,0 +1,151 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_editor_panel_controller.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
+import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
+import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/selection_provider.dart';
+import 'package:varian/features/document/presentation/document_editor_screen.dart';
+
+import '../../test_app.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('Canvas opens, saves and returns from the document editor', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final node = _documentNode('canvas-document');
+    final container = _containerWithDocument(node);
+    addTearDown(container.dispose);
+    final panels = CanvasEditorPanelController(initialShowInspector: true);
+    addTearDown(panels.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          CanvasEditorSurface(
+            projectId: 'document-editor-host-test',
+            panelController: panels,
+            services: CanvasEditorServices.embedded,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final canvasNode = find.byKey(
+      const ValueKey('canvas-node-layer-canvas-document'),
+    );
+    expect(canvasNode, findsOneWidget);
+    final documentPosition = tester.getRect(canvasNode).center;
+    await tester.tapAt(documentPosition);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(documentPosition);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DocumentEditorScreen), findsOneWidget);
+    await _renameSaveAndReturn(tester, 'Canvas host saved');
+
+    expect(find.byType(DocumentEditorScreen), findsNothing);
+    expect(
+      container.read(documentNodesProvider).single.name,
+      'Canvas host saved',
+    );
+    expect(
+      (container.read(documentNodesProvider).single.payload as DocumentPayload)
+          .title,
+      'Canvas host saved',
+    );
+    expect(
+      find.byKey(const ValueKey('canvas-node-layer-canvas-document')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Inspector opens, saves and returns from the document editor', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final node = _documentNode('inspector-document');
+    final container = _containerWithDocument(node);
+    addTearDown(container.dispose);
+    container.read(selectionProvider.notifier).select(node.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OPEN DOCUMENT EDITOR'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DocumentEditorScreen), findsOneWidget);
+    await _renameSaveAndReturn(tester, 'Inspector host saved');
+
+    expect(find.byType(DocumentEditorScreen), findsNothing);
+    expect(
+      container.read(documentNodesProvider).single.name,
+      'Inspector host saved',
+    );
+    expect(
+      (container.read(documentNodesProvider).single.payload as DocumentPayload)
+          .title,
+      'Inspector host saved',
+    );
+    expect(find.text('DOCUMENT CARD'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+CanvasNode _documentNode(String id) => CanvasNode(
+  id: id,
+  type: NodeType.document,
+  x: 120,
+  y: 120,
+  width: 280,
+  height: 360,
+  payload: DocumentPayload(title: 'Local host fixture'),
+);
+
+ProviderContainer _containerWithDocument(CanvasNode node) {
+  final container = ProviderContainer();
+  container.read(documentNodesProvider.notifier).setNodes([node]);
+  return container;
+}
+
+Future<void> _renameSaveAndReturn(WidgetTester tester, String title) async {
+  final titleField = find.byType(TextField).first;
+  await tester.enterText(titleField, title);
+  await tester.pumpAndSettle();
+  final saveAndClose = find.text('SAVE & CLOSE');
+  if (saveAndClose.evaluate().isNotEmpty) {
+    expect(saveAndClose.hitTestable(), findsOneWidget);
+    expect(
+      tester.getRect(saveAndClose).right,
+      lessThanOrEqualTo(tester.view.physicalSize.width),
+    );
+    await tester.tapAt(tester.getRect(saveAndClose).center);
+  } else {
+    final saveAndCloseCompact = find.byTooltip('Save and close');
+    await tester.ensureVisible(saveAndCloseCompact);
+    await tester.pumpAndSettle();
+    await tester.tap(saveAndCloseCompact);
+  }
+  await tester.pumpAndSettle();
+}
