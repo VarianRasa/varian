@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/localization/app_localizations.dart';
 import '../../../app/responsive.dart';
@@ -921,6 +922,46 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             variant: UiButtonVariant.ghost,
             size: UiButtonSize.sm,
             child: Text(copy.authBackToSignIn),
+          ),
+        ],
+        if (!embedded) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpacing.xs,
+            children: [
+              UiButton(
+                key: const ValueKey('auth-privacy-link'),
+                onPressed: () => unawaited(
+                  launchUrl(
+                    Uri.parse('https://varian.web.app/privacy'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                child: const Text('Privacy Policy'),
+              ),
+              Text(
+                '·',
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+              ),
+              UiButton(
+                key: const ValueKey('auth-terms-link'),
+                onPressed: () => unawaited(
+                  launchUrl(
+                    Uri.parse('https://varian.web.app/terms'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                child: const Text('Terms of Service'),
+              ),
+            ],
           ),
         ],
       ],

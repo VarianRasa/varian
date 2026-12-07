@@ -1,58 +1,143 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <meta name="description" content="Varian Creative Canvas Studio.">
+  <meta name="description" content="Varian is a collaborative visual canvas, diagramming workspace, and privacy-first local Markdown notes studio.">
+  <meta property="og:title" content="Varian — Visual Canvas &amp; Local Knowledge Studio">
+  <meta property="og:description" content="Create interactive boards, structured diagrams, and local Markdown notes with backlinks and knowledge graphs in Varian.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://varian.web.app">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="varian">
+  <meta name="apple-mobile-web-app-title" content="Varian">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
   <link rel="icon" type="image/svg+xml" href="favicon.svg"/>
 
-  <title>varian</title>
+  <title>Varian — Visual Canvas &amp; Local Knowledge Studio</title>
   <link rel="manifest" href="manifest.json">
   <style>
     html, body {
-      background-color: #0C1C5C;
+      margin: 0;
+      min-height: 100%;
+      background-color: #0b0e14;
+      color: #eef2f7;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    #varian-public-shell {
+      position: relative;
+      z-index: 1;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 48px 24px;
+      line-height: 1.6;
+    }
+    #varian-public-shell .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    #varian-public-shell .brand img {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+    }
+    #varian-public-shell h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #eef2f7;
+    }
+    #varian-public-shell .tagline {
+      margin: 0 0 20px;
+      font-size: 16px;
+      color: #9aa5b5;
+    }
+    #varian-public-shell .card {
+      background: #131822;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 14px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    #varian-public-shell h2 {
+      margin: 0 0 10px;
+      font-size: 17px;
+      color: #eef2f7;
+    }
+    #varian-public-shell p, #varian-public-shell li {
+      color: #9aa5b5;
+      font-size: 14px;
+    }
+    #varian-public-shell ul {
+      margin: 8px 0 0;
+      padding-left: 20px;
+    }
+    #varian-public-shell .links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 14px;
+    }
+    #varian-public-shell a {
+      color: #60a5fa;
+      text-decoration: none;
+    }
+    #varian-public-shell a:hover {
+      text-decoration: underline;
     }
   </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <main id="varian-public-shell">
+    <div class="brand">
+      <img src="favicon.png" alt="Varian app logo">
+      <h1>Varian</h1>
+    </div>
+    <p class="tagline">Visual Canvas, Diagramming Workspace &amp; Local-First Knowledge Studio</p>
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+    <section class="card" aria-label="Application overview">
+      <h2>What Varian Does</h2>
+      <p>
+        <strong>Varian</strong> (<a href="https://varian.web.app">varian.web.app</a>) is an interactive creative canvas and personal knowledge workspace accessible without requiring sign-in for local canvas and notes workflows.
+      </p>
+      <ul>
+        <li><strong>Visual Canvas Studio:</strong> Build freeform diagrams, structured tables, charts, media cards, and interactive boards directly in your browser.</li>
+        <li><strong>Local Notes Vault:</strong> Author Markdown notes, folders, daily notes, wikilinks, backlinks, YAML properties, and knowledge graphs stored privately on your device.</li>
+        <li><strong>Optional Cloud Account:</strong> Sign in with Email or Google to sync shared projects, manage workspace collaboration, and isolate per-account local notes vaults.</li>
+      </ul>
+    </section>
+
+    <section class="card" aria-label="Google API compliance and legal links">
+      <h2>Authentication &amp; Privacy Transparency</h2>
+      <p>
+        Varian requests only basic Google Sign-In identity scopes (<code>openid</code>, <code>email</code>, <code>profile</code>) strictly for user authentication in accordance with the Google APIs Terms of Service and Google API Services User Data Policy. Varian does not use Google APIs for AI-generated non-consensual intimate imagery (NCII) or third-party data resale.
+      </p>
+      <div class="links">
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="mailto:m.varianwarrick04@gmail.com">Support: m.varianwarrick04@gmail.com</a>
+      </div>
+    </section>
+  </main>
+
   <!-- Bundled Mermaid renderer, loaded before Flutter invokes its Web adapter. -->
   <script src="assets/assets/mermaid/mermaid.min.js"></script>
   <script src="https://cdn.jsdelivr.net/gh/Knightro63/flutter_angle/assets/gles_bindings.js" crossorigin="anonymous"></script>
   <script src="viewport_zoom.js"></script>
+  <script src="app_shell.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function(registrations) {

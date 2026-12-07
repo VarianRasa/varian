@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
@@ -119,6 +120,42 @@ class WorkspaceHelpButton extends ConsumerWidget {
                         variant: UiButtonVariant.outline,
                         prefix: const Icon(LucideIcons.bookOpen),
                         child: Text(copy.workspaceResumeGuide),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Wrap(
+                        spacing: AppSpacing.xs,
+                        children: [
+                          UiButton(
+                            key: const ValueKey('workspace-privacy-link'),
+                            onPressed: () {
+                              controller.close();
+                              unawaited(
+                                launchUrl(
+                                  Uri.parse('https://varian.web.app/privacy'),
+                                  mode: LaunchMode.externalApplication,
+                                ),
+                              );
+                            },
+                            variant: UiButtonVariant.ghost,
+                            size: UiButtonSize.sm,
+                            child: const Text('Privacy Policy'),
+                          ),
+                          UiButton(
+                            key: const ValueKey('workspace-terms-link'),
+                            onPressed: () {
+                              controller.close();
+                              unawaited(
+                                launchUrl(
+                                  Uri.parse('https://varian.web.app/terms'),
+                                  mode: LaunchMode.externalApplication,
+                                ),
+                              );
+                            },
+                            variant: UiButtonVariant.ghost,
+                            size: UiButtonSize.sm,
+                            child: const Text('Terms of Service'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
