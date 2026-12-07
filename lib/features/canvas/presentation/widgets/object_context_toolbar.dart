@@ -1385,6 +1385,17 @@ class CanvasObjectContextToolbar extends StatelessWidget {
     }
 
     if (payload is DrawingPayload) {
+      const styleCycle = <BrushType>[
+        BrushType.ink,
+        BrushType.gPen,
+        BrushType.marker,
+        BrushType.highlighter,
+        BrushType.pencil,
+        BrushType.calligraphy,
+        BrushType.watercolor,
+      ];
+      const opacityCycle = <double>[1.0, 0.75, 0.45, 0.25];
+      final currentOpacityPct = (payload.opacity * 100).round();
       return [
         _sizeStepper(
           tokens,
@@ -1412,6 +1423,50 @@ class CanvasObjectContextToolbar extends StatelessWidget {
           onPick: (c) => onUpdateNode(
             node.copyWith(payload: payload.copyWith(strokeColor: c)),
           ),
+        ),
+        _divider(tokens),
+        _pillAction(
+          tokens,
+          key: const ValueKey('context-bar-drawing-brush-style'),
+          icon: LucideIcons.penLine,
+          label: payload.brushType.displayLabel,
+          onTap: () {
+            final idx = styleCycle.indexOf(payload.brushType);
+            final next = styleCycle[(idx + 1) % styleCycle.length];
+            onUpdateNode(
+              node.copyWith(payload: payload.copyWith(brushType: next)),
+            );
+          },
+        ),
+        const SizedBox(width: 4),
+        _pillAction(
+          tokens,
+          key: const ValueKey('context-bar-drawing-smooth'),
+          icon: LucideIcons.spline,
+          label: 'Smooth',
+          selected: payload.isSmoothed,
+          onTap: () => onUpdateNode(
+            node.copyWith(
+              payload: payload.copyWith(isSmoothed: !payload.isSmoothed),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        _pillAction(
+          tokens,
+          key: const ValueKey('context-bar-drawing-opacity'),
+          label: '$currentOpacityPct%',
+          selected: payload.opacity < 0.99,
+          onTap: () {
+            var idx = opacityCycle.indexWhere(
+              (v) => (v - payload.opacity).abs() < 0.08,
+            );
+            if (idx < 0) idx = 0;
+            final next = opacityCycle[(idx + 1) % opacityCycle.length];
+            onUpdateNode(
+              node.copyWith(payload: payload.copyWith(opacity: next)),
+            );
+          },
         ),
       ];
     }
@@ -2099,6 +2154,7 @@ class CanvasObjectContextToolbar extends StatelessWidget {
     }
 
     if (payload is VectorPathPayload) {
+      final hasFill = payload.fill.a > 0.01;
       return [
         _sizeStepper(
           tokens,
@@ -2125,6 +2181,35 @@ class CanvasObjectContextToolbar extends StatelessWidget {
           selected: payload.stroke,
           onPick: (c) =>
               onUpdateNode(node.copyWith(payload: payload.copyWith(stroke: c))),
+        ),
+        _divider(tokens),
+        _pillAction(
+          tokens,
+          key: const ValueKey('context-bar-vector-closed'),
+          icon: LucideIcons.spline,
+          label: payload.isClosed ? 'Closed' : 'Open',
+          selected: payload.isClosed,
+          onTap: () => onUpdateNode(
+            node.copyWith(
+              payload: payload.copyWith(isClosed: !payload.isClosed),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        _pillAction(
+          tokens,
+          key: const ValueKey('context-bar-vector-fill'),
+          label: hasFill ? 'Filled' : 'No Fill',
+          selected: hasFill,
+          onTap: () => onUpdateNode(
+            node.copyWith(
+              payload: payload.copyWith(
+                fill: hasFill
+                    ? Colors.transparent
+                    : payload.stroke.withValues(alpha: 0.16),
+              ),
+            ),
+          ),
         ),
       ];
     }

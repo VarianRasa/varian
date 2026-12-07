@@ -51,6 +51,7 @@ import 'package:varian/features/ai/domain/ai_flow_graph_runner.dart';
 import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
 import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
+import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/ai_flow_node_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
@@ -5796,6 +5797,60 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  void _openOrCreateDrawingPaperStudio() {
+    if (_collaborationReadOnly) return;
+    final visibleNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      _navigationLoaded ? _navigationState.activePageId : null,
+    );
+    final selectedIds = ref.read(selectionProvider);
+    CanvasNode? existingPaper;
+    for (final candidate in visibleNodes) {
+      if (candidate.type == NodeType.drawingPaper &&
+          candidate.payload is DrawingPaperPayload &&
+          !candidate.locked) {
+        if (selectedIds.contains(candidate.id)) {
+          existingPaper = candidate;
+          break;
+        }
+        existingPaper ??= candidate;
+      }
+    }
+    if (existingPaper != null) {
+      ref.read(selectionProvider.notifier).select(existingPaper.id);
+      _openDrawingPaperStudio(existingPaper);
+      return;
+    }
+
+    final preset = _selectedDrawingPaperPreset;
+    final payload = DrawingPaperPayload(
+      presetName: preset.name,
+      dpi: preset.defaultDpi,
+      pixelWidth: preset.pixelWidth.toDouble(),
+      pixelHeight: preset.pixelHeight.toDouble(),
+      paperColor: Colors.white,
+    );
+    const targetWidth = 400.0;
+    final targetHeight = targetWidth * payload.pixelHeight / payload.pixelWidth;
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final paperNode = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.drawingPaper,
+      x: centerWorld.dx - targetWidth / 2,
+      y: centerWorld.dy - targetHeight / 2,
+      width: targetWidth,
+      height: targetHeight,
+      pageId: _navigationLoaded ? _navigationState.activePageId : null,
+      payload: payload,
+    );
+    ref.read(documentNodesProvider.notifier).addNode(paperNode);
+    ref.read(selectionProvider.notifier).select(paperNode.id);
+    _openDrawingPaperStudio(paperNode);
+  }
+
   void _openDrawingPaperStudio(CanvasNode node) {
     if (_collaborationReadOnly || node.locked) return;
     final payload = node.payload as DrawingPaperPayload;
@@ -6714,6 +6769,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             durationSeconds: sp.spinDurationSeconds,
             easing: sp.spinEasing,
           );
+        }
+      }
+    });
+    ref.listen<WorkspaceStudioMode>(workspaceStudioModeProvider, (prev, next) {
+      if (prev == next) return;
+      if (next == WorkspaceStudioMode.drawing) {
+        final currentTool = ref.read(activeToolProvider);
+        if (currentTool != CanvasTool.brush &&
+            currentTool != CanvasTool.highlight &&
+            currentTool != CanvasTool.pen &&
+            currentTool != CanvasTool.eraser) {
+          ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
+        }
+      } else if (prev == WorkspaceStudioMode.drawing &&
+          next == WorkspaceStudioMode.canvas) {
+        final currentTool = ref.read(activeToolProvider);
+        if (currentTool == CanvasTool.pen ||
+            currentTool == CanvasTool.highlight ||
+            currentTool == CanvasTool.eraser) {
+          ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
         }
       }
     });
@@ -7702,6 +7777,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   onDrawingPaperPresetChanged: (preset) {
                     _selectedDrawingPaperPreset = preset;
                   },
+                  onOpenDrawingStudioPressed: _collaborationReadOnly
+                      ? null
+                      : _openOrCreateDrawingPaperStudio,
                 ),
               );
               final Widget? compactPanelContent = aiInCompactPanel
@@ -21574,43 +21652,56 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
 
       if (_activeBrushStroke.length > 1) {
-        final xs = _activeBrushStroke.map((p) => p.dx);
-        final ys = _activeBrushStroke.map((p) => p.dy);
-        final minX = xs.reduce((a, b) => a < b ? a : b);
-        final maxX = xs.reduce((a, b) => a > b ? a : b);
-        final minY = ys.reduce((a, b) => a < b ? a : b);
-        final maxY = ys.reduce((a, b) => a > b ? a : b);
-
-        final rawLocalPoints = _activeBrushStroke
-            .map((p) => Offset(p.dx - minX, p.dy - minY))
-            .toList();
-        final localPoints = brushConfig.smoothCurves
-            ? BrushPathSmoother.simplifyPoints(
-                rawLocalPoints,
-                tolerance: BrushPathSmoother.defaultToleranceForStroke(
-                  brushConfig.strokeWidth,
-                ),
+        final autoSnap = ref.read(drawAutoSnapShapeProvider);
+        final snappedNode = autoSnap
+            ? DrawShapeRecognizer.recognize(
+                _activeBrushStroke,
+                strokeColor: brushConfig.color,
+                strokeWidth: brushConfig.strokeWidth,
+                opacity: brushConfig.opacity,
               )
-            : rawLocalPoints;
+            : null;
+        if (snappedNode != null) {
+          ref.read(documentNodesProvider.notifier).addNode(snappedNode);
+        } else {
+          final xs = _activeBrushStroke.map((p) => p.dx);
+          final ys = _activeBrushStroke.map((p) => p.dy);
+          final minX = xs.reduce((a, b) => a < b ? a : b);
+          final maxX = xs.reduce((a, b) => a > b ? a : b);
+          final minY = ys.reduce((a, b) => a < b ? a : b);
+          final maxY = ys.reduce((a, b) => a > b ? a : b);
 
-        final strokeNode = CanvasNode(
-          id: const Uuid().v4(),
-          type: NodeType.drawing,
-          x: minX,
-          y: minY,
-          width: (maxX - minX).clamp(4.0, double.infinity),
-          height: (maxY - minY).clamp(4.0, double.infinity),
-          payload: DrawingPayload(
-            points: localPoints,
-            brushType: brushConfig.brushType,
-            strokeColor: brushConfig.color,
-            strokeWidth: brushConfig.strokeWidth,
-            opacity: brushConfig.opacity,
-            isSmoothed: brushConfig.smoothCurves,
-          ),
-        );
+          final rawLocalPoints = _activeBrushStroke
+              .map((p) => Offset(p.dx - minX, p.dy - minY))
+              .toList();
+          final localPoints = brushConfig.smoothCurves
+              ? BrushPathSmoother.simplifyPoints(
+                  rawLocalPoints,
+                  tolerance: BrushPathSmoother.defaultToleranceForStroke(
+                    brushConfig.strokeWidth,
+                  ),
+                )
+              : rawLocalPoints;
 
-        ref.read(documentNodesProvider.notifier).addNode(strokeNode);
+          final strokeNode = CanvasNode(
+            id: const Uuid().v4(),
+            type: NodeType.drawing,
+            x: minX,
+            y: minY,
+            width: (maxX - minX).clamp(4.0, double.infinity),
+            height: (maxY - minY).clamp(4.0, double.infinity),
+            payload: DrawingPayload(
+              points: localPoints,
+              brushType: brushConfig.brushType,
+              strokeColor: brushConfig.color,
+              strokeWidth: brushConfig.strokeWidth,
+              opacity: brushConfig.opacity,
+              isSmoothed: brushConfig.smoothCurves,
+            ),
+          );
+
+          ref.read(documentNodesProvider.notifier).addNode(strokeNode);
+        }
       }
       setState(() {
         _activeBrushStroke = [];

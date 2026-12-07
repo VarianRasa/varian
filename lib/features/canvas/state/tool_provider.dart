@@ -249,3 +249,7 @@ final activeDiagramShapeProvider = StateProvider<DiagramShapeDefinition>(
 final activeChartTypeProvider = StateProvider<ChartType>(
   (ref) => ChartType.line,
 );
+
+/// When enabled, finishing a freehand brush stroke automatically snaps
+/// recognizable straight lines, ovals/circles, and boxes into editable shapes.
+final drawAutoSnapShapeProvider = StateProvider<bool>((ref) => false);
