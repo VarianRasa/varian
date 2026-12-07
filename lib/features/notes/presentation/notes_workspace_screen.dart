@@ -51,6 +51,28 @@ class _ToggleLeftSidebarIntent extends Intent {
   const _ToggleLeftSidebarIntent();
 }
 
+class _NextTabIntent extends Intent {
+  const _NextTabIntent();
+}
+
+class _PreviousTabIntent extends Intent {
+  const _PreviousTabIntent();
+}
+
+class _CloseTabIntent extends Intent {
+  const _CloseTabIntent();
+}
+
+class _NewNoteIntent extends Intent {
+  const _NewNoteIntent();
+}
+
+class _GoToTabIntent extends Intent {
+  const _GoToTabIntent(this.index);
+
+  final int index;
+}
+
 class NotesWorkspaceScreen extends ConsumerStatefulWidget {
   const NotesWorkspaceScreen({
     this.selectedNoteId,
@@ -191,6 +213,20 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     ref
         .read(obsidianWorkspaceProvider.notifier)
         .collapseAllFolders(folders.map((folder) => folder.id));
+  }
+
+  void _revealCurrentFile(WorkspaceNote note) {
+    final notifier = ref.read(obsidianWorkspaceProvider.notifier);
+    notifier.setLeftTab(ObsidianLeftTab.files);
+    final folderId = note.folderId;
+    if (folderId != null) {
+      // Expand ancestor chain so the note's row becomes visible.
+      final collapsed = ref.read(obsidianWorkspaceProvider).collapsedFolderIds;
+      if (collapsed.contains(folderId)) {
+        notifier.toggleFolderCollapsed(folderId);
+      }
+    }
+    setState(() => selectedFolderId = folderId);
   }
 
   void _jumpToHeading(String title) {
@@ -427,6 +463,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         notes: notes,
         folders: folders,
         onSelectNote: (note) => unawaited(_openNote(note.id)),
+        onSelectNoteInNewTab: (note) => unawaited(_openNote(note.id)),
         onCreateNote: (title) => unawaited(_createAndOpenNote(title: title)),
       ),
     );
@@ -475,6 +512,32 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           label: 'Close current tab',
           icon: shadcn.LucideIcons.x,
           onExecute: () => unawaited(_closeTab(selected.id)),
+        ),
+        ObsidianPaletteCommand(
+          id: 'next-tab',
+          label: 'Go to next tab',
+          icon: shadcn.LucideIcons.arrowRight,
+          shortcutHint: 'Ctrl+Tab',
+          onExecute: () {
+            final id = ref.read(obsidianWorkspaceProvider.notifier).stepTab(1);
+            if (id != null) unawaited(_openNote(id));
+          },
+        ),
+        ObsidianPaletteCommand(
+          id: 'previous-tab',
+          label: 'Go to previous tab',
+          icon: shadcn.LucideIcons.arrowLeft,
+          shortcutHint: 'Ctrl+Shift+Tab',
+          onExecute: () {
+            final id = ref.read(obsidianWorkspaceProvider.notifier).stepTab(-1);
+            if (id != null) unawaited(_openNote(id));
+          },
+        ),
+        ObsidianPaletteCommand(
+          id: 'reveal-current-file',
+          label: 'Reveal current file in navigation',
+          icon: shadcn.LucideIcons.folderOpen,
+          onExecute: () => _revealCurrentFile(selected),
         ),
         ObsidianPaletteCommand(
           id: 'toggle-reading',
@@ -762,7 +825,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     final pins = state.accountId == null
         ? const AsyncData<List<WorkspaceNote>>([])
         : ref.watch(workspacePinnedNotesProvider(state.accountId!));
-    final index = WorkspaceNotesIndex(scopedNotes);
+    final index = WorkspaceNotesIndex(scopedNotes, folders: folderList);
 
     final activeTab = ref.watch(activeDocumentTabProvider);
     final activeTabId =
@@ -1303,6 +1366,34 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             _ToggleLeftSidebarIntent(),
         SingleActivator(LogicalKeyboardKey.backslash, meta: true):
             _ToggleLeftSidebarIntent(),
+        SingleActivator(LogicalKeyboardKey.tab, control: true):
+            _NextTabIntent(),
+        SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true):
+            _PreviousTabIntent(),
+        SingleActivator(LogicalKeyboardKey.keyW, control: true):
+            _CloseTabIntent(),
+        SingleActivator(LogicalKeyboardKey.keyW, meta: true): _CloseTabIntent(),
+        SingleActivator(LogicalKeyboardKey.keyN, control: true):
+            _NewNoteIntent(),
+        SingleActivator(LogicalKeyboardKey.keyN, meta: true): _NewNoteIntent(),
+        SingleActivator(LogicalKeyboardKey.digit1, control: true):
+            _GoToTabIntent(0),
+        SingleActivator(LogicalKeyboardKey.digit2, control: true):
+            _GoToTabIntent(1),
+        SingleActivator(LogicalKeyboardKey.digit3, control: true):
+            _GoToTabIntent(2),
+        SingleActivator(LogicalKeyboardKey.digit4, control: true):
+            _GoToTabIntent(3),
+        SingleActivator(LogicalKeyboardKey.digit5, control: true):
+            _GoToTabIntent(4),
+        SingleActivator(LogicalKeyboardKey.digit6, control: true):
+            _GoToTabIntent(5),
+        SingleActivator(LogicalKeyboardKey.digit7, control: true):
+            _GoToTabIntent(6),
+        SingleActivator(LogicalKeyboardKey.digit8, control: true):
+            _GoToTabIntent(7),
+        SingleActivator(LogicalKeyboardKey.digit9, control: true):
+            _GoToTabIntent(8),
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
@@ -1331,6 +1422,40 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           _ToggleLeftSidebarIntent: CallbackAction<_ToggleLeftSidebarIntent>(
             onInvoke: (_) {
               obsidianCtrl.toggleLeftSidebar();
+              return null;
+            },
+          ),
+          _NextTabIntent: CallbackAction<_NextTabIntent>(
+            onInvoke: (_) {
+              final id = obsidianCtrl.stepTab(1);
+              if (id != null) unawaited(_openNote(id));
+              return null;
+            },
+          ),
+          _PreviousTabIntent: CallbackAction<_PreviousTabIntent>(
+            onInvoke: (_) {
+              final id = obsidianCtrl.stepTab(-1);
+              if (id != null) unawaited(_openNote(id));
+              return null;
+            },
+          ),
+          _CloseTabIntent: CallbackAction<_CloseTabIntent>(
+            onInvoke: (_) {
+              final active = obsidian.activeNoteId;
+              if (active != null) unawaited(_closeTab(active));
+              return null;
+            },
+          ),
+          _NewNoteIntent: CallbackAction<_NewNoteIntent>(
+            onInvoke: (_) {
+              unawaited(_createAndOpenNote());
+              return null;
+            },
+          ),
+          _GoToTabIntent: CallbackAction<_GoToTabIntent>(
+            onInvoke: (intent) {
+              final id = obsidianCtrl.activateTabAt(intent.index);
+              if (id != null) unawaited(_openNote(id));
               return null;
             },
           ),

@@ -136,7 +136,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
     final folderItems = folders.valueOrNull ?? const <WorkspaceNoteFolder>[];
     final pinsList = pinnedNotes.valueOrNull ?? const <WorkspaceNote>[];
     final pinnedIds = pinsList.map((note) => note.id).toSet();
-    final index = WorkspaceNotesIndex(scopedNotes);
+    final index = WorkspaceNotesIndex(scopedNotes, folders: folderItems);
     final filteredNotes = _sortedNotes(
       index
           .search(query)
@@ -271,7 +271,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
               child: UiTextField(
                 key: const ValueKey('notes-workspace-search'),
                 prefix: const Icon(shadcn.LucideIcons.search),
-                hint: 'Search notes, tags, properties',
+                hint: 'Search… (path: file: tag: [property])',
                 onChanged: onQueryChanged,
               ),
             ),
@@ -666,6 +666,7 @@ class _FilesTab extends ConsumerWidget {
                         .where((f) => f.projectId == note.projectId)
                         .toList(growable: false),
                     onTap: () => onOpenNote(note.id),
+                    onSecondaryTap: () => onOpenNote(note.id),
                   ),
               ],
               if (remainingRootNotes.isNotEmpty) ...[
@@ -698,6 +699,7 @@ class _FilesTab extends ConsumerWidget {
                         .where((f) => f.projectId == note.projectId)
                         .toList(growable: false),
                     onTap: () => onOpenNote(note.id),
+                    onSecondaryTap: () => onOpenNote(note.id),
                   ),
               ],
               if (filteredNotes.isEmpty && !folders.isLoading)
@@ -873,6 +875,7 @@ class _ObsidianFolderNode extends StatelessWidget {
                   .where((f) => f.projectId == note.projectId)
                   .toList(growable: false),
               onTap: () => onOpenNote(note.id),
+              onSecondaryTap: () => onOpenNote(note.id),
             ),
         ],
       ],
@@ -890,6 +893,7 @@ class _ObsidianFileRow extends StatelessWidget {
     required this.folders,
     required this.onTap,
     this.rowKey,
+    this.onSecondaryTap,
   });
 
   final WorkspaceNote note;
@@ -900,6 +904,7 @@ class _ObsidianFileRow extends StatelessWidget {
   final List<WorkspaceNoteFolder> folders;
   final VoidCallback onTap;
   final Key? rowKey;
+  final VoidCallback? onSecondaryTap;
 
   @override
   Widget build(BuildContext context) {
@@ -914,6 +919,7 @@ class _ObsidianFileRow extends StatelessWidget {
         bottom: 4,
       ),
       onTap: onTap,
+      onSecondaryTap: onSecondaryTap,
       child: Row(
         children: [
           Icon(
@@ -1007,6 +1013,7 @@ class _SearchResultsList extends StatelessWidget {
                 .where((f) => f.projectId == note.projectId)
                 .toList(growable: false),
             onTap: () => onOpenNote(note.id),
+            onSecondaryTap: () => onOpenNote(note.id),
           ),
       ],
     );
@@ -1082,6 +1089,7 @@ class _BookmarksTab extends StatelessWidget {
                     .where((f) => f.projectId == note.projectId)
                     .toList(growable: false),
                 onTap: () => onOpenNote(note.id),
+                onSecondaryTap: () => onOpenNote(note.id),
                 rowKey: ValueKey('bookmark-note-${note.id}'),
               ),
           ],

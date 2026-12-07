@@ -909,7 +909,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Backlinks (1)'), findsOneWidget);
+    expect(find.text('Linked mentions (1)'), findsOneWidget);
+    expect(find.text('Unlinked mentions (0)'), findsOneWidget);
     expect(find.text('Source note'), findsWidgets);
     await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-tags')));
     await tester.pumpAndSettle();
@@ -1055,6 +1056,54 @@ void main() {
         reason: entry.key,
       );
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Ctrl+Tab cycles tabs and Ctrl+W closes the active tab', (
+    tester,
+  ) async {
+    final router = await pumpObsidian(tester, initialLocation: '/notes/note-a');
+
+    // Open note-b in a second tab via the quick switcher.
+    await tester.tap(find.byKey(const ValueKey('obsidian-quick-switcher-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('quick-switcher-note-note-b')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-a');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('obsidian-tab-note-a')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('command palette fuzzy-matches subsequence queries', (
+    tester,
+  ) async {
+    await pumpObsidian(tester, initialLocation: '/notes/note-a');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('obsidian-command-palette-input')),
+      'hdleft',
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('command-palette-toggle-left')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 

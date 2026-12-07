@@ -6,6 +6,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
+import 'package:varian/features/notes/domain/note_fuzzy_match.dart';
 
 class ObsidianPaletteCommand {
   const ObsidianPaletteCommand({
@@ -29,6 +30,7 @@ class ObsidianQuickSwitcherDialog extends StatefulWidget {
     required this.folders,
     required this.onSelectNote,
     required this.onCreateNote,
+    this.onSelectNoteInNewTab,
     super.key,
   });
 
@@ -36,6 +38,7 @@ class ObsidianQuickSwitcherDialog extends StatefulWidget {
   final List<WorkspaceNoteFolder> folders;
   final ValueChanged<WorkspaceNote> onSelectNote;
   final ValueChanged<String> onCreateNote;
+  final ValueChanged<WorkspaceNote>? onSelectNoteInNewTab;
 
   @override
   State<ObsidianQuickSwitcherDialog> createState() =>
@@ -52,16 +55,33 @@ class _ObsidianQuickSwitcherDialogState
     final tokens = context.appTokens;
     final folderById = {for (final f in widget.folders) f.id: f.name};
     final needle = _query.trim().toLowerCase();
-    final filtered = widget.notes
-        .where(
-          (note) =>
-              needle.isEmpty ||
-              note.title.toLowerCase().contains(needle) ||
-              (note.folderId != null &&
-                  (folderById[note.folderId]?.toLowerCase().contains(needle) ??
-                      false)),
-        )
+    final scored = <(int, WorkspaceNote)>[];
+    for (final note in widget.notes) {
+      if (needle.isEmpty) {
+        scored.add((0, note));
+        continue;
+      }
+      final titleScore = fuzzyMatchScore(needle, note.title);
+      final folderName = note.folderId == null
+          ? null
+          : folderById[note.folderId];
+      final folderScore = folderName == null
+          ? null
+          : fuzzyMatchScore(needle, folderName);
+      final best = [titleScore, folderScore].whereType<int>().fold<int?>(
+        null,
+        (best, score) => best == null || score > best ? score : best,
+      );
+      if (best != null) scored.add((best, note));
+    }
+    scored.sort((a, b) {
+      final byScore = b.$1.compareTo(a.$1);
+      if (byScore != 0) return byScore;
+      return b.$2.updatedAt.compareTo(a.$2.updatedAt);
+    });
+    final filtered = scored
         .take(25)
+        .map((entry) => entry.$2)
         .toList(growable: false);
     final showCreate =
         needle.isNotEmpty &&
@@ -71,12 +91,16 @@ class _ObsidianQuickSwitcherDialogState
         ? 0
         : _selectedIndex.clamp(0, totalCount - 1);
 
-    void activateSelected() {
+    void activateSelected({bool inNewTab = false}) {
       if (totalCount == 0) return;
       if (activeIdx < filtered.length) {
         final chosen = filtered[activeIdx];
         Navigator.of(context).pop();
-        widget.onSelectNote(chosen);
+        if (inNewTab && widget.onSelectNoteInNewTab != null) {
+          widget.onSelectNoteInNewTab!(chosen);
+        } else {
+          widget.onSelectNote(chosen);
+        }
       } else if (showCreate) {
         final title = _query.trim();
         Navigator.of(context).pop();
@@ -103,6 +127,14 @@ class _ObsidianQuickSwitcherDialogState
               _selectedIndex = (activeIdx - 1 + totalCount) % totalCount;
             }
           }),
+          const SingleActivator(LogicalKeyboardKey.enter, control: true): () =>
+              activateSelected(inNewTab: true),
+          const SingleActivator(LogicalKeyboardKey.enter, shift: true): () {
+            final title = _query.trim();
+            if (title.isEmpty) return;
+            Navigator.of(context).pop();
+            widget.onCreateNote(title);
+          },
         },
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.md),
@@ -219,7 +251,9 @@ class _ObsidianQuickSwitcherDialogState
                 padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
               ),
               Text(
-                'Enter to open · ↑↓ to navigate · Esc to close',
+                widget.onSelectNoteInNewTab == null
+                    ? 'Enter to open · ↑↓ to navigate · Esc to close'
+                    : 'Enter to open · Ctrl+Enter in new tab · Shift+Enter to create · Esc to close',
                 style: Theme.of(
                   context,
                 ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
@@ -250,11 +284,24 @@ class _ObsidianCommandPaletteDialogState
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final needle = _query.trim().toLowerCase();
-    final filtered = widget.commands
-        .where(
-          (cmd) => needle.isEmpty || cmd.label.toLowerCase().contains(needle),
-        )
+    final scoredCommands = <(int, int, ObsidianPaletteCommand)>[];
+    for (var i = 0; i < widget.commands.length; i++) {
+      final cmd = widget.commands[i];
+      if (_query.trim().isEmpty) {
+        scoredCommands.add((0, i, cmd));
+        continue;
+      }
+      final score =
+          fuzzyTermsScore(_query, cmd.label) ??
+          fuzzyTermsScore(_query, cmd.shortcutHint ?? '');
+      if (score != null) scoredCommands.add((score, i, cmd));
+    }
+    scoredCommands.sort((a, b) {
+      final byScore = b.$1.compareTo(a.$1);
+      return byScore != 0 ? byScore : a.$2.compareTo(b.$2);
+    });
+    final filtered = scoredCommands
+        .map((entry) => entry.$3)
         .toList(growable: false);
     final activeIdx = filtered.isEmpty
         ? 0

@@ -143,6 +143,33 @@ class ObsidianWorkspaceController
     return nextActive;
   }
 
+  /// Activates the tab at [index] (0-based). Returns its note ID, or
+  /// `null` when out of range. Mirrors Obsidian's Ctrl+1..9 tab jumps:
+  /// index 8 addresses the last tab when more than 9 are open.
+  String? activateTabAt(int index) {
+    final tabs = state.openTabIds;
+    if (tabs.isEmpty || index < 0) return null;
+    final target = index == 8 && tabs.length > 9
+        ? tabs.last
+        : (index < tabs.length ? tabs[index] : null);
+    if (target == null) return null;
+    state = state.copyWith(activeNoteId: target);
+    return target;
+  }
+
+  /// Moves activation [delta] tabs from the active one, wrapping around.
+  /// Returns the newly active note ID.
+  String? stepTab(int delta) {
+    final tabs = state.openTabIds;
+    if (tabs.isEmpty) return null;
+    final current = tabs.indexOf(state.activeNoteId ?? '');
+    final base = current < 0 ? 0 : current;
+    final next = ((base + delta) % tabs.length + tabs.length) % tabs.length;
+    final target = tabs[next];
+    state = state.copyWith(activeNoteId: target);
+    return target;
+  }
+
   void pruneDeletedNotes(Set<String> activeIds) {
     final nextTabs = state.openTabIds.where(activeIds.contains).toList();
     final nextActive =

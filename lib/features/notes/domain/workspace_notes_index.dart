@@ -1,4 +1,6 @@
 import 'note_markdown_metadata.dart';
+import 'note_search_query.dart';
+import 'workspace_note_folder.dart';
 import 'workspace_note.dart';
 import 'workspace_note_links.dart';
 
@@ -39,17 +41,25 @@ class WorkspaceNoteRenamePlan {
 }
 
 class WorkspaceNotesIndex {
-  WorkspaceNotesIndex(List<WorkspaceNote> activeNotes)
-    : _notes = List.unmodifiable(
-        activeNotes.where((note) => note.deletedAt == null),
-      ),
-      _metadata = Map.unmodifiable({
-        for (final note in activeNotes.where((note) => note.deletedAt == null))
-          note.id: parseNoteMarkdownMetadata(note.markdownContent),
-      });
+  WorkspaceNotesIndex(
+    List<WorkspaceNote> activeNotes, {
+    List<WorkspaceNoteFolder> folders = const [],
+  }) : _notes = List.unmodifiable(
+         activeNotes.where((note) => note.deletedAt == null),
+       ),
+       _metadata = Map.unmodifiable({
+         for (final note in activeNotes.where((note) => note.deletedAt == null))
+           note.id: parseNoteMarkdownMetadata(note.markdownContent),
+       }),
+       _folders = folders; // ignore: prefer_initializing_formals
 
   final List<WorkspaceNote> _notes;
   final Map<String, NoteMarkdownMetadata> _metadata;
+  final List<WorkspaceNoteFolder> _folders;
+
+  late final Map<String, String> _folderPaths = {
+    for (final note in _notes) note.id: noteFolderPath(note, _folders),
+  };
 
   List<String> get tags {
     final values = <String>{};
@@ -60,17 +70,61 @@ class WorkspaceNotesIndex {
   }
 
   List<WorkspaceNote> search(String query) {
-    final needle = query.trim().toLowerCase();
-    if (needle.isEmpty) return _notes;
+    final parsed = NoteSearchQuery.parse(query);
+    if (parsed.isEmpty) return _notes;
     return List.unmodifiable(
-      _notes.where((note) {
-        if (note.title.toLowerCase().contains(needle)) return true;
-        final metadata = _metadata[note.id]!;
-        return metadata.searchableValues.any(
-          (value) => value.toLowerCase().contains(needle),
-        );
-      }),
+      _notes.where(
+        (note) => parsed.matches(
+          note: note,
+          metadata: _metadata[note.id]!,
+          folderPath: _folderPaths[note.id] ?? '',
+        ),
+      ),
     );
+  }
+
+  /// Notes linked by an explicit wiki-link (LINKED MENTIONS in Obsidian).
+  List<WorkspaceNote> linkedBacklinksFor(String noteId) {
+    final target = _notes.where((note) => note.id == noteId).toList();
+    if (target.length != 1) return const [];
+    return List.unmodifiable([
+      for (final source in _notes)
+        if (source.id != noteId &&
+            notesShareLinkScope(source, target.single) &&
+            parseWorkspaceWikiLinks(
+              source.markdownContent,
+            ).any((link) => _resolve(link, source)?.id == noteId))
+          source,
+    ]);
+  }
+
+  /// Notes that mention the target by name without a wiki-link
+  /// (UNLINKED MENTIONS in Obsidian).
+  List<WorkspaceNote> unlinkedMentionsFor(String noteId) {
+    final target = _notes.where((note) => note.id == noteId).toList();
+    if (target.length != 1) return const [];
+    final linkedIds = linkedBacklinksFor(noteId).map((n) => n.id).toSet();
+    return List.unmodifiable([
+      for (final source in _notes)
+        if (source.id != noteId &&
+            !linkedIds.contains(source.id) &&
+            notesShareLinkScope(source, target.single) &&
+            _hasUnambiguousMention(source, target.single))
+          source,
+    ]);
+  }
+
+  /// Notes the target links to (outgoing links), de-duplicated.
+  List<WorkspaceNote> outgoingLinksFor(String noteId) {
+    final target = _notes.where((note) => note.id == noteId).toList();
+    if (target.length != 1) return const [];
+    final seen = <String>{};
+    final result = <WorkspaceNote>[];
+    for (final link in parseWorkspaceWikiLinks(target.single.markdownContent)) {
+      final resolved = _resolve(link, target.single);
+      if (resolved != null && seen.add(resolved.id)) result.add(resolved);
+    }
+    return List.unmodifiable(result);
   }
 
   List<WorkspaceNote> backlinksFor(String noteId) {

@@ -4,7 +4,6 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
-import 'package:varian/features/notes/domain/workspace_note_links.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 
@@ -27,6 +26,38 @@ class ObsidianRightSidebar extends StatelessWidget {
   final ValueChanged<WorkspaceNote> onOpenNote;
   final VoidCallback? onOpenProperties;
   final ValueChanged<String>? onJumpToHeading;
+
+  Widget _mentionRow(
+    BuildContext context,
+    AppTokens tokens,
+    WorkspaceNote item,
+  ) {
+    return AppInteractiveRow(
+      key: ValueKey('obsidian-mention-${item.id}'),
+      onTap: () => onOpenNote(item),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.sm,
+      ),
+      child: Row(
+        children: [
+          Icon(shadcn.LucideIcons.fileText, size: 13, color: tokens.accent),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: tokens.text,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   String _propertyValue(Object? value) {
     if (value is Iterable && value is! String) {
@@ -65,6 +96,15 @@ class ObsidianRightSidebar extends StatelessWidget {
     final backlinks = active == null
         ? const <WorkspaceNote>[]
         : index.backlinksFor(active.id);
+    final linkedMentions = active == null
+        ? const <WorkspaceNote>[]
+        : index.linkedBacklinksFor(active.id);
+    final unlinkedMentions = active == null
+        ? const <WorkspaceNote>[]
+        : index.unlinkedMentionsFor(active.id);
+    final outgoingLinks = active == null
+        ? const <WorkspaceNote>[]
+        : index.outgoingLinksFor(active.id);
     final metadata = active == null
         ? null
         : parseNoteMarkdownMetadata(active.markdownContent);
@@ -142,72 +182,52 @@ class ObsidianRightSidebar extends StatelessWidget {
                       padding: const EdgeInsets.all(AppSpacing.md),
                       children: [
                         UiSectionHeader(
-                          title: 'Backlinks (${backlinks.length})',
+                          title: 'Linked mentions (${linkedMentions.length})',
                         ),
                         const SizedBox(height: AppSpacing.xs),
-                        if (backlinks.isEmpty)
+                        if (linkedMentions.isEmpty)
                           Padding(
                             padding: const EdgeInsets.symmetric(
                               vertical: AppSpacing.md,
                             ),
                             child: Text(
-                              'No notes link to "${active.title}" yet. Link with [[${active.title}]].',
+                              'No backlinks found.',
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(color: tokens.textMuted),
                             ),
                           )
                         else
-                          for (final item in backlinks)
-                            AppInteractiveRow(
-                              onTap: () => onOpenNote(item),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.sm,
-                                vertical: AppSpacing.sm,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        shadcn.LucideIcons.fileText,
-                                        size: 13,
-                                        color: tokens.accent,
-                                      ),
-                                      const SizedBox(width: AppSpacing.xs),
-                                      Expanded(
-                                        child: Text(
-                                          item.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall
-                                              ?.copyWith(
-                                                color: tokens.text,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    parseWorkspaceWikiLinks(
-                                          item.markdownContent,
-                                        ).isNotEmpty
-                                        ? 'References [[${active.title}]]'
-                                        : 'Mentions ${active.title}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(color: tokens.textMuted),
-                                  ),
-                                ],
-                              ),
+                          for (final item in linkedMentions)
+                            _mentionRow(context, tokens, item),
+                        const SizedBox(height: AppSpacing.md),
+                        UiSectionHeader(
+                          title:
+                              'Unlinked mentions (${unlinkedMentions.length})',
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        if (unlinkedMentions.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: AppSpacing.md,
                             ),
+                            child: Text(
+                              'No unlinked mentions.',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: tokens.textMuted),
+                            ),
+                          )
+                        else
+                          for (final item in unlinkedMentions)
+                            _mentionRow(context, tokens, item),
+                        if (outgoingLinks.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.md),
+                          UiSectionHeader(
+                            title: 'Outgoing links (${outgoingLinks.length})',
+                          ),
+                          const SizedBox(height: AppSpacing.xs),
+                          for (final item in outgoingLinks)
+                            _mentionRow(context, tokens, item),
+                        ],
                       ],
                     ),
                     ObsidianRightTab.outline => ListView(

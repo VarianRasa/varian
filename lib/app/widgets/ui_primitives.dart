@@ -4362,6 +4362,7 @@ class AppInteractiveRow extends StatefulWidget {
   final Widget child;
   final bool selected;
   final VoidCallback? onTap;
+  final VoidCallback? onSecondaryTap;
   final VoidCallback? onDoubleTap;
   final String? semanticsLabel;
   final Key? semanticsKey;
@@ -4373,6 +4374,7 @@ class AppInteractiveRow extends StatefulWidget {
     this.selected = false,
     this.onTap,
     this.onDoubleTap,
+    this.onSecondaryTap,
     this.semanticsLabel,
     this.semanticsKey,
     this.padding = const EdgeInsets.symmetric(
@@ -4441,6 +4443,7 @@ class _AppInteractiveRowState extends State<AppInteractiveRow> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             onDoubleTap: widget.onDoubleTap,
+            onSecondaryTap: widget.onSecondaryTap,
             child: AnimatedContainer(
               duration: duration,
               curve: AppMotion.smoothCurve,
