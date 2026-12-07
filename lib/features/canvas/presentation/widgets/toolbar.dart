@@ -293,28 +293,33 @@ class _BrushWidthFieldState extends State<_BrushWidthField> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final hasFocus = _focusNode.hasFocus;
     return SizedBox(
-      width: 64,
-      height: AppControlSize.minimumHitTarget + 2,
-      child: Center(
-        child: Semantics(
-          textField: true,
-          label: 'Custom brush width',
-          hint: 'Enter a width from $minBrushWidth to $maxBrushWidth',
-          child: Container(
-            height: AppControlSize.minimumHitTarget + 2,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: tokens.panel,
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              border: Border.all(
-                color: _focusNode.hasFocus ? tokens.accent : tokens.panelBorder,
-                width: AppBorder.thin,
+      width: 66,
+      height: AppControlSize.minimumHitTarget,
+      child: Semantics(
+        textField: true,
+        label: 'Custom brush width',
+        hint: 'Enter a width from $minBrushWidth to $maxBrushWidth',
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AnimatedContainer(
+              duration: AppMotion.short,
+              width: 66,
+              height: 30,
+              decoration: BoxDecoration(
+                color: tokens.panel,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                border: Border.all(
+                  color: hasFocus ? tokens.accent : tokens.panelBorder,
+                  width: hasFocus ? AppBorder.focus : AppBorder.thin,
+                ),
               ),
             ),
-            child: SizedBox(
-              width: double.infinity,
-              height: AppControlSize.minimumHitTarget + 2,
+            SizedBox(
+              width: 66,
+              height: AppControlSize.minimumHitTarget,
               child: TextField(
                 key: const ValueKey('custom-brush-width'),
                 controller: _controller,
@@ -323,25 +328,48 @@ class _BrushWidthFieldState extends State<_BrushWidthField> {
                   decimal: true,
                 ),
                 textInputAction: TextInputAction.done,
-                textAlign: TextAlign.center,
+                textAlign: TextAlign.right,
                 textAlignVertical: TextAlignVertical.center,
                 cursorColor: tokens.accent,
                 maxLines: 1,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: tokens.text,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  height: 1.0,
+                  height: 1.2,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
                 decoration: const InputDecoration(
                   border: InputBorder.none,
-                  isCollapsed: true,
-                  contentPadding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  errorBorder: InputBorder.none,
+                  focusedErrorBorder: InputBorder.none,
+                  filled: false,
+                  isDense: true,
+                  contentPadding: EdgeInsets.fromLTRB(8, 14, 24, 14),
                 ),
                 onSubmitted: (_) => _commit(),
                 onEditingComplete: _commit,
               ),
             ),
-          ),
+            Positioned(
+              right: 8,
+              child: ExcludeSemantics(
+                child: IgnorePointer(
+                  child: Text(
+                    'px',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: tokens.textMuted,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
