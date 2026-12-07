@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
@@ -6,51 +9,129 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
+import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
-/// Bottom Figma Motion-style timeline strip anchored beneath the live canvas.
-class MotionTimelineDockStrip extends StatefulWidget {
+/// Bottom Figma Motion-style keyframe timeline strip anchored beneath the live canvas.
+class MotionTimelineDockStrip extends ConsumerStatefulWidget {
   final List<CanvasNode> nodes;
   final Set<String> selectedNodeIds;
   final ValueChanged<String>? onSelectNode;
+  final VoidCallback? onExportGif;
+  final bool isExporting;
 
   const MotionTimelineDockStrip({
     super.key,
     required this.nodes,
     required this.selectedNodeIds,
     this.onSelectNode,
+    this.onExportGif,
+    this.isExporting = false,
   });
 
   @override
-  State<MotionTimelineDockStrip> createState() =>
+  ConsumerState<MotionTimelineDockStrip> createState() =>
       _MotionTimelineDockStripState();
 }
 
-class _MotionTimelineDockStripState extends State<MotionTimelineDockStrip> {
-  bool _isPlaying = false;
-  double _playheadSeconds = 0.0;
-  static const double _maxDurationSeconds = 12.0;
+class _MotionTimelineDockStripState
+    extends ConsumerState<MotionTimelineDockStrip>
+    with SingleTickerProviderStateMixin {
+  Ticker? _ticker;
+  Duration? _lastTickElapsed;
+  int _presetIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_handleTick);
+    if (ref.read(motionTimelineProvider).isPlaying) {
+      _ticker!.start();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker?.dispose();
+    super.dispose();
+  }
+
+  void _syncTicker(bool shouldPlay) {
+    final ticker = _ticker;
+    if (ticker == null) return;
+    if (shouldPlay && !ticker.isActive) {
+      _lastTickElapsed = null;
+      ticker.start();
+    } else if (!shouldPlay && ticker.isActive) {
+      ticker.stop();
+      _lastTickElapsed = null;
+    }
+  }
+
+  void _handleTick(Duration elapsed) {
+    final prev = _lastTickElapsed;
+    _lastTickElapsed = elapsed;
+    if (prev == null) return;
+    final dt = ((elapsed - prev).inMicroseconds / 1000000.0).clamp(0.0, 0.1);
+    ref.read(motionTimelineProvider.notifier).tickPlayback(dt);
+  }
 
   String _formattedTime(double seconds) {
     final totalMs = (seconds * 1000).round();
     final mins = (totalMs ~/ 60000).toString().padLeft(2, '0');
     final secs = ((totalMs % 60000) ~/ 1000).toString().padLeft(2, '0');
     final ms = (totalMs % 1000).toString().padLeft(3, '0');
-    return '$mins:$secs.$ms ms';
+    return '$mins:$secs.$ms';
+  }
+
+  List<CanvasNode> _resolveTrackedNodes(MotionTimelineState timeline) {
+    final seen = <String>{};
+    final result = <CanvasNode>[];
+    for (final node in widget.nodes) {
+      if (widget.selectedNodeIds.contains(node.id) ||
+          timeline.tracks.containsKey(node.id)) {
+        if (seen.add(node.id)) result.add(node);
+      }
+    }
+    if (result.isEmpty) {
+      for (final node in widget.nodes.take(4)) {
+        if (seen.add(node.id)) result.add(node);
+      }
+    }
+    return result;
+  }
+
+  CanvasNode? _primaryTargetNode(List<CanvasNode> trackedNodes) {
+    for (final node in widget.nodes) {
+      if (widget.selectedNodeIds.contains(node.id)) return node;
+    }
+    return trackedNodes.isNotEmpty ? trackedNodes.first : null;
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final trackedNodes = widget.selectedNodeIds.isNotEmpty
-        ? widget.nodes
-              .where((node) => widget.selectedNodeIds.contains(node.id))
-              .toList(growable: false)
-        : widget.nodes.take(4).toList(growable: false);
+    final timeline = ref.watch(motionTimelineProvider);
+    ref.listen<bool>(
+      motionTimelineProvider.select((state) => state.isPlaying),
+      (_, nextPlaying) => _syncTicker(nextPlaying),
+    );
+    final notifier = ref.read(motionTimelineProvider.notifier);
+    final trackedNodes = _resolveTrackedNodes(timeline);
+    final primaryTarget = _primaryTargetNode(trackedNodes);
+    final duration = timeline.durationSeconds;
+    final currentPreset =
+        MotionPreset.values[_presetIndex % MotionPreset.values.length];
+    final tickStep = duration <= 4.0
+        ? 1
+        : duration <= 8.0
+        ? 2
+        : 3;
 
     return Container(
       key: const ValueKey('motion-timeline-dock-strip'),
-      height: 156,
+      height: 164,
       decoration: BoxDecoration(
         color: tokens.panelElevated,
         border: Border(
@@ -60,7 +141,7 @@ class _MotionTimelineDockStripState extends State<MotionTimelineDockStrip> {
       child: Column(
         children: [
           Container(
-            height: 36,
+            height: 40,
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
             decoration: BoxDecoration(
               border: Border(
@@ -72,46 +153,337 @@ class _MotionTimelineDockStripState extends State<MotionTimelineDockStrip> {
             ),
             child: Row(
               children: [
-                UiIconButton(
-                  key: const ValueKey('motion-timeline-play-toggle'),
-                  icon: _isPlaying ? LucideIcons.pause : LucideIcons.play,
-                  tooltip: _isPlaying ? 'Pause' : 'Play motion preview',
-                  size: UiButtonSize.sm,
-                  selected: _isPlaying,
-                  onPressed: () => setState(() => _isPlaying = !_isPlaying),
-                ),
-                UiIconButton(
-                  icon: LucideIcons.skipBack,
-                  tooltip: 'Jump to 0s',
-                  size: UiButtonSize.sm,
-                  onPressed: () => setState(() {
-                    _isPlaying = false;
-                    _playheadSeconds = 0.0;
-                  }),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Text(
-                  _formattedTime(_playheadSeconds),
-                  style: AppTypography.mono(
-                    context,
-                    fontSize: 11.5,
-                    color: tokens.text,
-                    fontWeight: FontWeight.w600,
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      UiIconButton(
+                        key: const ValueKey('motion-timeline-play-toggle'),
+                        icon: timeline.isPlaying
+                            ? LucideIcons.pause
+                            : LucideIcons.play,
+                        tooltip: timeline.isPlaying
+                            ? 'Pause'
+                            : 'Play motion preview',
+                        size: UiButtonSize.sm,
+                        selected: timeline.isPlaying,
+                        onPressed: notifier.togglePlay,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('motion-timeline-jump-start'),
+                        icon: LucideIcons.skipBack,
+                        tooltip: 'Jump to 0s',
+                        size: UiButtonSize.sm,
+                        onPressed: notifier.jumpToStart,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('motion-timeline-loop-toggle'),
+                        icon: LucideIcons.repeat,
+                        tooltip: timeline.isLooping
+                            ? 'Loop Playback ON'
+                            : 'Loop Playback OFF',
+                        size: UiButtonSize.sm,
+                        selected: timeline.isLooping,
+                        onPressed: notifier.toggleLoop,
+                      ),
+                      const SizedBox(width: AppSpacing.xxs),
+                      // Auto-record keyframe toggle
+                      UiPressable(
+                        key: const ValueKey('motion-timeline-record-toggle'),
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        onTap: notifier.toggleRecord,
+                        child: Container(
+                          height: 26,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xs + 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: timeline.isRecording
+                                ? tokens.danger.withValues(alpha: 0.16)
+                                : tokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                            border: Border.all(
+                              color: timeline.isRecording
+                                  ? tokens.danger
+                                  : tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: timeline.isRecording
+                                      ? tokens.danger
+                                      : tokens.textMuted,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                timeline.isRecording ? 'REC' : 'Record',
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: timeline.isRecording
+                                          ? tokens.danger
+                                          : tokens.text,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Text(
+                        _formattedTime(timeline.playheadSeconds),
+                        key: const ValueKey('motion-timeline-playhead-readout'),
+                        style:
+                            AppTypography.mono(
+                              context,
+                              fontSize: 11.5,
+                              color: tokens.text,
+                              fontWeight: FontWeight.w600,
+                            ).copyWith(
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      UiPressable(
+                        key: const ValueKey('motion-timeline-duration-chip'),
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        onTap: notifier.cycleDuration,
+                        child: Container(
+                          height: 24,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xs + 1,
+                          ),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: tokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                            border: Border.all(
+                              color: tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                          child: Text(
+                            '${duration.round()}s',
+                            style:
+                                AppTypography.mono(
+                                  context,
+                                  fontSize: 10.5,
+                                  color: tokens.textMuted,
+                                  fontWeight: FontWeight.w600,
+                                ).copyWith(
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      // Record/stamp manual keyframe at playhead
+                      UiPressable(
+                        key: const ValueKey('motion-timeline-add-keyframe'),
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        onTap: primaryTarget == null
+                            ? null
+                            : () {
+                                final existing = timeline
+                                    .tracks[primaryTarget.id]
+                                    ?.sampleAt(timeline.playheadSeconds);
+                                notifier.upsertKeyframe(
+                                  primaryTarget.id,
+                                  (existing ?? MotionKeyframe.identity)
+                                      .copyWith(
+                                        timeSeconds: timeline.playheadSeconds,
+                                      ),
+                                );
+                              },
+                        child: Container(
+                          height: 26,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xs + 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: primaryTarget == null
+                                ? tokens.panel.withValues(alpha: 0.45)
+                                : tokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                            border: Border.all(
+                              color: tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.plus,
+                                size: 12,
+                                color: primaryTarget == null
+                                    ? tokens.textMuted
+                                    : tokens.accent,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Keyframe',
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: primaryTarget == null
+                                          ? tokens.textMuted
+                                          : tokens.text,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xxs),
+                      // One-click preset cycler/applier
+                      UiPressable(
+                        key: const ValueKey('motion-timeline-preset-chip'),
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        onTap: primaryTarget == null
+                            ? null
+                            : () {
+                                final preset =
+                                    MotionPreset.values[_presetIndex %
+                                        MotionPreset.values.length];
+                                notifier.applyPreset(primaryTarget.id, preset);
+                                setState(() {
+                                  _presetIndex =
+                                      (_presetIndex + 1) %
+                                      MotionPreset.values.length;
+                                });
+                              },
+                        child: Container(
+                          height: 26,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xs + 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.accentSoft,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                            border: Border.all(
+                              color: tokens.accent.withValues(alpha: 0.4),
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.sparkles,
+                                size: 12,
+                                color: tokens.accent,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                currentPreset.label,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: tokens.text,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (widget.onExportGif != null) ...[
+                        const SizedBox(width: AppSpacing.xxs),
+                        UiPressable(
+                          key: const ValueKey('motion-timeline-export-gif'),
+                          borderRadius: BorderRadius.circular(
+                            tokens.controlRadius,
+                          ),
+                          onTap: widget.isExporting ? null : widget.onExportGif,
+                          child: Container(
+                            height: 26,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.sm,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.accent,
+                              borderRadius: BorderRadius.circular(
+                                tokens.controlRadius,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  LucideIcons.film,
+                                  size: 12,
+                                  color: tokens.accentForeground,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  widget.isExporting
+                                      ? 'Rendering...'
+                                      : 'Export GIF',
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        color: tokens.accentForeground,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(width: AppSpacing.lg),
+                const SizedBox(width: AppSpacing.md),
                 Expanded(
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      for (var sec = 0; sec <= 12; sec += 2)
+                      for (
+                        var sec = 0;
+                        sec <= duration.round();
+                        sec += tickStep
+                      )
                         Text(
                           '${sec}s',
-                          style: AppTypography.mono(
-                            context,
-                            fontSize: 10.5,
-                            color: tokens.textMuted,
-                          ),
+                          style:
+                              AppTypography.mono(
+                                context,
+                                fontSize: 10.5,
+                                color: tokens.textMuted,
+                              ).copyWith(
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                         ),
                     ],
                   ),
@@ -151,6 +523,9 @@ class _MotionTimelineDockStripState extends State<MotionTimelineDockStrip> {
                               final selected = widget.selectedNodeIds.contains(
                                 node.id,
                               );
+                              final keyCount =
+                                  timeline.tracks[node.id]?.keyframes.length ??
+                                  0;
                               return UiPressable(
                                 onTap: () => widget.onSelectNode?.call(node.id),
                                 child: Container(
@@ -162,23 +537,39 @@ class _MotionTimelineDockStripState extends State<MotionTimelineDockStrip> {
                                       ? tokens.accentSoft
                                       : Colors.transparent,
                                   alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    node.name?.isNotEmpty == true
-                                        ? node.name!
-                                        : '${node.type.name} #${index + 1}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          color: selected
-                                              ? tokens.text
-                                              : tokens.textMuted,
-                                          fontWeight: selected
-                                              ? FontWeight.w600
-                                              : FontWeight.w500,
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          node.name?.isNotEmpty == true
+                                              ? node.name!
+                                              : '${node.type.name} #${index + 1}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall
+                                              ?.copyWith(
+                                                color: selected
+                                                    ? tokens.text
+                                                    : tokens.textMuted,
+                                                fontWeight: selected
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w500,
+                                              ),
                                         ),
+                                      ),
+                                      if (keyCount > 0)
+                                        Text(
+                                          '${keyCount}k',
+                                          style: AppTypography.mono(
+                                            context,
+                                            fontSize: 10,
+                                            color: tokens.accent,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               );
@@ -187,80 +578,178 @@ class _MotionTimelineDockStripState extends State<MotionTimelineDockStrip> {
                   ),
                 ),
                 Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapDown: (details) {
-                      final box = context.findRenderObject() as RenderBox?;
-                      if (box == null) return;
-                      final trackWidth = box.size.width - 184;
-                      if (trackWidth <= 0) return;
-                      final fraction = (details.localPosition.dx / trackWidth)
-                          .clamp(0.0, 1.0);
-                      setState(() {
-                        _playheadSeconds = fraction * _maxDurationSeconds;
-                      });
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm,
-                        vertical: AppSpacing.xs,
-                      ),
-                      child: trackedNodes.isEmpty
-                          ? Center(
-                              child: Text(
-                                'Add shapes, frames, or text on Canvas to animate keyframes.',
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: tokens.textMuted),
-                              ),
+                  child: LayoutBuilder(
+                    builder: (context, trackConstraints) {
+                      final usableWidth = math.max(
+                        1.0,
+                        trackConstraints.maxWidth - (AppSpacing.sm * 2),
+                      );
+                      void scrubToLocal(double dx) {
+                        final fraction = ((dx - AppSpacing.sm) / usableWidth)
+                            .clamp(0.0, 1.0);
+                        notifier.seekTo(fraction * duration);
+                      }
+
+                      final playheadRatio = duration > 0
+                          ? (timeline.playheadSeconds / duration).clamp(
+                              0.0,
+                              1.0,
                             )
-                          : ListView.builder(
-                              itemCount: trackedNodes.length,
-                              itemBuilder: (context, index) {
-                                final startFactor = ((index % 3) * 0.08).clamp(
-                                  0.0,
-                                  0.4,
-                                );
-                                final barFactor = (0.35 + ((index % 4) * 0.12))
-                                    .clamp(0.2, 0.85);
-                                return SizedBox(
-                                  height: 24,
-                                  child: Center(
-                                    child: Container(
-                                      height: 12,
-                                      decoration: BoxDecoration(
-                                        color: tokens.panel,
-                                        borderRadius: BorderRadius.circular(
-                                          AppRadius.pill,
-                                        ),
+                          : 0.0;
+
+                      return GestureDetector(
+                        key: const ValueKey('motion-timeline-scrubber'),
+                        behavior: HitTestBehavior.opaque,
+                        onTapDown: (d) => scrubToLocal(d.localPosition.dx),
+                        onHorizontalDragUpdate: (d) =>
+                            scrubToLocal(d.localPosition.dx),
+                        child: Stack(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.sm,
+                                vertical: AppSpacing.xs,
+                              ),
+                              child: trackedNodes.isEmpty
+                                  ? Center(
+                                      child: Text(
+                                        'Select a node and tap Preset or Record to animate keyframes.',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(color: tokens.textMuted),
                                       ),
-                                      alignment: Alignment.centerLeft,
-                                      child: FractionallySizedBox(
-                                        widthFactor: (startFactor + barFactor)
-                                            .clamp(0.1, 1.0),
-                                        child: Container(
-                                          margin: EdgeInsets.only(
-                                            left: startFactor * 120,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: tokens.accentSoft,
-                                            borderRadius: BorderRadius.circular(
-                                              AppRadius.pill,
-                                            ),
-                                            border: Border.all(
-                                              color: tokens.accent.withValues(
-                                                alpha: 0.7,
+                                    )
+                                  : ListView.builder(
+                                      itemCount: trackedNodes.length,
+                                      itemBuilder: (context, index) {
+                                        final node = trackedNodes[index];
+                                        final track = timeline.tracks[node.id];
+                                        final keyframes =
+                                            track?.keyframes ??
+                                            const <MotionKeyframe>[];
+                                        final startRatio = keyframes.isNotEmpty
+                                            ? (keyframes.first.timeSeconds /
+                                                      duration)
+                                                  .clamp(0.0, 1.0)
+                                            : 0.0;
+                                        final endRatio = keyframes.length >= 2
+                                            ? (keyframes.last.timeSeconds /
+                                                      duration)
+                                                  .clamp(startRatio, 1.0)
+                                            : (keyframes.isNotEmpty
+                                                  ? math.min(
+                                                      1.0,
+                                                      startRatio + 0.08,
+                                                    )
+                                                  : 0.0);
+                                        return SizedBox(
+                                          height: 24,
+                                          child: Stack(
+                                            alignment: Alignment.centerLeft,
+                                            children: [
+                                              Container(
+                                                height: 10,
+                                                decoration: BoxDecoration(
+                                                  color: tokens.panel,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                        AppRadius.pill,
+                                                      ),
+                                                ),
                                               ),
-                                              width: AppBorder.thin,
-                                            ),
+                                              if (keyframes.isNotEmpty)
+                                                Positioned(
+                                                  left:
+                                                      startRatio * usableWidth,
+                                                  width: math.max(
+                                                    10.0,
+                                                    (endRatio - startRatio) *
+                                                        usableWidth,
+                                                  ),
+                                                  child: Container(
+                                                    height: 10,
+                                                    decoration: BoxDecoration(
+                                                      color: tokens.accentSoft,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            AppRadius.pill,
+                                                          ),
+                                                      border: Border.all(
+                                                        color: tokens.accent
+                                                            .withValues(
+                                                              alpha: 0.75,
+                                                            ),
+                                                        width: AppBorder.thin,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              for (
+                                                var k = 0;
+                                                k < keyframes.length;
+                                                k++
+                                              )
+                                                Positioned(
+                                                  left:
+                                                      ((keyframes[k].timeSeconds /
+                                                                  duration)
+                                                              .clamp(0.0, 1.0) *
+                                                          usableWidth) -
+                                                      5,
+                                                  child: GestureDetector(
+                                                    key: ValueKey(
+                                                      'motion-keyframe-${node.id}-$k',
+                                                    ),
+                                                    onTap: () =>
+                                                        notifier.seekTo(
+                                                          keyframes[k]
+                                                              .timeSeconds,
+                                                        ),
+                                                    child: Transform.rotate(
+                                                      angle: math.pi / 4,
+                                                      child: Container(
+                                                        width: 10,
+                                                        height: 10,
+                                                        decoration: BoxDecoration(
+                                                          color: tokens.accent,
+                                                          border: Border.all(
+                                                            color: tokens
+                                                                .panelElevated,
+                                                            width: 1.5,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
-                                        ),
-                                      ),
+                                        );
+                                      },
                                     ),
-                                  ),
-                                );
-                              },
                             ),
-                    ),
+                            // Playhead vertical scrub line
+                            Positioned(
+                              key: const ValueKey(
+                                'motion-timeline-playhead-line',
+                              ),
+                              left: AppSpacing.sm + playheadRatio * usableWidth,
+                              top: 0,
+                              bottom: 0,
+                              child: IgnorePointer(
+                                child: Container(
+                                  width: 2,
+                                  color: timeline.isRecording
+                                      ? tokens.danger
+                                      : tokens.accent,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],

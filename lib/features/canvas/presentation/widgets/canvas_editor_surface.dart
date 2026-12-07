@@ -53,6 +53,8 @@ import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
+import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
+import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/ai_flow_node_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
@@ -89,6 +91,7 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_rulers_overla
 import 'package:varian/features/canvas/presentation/widgets/math_node_overlay.dart';
 import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
 import 'package:varian/features/canvas/presentation/widgets/deck_present_overlay.dart';
+import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/domain/vector_path_editing.dart';
 import 'package:varian/features/canvas/presentation/widgets/table_matrix_editor_modal.dart';
@@ -385,6 +388,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Completer<Object?>? _activeDockedEditorCompleter;
   int _dockedEditorSequence = 0;
   bool _isDraggingNodes = false;
+  bool _isMotionExporting = false;
+  Map<String, CanvasNode>? _motionRecordDragOrigins;
   AutoLayoutDropZone? _activeDropZone;
   String? _resizingNodeId;
   int? _activeOrthogonalSegmentIndex;
@@ -5999,6 +6004,50 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     ref.read(activeDeckPresentationIndexProvider.notifier).state = idx;
   }
 
+  Future<void> _exportMotionGifClip(
+    List<CanvasNode> pageNodes,
+    List<CanvasEdge> edges,
+    CanvasRenderTokens renderTokens,
+    DesignTokenSet? designTokens,
+  ) async {
+    if (_isMotionExporting) return;
+    setState(() => _isMotionExporting = true);
+    try {
+      final motionNotifier = ref.read(motionTimelineProvider.notifier);
+      final timeline = ref.read(motionTimelineProvider);
+      if (timeline.isPlaying) {
+        motionNotifier.pause();
+      }
+      final result = await MotionClipExporter.exportAnimatedGif(
+        baseNodes: pageNodes,
+        edges: edges,
+        timeline: timeline,
+        renderTokens: renderTokens,
+        designTokens: designTokens,
+        imageCache: _imageCache,
+      );
+      if (!mounted) return;
+      if (result.outcome == ExportSaveOutcome.saved) {
+        showUiToast(
+          context,
+          'Exported ${result.frameCount}-frame Motion GIF (${(result.byteLength / 1024).round()} KB)',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        showUiToast(
+          context,
+          'Motion GIF export failed: $error',
+          variant: UiToastVariant.error,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isMotionExporting = false);
+      }
+    }
+  }
+
   void _openNestedBoardEditor(CanvasNode node) {
     if (_collaborationReadOnly || node.locked) return;
     void onUpdate(CanvasNode updatedNode) {
@@ -6846,6 +6895,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
     ref.listen<WorkspaceStudioMode>(workspaceStudioModeProvider, (prev, next) {
       if (prev == next) return;
+      if (prev == WorkspaceStudioMode.motion &&
+          next != WorkspaceStudioMode.motion) {
+        ref.read(motionTimelineProvider.notifier).pause();
+      }
       if (prev == WorkspaceStudioMode.decks &&
           next != WorkspaceStudioMode.decks) {
         ref.read(activeDeckPresentationIndexProvider.notifier).state = null;
@@ -6904,6 +6957,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final activeTool = ref.watch(activeToolProvider);
     final studioMode = ref.watch(workspaceStudioModeProvider);
     final presentSlideIndex = ref.watch(activeDeckPresentationIndexProvider);
+    final motionTimelineState = studioMode == WorkspaceStudioMode.motion
+        ? ref.watch(motionTimelineProvider)
+        : const MotionTimelineState();
     final activeDiagramShape = ref.watch(activeDiagramShapeProvider);
     final brushConfig = ref.watch(activeBrushConfigProvider);
     final history = ref.watch(historyProvider);
@@ -8084,12 +8140,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   brushConfig,
                                                 )
                                               : brushConfig;
+                                          final displayNodes =
+                                              studioMode ==
+                                                      WorkspaceStudioMode
+                                                          .motion &&
+                                                  motionTimelineState
+                                                      .tracks
+                                                      .isNotEmpty &&
+                                                  !(motionTimelineState
+                                                          .isRecording &&
+                                                      _isDraggingNodes)
+                                              ? MotionTimelineEngine.evaluateNodes(
+                                                  nodes,
+                                                  motionTimelineState,
+                                                )
+                                              : nodes;
                                           CanvasPainter buildCanvasPainter({
                                             required bool renderEdges,
                                             required bool renderNodes,
                                             required bool renderForeground,
                                           }) => CanvasPainter(
-                                            nodes: nodes,
+                                            nodes: displayNodes,
                                             edges: edges,
                                             cursors: const [],
                                             viewport: viewport,
@@ -8484,7 +8555,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                   Size.infinite,
                                                             ),
                                                             ..._buildCanvasNodeLayers(
-                                                              nodes: nodes,
+                                                              nodes:
+                                                                  displayNodes,
                                                               selectedIds:
                                                                   selectedIds,
                                                               viewport:
@@ -9658,6 +9730,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                               onSelectNode: (nodeId) => ref
                                   .read(selectionProvider.notifier)
                                   .select(nodeId),
+                              isExporting: _isMotionExporting,
+                              onExportGif: _collaborationReadOnly
+                                  ? null
+                                  : () => unawaited(
+                                      _exportMotionGifClip(
+                                        nodes,
+                                        edges,
+                                        CanvasRenderTokens.fromAppTokens(
+                                          tokens,
+                                        ),
+                                        designTokens,
+                                      ),
+                                    ),
                             ),
                           ),
                         if (studioMode == WorkspaceStudioMode.decks &&
@@ -20821,6 +20906,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ref.read(selectionProvider.notifier).select(hit.id);
         }
         _isDraggingNodes = true;
+        final motionState = ref.read(motionTimelineProvider);
+        if (ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.motion &&
+            motionState.isRecording) {
+          _motionRecordDragOrigins = {for (final n in nodes) n.id: n};
+        }
         ref
             .read(documentNodesProvider.notifier)
             .beginTransaction(name: 'Move selection');
@@ -21967,6 +22058,36 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     if (_isDraggingNodes) {
       ref.read(documentNodesProvider.notifier).reparentNodes();
+      final recordOrigins = _motionRecordDragOrigins;
+      _motionRecordDragOrigins = null;
+      if (recordOrigins != null &&
+          ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion) {
+        final motionNotifier = ref.read(motionTimelineProvider.notifier);
+        final motionState = ref.read(motionTimelineProvider);
+        final currentNodes = ref.read(documentNodesProvider);
+        final restoreNodes = <CanvasNode>[];
+        for (final moved in currentNodes) {
+          final base = recordOrigins[moved.id];
+          if (base == null) continue;
+          if ((moved.x - base.x).abs() > 0.5 ||
+              (moved.y - base.y).abs() > 0.5 ||
+              (moved.width - base.width).abs() > 0.5 ||
+              (moved.rotation - base.rotation).abs() > 0.005) {
+            motionNotifier.recordDeltaFromBase(base, moved);
+            if (motionState.playheadSeconds > 0.05) {
+              restoreNodes.add(base);
+            }
+          }
+        }
+        if (restoreNodes.isNotEmpty) {
+          ref
+              .read(documentNodesProvider.notifier)
+              .updateNodes(
+                restoreNodes,
+                historyName: 'Anchor motion base pose',
+              );
+        }
+      }
     }
 
     if (_selectionMarquee != null) {
