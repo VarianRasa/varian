@@ -23,6 +23,8 @@ import 'package:varian/features/notes/domain/workspace_note_checklist.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
 import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/domain/note_template_expansion.dart';
+import 'package:varian/features/notes/domain/note_fuzzy_match.dart';
+import 'package:varian/features/notes/domain/note_text_editing.dart';
 import 'package:varian/features/notes/domain/workspace_note_version.dart';
 import 'package:varian/features/collaboration/domain/crdt_primitives.dart';
 import 'package:varian/features/notes/domain/note_crdt_document.dart';
@@ -56,6 +58,28 @@ class _UndoMarkdownIntent extends Intent {
 
 class _RedoMarkdownIntent extends Intent {
   const _RedoMarkdownIntent();
+}
+
+class _CodeMarkdownIntent extends Intent {
+  const _CodeMarkdownIntent();
+}
+
+class _FindMarkdownIntent extends Intent {
+  const _FindMarkdownIntent({required this.replace});
+  final bool replace;
+}
+
+class _SlashNavigateIntent extends Intent {
+  const _SlashNavigateIntent(this.delta);
+  final int delta;
+}
+
+class _SlashActivateIntent extends Intent {
+  const _SlashActivateIntent();
+}
+
+class _DismissSlashIntent extends Intent {
+  const _DismissSlashIntent();
 }
 
 class NotesEditor extends ConsumerStatefulWidget {
@@ -129,6 +153,18 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
   bool _attachmentMetadataReady = false;
   bool _attachmentMetadataLoading = false;
   bool _uploadingAttachment = false;
+  SlashQuery? _slashQuery;
+  int _slashIndex = 0;
+  bool _slashDismissed = false;
+  bool _findOpen = false;
+  bool _findReplaceMode = false;
+  bool _findCaseSensitive = false;
+  bool _findWholeWord = false;
+  int _findIndex = -1;
+  ({int start, int end})? _activeFindMatch;
+  String? _findMatchesForText;
+  final _findController = TextEditingController();
+  final _replaceController = TextEditingController();
 
   @override
   void initState() {
@@ -163,6 +199,10 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _setMarkdownText('');
       _accountChangedDuringLoad = false;
       _anchorNavigationMessage = null;
+      _slashQuery = null;
+      _slashDismissed = false;
+      _findOpen = false;
+      _findIndex = -1;
       _load();
     }
     final anchorFragment = widget.anchorFragment;
@@ -182,6 +222,8 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     _markdownController.dispose();
     _markdownFocusNode.dispose();
     _markdownUndoController.dispose();
+    _findController.dispose();
+    _replaceController.dispose();
     super.dispose();
   }
 
@@ -676,7 +718,13 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _markdownRedoStack.clear();
     }
     _lastMarkdownValue = value;
-    if (!_settingControllers) _updateWikiSuggestion(value);
+    if (textChanged && _findOpen) {
+      _rebaseActiveFindMatch(value.text);
+    }
+    if (!_settingControllers) {
+      _updateWikiSuggestion(value);
+      _updateSlashSuggestion(value);
+    }
     _onEdited();
   }
 
@@ -707,6 +755,89 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     _wikiQuery = null;
     _wikiQueryStart = null;
     _wikiQueryEnd = null;
+  }
+
+  void _updateSlashSuggestion(TextEditingValue value) {
+    final selection = value.selection;
+    if (!selection.isValid || !selection.isCollapsed) {
+      _slashQuery = null;
+      return;
+    }
+    final detected = detectSlashQuery(value.text, selection.extentOffset);
+    if (detected == null) {
+      _slashQuery = null;
+      _slashDismissed = false;
+      return;
+    }
+    final unchanged =
+        _slashQuery != null &&
+        _slashQuery!.start == detected.start &&
+        _slashQuery!.query == detected.query;
+    _slashQuery = detected;
+    if (!unchanged) {
+      _slashDismissed = false;
+      _slashIndex = 0;
+    }
+  }
+
+  List<NoteSlashCommand> _slashSuggestions() {
+    final query = _slashQuery?.query.trim().toLowerCase() ?? '';
+    if (query.isEmpty) return NoteSlashCommand.values;
+    final scored = <(int, int, NoteSlashCommand)>[];
+    for (var i = 0; i < NoteSlashCommand.values.length; i++) {
+      final command = NoteSlashCommand.values[i];
+      if (command == NoteSlashCommand.embedAttachment) continue;
+      final haystacks = [
+        command.label,
+        command.description,
+        ...command.keywords,
+      ];
+      int? best;
+      for (final haystack in haystacks) {
+        final score = fuzzyMatchScore(query, haystack);
+        if (score != null && (best == null || score > best)) best = score;
+      }
+      if (best != null) scored.add((best, i, command));
+    }
+    scored.sort((a, b) {
+      final byScore = b.$1.compareTo(a.$1);
+      return byScore != 0 ? byScore : a.$2.compareTo(b.$2);
+    });
+    return scored.map((e) => e.$3).toList(growable: false);
+  }
+
+  void _insertSlashCommand(NoteSlashCommand command) {
+    final query = _slashQuery;
+    if (query == null) return;
+    if (command == NoteSlashCommand.embedAttachment) {
+      // Remove the slash query, then run the normal attachment flow.
+      final value = _markdownController.value;
+      final start = query.start.clamp(0, value.text.length);
+      final end = query.end.clamp(start, value.text.length);
+      _markdownController.value = TextEditingValue(
+        text: value.text.replaceRange(start, end, ''),
+        selection: TextSelection.collapsed(offset: start),
+      );
+      _slashQuery = null;
+      _markdownFocusNode.requestFocus();
+      unawaited(_insertNoteAttachment());
+      return;
+    }
+    final result = applySlashCommand(
+      _markdownController.text,
+      query,
+      command,
+      linkTitle: _note?.title ?? '',
+    );
+    _markdownController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+    _slashQuery = null;
+    _markdownFocusNode.requestFocus();
   }
 
   List<WorkspaceNote> _wikiSuggestions(List<WorkspaceNote> notes) {
@@ -1228,20 +1359,583 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
   }
 
   void _applyMarkdown(String prefix, String suffix) {
+    _toggleFormat(prefix: prefix, suffix: suffix);
+  }
+
+  void _toggleFormat({required String prefix, required String suffix}) {
+    final value = _markdownController.value;
+    final selection = value.selection;
+    final range = selection.isValid
+        ? (start: selection.start, end: selection.end)
+        : (start: value.text.length, end: value.text.length);
+    final result = toggleInlineFormat(
+      value.text,
+      range,
+      prefix: prefix,
+      suffix: suffix,
+    );
+    _markdownController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+  }
+
+  void _toggleCodeBlock() {
+    final value = _markdownController.value;
+    final selection = value.selection;
+    final range = selection.isValid
+        ? (start: selection.start, end: selection.end)
+        : (start: value.text.length, end: value.text.length);
+    final result = toggleCodeBlock(value.text, range);
+    _markdownController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+  }
+
+  void _wrapSelectionInLink() {
     final value = _markdownController.value;
     final selection = value.selection;
     final start = selection.isValid ? selection.start : value.text.length;
     final end = selection.isValid ? selection.end : value.text.length;
     final selected = value.text.substring(start, end);
-    final updated = value.text.replaceRange(
-      start,
-      end,
-      '$prefix$selected$suffix',
+    if (selected.isEmpty) {
+      final inserted = '[]()';
+      _markdownController.value = TextEditingValue(
+        text: value.text.replaceRange(start, end, inserted),
+        selection: TextSelection.collapsed(offset: start + 1),
+      );
+      return;
+    }
+    final inserted = '[$selected]()';
+    _markdownController.value = TextEditingValue(
+      text: value.text.replaceRange(start, end, inserted),
+      selection: TextSelection.collapsed(
+        offset: start + 1 + selected.length + 2,
+      ),
+    );
+  }
+
+  ({String title, String slug, int line, int offset})? headingAtCaret() {
+    final selection = _markdownController.selection;
+    final offset = selection.isValid
+        ? selection.extentOffset
+        : _markdownController.text.length;
+    return headingAtOffset(_markdownController.text, offset);
+  }
+
+  Future<({String blockId, String label})?> bookmarkBlockAtCaret() async {
+    final selection = _markdownController.selection;
+    final offset = selection.isValid
+        ? selection.extentOffset
+        : _markdownController.text.length;
+    final block = blockAtOffset(_markdownController.text, offset);
+    if (block == null) return null;
+    final paragraph = _markdownController.text
+        .substring(block.start, block.end)
+        .trim();
+    if (paragraph.isEmpty) return null;
+    final ensured = ensureBlockIdAtOffset(
+      _markdownController.text,
+      offset,
+      const Uuid().v4().substring(0, 8),
+      selection: (
+        start: selection.isValid ? selection.start : offset,
+        end: selection.isValid ? selection.end : offset,
+      ),
+    );
+    if (ensured == null || ensured.blockId == null) return null;
+    if (ensured.text != _markdownController.text) {
+      _markdownController.value = TextEditingValue(
+        text: ensured.text,
+        selection: TextSelection(
+          baseOffset: ensured.selection.start,
+          extentOffset: ensured.selection.end,
+        ),
+      );
+    }
+    final label = paragraph
+        .replaceFirst(RegExp(r'\^([A-Za-z0-9_-]+)\s*$'), '')
+        .trim();
+    return (
+      blockId: ensured.blockId!,
+      label: label.isEmpty ? paragraph : label,
+    );
+  }
+
+  List<({int start, int end})> _findMatches() {
+    return findTextMatches(
+      _markdownController.text,
+      _findController.text,
+      caseSensitive: _findCaseSensitive,
+      wholeWord: _findWholeWord,
+    );
+  }
+
+  void _rebaseActiveFindMatch(String text) {
+    final active = _activeFindMatch;
+    final previousText = _findMatchesForText;
+    if (active == null || previousText == null) return;
+    var prefixLength = 0;
+    final maxPrefix = previousText.length < text.length
+        ? previousText.length
+        : text.length;
+    while (prefixLength < maxPrefix &&
+        previousText.codeUnitAt(prefixLength) ==
+            text.codeUnitAt(prefixLength)) {
+      prefixLength++;
+    }
+    var suffixLength = 0;
+    final maxSuffix =
+        (previousText.length - prefixLength) < (text.length - prefixLength)
+        ? previousText.length - prefixLength
+        : text.length - prefixLength;
+    while (suffixLength < maxSuffix &&
+        previousText.codeUnitAt(previousText.length - suffixLength - 1) ==
+            text.codeUnitAt(text.length - suffixLength - 1)) {
+      suffixLength++;
+    }
+    final oldChangedEnd = previousText.length - suffixLength;
+    final delta = text.length - previousText.length;
+    if (active.end <= prefixLength) {
+      // The match precedes the changed region.
+    } else if (active.start >= oldChangedEnd) {
+      _activeFindMatch = (start: active.start + delta, end: active.end + delta);
+    } else {
+      _activeFindMatch = null;
+      _findIndex = -1;
+    }
+    _findMatchesForText = text;
+    final rebased = _activeFindMatch;
+    if (rebased != null) {
+      final matches = _findMatches();
+      final index = matches.indexWhere(
+        (match) => match.start == rebased.start && match.end == rebased.end,
+      );
+      if (index < 0) {
+        _activeFindMatch = null;
+        _findIndex = -1;
+      } else {
+        _findIndex = index;
+      }
+    }
+  }
+
+  void _selectFindMatch(int index, {bool focusEditor = true}) {
+    final matches = _findMatches();
+    if (matches.isEmpty) {
+      setState(() => _findIndex = -1);
+      return;
+    }
+    final wrapped =
+        ((index % matches.length) + matches.length) % matches.length;
+    final match = matches[wrapped];
+    _markdownController.value = _markdownController.value.copyWith(
+      selection: TextSelection(
+        baseOffset: match.start,
+        extentOffset: match.end,
+      ),
+    );
+    setState(() => _findIndex = wrapped);
+    _activeFindMatch = match;
+    _findMatchesForText = _markdownController.text;
+    if (focusEditor) _markdownFocusNode.requestFocus();
+  }
+
+  void _openFindPanel({required bool replaceMode}) {
+    setState(() {
+      _findOpen = true;
+      _findReplaceMode = replaceMode;
+      _findIndex = -1;
+      _activeFindMatch = null;
+      _findMatchesForText = _markdownController.text;
+    });
+    if (_findController.text.isNotEmpty) {
+      _selectFindMatch(0);
+    }
+  }
+
+  void _replaceCurrentFindMatch() {
+    final matches = _findMatches();
+    if (matches.isEmpty || _activeFindMatch == null) return;
+    final activeIndex = matches.indexWhere(
+      (match) =>
+          match.start == _activeFindMatch!.start &&
+          match.end == _activeFindMatch!.end,
+    );
+    if (activeIndex < 0) {
+      setState(() {
+        _findIndex = -1;
+        _activeFindMatch = null;
+      });
+      return;
+    }
+    final result = replaceTextMatch(
+      _markdownController.text,
+      matches,
+      activeIndex,
+      _replaceController.text,
     );
     _markdownController.value = TextEditingValue(
-      text: updated,
-      selection: TextSelection.collapsed(
-        offset: start + prefix.length + selected.length + suffix.length,
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+    // Recompute matches in the new text and select the next one.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_findOpen) return;
+      final nextMatches = _findMatches();
+      if (nextMatches.isEmpty) {
+        setState(() => _findIndex = -1);
+        return;
+      }
+      final next = nextMatches.firstWhere(
+        (m) => m.start >= result.selection.start,
+        orElse: () => nextMatches.first,
+      );
+      _markdownController.value = _markdownController.value.copyWith(
+        selection: TextSelection(
+          baseOffset: next.start,
+          extentOffset: next.end,
+        ),
+      );
+      setState(() => _findIndex = nextMatches.indexOf(next));
+      _activeFindMatch = next;
+      _findMatchesForText = _markdownController.text;
+    });
+  }
+
+  void _replaceAllFindMatches() {
+    final matches = _findMatches();
+    if (matches.isEmpty) return;
+    final result = replaceAllTextMatches(
+      _markdownController.text,
+      matches,
+      _replaceController.text,
+    );
+    _markdownController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+    setState(() => _findIndex = -1);
+  }
+
+  Widget _buildFindPanel(AppTokens tokens, {required bool isSplit}) {
+    final matches = _findOpen ? _findMatches() : const <dynamic>[];
+    final count = matches.length;
+    final current = count == 0 || _findIndex < 0 ? 0 : _findIndex + 1;
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSplit ? AppSpacing.md : AppSpacing.xl,
+        vertical: AppSpacing.sm,
+      ),
+      child: Container(
+        key: const ValueKey('note-find-panel'),
+        constraints: const BoxConstraints(maxHeight: 240),
+        decoration: BoxDecoration(
+          color: tokens.panelElevated,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        padding: const EdgeInsets.all(AppSpacing.sm),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: UiTextField(
+                      key: const ValueKey('note-find-input'),
+                      controller: _findController,
+                      label: 'Find',
+                      onChanged: (_) {
+                        setState(() => _findIndex = -1);
+                        if (_findMatches().isNotEmpty) {
+                          _selectFindMatch(0, focusEditor: false);
+                        }
+                      },
+                      onSubmitted: (_) => _selectFindMatch(
+                        (_findIndex < 0 ? 0 : _findIndex + 1),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(
+                    count == 0 ? '0 matches' : '$current of $count matches',
+                    key: const ValueKey('note-find-count'),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  UiButton(
+                    key: const ValueKey('note-find-match-case'),
+                    variant: _findCaseSensitive
+                        ? UiButtonVariant.secondary
+                        : UiButtonVariant.ghost,
+                    size: UiButtonSize.sm,
+                    selected: _findCaseSensitive,
+                    onPressed: () {
+                      setState(() {
+                        _findCaseSensitive = !_findCaseSensitive;
+                        _findIndex = -1;
+                      });
+                      if (_findMatches().isNotEmpty) _selectFindMatch(0);
+                    },
+                    child: const Text('Match case'),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  UiButton(
+                    key: const ValueKey('note-find-whole-word'),
+                    variant: _findWholeWord
+                        ? UiButtonVariant.secondary
+                        : UiButtonVariant.ghost,
+                    size: UiButtonSize.sm,
+                    selected: _findWholeWord,
+                    onPressed: () {
+                      setState(() {
+                        _findWholeWord = !_findWholeWord;
+                        _findIndex = -1;
+                      });
+                      if (_findMatches().isNotEmpty) _selectFindMatch(0);
+                    },
+                    child: const Text('Whole word'),
+                  ),
+                  const Spacer(),
+                  UiIconButton(
+                    key: const ValueKey('note-find-previous'),
+                    tooltip: 'Previous match',
+                    onPressed: count == 0
+                        ? null
+                        : () => _selectFindMatch(
+                            (_findIndex < 0 ? 0 : _findIndex - 1),
+                          ),
+                    icon: shadcn.LucideIcons.chevronUp,
+                  ),
+                  UiIconButton(
+                    key: const ValueKey('note-find-next'),
+                    tooltip: 'Next match',
+                    onPressed: count == 0
+                        ? null
+                        : () => _selectFindMatch(
+                            (_findIndex < 0 ? 0 : _findIndex + 1),
+                          ),
+                    icon: shadcn.LucideIcons.chevronDown,
+                  ),
+                  UiIconButton(
+                    key: const ValueKey('note-find-close'),
+                    tooltip: 'Close find',
+                    onPressed: () => setState(() {
+                      _findOpen = false;
+                      _findIndex = -1;
+                    }),
+                    icon: shadcn.LucideIcons.x,
+                  ),
+                ],
+              ),
+              if (_findReplaceMode) ...[
+                const SizedBox(height: AppSpacing.sm),
+                UiTextField(
+                  key: const ValueKey('note-replace-input'),
+                  controller: _replaceController,
+                  label: 'Replace with',
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  children: [
+                    UiButton(
+                      key: const ValueKey('note-find-replace'),
+                      size: UiButtonSize.sm,
+                      onPressed: count == 0 ? null : _replaceCurrentFindMatch,
+                      child: const Text('Replace'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('note-find-replace-all'),
+                      variant: UiButtonVariant.secondary,
+                      size: UiButtonSize.sm,
+                      onPressed: count == 0 ? null : _replaceAllFindMatches,
+                      child: const Text('Replace all'),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFloatingSelectionToolbar(
+    AppTokens tokens, {
+    required bool isSplit,
+  }) {
+    Widget action(
+      String key,
+      String tooltip,
+      IconData icon,
+      VoidCallback onPressed,
+    ) {
+      return UiIconButton(
+        key: ValueKey(key),
+        tooltip: tooltip,
+        onPressed: () {
+          onPressed();
+          _markdownFocusNode.requestFocus();
+        },
+        icon: icon,
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSplit ? AppSpacing.md : AppSpacing.xl,
+        vertical: AppSpacing.xs,
+      ),
+      child: Align(
+        alignment: Alignment.center,
+        child: Container(
+          key: const ValueKey('note-floating-selection-toolbar'),
+          decoration: BoxDecoration(
+            color: tokens.panelElevated,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                action(
+                  'floating-format-bold',
+                  'Bold',
+                  shadcn.LucideIcons.bold,
+                  () => _toggleFormat(prefix: '**', suffix: '**'),
+                ),
+                action(
+                  'floating-format-italic',
+                  'Italic',
+                  shadcn.LucideIcons.italic,
+                  () => _toggleFormat(prefix: '*', suffix: '*'),
+                ),
+                action(
+                  'floating-format-code',
+                  'Inline code',
+                  shadcn.LucideIcons.code,
+                  () => _toggleFormat(prefix: '`', suffix: '`'),
+                ),
+                action(
+                  'floating-format-strikethrough',
+                  'Strikethrough',
+                  shadcn.LucideIcons.strikethrough,
+                  () => _toggleFormat(prefix: '~~', suffix: '~~'),
+                ),
+                action(
+                  'floating-format-highlight',
+                  'Highlight',
+                  shadcn.LucideIcons.highlighter,
+                  () => _toggleFormat(prefix: '==', suffix: '=='),
+                ),
+                action(
+                  'floating-format-link',
+                  'Link',
+                  shadcn.LucideIcons.link,
+                  _wrapSelectionInLink,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlashMenu(AppTokens tokens, {required bool isSplit}) {
+    final suggestions = _slashSuggestions();
+    final active = suggestions.length.clamp(0, 6);
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSplit ? AppSpacing.md : AppSpacing.xl,
+        vertical: AppSpacing.xs,
+      ),
+      child: Container(
+        key: const ValueKey('slash-insert-menu'),
+        constraints: BoxConstraints(maxHeight: (active * 48.0).clamp(48, 288)),
+        decoration: BoxDecoration(
+          color: tokens.panelElevated,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        child: suggestions.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.all(AppSpacing.md),
+                child: Text('No matching blocks'),
+              )
+            : ListView(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                children: [
+                  for (var i = 0; i < suggestions.length && i < 6; i++)
+                    AppInteractiveRow(
+                      key: ValueKey('slash-command-${suggestions[i].name}'),
+                      selected:
+                          i == _slashIndex.clamp(0, suggestions.length - 1),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
+                      ),
+                      onTap: () => _insertSlashCommand(suggestions[i]),
+                      child: Row(
+                        children: [
+                          Icon(
+                            shadcn.LucideIcons.plus,
+                            size: AppIconSize.regular,
+                            color: tokens.textMuted,
+                          ),
+                          const SizedBox(width: AppSpacing.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  suggestions[i].label,
+                                  style: TextStyle(color: tokens.text),
+                                ),
+                                Text(
+                                  suggestions[i].description,
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(color: tokens.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
       ),
     );
   }
@@ -1431,6 +2125,15 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         variant: UiToastVariant.error,
       );
     }
+  }
+
+  /// Flushes a pending debounced save and reports whether the note is
+  /// clean (no unsaved edits, conflict, or rename failure). Used to gate
+  /// block bookmarks on the `^id` insertion actually being persisted.
+  Future<bool> flushSaveForBookmark() async {
+    _saveTimer?.cancel();
+    if (_dirty) await _save();
+    return !_dirty && _conflictRemote == null && _renameFailureMessage == null;
   }
 
   /// Opens the Properties dialog for the currently loaded note.
@@ -2155,7 +2858,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
             style: Theme.of(context).textTheme.headlineMedium?.copyWith(
               color: tokens.text,
               fontWeight: FontWeight.w700,
-              letterSpacing: -0.02,
+              letterSpacing: AppTypography.compactHeadingTracking,
             ),
             textInputAction: TextInputAction.done,
           ),
@@ -2311,6 +3014,22 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
             _RedoMarkdownIntent(),
         SingleActivator(LogicalKeyboardKey.keyY, control: true):
             _RedoMarkdownIntent(),
+        SingleActivator(LogicalKeyboardKey.keyX, control: true, shift: true):
+            _CodeMarkdownIntent(),
+        SingleActivator(LogicalKeyboardKey.keyX, meta: true, shift: true):
+            _CodeMarkdownIntent(),
+        SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            _FindMarkdownIntent(replace: false),
+        SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+            _FindMarkdownIntent(replace: false),
+        SingleActivator(LogicalKeyboardKey.keyH, control: true):
+            _FindMarkdownIntent(replace: true),
+        SingleActivator(LogicalKeyboardKey.keyH, meta: true):
+            _FindMarkdownIntent(replace: true),
+        // Arrow/Enter are intentionally NOT claimed here: intercepting them
+        // in Shortcuts would swallow caret movement and newlines. Slash
+        // activation is by tap; Escape only dismisses (no default action).
+        SingleActivator(LogicalKeyboardKey.escape): _DismissSlashIntent(),
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
@@ -2335,6 +3054,60 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
           _RedoMarkdownIntent: CallbackAction<_RedoMarkdownIntent>(
             onInvoke: (_) {
               if (_markdownFocusNode.hasFocus) _redoMarkdown();
+              return null;
+            },
+          ),
+          _CodeMarkdownIntent: CallbackAction<_CodeMarkdownIntent>(
+            onInvoke: (_) {
+              if (_markdownFocusNode.hasFocus) {
+                _toggleFormat(prefix: '`', suffix: '`');
+              }
+              return null;
+            },
+          ),
+          _FindMarkdownIntent: CallbackAction<_FindMarkdownIntent>(
+            onInvoke: (intent) {
+              if (_markdownFocusNode.hasFocus || _findOpen) {
+                _openFindPanel(replaceMode: intent.replace);
+              }
+              return null;
+            },
+          ),
+          _SlashNavigateIntent: CallbackAction<_SlashNavigateIntent>(
+            onInvoke: (intent) {
+              if (_slashQuery == null || _slashDismissed) return null;
+              final suggestions = _slashSuggestions();
+              if (suggestions.isEmpty) return null;
+              setState(() {
+                _slashIndex =
+                    ((_slashIndex + intent.delta) % suggestions.length +
+                        suggestions.length) %
+                    suggestions.length;
+              });
+              return null;
+            },
+          ),
+          _SlashActivateIntent: CallbackAction<_SlashActivateIntent>(
+            onInvoke: (_) {
+              if (_slashQuery == null || _slashDismissed) return null;
+              final suggestions = _slashSuggestions();
+              if (suggestions.isEmpty) return null;
+              final command =
+                  suggestions[_slashIndex.clamp(0, suggestions.length - 1)];
+              _insertSlashCommand(command);
+              return null;
+            },
+          ),
+          _DismissSlashIntent: CallbackAction<_DismissSlashIntent>(
+            onInvoke: (_) {
+              if (_slashQuery != null && !_slashDismissed) {
+                setState(() => _slashDismissed = true);
+              } else if (_findOpen) {
+                setState(() {
+                  _findOpen = false;
+                  _findIndex = -1;
+                });
+              }
               return null;
             },
           ),
@@ -2514,6 +3287,34 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                         icon: shadcn.LucideIcons.italic,
                       ),
                       UiIconButton(
+                        key: const ValueKey('markdown-code-action'),
+                        tooltip: 'Inline code',
+                        onPressed: () =>
+                            _toggleFormat(prefix: '`', suffix: '`'),
+                        icon: shadcn.LucideIcons.code,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-strikethrough-action'),
+                        tooltip: 'Strikethrough',
+                        onPressed: () =>
+                            _toggleFormat(prefix: '~~', suffix: '~~'),
+                        icon: shadcn.LucideIcons.strikethrough,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-highlight-action'),
+                        tooltip: 'Highlight',
+                        onPressed: () =>
+                            _toggleFormat(prefix: '==', suffix: '=='),
+                        icon: shadcn.LucideIcons.highlighter,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('note-find-action'),
+                        tooltip: 'Find & replace',
+                        onPressed: () =>
+                            _openFindPanel(replaceMode: _findReplaceMode),
+                        icon: shadcn.LucideIcons.search,
+                      ),
+                      UiIconButton(
                         key: const ValueKey('markdown-undo-action'),
                         tooltip: 'Undo',
                         onPressed: _markdownUndoStack.isEmpty
@@ -2528,6 +3329,12 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                             ? null
                             : _redoMarkdown,
                         icon: shadcn.LucideIcons.redo,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-code-block-action'),
+                        tooltip: 'Code block',
+                        onPressed: _toggleCodeBlock,
+                        icon: shadcn.LucideIcons.squareCode,
                       ),
                       UiIconButton(
                         key: const ValueKey('markdown-heading-action'),
@@ -2577,6 +3384,18 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                 );
               })(),
             ],
+            if (!isReading && _findOpen)
+              obsidianDocumentFrame(_buildFindPanel(tokens, isSplit: isSplit)),
+            if (!isReading &&
+                _markdownController.selection.isValid &&
+                !_markdownController.selection.isCollapsed &&
+                _markdownController.selection.start !=
+                    _markdownController.selection.end)
+              obsidianDocumentFrame(
+                _buildFloatingSelectionToolbar(tokens, isSplit: isSplit),
+              ),
+            if (_slashQuery != null && !_slashDismissed && !isReading)
+              obsidianDocumentFrame(_buildSlashMenu(tokens, isSplit: isSplit)),
             if (_wikiQuery != null && !isReading)
               obsidianDocumentFrame(
                 Padding(

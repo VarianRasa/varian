@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:varian/features/notes/data/notes_import_service.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
@@ -293,6 +294,7 @@ class LocalNotesVaultRepository implements WorkspaceNoteRepository {
     );
     vault.notes[index] = deleted;
     vault.pinnedNoteIds.remove(note.id);
+    vault.bookmarks.removeWhere((bookmark) => bookmark.noteId == note.id);
     await _writeVault(accountId, vault);
     return deleted;
   });
@@ -942,6 +944,82 @@ class LocalNotesVaultRepository implements WorkspaceNoteRepository {
   });
 
   @override
+  Future<List<WorkspaceNoteBookmark>> listBookmarks({
+    String? expectedAccountId,
+  }) => _synchronized(() async {
+    final accountId = _requireAccount(expectedAccountId);
+    final vault = await _readVault(accountId);
+    final activeIds = {
+      for (final note in vault.notes)
+        if (note.deletedAt == null) note.id,
+    };
+    final bookmarks =
+        vault.bookmarks
+            .where(
+              (bookmark) =>
+                  bookmark.noteId == null ||
+                  activeIds.contains(bookmark.noteId),
+            )
+            .toList(growable: false)
+          ..sort((a, b) {
+            final byCreated = (a.createdAt ?? DateTime.utc(1970)).compareTo(
+              b.createdAt ?? DateTime.utc(1970),
+            );
+            return byCreated != 0 ? byCreated : a.id.compareTo(b.id);
+          });
+    return bookmarks;
+  });
+
+  @override
+  Future<WorkspaceNoteBookmark> setBookmark({
+    required WorkspaceNoteBookmark bookmark,
+    String? expectedAccountId,
+  }) => _synchronized(() async {
+    final accountId = _requireAccount(expectedAccountId);
+    if (!bookmark.isValid) {
+      throw ArgumentError.value(bookmark, 'bookmark', 'Invalid bookmark.');
+    }
+    final vault = await _readVault(accountId);
+    _requireAccount(accountId);
+    final noteId = bookmark.noteId;
+    if (noteId != null) {
+      final note = vault.notes.where((item) => item.id == noteId).firstOrNull;
+      if (note == null || note.deletedAt != null) {
+        throw StateError('The bookmarked note is unavailable.');
+      }
+    }
+    final stored = bookmark.createdAt == null
+        ? WorkspaceNoteBookmark(
+            id: bookmark.id,
+            type: bookmark.type,
+            label: bookmark.label,
+            noteId: bookmark.noteId,
+            fragment: bookmark.fragment,
+            blockId: bookmark.blockId,
+            searchQuery: bookmark.searchQuery,
+            createdAt: DateTime.now().toUtc(),
+          )
+        : bookmark;
+    vault.bookmarks.removeWhere(
+      (item) => item.identityKey == stored.identityKey,
+    );
+    vault.bookmarks.add(stored);
+    await _writeVault(accountId, vault);
+    return stored;
+  });
+
+  @override
+  Future<void> removeBookmark({
+    required String bookmarkId,
+    String? expectedAccountId,
+  }) => _synchronized(() async {
+    final accountId = _requireAccount(expectedAccountId);
+    final vault = await _readVault(accountId);
+    vault.bookmarks.removeWhere((item) => item.id == bookmarkId);
+    await _writeVault(accountId, vault);
+  });
+
+  @override
   Future<bool> canManageNoteScopeChange({
     required String noteId,
     String? expectedAccountId,
@@ -993,6 +1071,7 @@ class _LocalVaultData {
     required this.templates,
     required this.versions,
     required this.pinnedNoteIds,
+    required this.bookmarks,
   });
 
   final List<WorkspaceNote> notes;
@@ -1000,6 +1079,7 @@ class _LocalVaultData {
   final List<WorkspaceNoteTemplate> templates;
   final Map<String, List<WorkspaceNoteVersion>> versions;
   final Set<String> pinnedNoteIds;
+  final List<WorkspaceNoteBookmark> bookmarks;
 
   factory _LocalVaultData.empty() => _LocalVaultData(
     notes: [],
@@ -1007,6 +1087,7 @@ class _LocalVaultData {
     templates: [],
     versions: {},
     pinnedNoteIds: {},
+    bookmarks: [],
   );
 
   factory _LocalVaultData.fromJson(Map<String, dynamic> json) {
@@ -1059,12 +1140,25 @@ class _LocalVaultData {
     final pinnedNoteIds = rawPinned is List
         ? rawPinned.whereType<String>().toSet()
         : <String>{};
+    final rawBookmarks = json['bookmarks'];
+    final bookmarks = rawBookmarks is List
+        ? rawBookmarks
+              .whereType<Map>()
+              .map(
+                (row) => WorkspaceNoteBookmark.tryFromJson(
+                  Map<String, dynamic>.from(row),
+                ),
+              )
+              .whereType<WorkspaceNoteBookmark>()
+              .toList()
+        : <WorkspaceNoteBookmark>[];
     return _LocalVaultData(
       notes: notes,
       folders: folders,
       templates: templates,
       versions: versions,
       pinnedNoteIds: pinnedNoteIds,
+      bookmarks: bookmarks,
     );
   }
 
@@ -1078,6 +1172,7 @@ class _LocalVaultData {
         entry.key: [for (final item in entry.value) _versionToJson(item)],
     },
     'pinnedNoteIds': pinnedNoteIds.toList(growable: false),
+    'bookmarks': [for (final bookmark in bookmarks) bookmark.toJson()],
   };
 
   static Map<String, dynamic> _noteToJson(WorkspaceNote note) => {

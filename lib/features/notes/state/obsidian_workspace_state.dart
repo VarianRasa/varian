@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../domain/notes_settings.dart';
+
 enum ObsidianLeftTab { files, search, bookmarks }
 
-enum ObsidianRightTab { backlinks, outline, tags }
+enum ObsidianRightTab { backlinks, outgoing, outline, tags }
 
 enum ObsidianViewMode { editing, reading, split }
 
@@ -69,9 +71,77 @@ class ObsidianWorkspaceState {
   }
 }
 
+ObsidianViewMode _obsidianViewModeFromNotes(NotesDefaultViewMode mode) =>
+    switch (mode) {
+      NotesDefaultViewMode.editing => ObsidianViewMode.editing,
+      NotesDefaultViewMode.reading => ObsidianViewMode.reading,
+      NotesDefaultViewMode.split => ObsidianViewMode.split,
+    };
+
 class ObsidianWorkspaceController
     extends StateNotifier<ObsidianWorkspaceState> {
-  ObsidianWorkspaceController() : super(const ObsidianWorkspaceState());
+  ObsidianWorkspaceController({NotesSettings? initial})
+    : _defaults = initial ?? NotesSettings.defaults,
+      super(
+        ObsidianWorkspaceState(
+          leftSidebarOpen:
+              (initial ?? NotesSettings.defaults).startWithLeftSidebarOpen,
+          rightSidebarOpen:
+              (initial ?? NotesSettings.defaults).startWithRightSidebarOpen,
+          viewMode: _obsidianViewModeFromNotes(
+            (initial ?? NotesSettings.defaults).defaultViewMode,
+          ),
+          sortAlphabetical:
+              (initial ?? NotesSettings.defaults).sortAlphabeticalByDefault,
+        ),
+      );
+
+  NotesSettings _defaults;
+  bool _viewModeExplicit = false;
+  bool _sortExplicit = false;
+  bool _leftSidebarExplicit = false;
+  bool _rightSidebarExplicit = false;
+  bool _hasAppliedInitialSidebarDefaults = false;
+
+  NotesSettings get defaults => _defaults;
+
+  /// Stores [settings] as the account defaults. On the first settings load for
+  /// this workspace only, applies sidebar defaults that the user has not
+  /// explicitly changed; later settings edits remain next-open defaults. View
+  /// mode and sort continue updating until explicitly selected in this session.
+  void applyNotesSettingsDefaults(NotesSettings settings) {
+    _defaults = settings;
+    final firstApplication = !_hasAppliedInitialSidebarDefaults;
+    _hasAppliedInitialSidebarDefaults = true;
+    final nextLeftSidebarOpen = firstApplication && !_leftSidebarExplicit
+        ? settings.startWithLeftSidebarOpen
+        : state.leftSidebarOpen;
+    final nextRightSidebarOpen = firstApplication && !_rightSidebarExplicit
+        ? settings.startWithRightSidebarOpen
+        : state.rightSidebarOpen;
+    final nextViewMode = _viewModeExplicit
+        ? state.viewMode
+        : _obsidianViewModeFromNotes(settings.defaultViewMode);
+    final nextSort = _sortExplicit
+        ? state.sortAlphabetical
+        : settings.sortAlphabeticalByDefault;
+    final shouldApplyLeftSidebar = firstApplication && !_leftSidebarExplicit;
+    final shouldApplyRightSidebar = firstApplication && !_rightSidebarExplicit;
+    if ((!shouldApplyLeftSidebar ||
+            nextLeftSidebarOpen == state.leftSidebarOpen) &&
+        (!shouldApplyRightSidebar ||
+            nextRightSidebarOpen == state.rightSidebarOpen) &&
+        nextViewMode == state.viewMode &&
+        nextSort == state.sortAlphabetical) {
+      return;
+    }
+    state = state.copyWith(
+      leftSidebarOpen: nextLeftSidebarOpen,
+      rightSidebarOpen: nextRightSidebarOpen,
+      viewMode: nextViewMode,
+      sortAlphabetical: nextSort,
+    );
+  }
 
   void syncRouteNote(String? noteId) {
     if (noteId == null || noteId.isEmpty) {
@@ -188,37 +258,45 @@ class ObsidianWorkspaceController
   }
 
   void setLeftSidebarOpen(bool open) {
+    _leftSidebarExplicit = true;
     if (state.leftSidebarOpen == open) return;
     state = state.copyWith(leftSidebarOpen: open);
   }
 
   void toggleLeftSidebar() {
+    _leftSidebarExplicit = true;
     state = state.copyWith(leftSidebarOpen: !state.leftSidebarOpen);
   }
 
   void setLeftTab(ObsidianLeftTab tab) {
+    _leftSidebarExplicit = true;
     state = state.copyWith(leftTab: tab, leftSidebarOpen: true);
   }
 
   void setRightSidebarOpen(bool open) {
+    _rightSidebarExplicit = true;
     if (state.rightSidebarOpen == open) return;
     state = state.copyWith(rightSidebarOpen: open);
   }
 
   void toggleRightSidebar() {
+    _rightSidebarExplicit = true;
     state = state.copyWith(rightSidebarOpen: !state.rightSidebarOpen);
   }
 
   void setRightTab(ObsidianRightTab tab) {
+    _rightSidebarExplicit = true;
     state = state.copyWith(rightTab: tab, rightSidebarOpen: true);
   }
 
   void setViewMode(ObsidianViewMode mode) {
     if (state.viewMode == mode) return;
+    _viewModeExplicit = true;
     state = state.copyWith(viewMode: mode);
   }
 
   void toggleReadingMode() {
+    _viewModeExplicit = true;
     final next = state.viewMode == ObsidianViewMode.reading
         ? ObsidianViewMode.editing
         : ObsidianViewMode.reading;
@@ -226,6 +304,7 @@ class ObsidianWorkspaceController
   }
 
   void toggleSortOrder() {
+    _sortExplicit = true;
     state = state.copyWith(sortAlphabetical: !state.sortAlphabetical);
   }
 
@@ -249,10 +328,16 @@ class ObsidianWorkspaceController
   }
 
   void resetForAccount() {
+    _viewModeExplicit = false;
+    _sortExplicit = false;
+    _leftSidebarExplicit = false;
+    _rightSidebarExplicit = false;
+    _hasAppliedInitialSidebarDefaults = true;
     state = ObsidianWorkspaceState(
-      leftSidebarOpen: state.leftSidebarOpen,
-      rightSidebarOpen: state.rightSidebarOpen,
-      viewMode: ObsidianViewMode.editing,
+      leftSidebarOpen: _defaults.startWithLeftSidebarOpen,
+      rightSidebarOpen: _defaults.startWithRightSidebarOpen,
+      viewMode: _obsidianViewModeFromNotes(_defaults.defaultViewMode),
+      sortAlphabetical: _defaults.sortAlphabeticalByDefault,
     );
   }
 }

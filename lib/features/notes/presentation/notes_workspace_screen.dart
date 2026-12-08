@@ -19,6 +19,9 @@ import 'package:varian/features/notes/data/notes_import_service.dart';
 import 'package:varian/features/notes/data/notes_key_envelope_repository.dart';
 import 'package:varian/features/notes/data/notes_key_manager.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
+import 'package:uuid/uuid.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
+import 'package:varian/features/notes/domain/note_search_query.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
@@ -34,6 +37,7 @@ import 'package:varian/features/notes/presentation/widgets/obsidian_status_bar.d
 import 'package:varian/features/notes/presentation/widgets/obsidian_tab_bar.dart';
 import 'package:varian/features/notes/presentation/workspace_note_scope_change_dialog.dart';
 import 'package:varian/features/notes/state/notes_offline_provider.dart';
+import 'package:varian/features/notes/state/notes_preferences_provider.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
@@ -90,6 +94,7 @@ class NotesWorkspaceScreen extends ConsumerStatefulWidget {
 
 class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
   String query = '';
+  final TextEditingController _searchController = TextEditingController();
   String? selectedId;
   String? selectedTag;
   String? selectedProjectId;
@@ -98,6 +103,8 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
   final _editorKey = GlobalKey<NotesEditorState>();
   String? _headingAnchorNoteId;
   String? _headingAnchorSlug;
+  String? _bookmarkAnchorNoteId;
+  String? _bookmarkAnchorFragment;
   String? _syncedRouteNoteId;
 
   @override
@@ -105,6 +112,12 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     super.initState();
     selectedId = widget.selectedNoteId;
     _scheduleSyncRouteNote(widget.selectedNoteId);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   @override
@@ -232,10 +245,174 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
   void _jumpToHeading(String title) {
     final currentId = selectedId;
     if (currentId == null) return;
+    final slug = workspaceHeadingSlug(title);
     setState(() {
       _headingAnchorNoteId = currentId;
-      _headingAnchorSlug = workspaceHeadingSlug(title);
+      _headingAnchorSlug = slug;
+      _bookmarkAnchorNoteId = currentId;
+      _bookmarkAnchorFragment = slug;
     });
+  }
+
+  Future<void> _openBookmarkNote(String noteId, String? fragment) async {
+    setState(() {
+      _headingAnchorNoteId = null;
+      _headingAnchorSlug = null;
+      _bookmarkAnchorNoteId = null;
+      _bookmarkAnchorFragment = null;
+    });
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    setState(() {
+      _bookmarkAnchorNoteId = noteId;
+      _bookmarkAnchorFragment = fragment;
+    });
+    await _openNote(noteId);
+  }
+
+  void _restoreSearchBookmark(WorkspaceNoteBookmark bookmark) {
+    final searchQuery = bookmark.searchQuery ?? '';
+    if (_searchController.text != searchQuery) {
+      _searchController.value = TextEditingValue(
+        text: searchQuery,
+        selection: TextSelection.collapsed(offset: searchQuery.length),
+      );
+    }
+    setState(() {
+      query = searchQuery;
+      selectedTag = null;
+    });
+    ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .setLeftTab(ObsidianLeftTab.search);
+  }
+
+  Future<void> _setBookmark(WorkspaceNoteBookmark bookmark) async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null) return;
+    try {
+      await ref
+          .read(workspaceNoteRepositoryProvider)
+          .setBookmark(bookmark: bookmark, expectedAccountId: accountId);
+      if (!mounted) return;
+      ref.invalidate(workspaceBookmarksProvider(accountId));
+      showUiToast(context, 'Bookmark saved.', variant: UiToastVariant.success);
+    } catch (_) {
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'Bookmark could not be saved. Try again.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
+  Future<void> _removeBookmark(WorkspaceNoteBookmark bookmark) async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null) return;
+    try {
+      await ref
+          .read(workspaceNoteRepositoryProvider)
+          .removeBookmark(
+            bookmarkId: bookmark.id,
+            expectedAccountId: accountId,
+          );
+      if (!mounted) return;
+      ref.invalidate(workspaceBookmarksProvider(accountId));
+    } catch (_) {
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'Bookmark could not be removed. Try again.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
+  Future<void> _bookmarkCurrentFile(WorkspaceNote selected) async {
+    await _setBookmark(
+      WorkspaceNoteBookmark(
+        id: const Uuid().v4(),
+        type: WorkspaceNoteBookmarkType.file,
+        label: selected.title,
+        noteId: selected.id,
+      ),
+    );
+  }
+
+  Future<void> _bookmarkHeading(WorkspaceNote selected) async {
+    final heading = _editorKey.currentState?.headingAtCaret();
+    if (heading == null) {
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'Move the cursor under a heading to bookmark it.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+    await _setBookmark(
+      WorkspaceNoteBookmark(
+        id: const Uuid().v4(),
+        type: WorkspaceNoteBookmarkType.heading,
+        label: heading.title,
+        noteId: selected.id,
+        fragment: heading.slug,
+      ),
+    );
+  }
+
+  Future<void> _bookmarkBlock(WorkspaceNote selected) async {
+    final editor = _editorKey.currentState;
+    if (editor == null) return;
+    final block = await editor.bookmarkBlockAtCaret();
+    if (block == null) {
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'Place the cursor in a block to bookmark it.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+    if (!await editor.flushSaveForBookmark()) {
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'Block bookmark needs the note saved first. Retry after save.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+    await _setBookmark(
+      WorkspaceNoteBookmark(
+        id: const Uuid().v4(),
+        type: WorkspaceNoteBookmarkType.block,
+        label: block.label,
+        noteId: selected.id,
+        blockId: block.blockId,
+      ),
+    );
+  }
+
+  Future<void> _bookmarkSearch(String searchQuery, String? tag) async {
+    final trimmed = searchQuery.trim();
+    if (trimmed.isEmpty) return;
+    final raw = tag != null && tag.trim().isNotEmpty
+        ? '$trimmed tag:$tag'
+        : trimmed;
+    await _setBookmark(
+      WorkspaceNoteBookmark(
+        id: const Uuid().v4(),
+        type: WorkspaceNoteBookmarkType.search,
+        label: trimmed,
+        searchQuery: NoteSearchQuery.parse(raw).raw,
+      ),
+    );
+    if (!mounted) return;
+    ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .setLeftTab(ObsidianLeftTab.bookmarks);
   }
 
   Future<void> _stepHistory(int delta) async {
@@ -566,6 +743,24 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
               .read(obsidianWorkspaceProvider.notifier)
               .setViewMode(ObsidianViewMode.editing),
         ),
+        ObsidianPaletteCommand(
+          id: 'bookmark-file',
+          label: 'Bookmark current file',
+          icon: shadcn.LucideIcons.fileText,
+          onExecute: () => unawaited(_bookmarkCurrentFile(selected)),
+        ),
+        ObsidianPaletteCommand(
+          id: 'bookmark-heading',
+          label: 'Bookmark heading under cursor',
+          icon: shadcn.LucideIcons.type,
+          onExecute: () => unawaited(_bookmarkHeading(selected)),
+        ),
+        ObsidianPaletteCommand(
+          id: 'bookmark-block',
+          label: 'Bookmark block under cursor',
+          icon: shadcn.LucideIcons.squareDashed,
+          onExecute: () => unawaited(_bookmarkBlock(selected)),
+        ),
       ],
       ObsidianPaletteCommand(
         id: 'toggle-left',
@@ -686,6 +881,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             .setRightTab(ObsidianRightTab.backlinks),
       ),
       ObsidianPaletteCommand(
+        id: 'open-outgoing',
+        label: 'Open Outgoing links pane',
+        icon: shadcn.LucideIcons.arrowUpRight,
+        onExecute: () => ref
+            .read(obsidianWorkspaceProvider.notifier)
+            .setRightTab(ObsidianRightTab.outgoing),
+      ),
+      ObsidianPaletteCommand(
         id: 'open-outline',
         label: 'Open Outline pane',
         icon: shadcn.LucideIcons.listTree,
@@ -768,6 +971,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     ref.listen(workspaceNotesProvider, (previous, next) {
       if (previous?.accountId != next.accountId) {
         ref.read(obsidianWorkspaceProvider.notifier).resetForAccount();
+        _searchController.clear();
         setState(() {
           selectedId = widget.selectedNoteId;
           selectedTag = null;
@@ -776,6 +980,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           query = '';
         });
       }
+    });
+
+    // The notes settings provider is recreated per account subject, so a
+    // listened value already belongs to the current account.
+    ref.listen(notesSettingsProvider, (previous, next) {
+      ref
+          .read(obsidianWorkspaceProvider.notifier)
+          .applyNotesSettingsDefaults(next);
     });
 
     final state = ref.watch(workspaceNotesProvider);
@@ -825,6 +1037,9 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     final pins = state.accountId == null
         ? const AsyncData<List<WorkspaceNote>>([])
         : ref.watch(workspacePinnedNotesProvider(state.accountId!));
+    final bookmarks = state.accountId == null
+        ? const AsyncData<List<WorkspaceNoteBookmark>>([])
+        : ref.watch(workspaceBookmarksProvider(state.accountId!));
     final index = WorkspaceNotesIndex(scopedNotes, folders: folderList);
 
     final activeTab = ref.watch(activeDocumentTabProvider);
@@ -1151,7 +1366,9 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
               : NotesEditor(
                   key: _editorKey,
                   noteId: selected.id,
-                  anchorFragment: _headingAnchorNoteId == selected.id
+                  anchorFragment: _bookmarkAnchorNoteId == selected.id
+                      ? _bookmarkAnchorFragment
+                      : _headingAnchorNoteId == selected.id
                       ? _headingAnchorSlug
                       : widget.selectedAnchorFragment,
                   embeddedInWorkspace: true,
@@ -1186,6 +1403,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       sortAlphabetical: obsidian.sortAlphabetical,
       onToggleSort: obsidianCtrl.toggleSortOrder,
       query: query,
+      searchController: _searchController,
       onQueryChanged: (v) => setState(() => query = v),
       selectedTag: selectedTag,
       onTagSelected: (tag) => setState(() => selectedTag = tag),
@@ -1197,6 +1415,13 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           : () => unawaited(_exportNotes(scopedNotes, folderList)),
       onOpenTemplates: () => _openTemplates(selectedScopeProjectId),
       onOpenTrash: () => context.go('/notes/trash'),
+      bookmarks: bookmarks,
+      onOpenBookmarkNote: (noteId, fragment) =>
+          unawaited(_openBookmarkNote(noteId, fragment)),
+      onRestoreSearchBookmark: _restoreSearchBookmark,
+      onRemoveBookmark: (bookmark) => unawaited(_removeBookmark(bookmark)),
+      onBookmarkSearch: (searchQuery, tag) =>
+          unawaited(_bookmarkSearch(searchQuery, tag)),
     );
 
     final body = narrow

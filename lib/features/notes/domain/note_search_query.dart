@@ -114,15 +114,51 @@ class NoteSearchQuery {
     return tokens;
   }
 
+  /// Canonical token string; two searches are the same bookmark when
+  /// their normalized keys are equal (term order within each operator
+  /// group is sorted, duplicates removed).
+  String get normalizedKey {
+    String group(List<String> terms) =>
+        (terms.toSet().toList()..sort()).join(' ');
+    return [
+      'path:${group(pathTerms)}',
+      'file:${group(fileTerms)}',
+      'tag:${group(tagTerms)}',
+      'line:${group(lineTerms)}',
+      'section:${group(sectionTerms)}',
+      'property:${group(propertyTerms)}',
+      'free:${group(freeTerms)}',
+    ].join('|');
+  }
+
+  /// Reconstructs a searchable query string from the parsed terms.
+  /// Multi-word terms are quoted so a round-trip through [parse]
+  /// preserves them.
+  String get raw {
+    String token(String value) => value.contains(' ') ? '"$value"' : value;
+    return [
+      for (final t in pathTerms) 'path:${token(t)}',
+      for (final t in fileTerms) 'file:${token(t)}',
+      for (final t in tagTerms) 'tag:${token(t)}',
+      for (final t in lineTerms) 'line:${token(t)}',
+      for (final t in sectionTerms) 'section:${token(t)}',
+      for (final t in propertyTerms) '[${token(t)}]',
+      for (final t in freeTerms) token(t),
+    ].join(' ');
+  }
+
   bool matches({
     required WorkspaceNote note,
     required NoteMarkdownMetadata metadata,
     required String folderPath,
   }) {
     final title = note.title.toLowerCase();
+    final normalizedTags = metadata.tags
+        .map((tag) => tag.toLowerCase())
+        .toSet();
     if (!fileTerms.every(title.contains)) return false;
     if (!pathTerms.every(folderPath.toLowerCase().contains)) return false;
-    if (!tagTerms.every((t) => metadata.tags.contains(t))) return false;
+    if (!tagTerms.every(normalizedTags.contains)) return false;
     if (lineTerms.isNotEmpty &&
         !lineTerms.every(
           (t) =>

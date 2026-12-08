@@ -30,10 +30,11 @@ class ObsidianRightSidebar extends StatelessWidget {
   Widget _mentionRow(
     BuildContext context,
     AppTokens tokens,
-    WorkspaceNote item,
-  ) {
+    WorkspaceNote item, {
+    String keyPrefix = 'obsidian-mention-',
+  }) {
     return AppInteractiveRow(
-      key: ValueKey('obsidian-mention-${item.id}'),
+      key: ValueKey('$keyPrefix${item.id}'),
       onTap: () => onOpenNote(item),
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm,
@@ -147,6 +148,13 @@ class ObsidianRightSidebar extends StatelessWidget {
                   onPressed: () => onSelectTab(ObsidianRightTab.backlinks),
                 ),
                 _RightTabIcon(
+                  key: const ValueKey('obsidian-right-tab-outgoing'),
+                  tooltip: 'Outgoing links (${outgoingLinks.length})',
+                  icon: shadcn.LucideIcons.arrowUpRight,
+                  selected: activeTab == ObsidianRightTab.outgoing,
+                  onPressed: () => onSelectTab(ObsidianRightTab.outgoing),
+                ),
+                _RightTabIcon(
                   key: const ValueKey('obsidian-right-tab-outline'),
                   tooltip: 'Outline',
                   icon: shadcn.LucideIcons.listTree,
@@ -219,15 +227,34 @@ class ObsidianRightSidebar extends StatelessWidget {
                         else
                           for (final item in unlinkedMentions)
                             _mentionRow(context, tokens, item),
-                        if (outgoingLinks.isNotEmpty) ...[
-                          const SizedBox(height: AppSpacing.md),
-                          UiSectionHeader(
-                            title: 'Outgoing links (${outgoingLinks.length})',
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
+                      ],
+                    ),
+                    ObsidianRightTab.outgoing => ListView(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      children: [
+                        UiSectionHeader(
+                          title: 'Outgoing links (${outgoingLinks.length})',
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        if (outgoingLinks.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: AppSpacing.md,
+                            ),
+                            child: Text(
+                              'No outgoing links in this note.',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: tokens.textMuted),
+                            ),
+                          )
+                        else
                           for (final item in outgoingLinks)
-                            _mentionRow(context, tokens, item),
-                        ],
+                            _mentionRow(
+                              context,
+                              tokens,
+                              item,
+                              keyPrefix: 'obsidian-outgoing-',
+                            ),
                       ],
                     ),
                     ObsidianRightTab.outline => ListView(

@@ -10,6 +10,8 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 
 import '../../../app/localization/app_localizations.dart';
 import '../../governance/state/accessibility_settings_provider.dart';
+import '../../notes/domain/notes_settings.dart';
+import '../../notes/state/notes_preferences_provider.dart';
 import '../state/settings_controller.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -273,6 +275,7 @@ class _SettingsNavigation extends StatelessWidget {
         copy.settingsAccessibility,
         shadcn.LucideIcons.accessibility,
       ),
+      ('notes', copy.settingsNotes, shadcn.LucideIcons.notebookPen),
       ('integrations', copy.settingsIntegrations, shadcn.LucideIcons.blocks),
     ];
     final tokens = context.appTokens;
@@ -424,6 +427,9 @@ class _SettingsContent extends ConsumerWidget {
     if (section == 'integrations') {
       return _IntegrationsSettingsPanel(copy: copy);
     }
+    if (section == 'notes') {
+      return _NotesSettingsPanel(copy: copy);
+    }
     return _SettingsOverviewPanel(copy: copy);
   }
 }
@@ -463,6 +469,16 @@ class _SettingsOverviewPanel extends StatelessWidget {
             title: copy.settingsAccessibility,
             description: copy.settingsAccessibilityDescription,
             onTap: () => context.go('/settings/accessibility'),
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          ),
+          _SettingsOverviewLink(
+            id: 'notes',
+            icon: shadcn.LucideIcons.notebookPen,
+            title: copy.settingsNotes,
+            description: copy.settingsNotesDescription,
+            onTap: () => context.go('/settings/notes'),
           ),
         ],
       ),
@@ -1479,3 +1495,163 @@ class _AccessibilitySettingsPanel extends ConsumerWidget {
     );
   }
 }
+
+int _notesDefaultViewModeIndex(NotesDefaultViewMode mode) =>
+    NotesDefaultViewMode.values.indexOf(mode);
+
+class _NotesSettingsPanel extends ConsumerWidget {
+  final CreativeStudioLocalizations copy;
+
+  const _NotesSettingsPanel({required this.copy});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(notesSettingsProvider);
+    final notifier = ref.read(notesSettingsProvider.notifier);
+    const viewModes = NotesDefaultViewMode.values;
+    return UiSurface(
+      padding: const EdgeInsets.all(AppSpacing.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppPageHeader(
+            title: copy.settingsNotes,
+            subtitle: copy.settingsNotesDescription,
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+          ),
+          _NotesSettingsSectionHeading(
+            title: copy.settingsDefaultViewMode,
+            subtitle: copy.settingsDefaultViewModeDescription,
+          ),
+          const SizedBox(height: AppSpacing.md),
+          UiTabs(
+            key: const ValueKey('notes-settings-default-view-mode'),
+            index: _notesDefaultViewModeIndex(settings.defaultViewMode),
+            onChanged: (index) => notifier.update(
+              settings.copyWith(defaultViewMode: viewModes[index]),
+            ),
+            tabs: [
+              for (final mode in viewModes)
+                UiTabEntry(
+                  label: Text(_notesViewModeLabel(copy, mode)),
+                  child: const SizedBox.shrink(),
+                ),
+            ],
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+          ),
+          UiSwitch(
+            key: const ValueKey('notes-settings-left-sidebar'),
+            label: Text(copy.settingsStartWithLeftSidebar),
+            description: Text(copy.settingsStartWithLeftSidebarDescription),
+            value: settings.startWithLeftSidebarOpen,
+            onChange: (value) => notifier.update(
+              settings.copyWith(startWithLeftSidebarOpen: value),
+            ),
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          ),
+          UiSwitch(
+            key: const ValueKey('notes-settings-right-sidebar'),
+            label: Text(copy.settingsStartWithRightSidebar),
+            description: Text(copy.settingsStartWithRightSidebarDescription),
+            value: settings.startWithRightSidebarOpen,
+            onChange: (value) => notifier.update(
+              settings.copyWith(startWithRightSidebarOpen: value),
+            ),
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          ),
+          UiSwitch(
+            key: const ValueKey('notes-settings-sort-alphabetical'),
+            label: Text(copy.settingsSortAlphabeticalByDefault),
+            description: Text(
+              copy.settingsSortAlphabeticalByDefaultDescription,
+            ),
+            value: settings.sortAlphabeticalByDefault,
+            onChange: (value) => notifier.update(
+              settings.copyWith(sortAlphabeticalByDefault: value),
+            ),
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+          ),
+          _NotesSettingsSectionHeading(title: copy.settingsNotesQuickLinks),
+          const SizedBox(height: AppSpacing.md),
+          _SettingsOverviewLink(
+            id: 'templates',
+            icon: shadcn.LucideIcons.layoutTemplate,
+            title: copy.settingsNotesTemplates,
+            description: copy.settingsNotesTemplatesDescription,
+            onTap: () => context.go('/notes/templates'),
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          ),
+          _SettingsOverviewLink(
+            id: 'graph',
+            icon: shadcn.LucideIcons.waypoints,
+            title: copy.settingsNotesGraph,
+            description: copy.settingsNotesGraphDescription,
+            onTap: () => context.go('/notes/graph'),
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          ),
+          _SettingsOverviewLink(
+            id: 'trash',
+            icon: shadcn.LucideIcons.trash2,
+            title: copy.settingsNotesTrash,
+            description: copy.settingsNotesTrashDescription,
+            onTap: () => context.go('/notes/trash'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NotesSettingsSectionHeading extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+
+  const _NotesSettingsSectionHeading({required this.title, this.subtitle});
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: tokens.text,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (subtitle != null) ...[
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            subtitle!,
+            style: AppTypography.bodySmall(context, color: tokens.textMuted),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+String _notesViewModeLabel(
+  CreativeStudioLocalizations copy,
+  NotesDefaultViewMode mode,
+) => switch (mode) {
+  NotesDefaultViewMode.editing => copy.settingsViewModeEditing,
+  NotesDefaultViewMode.reading => copy.settingsViewModeReading,
+  NotesDefaultViewMode.split => copy.settingsViewModeSplit,
+};

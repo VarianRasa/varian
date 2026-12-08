@@ -11,6 +11,7 @@ import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_note_project_scope.dart';
 import 'package:varian/features/notes/data/notes_import_service.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
 import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/domain/workspace_note_version.dart';
@@ -77,6 +78,8 @@ class WorkspaceNoteRepository {
       'id, owner_user_id, project_id, parent_folder_id, name, sort_order, created_at, updated_at';
   static const _templateColumns =
       'id, owner_user_id, created_by, project_id, title, markdown_content, revision, created_at, updated_at';
+  static const _bookmarkColumns =
+      'id, note_id, bookmark_type, fragment, block_id, label, search_query, created_at';
   final SupabaseClient _client;
 
   String _requireAccount(String? expectedAccountId) {
@@ -1027,6 +1030,97 @@ class WorkspaceNoteRepository {
         )
         .toList(growable: false);
   }
+
+  Future<List<WorkspaceNoteBookmark>> listBookmarks({
+    String? expectedAccountId,
+  }) async {
+    final accountId = _requireAccount(expectedAccountId);
+    final rows = await _client
+        .from('workspace_note_bookmarks')
+        .select(_bookmarkColumns)
+        .eq('user_id', accountId)
+        .order('created_at', ascending: true);
+    _requireAccount(accountId);
+    return rows
+        .map((row) => _bookmarkFromRow(row))
+        .whereType<WorkspaceNoteBookmark>()
+        .toList(growable: false);
+  }
+
+  Future<WorkspaceNoteBookmark> setBookmark({
+    required WorkspaceNoteBookmark bookmark,
+    String? expectedAccountId,
+  }) async {
+    final accountId = _requireAccount(expectedAccountId);
+    if (!bookmark.isValid) {
+      throw ArgumentError.value(bookmark, 'bookmark', 'Invalid bookmark.');
+    }
+    final noteId = bookmark.noteId;
+    if (noteId != null) {
+      final note = await _client
+          .from('workspace_notes')
+          .select('id')
+          .eq('id', noteId)
+          .isFilter('deleted_at', null)
+          .maybeSingle();
+      _requireAccount(accountId);
+      if (note == null) throw StateError('The bookmarked note is unavailable.');
+    }
+    final row = await _client
+        .from('workspace_note_bookmarks')
+        .upsert({
+          'id': bookmark.id,
+          'user_id': accountId,
+          'note_id': noteId,
+          'bookmark_type': bookmark.type.name,
+          'fragment': bookmark.type == WorkspaceNoteBookmarkType.heading
+              ? bookmark.fragment
+              : null,
+          'block_id': bookmark.type == WorkspaceNoteBookmarkType.block
+              ? bookmark.blockId
+              : null,
+          'label': bookmark.label,
+          'search_query': bookmark.type == WorkspaceNoteBookmarkType.search
+              ? bookmark.searchQuery
+              : null,
+          'identity_key': bookmark.identityKey,
+          if (bookmark.createdAt != null)
+            'created_at': bookmark.createdAt!.toUtc().toIso8601String(),
+        }, onConflict: 'user_id,identity_key')
+        .select(_bookmarkColumns)
+        .single();
+    _requireAccount(accountId);
+    final stored = _bookmarkFromRow(row);
+    if (stored == null || stored.identityKey != bookmark.identityKey) {
+      throw StateError('The bookmark could not be saved.');
+    }
+    return stored;
+  }
+
+  Future<void> removeBookmark({
+    required String bookmarkId,
+    String? expectedAccountId,
+  }) async {
+    final accountId = _requireAccount(expectedAccountId);
+    await _client
+        .from('workspace_note_bookmarks')
+        .delete()
+        .eq('user_id', accountId)
+        .eq('id', bookmarkId);
+    _requireAccount(accountId);
+  }
+
+  WorkspaceNoteBookmark? _bookmarkFromRow(Map<String, dynamic> row) =>
+      WorkspaceNoteBookmark.tryFromJson({
+        'id': row['id'],
+        'type': row['bookmark_type'],
+        'noteId': row['note_id'],
+        'fragment': row['fragment'],
+        'blockId': row['block_id'],
+        'label': row['label'],
+        'searchQuery': row['search_query'],
+        'createdAt': row['created_at'],
+      });
 
   Future<String?> setNoteProject({
     required String noteId,

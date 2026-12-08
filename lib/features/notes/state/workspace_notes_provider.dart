@@ -15,6 +15,7 @@ import 'package:varian/features/notes/state/notes_offline_provider.dart';
 import 'package:varian/features/notes/domain/note_crdt_document.dart';
 import 'package:varian/features/notes/domain/note_crdt_operation.dart';
 import 'package:uuid/uuid.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_note_version.dart';
@@ -113,6 +114,26 @@ final workspacePinnedNotesProvider =
       }
       final repository = ref.watch(workspaceNoteRepositoryProvider);
       return repository.listPinnedNotes(expectedAccountId: accountId);
+    });
+
+final workspaceBookmarksProvider =
+    FutureProvider.family<List<WorkspaceNoteBookmark>, String>((
+      ref,
+      accountId,
+    ) {
+      final auth = ref.watch(authUserProvider);
+      final localOnly = ref.watch(notesLocalOnlyModeProvider);
+      if (!_matchesNotesScope(
+        accountId,
+        auth.asData?.value,
+        localOnly: localOnly,
+      )) {
+        return Future.error(
+          StateError('The signed-in account changed during this action.'),
+        );
+      }
+      final repository = ref.watch(workspaceNoteRepositoryProvider);
+      return repository.listBookmarks(expectedAccountId: accountId);
     });
 
 final workspaceNotesProvider =

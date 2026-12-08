@@ -508,6 +508,52 @@ class CreativeStudioLocalizations {
   String get settingsIntegrationsEmptyDescription => isIndonesian
       ? 'Pengaturan integrasi tidak tersedia di bagian ini.'
       : 'Integration settings are not available in this section.';
+  String get settingsNotes => isIndonesian ? 'Catatan' : 'Notes';
+  String get settingsNotesDescription => isIndonesian
+      ? 'Atur mode tampilan awal dan panel samping untuk workspace catatan.'
+      : 'Set the default view mode and side panels for the notes workspace.';
+  String get settingsDefaultViewMode =>
+      isIndonesian ? 'Mode tampilan awal' : 'Default view mode';
+  String get settingsDefaultViewModeDescription => isIndonesian
+      ? 'Pilih cara catatan terbuka saat pertama kali dibuka.'
+      : 'Choose how notes open the first time.';
+  String get settingsViewModeEditing =>
+      isIndonesian ? 'Penyuntingan' : 'Editing';
+  String get settingsViewModeReading => isIndonesian ? 'Membaca' : 'Reading';
+  String get settingsViewModeSplit => isIndonesian ? 'Terbagi' : 'Split';
+  String get settingsStartWithLeftSidebar => isIndonesian
+      ? 'Mulai dengan panel kiri terbuka'
+      : 'Start with left sidebar open';
+  String get settingsStartWithLeftSidebarDescription => isIndonesian
+      ? 'Tampilkan panel file dan pencarian saat workspace catatan dibuka.'
+      : 'Show the files and search panel when the notes workspace opens.';
+  String get settingsStartWithRightSidebar => isIndonesian
+      ? 'Mulai dengan panel kanan terbuka'
+      : 'Start with right sidebar open';
+  String get settingsStartWithRightSidebarDescription => isIndonesian
+      ? 'Tampilkan panel backlink dan tautan saat workspace catatan dibuka.'
+      : 'Show the backlinks and links panel when the notes workspace opens.';
+  String get settingsSortAlphabeticalByDefault => isIndonesian
+      ? 'Urutkan alfabetis secara awal'
+      : 'Sort alphabetically by default';
+  String get settingsSortAlphabeticalByDefaultDescription => isIndonesian
+      ? 'Urutkan daftar file secara alfabetis, bukan berdasarkan perubahan terbaru.'
+      : 'List files alphabetically instead of by most recent change.';
+  String get settingsNotesTemplates => isIndonesian ? 'Template' : 'Templates';
+  String get settingsNotesTemplatesDescription => isIndonesian
+      ? 'Kelola template catatan untuk catatan baru.'
+      : 'Manage note templates for new notes.';
+  String get settingsNotesGraph =>
+      isIndonesian ? 'Graf pengetahuan' : 'Knowledge graph';
+  String get settingsNotesGraphDescription => isIndonesian
+      ? 'Lihat relasi antarcatatan sebagai graf.'
+      : 'See relationships between notes as a graph.';
+  String get settingsNotesQuickLinks =>
+      isIndonesian ? 'Jalan pintas' : 'Quick links';
+  String get settingsNotesTrash => isIndonesian ? 'Sampah' : 'Trash';
+  String get settingsNotesTrashDescription => isIndonesian
+      ? 'Pulihkan atau hapus permanen catatan yang terhapus.'
+      : 'Restore or permanently delete deleted notes.';
   String get settingsColorThemeTitle =>
       isIndonesian ? 'Tema warna' : 'Color Theme';
   String get settingsColorThemeDescription => isIndonesian

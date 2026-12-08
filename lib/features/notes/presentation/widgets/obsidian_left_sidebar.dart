@@ -4,6 +4,7 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
@@ -35,6 +36,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
     required this.sortAlphabetical,
     required this.onToggleSort,
     required this.query,
+    required this.searchController,
     required this.onQueryChanged,
     required this.selectedTag,
     required this.onTagSelected,
@@ -44,6 +46,11 @@ class ObsidianLeftSidebar extends ConsumerWidget {
     required this.onExportVault,
     required this.onOpenTemplates,
     required this.onOpenTrash,
+    required this.bookmarks,
+    required this.onOpenBookmarkNote,
+    required this.onRestoreSearchBookmark,
+    required this.onRemoveBookmark,
+    required this.onBookmarkSearch,
     this.resolveIds,
     super.key,
   });
@@ -68,6 +75,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
   final bool sortAlphabetical;
   final VoidCallback onToggleSort;
   final String query;
+  final TextEditingController searchController;
   final ValueChanged<String> onQueryChanged;
   final String? selectedTag;
   final ValueChanged<String?> onTagSelected;
@@ -77,6 +85,11 @@ class ObsidianLeftSidebar extends ConsumerWidget {
   final VoidCallback? onExportVault;
   final VoidCallback onOpenTemplates;
   final VoidCallback onOpenTrash;
+  final AsyncValue<List<WorkspaceNoteBookmark>> bookmarks;
+  final void Function(String noteId, String? fragment) onOpenBookmarkNote;
+  final ValueChanged<WorkspaceNoteBookmark> onRestoreSearchBookmark;
+  final ValueChanged<WorkspaceNoteBookmark> onRemoveBookmark;
+  final void Function(String query, String? selectedTag) onBookmarkSearch;
   final Set<String>? resolveIds;
 
   Future<void> _createFolder(
@@ -268,11 +281,26 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                 AppSpacing.sm,
                 AppSpacing.xs,
               ),
-              child: UiTextField(
-                key: const ValueKey('notes-workspace-search'),
-                prefix: const Icon(shadcn.LucideIcons.search),
-                hint: 'Search… (path: file: tag: [property])',
-                onChanged: onQueryChanged,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: UiTextField(
+                      key: const ValueKey('notes-workspace-search'),
+                      controller: searchController,
+                      prefix: const Icon(shadcn.LucideIcons.search),
+                      hint: 'Search… (path: file: tag: [property])',
+                      onChanged: onQueryChanged,
+                    ),
+                  ),
+                  if (query.trim().isNotEmpty)
+                    UiIconButton(
+                      key: const ValueKey('notes-bookmark-search-action'),
+                      tooltip: 'Bookmark this search',
+                      icon: shadcn.LucideIcons.bookmark,
+                      size: UiButtonSize.sm,
+                      onPressed: () => onBookmarkSearch(query, selectedTag),
+                    ),
+                ],
               ),
             ),
             if (index.tags.isNotEmpty)
@@ -336,10 +364,14 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                       child: _BookmarksTab(
                         accountId: accountId,
                         pinnedNotes: pinnedNotes,
+                        bookmarks: bookmarks,
                         scopedNotes: scopedNotes,
                         selectedNoteId: selectedNoteId,
                         folderItems: folderItems,
                         onOpenNote: onOpenNote,
+                        onOpenBookmarkNote: onOpenBookmarkNote,
+                        onRestoreSearchBookmark: onRestoreSearchBookmark,
+                        onRemoveBookmark: onRemoveBookmark,
                       ),
                     ),
                   ),
@@ -1024,22 +1056,57 @@ class _BookmarksTab extends StatelessWidget {
   const _BookmarksTab({
     required this.accountId,
     required this.pinnedNotes,
+    required this.bookmarks,
     required this.scopedNotes,
     required this.selectedNoteId,
     required this.folderItems,
     required this.onOpenNote,
+    required this.onOpenBookmarkNote,
+    required this.onRestoreSearchBookmark,
+    required this.onRemoveBookmark,
   });
 
   final String? accountId;
   final AsyncValue<List<WorkspaceNote>> pinnedNotes;
+  final AsyncValue<List<WorkspaceNoteBookmark>> bookmarks;
   final List<WorkspaceNote> scopedNotes;
   final String? selectedNoteId;
   final List<WorkspaceNoteFolder> folderItems;
   final ValueChanged<String> onOpenNote;
+  final void Function(String noteId, String? fragment) onOpenBookmarkNote;
+  final ValueChanged<WorkspaceNoteBookmark> onRestoreSearchBookmark;
+  final ValueChanged<WorkspaceNoteBookmark> onRemoveBookmark;
+
+  IconData _iconFor(WorkspaceNoteBookmark bookmark) => switch (bookmark.type) {
+    WorkspaceNoteBookmarkType.file => shadcn.LucideIcons.fileText,
+    WorkspaceNoteBookmarkType.heading => shadcn.LucideIcons.type,
+    WorkspaceNoteBookmarkType.block => shadcn.LucideIcons.squareDashed,
+    WorkspaceNoteBookmarkType.search => shadcn.LucideIcons.search,
+  };
+
+  String _subtitleFor(
+    WorkspaceNoteBookmark bookmark,
+    Map<String, WorkspaceNote> notesById,
+  ) {
+    if (bookmark.type == WorkspaceNoteBookmarkType.search) {
+      return bookmark.searchQuery ?? bookmark.label;
+    }
+    final noteTitle = bookmark.noteId != null
+        ? notesById[bookmark.noteId!]?.title
+        : null;
+    if (bookmark.type == WorkspaceNoteBookmarkType.file) {
+      return noteTitle ?? bookmark.label;
+    }
+    if (noteTitle == null || noteTitle.isEmpty) return bookmark.label;
+    return noteTitle;
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final notesById = {for (final note in scopedNotes) note.id: note};
+    final richBookmarks =
+        bookmarks.valueOrNull ?? const <WorkspaceNoteBookmark>[];
     return pinnedNotes.when(
       loading: () => Padding(
         padding: const EdgeInsets.all(AppSpacing.lg),
@@ -1064,7 +1131,7 @@ class _BookmarksTab extends StatelessWidget {
         final visible = items
             .where((n) => scopedIds.contains(n.id))
             .toList(growable: false);
-        if (visible.isEmpty) {
+        if (visible.isEmpty && richBookmarks.isEmpty) {
           return Padding(
             padding: const EdgeInsets.all(AppSpacing.lg),
             child: Text(
@@ -1092,6 +1159,84 @@ class _BookmarksTab extends StatelessWidget {
                 onSecondaryTap: () => onOpenNote(note.id),
                 rowKey: ValueKey('bookmark-note-${note.id}'),
               ),
+            if (richBookmarks.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.sm,
+                  AppSpacing.md,
+                  AppSpacing.xs,
+                ),
+                child: Text(
+                  'Bookmarks',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                ),
+              ),
+              for (final bookmark in richBookmarks)
+                AppInteractiveRow(
+                  key: ValueKey('rich-bookmark-${bookmark.id}'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.xs,
+                  ),
+                  onTap: () {
+                    final noteId = bookmark.noteId;
+                    if (bookmark.type == WorkspaceNoteBookmarkType.search) {
+                      onRestoreSearchBookmark(bookmark);
+                    } else if (noteId != null) {
+                      onOpenBookmarkNote(
+                        noteId,
+                        bookmark.type == WorkspaceNoteBookmarkType.heading
+                            ? bookmark.fragment
+                            : bookmark.type == WorkspaceNoteBookmarkType.block
+                            ? '^${bookmark.blockId}'
+                            : null,
+                      );
+                    }
+                  },
+                  child: Row(
+                    children: [
+                      Icon(
+                        _iconFor(bookmark),
+                        size: 13,
+                        color: tokens.textMuted,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              bookmark.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: tokens.text),
+                            ),
+                            Text(
+                              _subtitleFor(bookmark, notesById),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(color: tokens.textMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      UiIconButton(
+                        key: ValueKey('rich-bookmark-remove-${bookmark.id}'),
+                        tooltip: 'Remove bookmark',
+                        icon: shadcn.LucideIcons.x,
+                        size: UiButtonSize.sm,
+                        onPressed: () => onRemoveBookmark(bookmark),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ],
         );
       },
