@@ -14,7 +14,6 @@ import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_editor_host.dart';
-import 'package:varian/features/canvas/presentation/widgets/todo_list_editor_modal.dart';
 import 'package:varian/features/history/history_provider.dart';
 import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
@@ -978,21 +977,14 @@ void main() {
       findsNothing,
     );
     expect(find.byType(LayersPanel), findsOneWidget);
-    expect(find.byType(InspectorPanel), findsOneWidget);
+    expect(find.byType(InspectorPanel), findsNothing);
     final compactLayersRect = tester.getRect(find.byType(LayersPanel));
-    final compactInspectorRect = tester.getRect(find.byType(InspectorPanel));
-    for (final panelRect in [compactLayersRect, compactInspectorRect]) {
-      expect(panelRect.left, greaterThanOrEqualTo(0));
-      expect(panelRect.right, lessThanOrEqualTo(420));
-      expect(panelRect.top, greaterThanOrEqualTo(0));
-      expect(panelRect.bottom, lessThanOrEqualTo(900));
-      expect(panelRect.width, greaterThan(0));
-      expect(panelRect.height, greaterThan(0));
-    }
-    expect(
-      compactLayersRect.bottom,
-      lessThanOrEqualTo(compactInspectorRect.top),
-    );
+    expect(compactLayersRect.left, greaterThanOrEqualTo(0));
+    expect(compactLayersRect.right, lessThanOrEqualTo(420));
+    expect(compactLayersRect.top, greaterThanOrEqualTo(0));
+    expect(compactLayersRect.bottom, lessThanOrEqualTo(900));
+    expect(compactLayersRect.width, greaterThan(0));
+    expect(compactLayersRect.height, greaterThan(0));
 
     final objectTreeToggle = find.byKey(
       const ValueKey('nested-toggle-object-tree'),
@@ -1007,13 +999,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(
-      find.descendant(
-        of: inspectorToggle,
-        matching: find.byType(SidebarPanelToggleIcon),
-      ),
-      findsOneWidget,
-    );
+    expect(inspectorToggle, findsNothing);
 
     await tester.tap(objectTreeToggle);
     await tester.pumpAndSettle();
@@ -1022,14 +1008,6 @@ void main() {
     await tester.tap(objectTreeToggle);
     await tester.pumpAndSettle();
     expect(find.byType(LayersPanel), findsOneWidget);
-
-    await tester.tap(inspectorToggle);
-    await tester.pumpAndSettle();
-    expect(find.byType(InspectorPanel), findsNothing);
-
-    await tester.tap(inspectorToggle);
-    await tester.pumpAndSettle();
-    expect(find.byType(InspectorPanel), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1253,7 +1231,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('nested board opens the full tasks editor', (tester) async {
+  testWidgets('nested board edits and saves its inline task list', (
+    tester,
+  ) async {
     final saved = await _pumpNestedBoard(tester, [
       CanvasNode(
         id: 'tasks-1',
@@ -1273,22 +1253,23 @@ void main() {
       find.byKey(const ValueKey('canvas-render-stack')),
     );
     await _doubleTap(tester, canvas.topLeft + const Offset(120, 120));
-    expect(find.byType(TodoListEditorModal), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(TodoListEditorModal),
-        matching: find.byType(UiSelect<TodoPriority>),
-      ),
-      findsOneWidget,
-    );
-    final field = find.byWidgetPredicate(
-      (widget) =>
-          widget is UiTextField &&
-          widget.hint == 'Add a new task and press Enter...',
-    );
+    const editorKey = ValueKey('todo-inline-editor-tasks-1');
+    expect(find.byKey(editorKey), findsOneWidget);
+    await tester.drag(find.byKey(editorKey), const Offset(0, -500));
+    await tester.pumpAndSettle();
+
+    final field = find.byKey(const ValueKey('todo-inline-new-item'));
     await tester.enterText(field, 'Second task');
-    await tester.tap(find.bySemanticsLabel('Add task'));
+    await tester.tap(find.byTooltip('Add task'));
     await tester.pump(const Duration(milliseconds: 150));
+    final saveButton = find.descendant(
+      of: find.byKey(editorKey),
+      matching: find.widgetWithText(UiButton, 'Save'),
+    );
+    await tester.ensureVisible(saveButton);
+    await tester.pumpAndSettle();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
 
     final payload = saved.value!.payload as NestedBoardPayload;
     final tasks = payload.subNodes.single.payload as TodoListPayload;
@@ -1326,6 +1307,14 @@ void main() {
     await tester.enterText(field, 'Second card');
     await tester.tap(find.text('Add Card').last);
     await tester.pump(const Duration(milliseconds: 150));
+    final saveButton = find.descendant(
+      of: find.byType(ColumnCardEditorModal),
+      matching: find.widgetWithText(UiButton, 'Save'),
+    );
+    await tester.ensureVisible(saveButton);
+    await tester.pumpAndSettle();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
 
     final payload = saved.value!.payload as NestedBoardPayload;
     final kanban = payload.subNodes.single.payload as ColumnPayload;

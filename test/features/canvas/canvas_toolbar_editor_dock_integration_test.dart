@@ -132,7 +132,7 @@ void main() {
   );
 
   testWidgets(
-    'double-clicking a CodeBlock node opens its editor in the docked panel and Close dismisses it',
+    'double-clicking a CodeBlock node opens an editor inside the card',
     (tester) async {
       final codeNode = CanvasNode(
         id: 'dock-code-node',
@@ -147,46 +147,76 @@ void main() {
           code: 'void main() {}',
         ),
       );
-      await pumpCanvasSurface(tester, initialNodes: [codeNode]);
+      final container = await pumpCanvasSurface(
+        tester,
+        initialNodes: [codeNode],
+      );
 
       await doubleTapNode(tester, 'dock-code-node');
 
-      final dockFinder = find.byKey(
-        const ValueKey('canvas-toolbar-editor-dock'),
+      final inlineEditor = find.byKey(
+        const ValueKey('code-block-inline-editor-dock-code-node'),
       );
-      expect(dockFinder, findsOneWidget);
+      expect(inlineEditor, findsOneWidget);
+      expect(find.byType(CodeBlockEditorDialog), findsNothing);
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('canvas-toolbar-editor-dock-header')),
-          matching: find.text('Code Block'),
-        ),
-        findsOneWidget,
+        find.byKey(const ValueKey('canvas-toolbar-editor-dock')),
+        findsNothing,
       );
-      expect(
-        find.descendant(
-          of: dockFinder,
-          matching: find.byType(CodeBlockEditorDialog),
-        ),
-        findsOneWidget,
+      await tester.enterText(
+        find.byKey(const ValueKey('code-block-inline-title-field')),
+        'Updated snippet',
       );
-      expect(
-        Navigator.of(tester.element(find.byType(CanvasEditorSurface))).canPop(),
-        isFalse,
+      await tester.enterText(
+        find.byKey(const ValueKey('code-block-inline-code-field')),
+        'void main() { print("Updated"); }',
       );
-
-      await tester.tap(
-        find.byKey(const ValueKey('canvas-toolbar-editor-dock-close')),
-      );
+      await tester.tap(find.byTooltip('Save Code'));
       await tester.pumpAndSettle();
 
-      expect(dockFinder, findsNothing);
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-editor-dock-empty')),
-        findsOneWidget,
-      );
+      expect(inlineEditor, findsNothing);
+      final savedPayload =
+          container.read(documentNodesProvider).single.payload
+              as CodeBlockPayload;
+      expect(savedPayload.title, 'Updated snippet');
+      expect(savedPayload.code, 'void main() { print("Updated"); }');
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Edit Code toolbar button edits directly inside the card', (
+    tester,
+  ) async {
+    final codeNode = CanvasNode(
+      id: 'toolbar-inline-code-node',
+      type: NodeType.codeBlock,
+      x: 120,
+      y: 120,
+      width: 320,
+      height: 200,
+      payload: CodeBlockPayload(code: 'final answer = 42;'),
+    );
+    final container = await pumpCanvasSurface(tester, initialNodes: [codeNode]);
+    container.read(selectionProvider.notifier).select(codeNode.id);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Edit Code'), findsOneWidget);
+    await tester.tap(find.byTooltip('Edit Code'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(
+        const ValueKey('code-block-inline-editor-toolbar-inline-code-node'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('canvas-toolbar-editor-dock')),
+      findsNothing,
+    );
+    await tester.tap(find.byTooltip('Cancel Code Edit'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'double-clicking a DrawingPaper node shows Expand Full Screen and expands to DrawingStudioScreen',
@@ -240,18 +270,18 @@ void main() {
   testWidgets(
     'switching active tool away from select dismisses an open docked panel',
     (tester) async {
-      final codeNode = CanvasNode(
+      final paperNode = CanvasNode(
         id: 'dock-tool-switch-node',
-        type: NodeType.codeBlock,
+        type: NodeType.drawingPaper,
         x: 120,
         y: 120,
         width: 320,
-        height: 200,
-        payload: CodeBlockPayload(code: 'final x = 1;'),
+        height: 240,
+        payload: DrawingPaperPayload(),
       );
       final container = await pumpCanvasSurface(
         tester,
-        initialNodes: [codeNode],
+        initialNodes: [paperNode],
       );
 
       await doubleTapNode(tester, 'dock-tool-switch-node');
@@ -274,7 +304,7 @@ void main() {
   );
 
   testWidgets(
-    'double-tapping a locked CodeBlock node does not open the docked editor',
+    'double-tapping a locked CodeBlock node does not start inline editing',
     (tester) async {
       final lockedCodeNode = CanvasNode(
         id: 'dock-locked-code-node',
@@ -301,6 +331,12 @@ void main() {
       expect(
         find.byKey(const ValueKey('canvas-toolbar-editor-dock-empty')),
         findsOneWidget,
+      );
+      expect(
+        find.byKey(
+          const ValueKey('code-block-inline-editor-dock-locked-code-node'),
+        ),
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
     },

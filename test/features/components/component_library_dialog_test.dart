@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show SurfaceCard;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/node.dart';
@@ -254,9 +255,16 @@ void main() {
 
     final entry = find.byKey(const ValueKey('component-entry-button'));
     final tokens = Theme.of(tester.element(entry)).extension<AppTokens>()!;
-    final dialog = tester.widget<Dialog>(find.byType(Dialog));
-    final dialogShape = dialog.shape! as RoundedRectangleBorder;
-    expect(dialogShape.borderRadius, BorderRadius.circular(AppRadius.dialog));
+    expect(find.byType(UiDialog), findsOneWidget);
+    final dialogSurface = tester.widget<SurfaceCard>(
+      find
+          .descendant(
+            of: find.byType(UiDialog),
+            matching: find.byType(SurfaceCard),
+          )
+          .first,
+    );
+    expect(dialogSurface.borderRadius, BorderRadius.circular(AppRadius.dialog));
     final surface = tester.widget<UiSurface>(entry);
     final actions = tester.widget<Wrap>(
       find.descendant(of: entry, matching: find.byType(Wrap)),

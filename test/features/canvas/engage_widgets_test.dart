@@ -118,6 +118,7 @@ void main() {
   group('AlignmentScalePayload', () {
     test('provides defaults and round-trips through JSON', () {
       final defaults = AlignmentScalePayload();
+      expect(defaults.title, 'Alignment Scale');
       expect(defaults.prompt, 'How aligned are we?');
       expect(defaults.minLabel, 'Strongly Disagree');
       expect(defaults.maxLabel, 'Strongly Agree');
@@ -125,6 +126,7 @@ void main() {
       expect(defaults.averagePosition, isNull);
 
       final custom = AlignmentScalePayload(
+        title: 'Q4 Alignment',
         prompt: 'Confidence in Q4 launch?',
         minLabel: 'Low',
         maxLabel: 'High',
@@ -139,6 +141,7 @@ void main() {
       expect(decoded, isA<AlignmentScalePayload>());
       final roundTrip = decoded as AlignmentScalePayload;
 
+      expect(roundTrip.title, 'Q4 Alignment');
       expect(roundTrip.prompt, 'Confidence in Q4 launch?');
       expect(roundTrip.minLabel, 'Low');
       expect(roundTrip.maxLabel, 'High');
@@ -167,6 +170,36 @@ void main() {
       // Non-finite values are clamped safely to 0.5
       final pNaN = p4.withMarker('dave', double.nan);
       expect(pNaN.markersByUser['dave'], 0.5);
+    });
+
+    test('supports adding and removing independent scale questions', () {
+      final first = AlignmentScalePayload(
+        prompt: 'Team confidence?',
+      ).withMarker('alice', 0.25);
+      final multi = first.addQuestion(
+        id: 'q2',
+        prompt: 'Delivery confidence?',
+        minLabel: 'Low',
+        maxLabel: 'High',
+      );
+
+      expect(multi.questions, hasLength(2));
+      expect(multi.activeQuestionId, 'q2');
+      expect(multi.prompt, 'Delivery confidence?');
+      expect(multi.markersByUser, isEmpty);
+      expect(
+        multi.setActiveQuestion('question-1').markersByUser['alice'],
+        0.25,
+      );
+
+      final roundTrip = AlignmentScalePayload.fromJson(multi.toJson());
+      expect(roundTrip.questions, hasLength(2));
+      expect(roundTrip.activeQuestionId, 'q2');
+      expect(
+        roundTrip.setActiveQuestion('question-1').markersByUser['alice'],
+        0.25,
+      );
+      expect(roundTrip.removeQuestion('q2').questions, hasLength(1));
     });
 
     test('clone() produces an independent copy', () {
@@ -313,6 +346,24 @@ void main() {
           ),
         );
         expect(() => _paintNode(populatedScale), returnsNormally);
+
+        final multiScale = CanvasNode(
+          id: 'align-multi',
+          type: NodeType.alignmentScale,
+          x: 0,
+          y: 0,
+          width: 420,
+          height: 260,
+          payload: populatedScale.payload is AlignmentScalePayload
+              ? (populatedScale.payload as AlignmentScalePayload).addQuestion(
+                  id: 'q2',
+                  prompt: 'How prepared are we?',
+                  minLabel: 'Not yet',
+                  maxLabel: 'Ready',
+                )
+              : AlignmentScalePayload(),
+        );
+        expect(() => _paintNode(multiScale), returnsNormally);
       },
     );
 

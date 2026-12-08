@@ -128,15 +128,6 @@ void main() {
         payload: AlignmentScalePayload(),
       ),
       CanvasNode(
-        id: 'n-spinner',
-        type: NodeType.spinnerWheel,
-        x: 0,
-        y: 0,
-        width: 280,
-        height: 280,
-        payload: SpinnerWheelPayload(),
-      ),
-      CanvasNode(
         id: 'n-aiflow',
         type: NodeType.aiFlowNode,
         x: 0,

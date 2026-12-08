@@ -11,7 +11,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/media_timeline.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/document_asset.dart';
@@ -295,25 +294,16 @@ void main() {
   }
 
   Future<void> openImageTool(WidgetTester tester) async {
-    final devMediaMode = find.bySemanticsLabel('Dev & Media tools');
-    if (devMediaMode.evaluate().isNotEmpty) {
-      await tester.tap(devMediaMode);
-    } else {
-      await tester.tap(find.byKey(const ValueKey('canvas-toolbar-mode-menu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Dev & Media').last);
-    }
-    await tester.pumpAndSettle();
-    final imageTool = find.bySemanticsLabel('Image Asset (I)');
-    await tester.ensureVisible(imageTool);
-    await tester.tap(imageTool);
-    await tester.pump(AppMotion.settle);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CanvasEditorSurface)),
+    );
+    container.read(activeToolProvider.notifier).setTool(CanvasTool.image);
     await tester.pump();
     await tester.runAsync(() async {
       await tester.tap(find.byKey(const ValueKey('canvas-pointer-surface')));
       await Future<void>.delayed(const Duration(milliseconds: 100));
     });
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
   }
 
   testWidgets(
@@ -906,6 +896,18 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 400));
 
+      // Placement spawns an empty universal card immediately without blocking.
+      final initialNodes = container.read(documentNodesProvider);
+      expect(initialNodes, hasLength(1));
+      expect((initialNodes.single.payload as FilePayload).fileName, isEmpty);
+
+      final uploadButton = find.byKey(
+        const ValueKey('universal-card-upload-file'),
+      );
+      expect(uploadButton, findsOneWidget);
+      await tester.tap(uploadButton);
+      await tester.pump(const Duration(milliseconds: 400));
+
       sync.accountId = 'toolbar-file-account-after';
       picker.complete(
         AssetPickerResult(
@@ -913,9 +915,11 @@ void main() {
           bytes: Uint8List.fromList(<int>[1, 2, 3]),
         ),
       );
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
-      expect(container.read(documentNodesProvider), isEmpty);
+      final afterNodes = container.read(documentNodesProvider);
+      expect(afterNodes, hasLength(1));
+      expect((afterNodes.single.payload as FilePayload).fileName, isEmpty);
       expect(container.read(documentAssetsProvider).entries, isEmpty);
     },
   );
@@ -954,9 +958,14 @@ void main() {
       );
       await tester.tapAt(canvas.center);
       await tester.pump(const Duration(milliseconds: 400));
-      container.read(activeToolProvider.notifier).setTool(CanvasTool.fileCard);
-      await tester.pump();
-      await tester.tapAt(canvas.center + const Offset(20, 20));
+
+      final uploadButton = find.byKey(
+        const ValueKey('universal-card-upload-file'),
+      );
+      expect(uploadButton, findsOneWidget);
+      await tester.tap(uploadButton);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(uploadButton);
       await tester.pump(const Duration(milliseconds: 400));
 
       firstPicker.complete(
@@ -965,8 +974,13 @@ void main() {
           bytes: Uint8List.fromList(<int>[1, 2, 3]),
         ),
       );
-      await tester.pump();
-      expect(container.read(documentNodesProvider), isEmpty);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        (container.read(documentNodesProvider).single.payload as FilePayload)
+            .fileName,
+        isEmpty,
+      );
+      expect(container.read(documentAssetsProvider).entries, isEmpty);
 
       secondPicker.complete(
         AssetPickerResult(
@@ -974,12 +988,13 @@ void main() {
           bytes: Uint8List.fromList(<int>[4, 5, 6]),
         ),
       );
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
       final nodes = container.read(documentNodesProvider);
       expect(nodes, hasLength(1));
       final node = nodes.single;
       expect(node.type, NodeType.fileCard);
+      expect((node.payload as FilePayload).fileName, 'current.txt');
       expect((node.payload as FilePayload).assetId, node.id);
       expect(container.read(documentAssetsProvider)[node.id], isNotNull);
     },
@@ -1016,6 +1031,11 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 400));
 
+      await tester.tap(
+        find.byKey(const ValueKey('universal-card-upload-file')),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+
       await tester.pumpWidget(const SizedBox.shrink());
       picker.complete(
         AssetPickerResult(
@@ -1023,9 +1043,12 @@ void main() {
           bytes: Uint8List.fromList(<int>[1, 2, 3]),
         ),
       );
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
-      expect(container.read(documentNodesProvider), isEmpty);
+      final afterNodes = container.read(documentNodesProvider);
+      expect(afterNodes, hasLength(1));
+      expect((afterNodes.single.payload as FilePayload).fileName, isEmpty);
+      expect(container.read(documentAssetsProvider).entries, isEmpty);
     },
   );
 
@@ -1060,6 +1083,11 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 400));
 
+      await tester.tap(
+        find.byKey(const ValueKey('universal-card-upload-file')),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+
       await pumpSurface(
         tester,
         container,
@@ -1073,9 +1101,65 @@ void main() {
           bytes: Uint8List.fromList(<int>[1, 2, 3]),
         ),
       );
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final afterNodes = container.read(documentNodesProvider);
+      expect(afterNodes, hasLength(1));
+      expect((afterNodes.single.payload as FilePayload).fileName, isEmpty);
+      expect(container.read(documentAssetsProvider).entries, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'discards a universal upload completion if the target card was deleted',
+    (tester) async {
+      final picker = Completer<AssetPickerResult?>();
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final panelController = CanvasEditorPanelController(
+        initialShowInspector: false,
+      );
+      addTearDown(panelController.dispose);
+      final services = toolbarServices(
+        pickAnyFile: ({String? projectId}) => picker.future,
+        fileArtifactStore: MemoryFileArtifactStore(),
+      );
+
+      await pumpSurface(
+        tester,
+        container,
+        projectId: 'toolbar-file-deleted-project',
+        services: services,
+        panelController: panelController,
+      );
+      container.read(activeToolProvider.notifier).setTool(CanvasTool.fileCard);
       await tester.pump();
+      await tester.tapAt(
+        tester
+            .getRect(find.byKey(const ValueKey('canvas-pointer-surface')))
+            .center,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final spawnedId = container.read(documentNodesProvider).single.id;
+      await tester.tap(
+        find.byKey(const ValueKey('universal-card-upload-file')),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+
+      container.read(documentNodesProvider.notifier).deleteNodes([spawnedId]);
+      await tester.pump(const Duration(milliseconds: 400));
+
+      picker.complete(
+        AssetPickerResult(
+          name: 'orphan.txt',
+          bytes: Uint8List.fromList(<int>[1, 2, 3]),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
 
       expect(container.read(documentNodesProvider), isEmpty);
+      expect(container.read(documentAssetsProvider).entries, isEmpty);
     },
   );
 
@@ -1688,12 +1772,24 @@ void main() {
     await tester.tapAt(canvas.center);
     await tester.pump(const Duration(milliseconds: 400));
 
+    // Placement does not trigger the OS picker until the user clicks upload.
+    expect(pickerCalled, isFalse);
+    final spawned = container.read(documentNodesProvider).single;
+    expect(spawned.type, NodeType.fileCard);
+    expect(spawned.width, 320);
+    expect(spawned.height, 190);
+    expect((spawned.payload as FilePayload).fileName, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey('universal-card-upload-file')));
+    await tester.pump(const Duration(milliseconds: 400));
+
     expect(pickerCalled, isTrue);
     final nodes = container.read(documentNodesProvider);
     expect(nodes, hasLength(1));
     final node = nodes.single;
     expect(node.type, NodeType.fileCard);
     final payload = node.payload as FilePayload;
+    expect(payload.fileName, 'brief.txt');
     expect(payload.assetId, node.id);
     expect(payload.artifactReference, startsWith('varian-file://'));
     expect(container.read(documentAssetsProvider)[node.id], isNotNull);

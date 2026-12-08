@@ -75,6 +75,42 @@ MaterialApp _inspectorTestApp({required Widget child}) => MaterialApp(
 );
 
 void main() {
+  testWidgets('Table Matrix Inspector no longer shows editor controls', (
+    tester,
+  ) async {
+    final table = CanvasNode(
+      id: 'table-inline-edit',
+      type: NodeType.tableGrid,
+      x: 0,
+      y: 0,
+      width: 320,
+      height: 200,
+      payload: TablePayload(name: 'Planning'),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([table]);
+    container.read(selectionProvider.notifier).select(table.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('TABLE MATRIX'), findsNothing);
+    expect(find.text('TABLE APPEARANCE'), findsNothing);
+    expect(find.text('Table Name'), findsNothing);
+    expect(find.text('COLUMNS & TYPES'), findsNothing);
+    expect(
+      find.text('Double-click the card to edit its cells and columns.'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('selected Frame name is editable from the inspector', (
     tester,
   ) async {

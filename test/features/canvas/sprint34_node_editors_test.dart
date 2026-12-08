@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/alignment_scale_inline_editor.dart';
 import 'package:varian/features/canvas/presentation/widgets/sprint34_node_editors.dart';
 
 import '../../test_app.dart';
@@ -113,6 +115,43 @@ void main() {
     );
   });
 
+  group('PollInlineEditor', () {
+    testWidgets('edits question and options inline without a dialog shell', (
+      tester,
+    ) async {
+      var payload = PollPayload(
+        question: 'Team Poll',
+        options: [PollOption(id: 'a', label: 'Option A')],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: testApp(
+            Scaffold(
+              body: SizedBox(
+                width: 420,
+                height: 280,
+                child: PollInlineEditor(
+                  payload: payload,
+                  onChanged: (value) => payload = value,
+                  onSave: () {},
+                  onCancel: () {},
+                ),
+              ),
+            ),
+            data: AppTheme.lightTheme,
+          ),
+        ),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('poll-inline-question')),
+        'Updated poll',
+      );
+      await tester.pump();
+      expect(payload.question, 'Updated poll');
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+  });
+
   group('PollInteractionDialog', () {
     testWidgets(
       'casts a vote on an option, adds a new option, toggles allowMultiple, and saves PollPayload',
@@ -171,6 +210,130 @@ void main() {
         expect(result!.totalVotes, 1);
       },
     );
+  });
+
+  group('AlignmentScaleInlineEditor', () {
+    testWidgets('preserves spaces and caret while parent rebuilds on input', (
+      tester,
+    ) async {
+      var payload = AlignmentScalePayload();
+      await tester.pumpWidget(
+        ProviderScope(
+          child: testApp(
+            Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) => SizedBox(
+                  width: 480,
+                  height: 280,
+                  child: AlignmentScaleInlineEditor(
+                    payload: payload,
+                    currentUserId: 'user-1',
+                    onChanged: (value) => setState(() => payload = value),
+                    onSave: () {},
+                    onCancel: () {},
+                  ),
+                ),
+              ),
+            ),
+            data: AppTheme.darkTheme,
+          ),
+        ),
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('alignment-inline-title')),
+        'Roadmap Alignment',
+      );
+      await tester.pump();
+
+      final field = tester.widget<shadcn.TextField>(
+        find.byType(shadcn.TextField).first,
+      );
+      expect(field.controller!.text, 'Roadmap Alignment');
+      expect(
+        field.controller!.selection.extentOffset,
+        'Roadmap Alignment'.length,
+      );
+      expect(payload.title, 'Roadmap Alignment');
+    });
+
+    testWidgets('updates scale labels and the current user marker', (
+      tester,
+    ) async {
+      AlignmentScalePayload? changed;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: testApp(
+            Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) => SizedBox(
+                  width: 480,
+                  height: 280,
+                  child: AlignmentScaleInlineEditor(
+                    payload: changed ?? AlignmentScalePayload(),
+                    currentUserId: 'user-1',
+                    onChanged: (value) => setState(() => changed = value),
+                    onSave: () {},
+                    onCancel: () {},
+                  ),
+                ),
+              ),
+            ),
+            data: AppTheme.darkTheme,
+          ),
+        ),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('alignment-inline-title')),
+        'Sprint Signals',
+      );
+      await tester.pump();
+      expect(changed?.title, 'Sprint Signals');
+
+      await tester.enterText(
+        find.byKey(const ValueKey('alignment-inline-prompt-question-1')),
+        'Team confidence?',
+      );
+      await tester.pump();
+      expect(changed?.prompt, 'Team confidence?');
+
+      await tester.tap(find.byKey(const ValueKey('alignment-add-question')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('alignment-inline-prompt-question-2')),
+        findsOneWidget,
+      );
+      expect(changed?.questions, hasLength(2));
+      expect(changed?.activeQuestionId, 'question-2');
+      expect(changed?.prompt, 'New question');
+      await tester.tap(
+        find.byKey(const ValueKey('alignment-select-question-question-2')),
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('alignment-inline-prompt-question-2')),
+        'Delivery confidence?',
+      );
+      await tester.pump();
+      expect(changed?.questions.last.prompt, 'Delivery confidence?');
+      expect(changed?.questions.first.prompt, 'Team confidence?');
+
+      await tester.tap(
+        find.byKey(const ValueKey('alignment-select-question-question-1')),
+      );
+      await tester.pump();
+      expect(changed?.prompt, 'Team confidence?');
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('alignment-inline-slider')),
+      );
+      await tester.drag(
+        find.byKey(const ValueKey('alignment-inline-slider')),
+        const Offset(120, 0),
+      );
+      await tester.pump();
+      expect(changed?.markersByUser['user-1'], isNotNull);
+    });
   });
 
   group('AlignmentScaleInteractionDialog', () {
