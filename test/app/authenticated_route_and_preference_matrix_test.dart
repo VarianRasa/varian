@@ -739,7 +739,8 @@ void main() {
 
   group('Available-theme production-router matrix', () {
     final paletteRoutes = <({String location, Type host, bool auth})>[
-      (location: '/', host: LandingScreen, auth: false),
+      (location: '/', host: CanvasScreen, auth: false),
+      (location: '/plus', host: LandingScreen, auth: false),
       (location: '/settings/accessibility', host: SettingsScreen, auth: false),
       (location: '/auth', host: AuthScreen, auth: false),
       (location: '/notes', host: NotesWorkspaceScreen, auth: true),
@@ -790,7 +791,8 @@ void main() {
     ];
     const scales = <double>[1.0, 1.3, 1.5, 2.0];
     final routes = <({String location, Type host})>[
-      (location: '/', host: LandingScreen),
+      (location: '/', host: CanvasScreen),
+      (location: '/plus', host: LandingScreen),
       (location: '/settings/accessibility', host: SettingsScreen),
       (location: '/auth', host: AuthScreen),
     ];

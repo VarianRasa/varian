@@ -23,8 +23,8 @@ void main() {
   });
 
   // The router is a process-global singleton whose location survives
-  // between tests in this file. Reset it to the landing route before each
-  // pump so a previous test's navigation cannot leak into the next one.
+  // between tests in this file. Reset it to the `/plus` landing route before
+  // each pump so a previous test's navigation cannot leak into the next one.
   Future<DurableProjectStore> pumpLanding(
     WidgetTester tester, {
     Size size = const Size(1440, 900),
@@ -53,13 +53,13 @@ void main() {
     await tester.pumpAndSettle();
     final landingCanvas = find.byKey(const ValueKey('landing-live-canvas'));
     if (landingCanvas.evaluate().isEmpty) {
-      GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/');
+      GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/plus');
       await tester.pumpAndSettle();
     }
     return durableStore;
   }
 
-  testWidgets('root route shows the landing with a live canvas and offer', (
+  testWidgets('/plus route shows the landing with a live canvas and offer', (
     tester,
   ) async {
     await pumpLanding(tester);
@@ -135,7 +135,7 @@ void main() {
     expect(tokens.accent, expected.accent);
   });
 
-  testWidgets('start creating hands over to the workspace at /studio', (
+  testWidgets('start creating hands over to the workspace canvas at /', (
     tester,
   ) async {
     await pumpLanding(tester);
@@ -148,6 +148,22 @@ void main() {
     expect(find.byType(CanvasScreen), findsOneWidget);
     expect(find.byKey(const ValueKey('landing-live-canvas')), findsNothing);
     expect(find.text('Untitled Project'), findsOneWidget);
+    final router = GoRouter.of(tester.element(find.byType(CanvasScreen)));
+    expect(router.routeInformationProvider.value.uri.path, '/');
+  });
+
+  testWidgets('root route opens the workspace canvas directly', (tester) async {
+    await pumpLanding(tester);
+    final router = GoRouter.of(tester.element(find.byType(LandingScreen)));
+    router.go('/');
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(LandingScreen), findsNothing);
+    expect(find.byType(CanvasScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('landing-live-canvas')), findsNothing);
+    expect(find.text('Untitled Project'), findsOneWidget);
+    expect(router.routeInformationProvider.value.uri.path, '/');
   });
 
   testWidgets('landing fits a narrow viewport without overflow', (

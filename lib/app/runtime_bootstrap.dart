@@ -329,6 +329,7 @@ class _RuntimeBootstrapState extends ConsumerState<RuntimeBootstrap> {
     final routePath = widget.routeInformation?.value.uri.path;
     final isCanvasRoute =
         routePath == '/' ||
+        routePath == '/plus' ||
         routePath == '/studio' ||
         routePath?.startsWith('/project/') == true;
     final useCanvasSurfacePlacement = isCanvasRoute;
