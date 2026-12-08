@@ -12,6 +12,10 @@ import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/theme_mode_provider.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
+import 'package:varian/features/notes/domain/notes_settings.dart';
+import 'package:varian/features/settings/domain/settings_models.dart';
+import 'package:varian/features/notes/state/notes_preferences_provider.dart';
 import 'package:varian/features/settings/presentation/settings_screen.dart';
 import 'package:varian/features/settings/state/settings_controller.dart';
 
@@ -344,6 +348,120 @@ void main() {
         ),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets('Notes panel updates both sidebar defaults and persists them', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 1100));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final prefs = await SharedPreferences.getInstance();
+    final repository = SettingsRepository(preferences: prefs);
+    final router = _router(repository, initialLocation: '/settings/notes');
+
+    await tester.pumpWidget(_app(router, repository));
+    await tester.pumpAndSettle();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(SettingsScreen)),
+    );
+    await container.read(notesSettingsProvider.notifier).ready;
+    await tester.pumpAndSettle();
+
+    final left = find.byKey(const ValueKey('notes-settings-left-sidebar'));
+    final right = find.byKey(const ValueKey('notes-settings-right-sidebar'));
+    expect(tester.widget<UiSwitch>(left).value, isTrue);
+    expect(tester.widget<UiSwitch>(right).value, isTrue);
+    await tester.ensureVisible(left);
+    await tester.tap(find.text('Start with left sidebar open'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(right);
+    await tester.tap(find.text('Start with right sidebar open'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(notesSettingsProvider).startWithLeftSidebarOpen,
+      isFalse,
+    );
+    expect(
+      container.read(notesSettingsProvider).startWithRightSidebarOpen,
+      isFalse,
+    );
+
+    final reloaded = SettingsRepository(preferences: prefs);
+    final envelope = await reloaded.read<NotesSettings>(
+      scope: SettingsScope.device,
+      subjectId: localNotesGuestAccountId,
+      fallback: NotesSettings.defaults,
+      codec: const NotesSettingsCodec(),
+      setting: 'notes',
+    );
+    expect(envelope.value.startWithLeftSidebarOpen, isFalse);
+    expect(envelope.value.startWithRightSidebarOpen, isFalse);
+  });
+
+  testWidgets(
+    'Notes panel updates default view mode and sort through the provider',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 1100));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repository = SettingsRepository(
+        preferences: await SharedPreferences.getInstance(),
+      );
+      final router = _router(repository, initialLocation: '/settings/notes');
+
+      await tester.pumpWidget(_app(router, repository));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SettingsScreen)),
+      );
+      await container.read(notesSettingsProvider.notifier).ready;
+      await tester.pumpAndSettle();
+
+      expect(container.read(notesSettingsProvider), NotesSettings.defaults);
+      expect(
+        find.byKey(const ValueKey('notes-settings-default-view-mode')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('notes-settings-left-sidebar')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('notes-settings-right-sidebar')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('notes-settings-sort-alphabetical')),
+        findsOneWidget,
+      );
+
+      final splitTab = find.text('Split');
+      await tester.ensureVisible(splitTab);
+      await tester.tap(splitTab);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(notesSettingsProvider).defaultViewMode,
+        NotesDefaultViewMode.split,
+      );
+
+      final sortSwitch = find.byKey(
+        const ValueKey('notes-settings-sort-alphabetical'),
+      );
+      await tester.ensureVisible(sortSwitch);
+      await tester.tap(find.text('Sort alphabetically by default'));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(notesSettingsProvider).sortAlphabeticalByDefault,
+        isTrue,
+      );
+
+      expect(find.text('Templates'), findsOneWidget);
+      expect(find.text('Knowledge graph'), findsOneWidget);
+      expect(find.text('Trash'), findsWidgets);
+
+      expect(tester.takeException(), isNull);
     },
   );
 

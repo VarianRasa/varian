@@ -73,10 +73,15 @@ void main() {
     expect(matches('path:other', note), isFalse);
   });
 
-  test('tag: and #tag match tags', () {
-    final note = _note('A', body: 'text #done and #todo');
+  test('tag: and #tag match tags case-insensitively', () {
+    final note = _note(
+      'A',
+      yaml: 'tags: [Research]',
+      body: 'text #done and #todo',
+    );
     expect(matches('tag:done', note), isTrue);
     expect(matches('#todo', note), isTrue);
+    expect(matches('tag:research', note), isTrue);
     expect(matches('tag:missing', note), isFalse);
   });
 

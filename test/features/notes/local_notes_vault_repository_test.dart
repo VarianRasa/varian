@@ -11,6 +11,7 @@ import 'package:varian/features/notes/data/local_notes_canvas_repository.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/notes_import_service.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board_state.dart';
 import 'package:varian/features/notes/domain/notes_canvas_document.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
@@ -193,6 +194,184 @@ void main() {
       expect(imported.single.folderId, isNotNull);
     },
   );
+
+  group('local vault bookmarks', () {
+    test(
+      'CRUD, identity dedupe, search entries, delete cleanup, and validation',
+      () async {
+        final repo = LocalNotesVaultRepository(
+          resolveAccountId: () => 'user-a',
+        );
+        final note = await repo.create(
+          title: 'Plan',
+          markdownContent: '# Plan\n## Intro\nBody',
+          expectedAccountId: 'user-a',
+        );
+        final other = await repo.create(
+          title: 'Other',
+          markdownContent: 'Body',
+          expectedAccountId: 'user-a',
+        );
+
+        expect(await repo.listBookmarks(expectedAccountId: 'user-a'), isEmpty);
+
+        final fileBookmark = await repo.setBookmark(
+          bookmark: WorkspaceNoteBookmark(
+            id: 'b-file',
+            type: WorkspaceNoteBookmarkType.file,
+            noteId: note.id,
+            label: 'Plan',
+            createdAt: DateTime.utc(2026, 12, 8, 1),
+          ),
+          expectedAccountId: 'user-a',
+        );
+        expect(fileBookmark.createdAt, DateTime.utc(2026, 12, 8, 1));
+
+        final heading = await repo.setBookmark(
+          bookmark: WorkspaceNoteBookmark(
+            id: 'b-heading',
+            type: WorkspaceNoteBookmarkType.heading,
+            noteId: note.id,
+            fragment: 'intro',
+            label: 'Intro',
+          ),
+          expectedAccountId: 'user-a',
+        );
+        expect(heading.createdAt, isNotNull);
+
+        // Same identity replaces rather than duplicates.
+        await repo.setBookmark(
+          bookmark: heading.copyWith(label: 'Introduction'),
+          expectedAccountId: 'user-a',
+        );
+        var bookmarks = await repo.listBookmarks(expectedAccountId: 'user-a');
+        expect(bookmarks, hasLength(2));
+        expect(
+          bookmarks
+              .singleWhere((b) => b.type == WorkspaceNoteBookmarkType.heading)
+              .label,
+          'Introduction',
+        );
+
+        final search = await repo.setBookmark(
+          bookmark: const WorkspaceNoteBookmark(
+            id: 'b-search',
+            type: WorkspaceNoteBookmarkType.search,
+            searchQuery: 'tag:work file:plan',
+            label: 'Work plans',
+          ),
+          expectedAccountId: 'user-a',
+        );
+        expect(search.createdAt, isNotNull);
+
+        // Normalized search identity dedupes reordered queries.
+        await repo.setBookmark(
+          bookmark: const WorkspaceNoteBookmark(
+            id: 'b-search-2',
+            type: WorkspaceNoteBookmarkType.search,
+            searchQuery: 'file:plan tag:work',
+            label: 'Renamed search',
+          ),
+          expectedAccountId: 'user-a',
+        );
+        bookmarks = await repo.listBookmarks(expectedAccountId: 'user-a');
+        expect(
+          bookmarks.where((b) => b.type == WorkspaceNoteBookmarkType.search),
+          hasLength(1),
+        );
+
+        expect(
+          () => repo.setBookmark(
+            bookmark: WorkspaceNoteBookmark(
+              id: 'b-invalid',
+              type: WorkspaceNoteBookmarkType.file,
+              noteId: note.id,
+              fragment: 'intro',
+              label: 'Bad',
+            ),
+            expectedAccountId: 'user-a',
+          ),
+          throwsArgumentError,
+        );
+        expect(
+          () => repo.setBookmark(
+            bookmark: WorkspaceNoteBookmark(
+              id: 'b-missing',
+              type: WorkspaceNoteBookmarkType.file,
+              noteId: 'does-not-exist',
+              label: 'Missing',
+            ),
+            expectedAccountId: 'user-a',
+          ),
+          throwsStateError,
+        );
+
+        await repo.setBookmark(
+          bookmark: WorkspaceNoteBookmark(
+            id: 'b-other',
+            type: WorkspaceNoteBookmarkType.file,
+            noteId: other.id,
+            label: 'Other',
+          ),
+          expectedAccountId: 'user-a',
+        );
+        await repo.removeBookmark(
+          bookmarkId: 'b-file',
+          expectedAccountId: 'user-a',
+        );
+        bookmarks = await repo.listBookmarks(expectedAccountId: 'user-a');
+        expect(bookmarks.map((b) => b.id), isNot(contains('b-file')));
+
+        // Deleting a note removes only its bookmarks; search entries survive.
+        await repo.delete(note, expectedAccountId: 'user-a');
+        bookmarks = await repo.listBookmarks(expectedAccountId: 'user-a');
+        expect(bookmarks.where((b) => b.noteId == note.id), isEmpty);
+        expect(
+          bookmarks.where((b) => b.type == WorkspaceNoteBookmarkType.search),
+          hasLength(1),
+        );
+        expect(bookmarks.where((b) => b.noteId == other.id), hasLength(1));
+      },
+    );
+
+    test(
+      'loads legacy vault JSON without bookmarks key and skips bad entries',
+      () async {
+        final now = DateTime.utc(2026, 12, 7).toIso8601String();
+        SharedPreferences.setMockInitialValues({
+          'ccs_local_notes_vault_v1_user-a':
+              '{"notes":[{"id":"n1","owner_user_id":"user-a","created_by":"user-a",'
+              '"project_id":null,"folder_id":null,"daily_note_date":null,'
+              '"title":"Legacy","markdown_content":"Body","revision":1,'
+              '"created_at":"$now","updated_at":"$now","deleted_at":null}],'
+              '"folders":[],"templates":[],"versions":{},"pinnedNoteIds":["n1"],'
+              '"bookmarks":[{"id":"bad","type":"nope"},'
+              '{"id":"b1","type":"search","searchQuery":"tag:work","label":"Work"}]}',
+        });
+        final repo = LocalNotesVaultRepository(
+          resolveAccountId: () => 'user-a',
+        );
+        final bookmarks = await repo.listBookmarks(expectedAccountId: 'user-a');
+        expect(bookmarks, hasLength(1));
+        expect(bookmarks.single.id, 'b1');
+        expect(
+          (await repo.listPinnedNotes(
+            expectedAccountId: 'user-a',
+          )).map((n) => n.id),
+          ['n1'],
+        );
+      },
+    );
+
+    test('loads vault JSON with no bookmarks key at all', () async {
+      SharedPreferences.setMockInitialValues({
+        'ccs_local_notes_vault_v1_user-a':
+            '{"notes":[],"folders":[],"templates":[],"versions":{},"pinnedNoteIds":[]}',
+      });
+      final repo = LocalNotesVaultRepository(resolveAccountId: () => 'user-a');
+      expect(await repo.listBookmarks(expectedAccountId: 'user-a'), isEmpty);
+    });
+  });
 
   test('persists local Notes Canvas boards and CRDT operations', () async {
     final repo = LocalNotesCanvasRepository(

@@ -1278,7 +1278,7 @@ $x$
     expect(field.controller!.text, '**hello**');
     expect(
       field.controller!.selection,
-      const TextSelection(baseOffset: 9, extentOffset: 9),
+      const TextSelection(baseOffset: 2, extentOffset: 7),
     );
     await tester.tap(find.byKey(const ValueKey('markdown-undo-action')));
     await tester.pump();
@@ -1390,7 +1390,7 @@ $x$
     expect(field.controller!.text, 'w*ord*');
     expect(
       field.controller!.selection,
-      const TextSelection(baseOffset: 6, extentOffset: 6),
+      const TextSelection(baseOffset: 2, extentOffset: 5),
     );
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
@@ -1407,11 +1407,224 @@ $x$
     expect(field.controller!.text, '## Title');
     expect(
       field.controller!.selection,
-      const TextSelection(baseOffset: 8, extentOffset: 8),
+      const TextSelection(baseOffset: 3, extentOffset: 8),
     );
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
     expect(notes.saved.last.markdownContent, '## Title');
+  });
+
+  testWidgets('toggle formatting unwraps and inline code works', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes);
+    await _completeOpen(tester, notes, _note());
+    final editor = find.byKey(const ValueKey('note-markdown-editor'));
+    final field = tester.widget<shadcn.TextField>(editor);
+
+    await tester.enterText(editor, 'word');
+    field.controller!.selection = const TextSelection(
+      baseOffset: 0,
+      extentOffset: 4,
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+    await tester.pump();
+    expect(field.controller!.text, '**word**');
+    // Inner text stays selected after wrapping.
+    expect(
+      field.controller!.selection,
+      const TextSelection(baseOffset: 2, extentOffset: 6),
+    );
+    // Toggling again unwraps.
+    await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+    await tester.pump();
+    expect(field.controller!.text, 'word');
+
+    field.controller!.selection = const TextSelection(
+      baseOffset: 0,
+      extentOffset: 4,
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('markdown-code-action')));
+    await tester.pump();
+    expect(field.controller!.text, '`word`');
+    await tester.tap(find.byKey(const ValueKey('markdown-code-action')));
+    await tester.pump();
+    expect(field.controller!.text, 'word');
+  });
+
+  testWidgets('slash menu inserts a heading block', (tester) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes);
+    await _completeOpen(tester, notes, _note());
+    final editor = find.byKey(const ValueKey('note-markdown-editor'));
+    final field = tester.widget<shadcn.TextField>(editor);
+
+    await tester.enterText(editor, '/h1');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('slash-insert-menu')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('slash-command-heading1')));
+    await tester.pump();
+    expect(field.controller!.text, '# ');
+  });
+
+  testWidgets('floating selection toolbar formats selection', (tester) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes);
+    await _completeOpen(tester, notes, _note());
+    final editor = find.byKey(const ValueKey('note-markdown-editor'));
+    final field = tester.widget<shadcn.TextField>(editor);
+
+    await tester.enterText(editor, 'hello');
+    field.controller!.selection = const TextSelection(
+      baseOffset: 0,
+      extentOffset: 5,
+    );
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('note-floating-selection-toolbar')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('floating-format-code')));
+    await tester.pump();
+    expect(field.controller!.text, '`hello`');
+  });
+
+  testWidgets('find and replace panel replaces current and all matches', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes);
+    await _completeOpen(tester, notes, _note(markdown: 'cat scatter cat'));
+    final editor = find.byKey(const ValueKey('note-markdown-editor'));
+    final field = tester.widget<shadcn.TextField>(editor);
+
+    await tester.tap(editor);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('note-find-panel')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('note-find-input')),
+      'cat',
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('note-find-count')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('note-replace-input')),
+      'dog',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('note-find-replace')));
+    await tester.pump();
+    expect(field.controller!.text, 'dog scatter cat');
+    await tester.tap(find.byKey(const ValueKey('note-find-replace-all')));
+    await tester.pump();
+    expect(field.controller!.text, 'dog sdogter dog');
+  });
+
+  testWidgets('typing a find query keeps focus in the find field', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes);
+    await _completeOpen(tester, notes, _note(markdown: 'cat and cat'));
+    final editor = find.byKey(const ValueKey('note-markdown-editor'));
+    await tester.tap(editor);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    final findInput = find.byKey(const ValueKey('note-find-input'));
+    await tester.tap(findInput);
+    await tester.enterText(findInput, 'c');
+    await tester.pump();
+
+    expect(tester.binding.focusManager.primaryFocus, isNotNull);
+    final focusedEditable = tester.binding.focusManager.primaryFocus!;
+    expect(
+      find.ancestor(
+        of: find.byWidget(focusedEditable.context!.widget),
+        matching: findInput,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.ancestor(
+        of: find.byWidget(
+          tester.binding.focusManager.primaryFocus!.context!.widget,
+        ),
+        matching: findInput,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<shadcn.TextField>(editor).controller!.text,
+      'cat and cat',
+    );
+  });
+
+  testWidgets('replace keeps the selected match after text edits', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes);
+    await _completeOpen(tester, notes, _note(markdown: 'cat x cat'));
+    final editor = find.byKey(const ValueKey('note-markdown-editor'));
+    final field = tester.widget<shadcn.TextField>(editor);
+    await tester.tap(editor);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    final findInput = find.byKey(const ValueKey('note-find-input'));
+    await tester.tap(findInput);
+    await tester.enterText(findInput, 'cat');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('note-find-next')));
+    await tester.pump();
+    await tester.enterText(editor, 'cat cat x cat');
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('note-replace-input')),
+      'dog',
+    );
+    await tester.tap(find.byKey(const ValueKey('note-find-replace')));
+    await tester.pump();
+
+    expect(field.controller!.text, 'cat cat x dog');
+  });
+
+  testWidgets('heading and block bookmark APIs report caret anchors', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes);
+    await _completeOpen(
+      tester,
+      notes,
+      _note(markdown: '# Main\n\nfirst paragraph\n\nsecond block'),
+    );
+    final editor = find.byKey(const ValueKey('note-markdown-editor'));
+    final field = tester.widget<shadcn.TextField>(editor);
+    final state = tester.state<NotesEditorState>(find.byType(NotesEditor));
+    field.controller!.selection = TextSelection.collapsed(
+      offset: field.controller!.text.indexOf('second'),
+    );
+    await tester.pump();
+    expect(state.headingAtCaret()?.slug, 'main');
+    final block = await state.bookmarkBlockAtCaret();
+    expect(block, isNotNull);
+    expect(block!.blockId, isNotEmpty);
+    expect(field.controller!.text, contains('^${block.blockId}'));
   });
 
   testWidgets('exports the current Markdown snapshot without saving', (

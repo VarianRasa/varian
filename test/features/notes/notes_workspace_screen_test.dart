@@ -4,19 +4,29 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:go_router/go_router.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
+import 'package:varian/features/notes/domain/notes_settings.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_note_project_scope.dart';
 import 'package:varian/features/notes/domain/workspace_note_scope_change_job.dart';
 import 'package:varian/features/notes/presentation/notes_graph_screen.dart';
 import 'package:varian/features/notes/presentation/notes_workspace_screen.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_left_sidebar.dart';
+import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/state/notes_preferences_provider.dart';
+import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
+import 'package:varian/features/settings/domain/settings_models.dart';
+import 'package:varian/features/settings/state/settings_controller.dart';
 
 class _Notes extends WorkspaceNotesNotifier {
   _Notes(WorkspaceNotesState initial) : super(null, null) {
@@ -94,6 +104,7 @@ class _OrganizationRepository implements WorkspaceNoteRepository {
   final Map<String, String?> movedFolders = {};
   WorkspaceNoteScopeChangeJob? scopeChangeStatus;
   int scopeChangeRetries = 0;
+  final List<WorkspaceNoteBookmark> bookmarks = [];
 
   @override
   Future<List<WorkspaceNoteFolder>> listFolders({
@@ -260,6 +271,40 @@ class _OrganizationRepository implements WorkspaceNoteRepository {
   }
 
   @override
+  Future<List<WorkspaceNoteBookmark>> listBookmarks({
+    String? expectedAccountId,
+  }) async => bookmarks
+      .where(
+        (bookmark) =>
+            bookmark.noteId == null ||
+            notes.any(
+              (note) => note.id == bookmark.noteId && note.deletedAt == null,
+            ),
+      )
+      .toList(growable: false);
+
+  @override
+  Future<WorkspaceNoteBookmark> setBookmark({
+    required WorkspaceNoteBookmark bookmark,
+    String? expectedAccountId,
+  }) async {
+    if (!bookmark.isValid) {
+      throw ArgumentError.value(bookmark, 'bookmark', 'Invalid bookmark.');
+    }
+    bookmarks.removeWhere((item) => item.identityKey == bookmark.identityKey);
+    bookmarks.add(bookmark);
+    return bookmark;
+  }
+
+  @override
+  Future<void> removeBookmark({
+    required String bookmarkId,
+    String? expectedAccountId,
+  }) async {
+    bookmarks.removeWhere((item) => item.id == bookmarkId);
+  }
+
+  @override
   Future<void> setPinned({
     required String noteId,
     required bool pinned,
@@ -329,6 +374,93 @@ GoRouter _router({String initialLocation = '/notes'}) => GoRouter(
 );
 
 void main() {
+  testWidgets(
+    'hydrates stored sidebar defaults but keeps the current session unchanged',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final repository = SettingsRepository(preferences: preferences);
+      await repository.update<NotesSettings>(
+        scope: SettingsScope.user,
+        subjectId: 'owner-a',
+        fallback: NotesSettings.defaults,
+        codec: const NotesSettingsCodec(),
+        change: (_) => const NotesSettings(
+          startWithLeftSidebarOpen: false,
+          startWithRightSidebarOpen: false,
+        ),
+        setting: 'notes',
+      );
+      final note = _note(id: 'note-a', title: 'First note');
+      final router = _router(initialLocation: '/notes/note-a');
+      addTearDown(router.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          settingsRepositoryProvider.overrideWithValue(repository),
+          authUserProvider.overrideWith(
+            (ref) => Stream.value(
+              User(
+                id: 'owner-a',
+                appMetadata: const {},
+                userMetadata: const {},
+                aud: 'authenticated',
+                createdAt: '2026-10-01T00:00:00Z',
+                isAnonymous: false,
+              ),
+            ),
+          ),
+          workspaceNotesProvider.overrideWith(
+            (ref) => _Notes(
+              WorkspaceNotesState(accountId: 'owner-a', notes: [note]),
+            ),
+          ),
+          workspaceScopedNoteFoldersProvider.overrideWith(
+            (ref, scope) async => const <WorkspaceNoteFolder>[],
+          ),
+          workspacePinnedNotesProvider.overrideWith(
+            (ref, accountId) async => const <WorkspaceNote>[],
+          ),
+          workspaceBookmarksProvider.overrideWith(
+            (ref, accountId) async => const <WorkspaceNoteBookmark>[],
+          ),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await container.read(notesSettingsProvider.notifier).ready;
+      await tester.pumpAndSettle();
+      final settings = container.read(notesSettingsProvider);
+      expect(settings.startWithLeftSidebarOpen, isFalse);
+      expect(settings.startWithRightSidebarOpen, isFalse);
+
+      final workspaceState = container.read(obsidianWorkspaceProvider);
+      expect(workspaceState.leftSidebarOpen, isFalse);
+      expect(workspaceState.rightSidebarOpen, isFalse);
+      expect(find.byKey(const ValueKey('obsidian-left-sidebar')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('obsidian-right-sidebar')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('folder panel shows loading, empty, and error states', (
     tester,
   ) async {
@@ -766,7 +898,7 @@ void main() {
     final note = _note(
       id: 'note-a',
       title: 'Planning note',
-      markdown: '---\nproject: atlas-roadmap\ntags: [research]\n---\n# Ideas',
+      markdown: '---\nproject: atlas-roadmap\ntags: [Research]\n---\n# Ideas',
     );
     final otherNote = _note(
       id: 'note-b',
@@ -796,7 +928,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Planning note'), findsOneWidget);
-    expect(find.text('#research'), findsOneWidget);
+    expect(find.text('#Research'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('notes-bookmark-search-action')),
+      findsNothing,
+    );
     await tester.enterText(
       find.byKey(const ValueKey('notes-workspace-search')),
       'atlas-roadmap',
@@ -804,13 +940,37 @@ void main() {
     await tester.pump();
     expect(find.text('Planning note'), findsOneWidget);
     expect(find.text('Other note'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('notes-bookmark-search-action')),
+      findsOneWidget,
+    );
 
     await tester.enterText(
       find.byKey(const ValueKey('notes-workspace-search')),
       '',
     );
     await tester.pump();
-    await tester.tap(find.text('#research'));
+    await tester.tap(find.text('#Research'));
+    await tester.pump();
+    expect(find.text('Planning note'), findsOneWidget);
+    expect(find.text('Other note'), findsNothing);
+
+    final bookmark = WorkspaceNoteBookmark(
+      id: 'saved-search-id',
+      type: WorkspaceNoteBookmarkType.search,
+      label: 'atlas-roadmap',
+      searchQuery: 'file:planning tag:Research [project:atlas-roadmap]',
+    );
+    final sidebar = tester.widget<ObsidianLeftSidebar>(
+      find.byType(ObsidianLeftSidebar),
+    );
+    sidebar.onRestoreSearchBookmark(bookmark);
+    await tester.pump();
+    expect(find.text('Search… (path: file: tag: [property])'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('notes-workspace-search')),
+      'file:planning tag:Research [project:atlas-roadmap]',
+    );
     await tester.pump();
     expect(find.text('Planning note'), findsOneWidget);
     expect(find.text('Other note'), findsNothing);
@@ -880,7 +1040,8 @@ void main() {
       id: targetId,
       title: 'Target note',
       markdown:
-          '---\nstatus: active\ntags: [research]\n---\n# Main idea\n## Detail',
+          '---\nstatus: active\ntags: [research]\n---\n# Main idea\n## Detail\n'
+          '[[Source note]]<!--varian-note-id:$sourceId-->',
     );
     final source = _note(
       id: sourceId,
@@ -900,6 +1061,9 @@ void main() {
               ),
             ),
           ),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
         ],
         child: MaterialApp.router(
           theme: AppTheme.darkTheme,
@@ -912,6 +1076,35 @@ void main() {
     expect(find.text('Linked mentions (1)'), findsOneWidget);
     expect(find.text('Unlinked mentions (0)'), findsOneWidget);
     expect(find.text('Source note'), findsWidgets);
+    expect(find.text('Outgoing links (0)'), findsNothing);
+    final outgoingTab = find.byKey(
+      const ValueKey('obsidian-right-tab-outgoing'),
+    );
+    await tester.tap(outgoingTab);
+    await tester.pumpAndSettle();
+    expect(find.text('Outgoing links (1)'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('obsidian-outgoing-$sourceId')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-tags')));
+    await tester.pumpAndSettle();
+    expect(find.text('Properties'), findsWidgets);
+    await tester.tap(outgoingTab);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('obsidian-outgoing-$sourceId')));
+    await tester.pumpAndSettle();
+    expect(find.text('Target note'), findsWidgets);
+    expect(find.text('Source note'), findsWidgets);
+    expect(find.text('Outgoing links (1)'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('obsidian-outgoing-$targetId')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-tab-$targetId')));
+    await tester.pumpAndSettle();
+    expect(find.text('Target note'), findsWidgets);
     await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-tags')));
     await tester.pumpAndSettle();
     expect(find.text('Properties'), findsWidgets);
@@ -1036,6 +1229,8 @@ void main() {
       'open-files': 'File Explorer pane',
       'open-search': 'Search pane',
       'open-bookmarks': 'Bookmarks pane',
+      'open-outgoing': 'Outgoing links pane',
+      'bookmark-heading': 'Bookmark heading under cursor',
       'open-backlinks': 'Backlinks pane',
       'open-outline': 'Outline pane',
       'open-tags': 'Tags & Properties pane',
