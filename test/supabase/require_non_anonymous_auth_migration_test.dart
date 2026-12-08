@@ -26,10 +26,10 @@ void main() {
       expect(sql, contains('public.join_collaboration_room'));
       expect(sql, contains('public.join_meeting_session(p_meeting_id uuid)'));
       expect(sql, contains('alter policy projects_owner_insert'));
-      expect(sql, contains('alter policy workspace_notes_owner_select'));
-      expect(sql, contains('alter policy workspace_notes_owner_insert'));
-      expect(sql, contains('alter policy workspace_notes_owner_update'));
-      expect(sql, contains('alter policy workspace_notes_owner_delete'));
+      expect(sql, contains('alter policy workspace_notes_read'));
+      expect(sql, contains('alter policy workspace_notes_insert'));
+      expect(sql, contains('alter policy workspace_notes_update'));
+      expect(sql, contains('alter policy workspace_notes_delete'));
     },
   );
 }
