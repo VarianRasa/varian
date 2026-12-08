@@ -304,7 +304,7 @@ create policy workspace_note_attachments_read
   );
 create policy workspace_note_attachment_rehome_jobs_read
   on public.workspace_note_attachment_rehome_jobs for select to authenticated
-  using (requested_by = auth.uid());
+  using (public.is_non_anonymous_user() and requested_by = auth.uid());
 revoke all on public.workspace_note_attachments,
   public.workspace_note_attachment_rehome_jobs,
   public.workspace_note_attachment_rehome_items
@@ -560,7 +560,7 @@ declare
   v_job_id uuid;
   v_attachment_count integer;
 begin
-  if auth.uid() is null or p_note_id is null then
+  if not public.is_non_anonymous_user() or p_note_id is null then
     raise exception 'workspace_note_attachment_scope_change_invalid' using errcode = '22023';
   end if;
   select * into v_note
@@ -950,7 +950,7 @@ security definer
 set search_path = pg_catalog, public, auth
 as $function$
 begin
-  if auth.uid() is null or not exists (
+  if not public.is_non_anonymous_user() or not exists (
     select 1 from public.workspace_note_attachment_rehome_jobs j
     where j.id = p_job_id and j.requested_by = auth.uid() and j.status = 'failed'
   ) then
@@ -1070,7 +1070,7 @@ declare
   v_job_id uuid;
   v_job_status text;
 begin
-  if auth.uid() is null or p_project_id is null or length(btrim(p_project_id)) = 0 then
+  if not public.is_non_anonymous_user() or p_project_id is null or length(btrim(p_project_id)) = 0 then
     raise exception 'workspace_note_project_delete_invalid' using errcode = '22023';
   end if;
 
@@ -1160,6 +1160,53 @@ create schema if not exists vault;
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 create extension if not exists supabase_vault with schema vault;
+
+do $vault_secrets$
+begin
+  if not exists (
+    select 1 from vault.secrets where name = 'notes_attachment_project_url'
+  ) then
+    perform vault.create_secret(
+      'https://jnpxpylzzskaukgwhuzg.supabase.co',
+      'notes_attachment_project_url'
+    );
+  end if;
+  if not exists (
+    select 1 from vault.secrets where name = 'notes_attachment_anon_key'
+  ) then
+    perform vault.create_secret(
+      'sb_publishable_fJBXPqePIUuveNl2POVLCw_7dLztK5G',
+      'notes_attachment_anon_key'
+    );
+  end if;
+  if not exists (
+    select 1 from vault.secrets where name = 'notes_attachment_worker_secret'
+  ) then
+    perform vault.create_secret(
+      replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
+      'notes_attachment_worker_secret'
+    );
+  end if;
+end;
+$vault_secrets$;
+
+create or replace function public.get_notes_attachment_worker_secret()
+returns text
+language sql
+stable
+security definer
+set search_path = pg_catalog, vault, auth
+as $function$
+  select case when auth.role() = 'service_role' then (
+    select s.decrypted_secret
+    from vault.decrypted_secrets s
+    where s.name = 'notes_attachment_worker_secret'
+  ) else null end;
+$function$;
+revoke all on function public.get_notes_attachment_worker_secret()
+  from public, anon, authenticated;
+grant execute on function public.get_notes_attachment_worker_secret()
+  to service_role;
 
 select cron.schedule(
   'notes-attachment-rehome',

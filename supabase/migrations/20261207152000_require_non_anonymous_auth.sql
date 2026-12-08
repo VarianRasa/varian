@@ -419,34 +419,72 @@ alter policy projects_owner_insert
     and owner_id = (select auth.uid())
   );
 
-alter policy workspace_notes_owner_select
+alter policy workspace_notes_read
   on public.workspace_notes
   using (
     public.is_non_anonymous_user()
-    and owner_user_id = (select auth.uid())
+    and public.workspace_note_can_read(owner_user_id, project_id)
   );
 
-alter policy workspace_notes_owner_insert
+alter policy workspace_notes_insert
   on public.workspace_notes
   with check (
     public.is_non_anonymous_user()
+    and created_by = (select auth.uid())
     and owner_user_id = (select auth.uid())
+    and (project_id is null or public.can_edit_project(project_id))
   );
 
-alter policy workspace_notes_owner_update
+alter policy workspace_notes_update
   on public.workspace_notes
   using (
     public.is_non_anonymous_user()
-    and owner_user_id = (select auth.uid())
+    and public.workspace_note_can_edit(owner_user_id, project_id)
   )
   with check (
     public.is_non_anonymous_user()
-    and owner_user_id = (select auth.uid())
+    and public.workspace_note_can_edit(owner_user_id, project_id)
   );
 
-alter policy workspace_notes_owner_delete
+alter policy workspace_notes_delete
   on public.workspace_notes
   using (
     public.is_non_anonymous_user()
-    and owner_user_id = (select auth.uid())
+    and public.workspace_note_can_edit(owner_user_id, project_id)
   );
+
+alter policy workspace_note_folders_insert
+  on public.workspace_note_folders
+  with check (
+    public.is_non_anonymous_user()
+    and ((project_id is null and owner_user_id = (select auth.uid()))
+      or (project_id is not null and public.can_edit_project(project_id)))
+  );
+
+alter policy workspace_note_preferences_read
+  on public.workspace_note_preferences
+  using (
+    public.is_non_anonymous_user()
+    and user_id = (select auth.uid())
+    and exists (
+      select 1 from public.workspace_notes n
+      where n.id = note_id
+        and public.workspace_note_can_read(n.owner_user_id, n.project_id)
+    )
+  );
+
+alter policy workspace_note_preferences_insert
+  on public.workspace_note_preferences
+  with check (
+    public.is_non_anonymous_user()
+    and user_id = (select auth.uid())
+    and exists (
+      select 1 from public.workspace_notes n
+      where n.id = note_id
+        and public.workspace_note_can_read(n.owner_user_id, n.project_id)
+    )
+  );
+
+alter policy workspace_note_preferences_delete
+  on public.workspace_note_preferences
+  using (public.is_non_anonymous_user() and user_id = (select auth.uid()));
