@@ -565,8 +565,10 @@ function isPrivateIp(value: string) {
     ].join(".");
     return isPrivateIp(mappedIpv4);
   }
-  return values.every((value) => value === 0) ||
-    (values.slice(0, 7).every((value) => value === 0) && values[7] === 1) ||
+  return values.slice(0, 6).every((value) => value === 0) || // ::/96 (unspecified, loopback, IPv4-compatible)
+    (values[0] === 0x64 && values[1] === 0xff9b) || // NAT64 64:ff9b::/32 can embed private IPv4
+    values[0] === 0x2002 || // 6to4 embeds an IPv4 address
+    (values[0] === 0x2001 && (values[1] === 0 || values[1] === 0xdb8)) || // Teredo, documentation
     (values[0] & 0xffc0) === 0xfe80 ||
     (values[0] & 0xfe00) === 0xfc00 ||
     (values[0] & 0xff00) === 0xff00;
