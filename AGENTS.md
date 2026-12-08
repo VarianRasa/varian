@@ -71,7 +71,7 @@ The hooks check staged Dart/Python formatting, lint the Python worker, and rejec
 - Add focused tests for behavior changes. Keep network, Supabase, and provider calls behind injectable clients or test doubles where the existing API supports it.
 
 ## Safety constraints
-- Do not deploy functions, run shared/production migrations, modify remote Supabase/Vercel resources, or use production credentials for tests without explicit authorization.
-- Do not weaken RLS, auth checks, collaboration authorization, worker bearer-token checks, source URL validation, or artifact token checks to make QA easier.
+- Production-readiness work must inspect and remediate the linked production Supabase project. Apply migrations or deploy functions only after reviewing the exact SQL or function diff; keep destructive or data-changing operations within the reviewed readiness scope.
+- Do not use production credentials for tests or weaken RLS, auth checks, collaboration authorization, worker bearer-token checks, source URL validation, or artifact token checks to make QA easier.
 - Never commit real `.env` files, service-role keys, access tokens, model credentials, or private user data. Use only public publishable client configuration or disposable local test fixtures.
 - Preserve user changes. Before editing, inspect `git status`; do not overwrite unrelated modified or untracked files.
