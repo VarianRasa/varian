@@ -124,7 +124,7 @@ void main() {
       expect(storedSettings.value.textScaleFactor, 1.2);
 
       tester.view.physicalSize = const Size(390, 480);
-      router.go('/');
+      router.go('/studio');
       await tester.pumpAndSettle();
 
       expect(canvas, findsOneWidget);

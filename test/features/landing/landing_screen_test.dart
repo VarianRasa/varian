@@ -1,0 +1,171 @@
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/supabase_bootstrap.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/theme_mode_provider.dart';
+import 'package:varian/data/local/durable/durable_project_store.dart';
+import 'package:varian/data/local/durable/project_session.dart';
+import 'package:varian/data/remote/supabase_service.dart';
+import 'package:varian/features/canvas/presentation/canvas_screen.dart';
+import 'package:varian/features/landing/presentation/landing_screen.dart';
+import 'package:varian/main.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    defaultSupabaseBootstrap.markUnavailable();
+  });
+
+  // The router is a process-global singleton whose location survives
+  // between tests in this file. Reset it to the landing route before each
+  // pump so a previous test's navigation cannot leak into the next one.
+  Future<DurableProjectStore> pumpLanding(
+    WidgetTester tester, {
+    Size size = const Size(1440, 900),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+    final durableStore = DurableProjectStore(
+      database: ProjectDurableDatabase(NativeDatabase.memory()),
+    );
+    addTearDown(durableStore.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          durableProjectStoreProvider.overrideWithValue(durableStore),
+          supabaseClientProvider.overrideWithValue(null),
+        ],
+        child: const CreativeCanvasApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final landingCanvas = find.byKey(const ValueKey('landing-live-canvas'));
+    if (landingCanvas.evaluate().isEmpty) {
+      GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/');
+      await tester.pumpAndSettle();
+    }
+    return durableStore;
+  }
+
+  testWidgets('root route shows the landing with a live canvas and offer', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(LandingScreen), findsOneWidget);
+    expect(find.byType(CanvasScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('landing-live-canvas')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('landing-start-creating')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('landing-sign-in')), findsOneWidget);
+    expect(find.byKey(const ValueKey('landing-open-settings')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('landing-open-workspace')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('theme dock is present and configurable on the landing', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+
+    expect(
+      find.byKey(const ValueKey('landing-configure-close')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('landing-configure-open')), findsNothing);
+    expect(find.text('Theme configuration'), findsOneWidget);
+    expect(find.text('Color palette'), findsOneWidget);
+    expect(find.text('Corner radius'), findsOneWidget);
+    expect(find.text('Interface scaling'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('landing-configure-close')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey('landing-configure-open')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('landing-configure-open')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Theme configuration'), findsOneWidget);
+  });
+
+  testWidgets('palette choice applies to the landing theme live', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(LandingScreen)),
+    );
+    final before = container.read(appColorThemeProvider);
+    expect(before, AppColorTheme.slate);
+
+    await tester.ensureVisible(find.text('Violet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Violet'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(container.read(appColorThemeProvider), AppColorTheme.violet);
+    final tokens = Theme.of(
+      tester.element(find.byType(LandingScreen)),
+    ).appTokens;
+    final expected = AppTokens.forPalette(AppColorTheme.violet);
+    expect(tokens.canvas, expected.canvas);
+    expect(tokens.accent, expected.accent);
+  });
+
+  testWidgets('start creating hands over to the workspace at /studio', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+
+    await tester.tap(find.byKey(const ValueKey('landing-start-creating')));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(LandingScreen), findsNothing);
+    expect(find.byType(CanvasScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('landing-live-canvas')), findsNothing);
+    expect(find.text('Untitled Project'), findsOneWidget);
+  });
+
+  testWidgets('landing fits a narrow viewport without overflow', (
+    tester,
+  ) async {
+    await pumpLanding(tester, size: const Size(390, 844));
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(LandingScreen), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('landing-start-creating')),
+      findsOneWidget,
+    );
+
+    final bounds = tester.getRect(find.byType(LandingScreen));
+    expect(bounds.left, greaterThanOrEqualTo(0));
+    expect(bounds.top, greaterThanOrEqualTo(0));
+    expect(bounds.right, lessThanOrEqualTo(390));
+    expect(bounds.bottom, lessThanOrEqualTo(844));
+  });
+}

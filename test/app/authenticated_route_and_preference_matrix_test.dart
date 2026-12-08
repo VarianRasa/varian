@@ -28,6 +28,7 @@ import 'package:varian/features/canvas/presentation/secure_share_screen.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/collaboration/presentation/join_room_screen.dart';
 import 'package:varian/features/home/presentation/project_route_screen.dart';
+import 'package:varian/features/landing/presentation/landing_screen.dart';
 import 'package:varian/features/meeting/data/meeting_configuration.dart';
 import 'package:varian/features/meeting/data/meeting_media_credentials.dart';
 import 'package:varian/features/meeting/data/meeting_media_port.dart';
@@ -738,7 +739,7 @@ void main() {
 
   group('Available-theme production-router matrix', () {
     final paletteRoutes = <({String location, Type host, bool auth})>[
-      (location: '/', host: CanvasScreen, auth: false),
+      (location: '/', host: LandingScreen, auth: false),
       (location: '/settings/accessibility', host: SettingsScreen, auth: false),
       (location: '/auth', host: AuthScreen, auth: false),
       (location: '/notes', host: NotesWorkspaceScreen, auth: true),
@@ -789,7 +790,7 @@ void main() {
     ];
     const scales = <double>[1.0, 1.3, 1.5, 2.0];
     final routes = <({String location, Type host})>[
-      (location: '/', host: CanvasScreen),
+      (location: '/', host: LandingScreen),
       (location: '/settings/accessibility', host: SettingsScreen),
       (location: '/auth', host: AuthScreen),
     ];

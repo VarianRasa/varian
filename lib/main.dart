@@ -38,7 +38,9 @@ import 'features/canvas/presentation/guest_canvas_route_screen.dart';
 import 'features/canvas/presentation/secure_share_screen.dart';
 import 'features/canvas/state/autosave_controller.dart';
 import 'features/collaboration/presentation/join_room_screen.dart';
+import 'features/home/presentation/home_screen.dart';
 import 'features/home/presentation/project_route_screen.dart';
+import 'features/landing/presentation/landing_screen.dart';
 import 'features/notes/data/local_notes_vault_repository.dart';
 import 'features/notes/presentation/notes_route_screen.dart';
 import 'features/notes/presentation/notes_workspace_screen.dart';
@@ -264,17 +266,13 @@ final _router = GoRouter(
   initialLocation: '/',
   errorBuilder: buildRouteErrorScreen,
   routes: [
-    GoRoute(
-      path: '/',
-      onExit: _onExitGuestCanvas,
-      builder: (context, state) => const GuestCanvasRouteScreen(),
-    ),
+    GoRoute(path: '/', builder: (context, state) => const LandingScreen()),
     GoRoute(
       path: '/studio',
       onExit: _onExitGuestCanvas,
       builder: (context, state) => const GuestCanvasRouteScreen(),
     ),
-    GoRoute(path: '/library', redirect: (context, state) => '/'),
+    GoRoute(path: '/library', builder: (context, state) => const HomeScreen()),
     GoRoute(
       path: '/capture',
       builder: (context, state) => const _CaptureInboxRouteScreen(),

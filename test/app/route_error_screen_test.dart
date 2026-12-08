@@ -17,6 +17,7 @@ import 'package:varian/domain/models/document.dart';
 import 'package:varian/features/canvas/presentation/secure_share_screen.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/home/presentation/home_screen.dart';
+import 'package:varian/features/landing/presentation/landing_screen.dart';
 
 void main() {
   testWidgets('unmatched route has a safe compact error and home recovery', (
@@ -391,7 +392,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         expect(find.byType(RouteErrorScreen), findsNothing);
-        expect(find.byType(CanvasScreen), findsOneWidget);
+        expect(find.byType(LandingScreen), findsOneWidget);
         expect(find.byType(HomeScreen), findsNothing);
         expect(router.routeInformationProvider.value.uri.path, '/');
         expect(tester.takeException(), isNull);

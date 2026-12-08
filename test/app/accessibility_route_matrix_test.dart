@@ -16,7 +16,9 @@ import 'package:varian/features/auth/presentation/update_password_screen.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/secure_share_screen.dart';
 import 'package:varian/features/capture/presentation/capture_inbox_panel.dart';
+import 'package:varian/features/home/presentation/home_screen.dart';
 import 'package:varian/features/home/presentation/project_route_screen.dart';
+import 'package:varian/features/landing/presentation/landing_screen.dart';
 import 'package:varian/features/notes/presentation/notes_canvas_screen.dart';
 import 'package:varian/features/notes/presentation/notes_graph_screen.dart';
 import 'package:varian/features/notes/presentation/notes_route_screen.dart';
@@ -58,8 +60,9 @@ void main() {
     ),
   ];
   final routes = <({String location, Type host})>[
-    (location: '/', host: CanvasScreen),
-    (location: '/library', host: CanvasScreen),
+    (location: '/', host: LandingScreen),
+    (location: '/studio', host: CanvasScreen),
+    (location: '/library', host: HomeScreen),
     (location: '/capture', host: CaptureInboxPanel),
     (location: '/canvas/save', host: AuthScreen),
     (location: '/settings', host: SettingsScreen),
