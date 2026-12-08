@@ -392,7 +392,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         expect(find.byType(RouteErrorScreen), findsNothing);
-        expect(find.byType(LandingScreen), findsNothing);
+        expect(find.byType(LandingScreen), findsOneWidget);
         expect(find.byType(HomeScreen), findsNothing);
         expect(router.routeInformationProvider.value.uri.path, '/');
         expect(tester.takeException(), isNull);

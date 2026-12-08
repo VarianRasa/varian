@@ -19,15 +19,14 @@ import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 
-/// Landing surface for `/plus` and the `plus.*` host.
+/// Landing surface for the public root route and its `/plus` alias.
 ///
-/// The main domain root opens the canvas directly, Excalidraw style. This
-/// surface is the persuasion counterpart: the first viewport is the real
-/// collaborative canvas editor with the product offer set into its chrome,
-/// a floating top bar carries the brand, the one-line offer, and the
-/// primary action, while a bottom dock exposes the same live appearance
-/// configuration (palette, corner radius, scaling) that Settings offers.
-/// Starting hands the visitor over to the complete workspace canvas at `/`.
+/// The first viewport is the real collaborative canvas editor with the
+/// product offer set into its chrome: a floating top bar carries the brand,
+/// the one-line offer, and the primary action, while a bottom dock exposes
+/// the same live appearance configuration (palette, corner radius, scaling)
+/// that Settings offers. The canvas beneath is fully interactive; starting
+/// hands the visitor over to the complete workspace at `/studio`.
 class LandingScreen extends ConsumerStatefulWidget {
   const LandingScreen({super.key});
 
@@ -194,7 +193,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
             variant: UiButtonVariant.outline,
             size: UiButtonSize.sm,
             prefix: Icon(shadcn.LucideIcons.logIn, size: AppIconSize.compact),
-            onPressed: () => context.push('/auth?returnTo=/plus'),
+            onPressed: () => context.push('/auth?returnTo=/'),
             child: Text(isIndonesian ? 'Masuk' : 'Sign in'),
           ),
         UiButton(
@@ -207,7 +206,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
           semanticsLabel: isIndonesian
               ? 'Mulai membuat di workspace'
               : 'Start creating in the workspace',
-          onPressed: () => context.go('/'),
+          onPressed: () => context.go('/studio'),
           child: Text(isIndonesian ? 'Mulai membuat' : 'Start creating'),
         ),
       ],
@@ -390,7 +389,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
       size: UiButtonSize.md,
       prefix: Icon(shadcn.LucideIcons.layers, size: AppIconSize.compact),
       semanticsLabel: isIndonesian ? 'Buka workspace' : 'Open the workspace',
-      onPressed: () => context.go('/'),
+      onPressed: () => context.go('/studio'),
       child: Text(isIndonesian ? 'Workspace' : 'Workspace'),
     );
   }

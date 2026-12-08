@@ -60,7 +60,7 @@ void main() {
     ),
   ];
   final routes = <({String location, Type host})>[
-    (location: '/', host: CanvasScreen),
+    (location: '/', host: LandingScreen),
     (location: '/plus', host: LandingScreen),
     (location: '/studio', host: CanvasScreen),
     (location: '/library', host: HomeScreen),

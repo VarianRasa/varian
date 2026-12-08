@@ -39,6 +39,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+    expect(find.byType(LandingScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('landing-live-canvas')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('landing-start-creating')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
     expect(find.byType(LandingScreen), findsNothing);
     expect(find.byType(CanvasScreen), findsOneWidget);
     expect(find.byKey(const ValueKey('landing-live-canvas')), findsNothing);
@@ -47,7 +53,7 @@ void main() {
         .widget<CanvasScreen>(find.byType(CanvasScreen))
         .projectId;
     final router = GoRouter.of(tester.element(find.byType(CanvasScreen)));
-    expect(router.routeInformationProvider.value.uri.path, '/');
+    expect(router.routeInformationProvider.value.uri.path, '/studio');
     final compactMenu = find.byKey(const ValueKey('ui-compact-actions-menu'));
     expect(compactMenu, findsOneWidget);
     expect(find.byTooltip('Workspace'), findsNothing);
@@ -95,16 +101,15 @@ void main() {
     await tester.tap(find.byTooltip('Back to canvas'));
     await tester.pumpAndSettle();
     expect(router.routeInformationProvider.value.uri.path, '/');
-    expect(find.byType(LandingScreen), findsNothing);
-    expect(find.byKey(const ValueKey('landing-live-canvas')), findsNothing);
-    expect(find.byType(CanvasScreen), findsOneWidget);
-    // Returning to `/` reopens the guest canvas root, which consumes the
-    // pending title during initialization.
+    expect(find.byType(LandingScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('landing-live-canvas')), findsOneWidget);
+    // Returning to `/` shows the landing; the pending guest title is only
+    // consumed when the guest canvas at `/studio` opens and promotes it.
     expect(
       (await SharedPreferences.getInstance()).getString(
         'ccs_guest_pending_document_title',
       ),
-      isNull,
+      'My canvas',
     );
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -118,9 +123,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(LandingScreen), findsNothing);
+    expect(find.byType(LandingScreen), findsOneWidget);
     expect(find.byType(CanvasScreen), findsOneWidget);
-    expect(find.byKey(const ValueKey('landing-live-canvas')), findsNothing);
+    expect(find.byKey(const ValueKey('landing-live-canvas')), findsOneWidget);
 
     router.go('/studio');
     await tester.pumpAndSettle();

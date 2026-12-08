@@ -261,35 +261,12 @@ Future<bool> _onExitGuestCanvas(
 
 final _routerRefresh = ValueNotifier<int>(0);
 
-bool _isPlusLandingHost() {
-  if (!kIsWeb) return false;
-  try {
-    final host = Uri.base.host.toLowerCase();
-    return host == 'plus.varian.app' ||
-        host == 'plus.varianwarrick.web.app' ||
-        host.startsWith('plus.');
-  } catch (_) {
-    return false;
-  }
-}
-
-String _initialLocation() {
-  if (_isPlusLandingHost()) return '/plus';
-  final path = kIsWeb ? Uri.base.path : '/';
-  if (path == '/plus' || path.startsWith('/plus/')) return '/plus';
-  return '/';
-}
-
 final _router = GoRouter(
   refreshListenable: _routerRefresh,
-  initialLocation: _initialLocation(),
+  initialLocation: '/',
   errorBuilder: buildRouteErrorScreen,
   routes: [
-    GoRoute(
-      path: '/',
-      onExit: _onExitGuestCanvas,
-      builder: (context, state) => const GuestCanvasRouteScreen(),
-    ),
+    GoRoute(path: '/', builder: (context, state) => const LandingScreen()),
     GoRoute(path: '/plus', builder: (context, state) => const LandingScreen()),
     GoRoute(
       path: '/studio',

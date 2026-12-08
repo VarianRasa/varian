@@ -23,8 +23,8 @@ void main() {
   });
 
   // The router is a process-global singleton whose location survives
-  // between tests in this file. Reset it to the `/plus` landing route before
-  // each pump so a previous test's navigation cannot leak into the next one.
+  // between tests in this file. Reset it to the landing route before each
+  // pump so a previous test's navigation cannot leak into the next one.
   Future<DurableProjectStore> pumpLanding(
     WidgetTester tester, {
     Size size = const Size(1440, 900),
@@ -53,7 +53,7 @@ void main() {
     await tester.pumpAndSettle();
     final landingCanvas = find.byKey(const ValueKey('landing-live-canvas'));
     if (landingCanvas.evaluate().isEmpty) {
-      GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/plus');
+      GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/');
       await tester.pumpAndSettle();
     }
     return durableStore;
@@ -135,7 +135,7 @@ void main() {
     expect(tokens.accent, expected.accent);
   });
 
-  testWidgets('start creating hands over to the workspace canvas at /', (
+  testWidgets('start creating hands over to the workspace at /studio', (
     tester,
   ) async {
     await pumpLanding(tester);
@@ -149,20 +149,20 @@ void main() {
     expect(find.byKey(const ValueKey('landing-live-canvas')), findsNothing);
     expect(find.text('Untitled Project'), findsOneWidget);
     final router = GoRouter.of(tester.element(find.byType(CanvasScreen)));
-    expect(router.routeInformationProvider.value.uri.path, '/');
+    expect(router.routeInformationProvider.value.uri.path, '/studio');
   });
 
-  testWidgets('root route opens the workspace canvas directly', (tester) async {
+  testWidgets('root route shows the landing before the workspace', (
+    tester,
+  ) async {
     await pumpLanding(tester);
     final router = GoRouter.of(tester.element(find.byType(LandingScreen)));
     router.go('/');
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.byType(LandingScreen), findsNothing);
-    expect(find.byType(CanvasScreen), findsOneWidget);
-    expect(find.byKey(const ValueKey('landing-live-canvas')), findsNothing);
-    expect(find.text('Untitled Project'), findsOneWidget);
+    expect(find.byType(LandingScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('landing-live-canvas')), findsOneWidget);
     expect(router.routeInformationProvider.value.uri.path, '/');
   });
 
