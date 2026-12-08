@@ -5,7 +5,9 @@ import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart' show UiDialog;
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/media/inline_video_card_widget.dart';
 import 'package:varian/features/document/presentation/document_editor_screen.dart';
 
 import '../../test_app.dart';
@@ -59,6 +61,33 @@ void main() {
     final toolbarFinder = find.byType(quill.QuillSimpleToolbar);
     final toolbar = tester.widget<quill.QuillSimpleToolbar>(toolbarFinder);
     expect(toolbar.config.toolbarSize, AppControlSize.extraSmall);
+    expect(toolbar.config.showBoldButton, isTrue);
+    expect(toolbar.config.showItalicButton, isTrue);
+    expect(toolbar.config.showUnderLineButton, isTrue);
+    expect(toolbar.config.showStrikeThrough, isTrue);
+    expect(toolbar.config.showInlineCode, isTrue);
+    expect(toolbar.config.showColorButton, isTrue);
+    expect(toolbar.config.showBackgroundColorButton, isTrue);
+    expect(toolbar.config.embedButtons, hasLength(2));
+    expect(toolbar.config.showClearFormat, isTrue);
+    expect(toolbar.config.showSearchButton, isTrue);
+    expect(toolbar.config.showFontFamily, isTrue);
+    expect(toolbar.config.showFontSize, isTrue);
+    expect(toolbar.config.showSmallButton, isTrue);
+    expect(toolbar.config.showSubscript, isTrue);
+    expect(toolbar.config.showSuperscript, isTrue);
+    expect(toolbar.config.showDirection, isTrue);
+    expect(toolbar.config.showLineHeightButton, isTrue);
+    expect(toolbar.config.showHeaderStyle, isTrue);
+    expect(toolbar.config.showListNumbers, isTrue);
+    expect(toolbar.config.showListBullets, isTrue);
+    expect(toolbar.config.showListCheck, isTrue);
+    expect(toolbar.config.showCodeBlock, isTrue);
+    expect(toolbar.config.showQuote, isTrue);
+    expect(toolbar.config.showIndent, isTrue);
+    expect(toolbar.config.showLink, isTrue);
+    expect(toolbar.config.showUndo, isTrue);
+    expect(toolbar.config.showRedo, isTrue);
     expect(
       tester.getSize(toolbarFinder).height,
       AppControlSize.extraSmall * 1.4,
@@ -72,6 +101,104 @@ void main() {
       ),
       findsAtLeastNWidgets(2),
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('image embeds render as images instead of placeholders', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          DocumentEditorScreen(
+            initialPayload: DocumentPayload(
+              title: 'Embedded content',
+              deltaJson: jsonEncode([
+                {
+                  'insert': {
+                    'image':
+                        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYYQAAAAASUVORK5CYII=',
+                  },
+                },
+                {'insert': '\n'},
+              ]),
+            ),
+            onSaveAndExit: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Image), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unsupported embeds keep a safe fallback', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          DocumentEditorScreen(
+            initialPayload: DocumentPayload(
+              title: 'Embedded content',
+              deltaJson: jsonEncode([
+                {
+                  'insert': {'mention': 'unknown'},
+                },
+                {'insert': '\n'},
+              ]),
+            ),
+            onSaveAndExit: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Embedded content').last, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('stored video embeds use the inline media player', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          DocumentEditorScreen(
+            initialPayload: DocumentPayload(
+              title: 'Video document',
+              deltaJson: jsonEncode([
+                {
+                  'insert': {
+                    'video':
+                        'varian-video://22222222-2222-4222-8222-222222222222',
+                  },
+                },
+                {'insert': '\n'},
+              ]),
+            ),
+            onSaveAndExit: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byType(InlineVideoCardWidget), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -191,7 +318,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Paper tone and theme'), findsOneWidget);
       expect(
-        tester.getSize(find.byType(Dialog).last).height,
+        tester.getSize(find.byType(UiDialog).last).height,
         lessThanOrEqualTo(480),
       );
       expect(tester.takeException(), isNull);
@@ -239,7 +366,7 @@ void main() {
       await _openDocumentActions(tester);
       await tester.tap(find.byTooltip('Page and paper settings'));
       await tester.pumpAndSettle();
-      final dialog = find.byType(Dialog).last;
+      final dialog = find.byType(UiDialog).last;
       expect(tester.getSize(dialog).height, lessThanOrEqualTo(360));
       final presetList = tester.widget<DecoratedBox>(
         find.byKey(const ValueKey('document-paper-preset-list')),
@@ -315,7 +442,7 @@ void main() {
 
     expect(find.text('Discard unsaved changes?'), findsOneWidget);
     expect(
-      tester.getSize(find.byType(Dialog).last).height,
+      tester.getSize(find.byType(UiDialog).last).height,
       lessThanOrEqualTo(360),
     );
     expect(find.text('Keep editing'), findsOneWidget);
@@ -359,7 +486,7 @@ void main() {
 
     final title = find.text('PAGE & PAPER SETTINGS');
     final titleBounds = tester.getRect(title);
-    final dialogBounds = tester.getRect(find.byType(Dialog).last);
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(title, findsOneWidget);
     expect(titleBounds.left, greaterThanOrEqualTo(dialogBounds.left));
     expect(titleBounds.right, lessThanOrEqualTo(dialogBounds.right));

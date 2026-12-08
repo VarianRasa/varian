@@ -5,6 +5,9 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/link_card/presentation/link_card_widget.dart';
+import 'package:varian/features/media/inline_audio_card_widget.dart';
+import 'package:varian/features/media/inline_embed_frame.dart';
+import 'package:varian/features/media/inline_video_card_widget.dart';
 
 void main() {
   testWidgets('empty selected card edits and submits URL', (tester) async {
@@ -242,6 +245,207 @@ void main() {
     );
     await tester.testTextInput.receiveAction(TextInputAction.done);
     expect(submitted, 'https://updated.example');
+  });
+
+  testWidgets('renders inline video preview for direct mp4 links', (
+    tester,
+  ) async {
+    const mp4Url =
+        'https://v1.pinimg.com/videos/mc/720p/00/04/62/000462f8600a17af03aaab183d76c1de_720w.mp4';
+    await tester.pumpWidget(
+      _app(
+        LinkCardWidget(
+          node: _node(
+            LinkPayload(
+              url: mp4Url,
+              title: '000462f8600a17af03aaab183d76c1de_720w.mp4',
+              siteName: 'v1.pinimg.com',
+              mediaType: 'video',
+              previewStatus: LinkPreviewStatus.ready,
+            ),
+          ),
+          selected: true,
+          onSubmitUrl: (_) {},
+          onRefresh: () {},
+          onOpenInApp: () {},
+          onOpenExternal: () {},
+          onOpenVideoPlayer: () {},
+          onDownloadVideo: () {},
+        ),
+        size: const Size(360, 320),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(InlineVideoCardWidget), findsOneWidget);
+    final videoWidget = tester.widget<InlineVideoCardWidget>(
+      find.byType(InlineVideoCardWidget),
+    );
+    expect(videoWidget.loop, isTrue);
+    expect(videoWidget.selected, isTrue);
+    expect(videoWidget.onOpenPlayer, isNotNull);
+    expect(videoWidget.onDownload, isNotNull);
+
+    await tester.pumpWidget(
+      _app(
+        LinkCardWidget(
+          node: _node(
+            LinkPayload(
+              url: mp4Url,
+              title: '000462f8600a17af03aaab183d76c1de_720w.mp4',
+              siteName: 'v1.pinimg.com',
+              mediaType: 'video',
+              previewStatus: LinkPreviewStatus.ready,
+            ),
+          ),
+          selected: false,
+          onSubmitUrl: (_) {},
+          onRefresh: () {},
+          onOpenInApp: () {},
+          onOpenExternal: () {},
+        ),
+        size: const Size(360, 320),
+      ),
+    );
+    await tester.pump();
+    final unselectedVideo = tester.widget<InlineVideoCardWidget>(
+      find.byType(InlineVideoCardWidget),
+    );
+    expect(unselectedVideo.selected, isFalse);
+  });
+
+  testWidgets('selected card edits description directly on card', (
+    tester,
+  ) async {
+    String? submittedDescription;
+    await tester.pumpWidget(
+      _app(
+        LinkCardWidget(
+          node: _node(
+            LinkPayload(
+              url: 'https://example.com',
+              title: 'Example',
+              previewStatus: LinkPreviewStatus.ready,
+            ),
+          ),
+          selected: true,
+          onSubmitUrl: (_) {},
+          onRefresh: () {},
+          onOpenInApp: () {},
+          onOpenExternal: () {},
+          onSubmitDescription: (value) => submittedDescription = value,
+        ),
+        size: const Size(360, 220),
+      ),
+    );
+
+    await tester.tap(
+      find.byKey(const Key('link-card-description-placeholder')),
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(
+      find.byKey(const Key('link-card-description-editor')),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.byKey(const Key('link-card-description-editor')),
+      'Baris 1\nBaris 2',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.newline);
+    await tester.pump();
+    expect(
+      find.byKey(const Key('link-card-description-editor')),
+      findsOneWidget,
+    );
+    expect(submittedDescription, isNull);
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+
+    expect(submittedDescription, 'Baris 1\nBaris 2');
+  });
+
+  testWidgets('renders animated gif preview via Image.network', (tester) async {
+    const gifUrl = 'https://media.giphy.com/media/123/giphy.gif';
+    await tester.pumpWidget(
+      _app(
+        LinkCardWidget(
+          node: _node(
+            LinkPayload(
+              url: gifUrl,
+              title: 'giphy.gif',
+              siteName: 'media.giphy.com',
+              mediaType: 'image',
+              previewStatus: LinkPreviewStatus.ready,
+            ),
+          ),
+          selected: false,
+          onSubmitUrl: (_) {},
+          onRefresh: () {},
+          onOpenInApp: () {},
+          onOpenExternal: () {},
+        ),
+        size: const Size(360, 320),
+      ),
+    );
+    await tester.pump();
+
+    final image = tester.widget<Image>(find.byType(Image).first);
+    expect(image.image, isA<NetworkImage>());
+    expect((image.image as NetworkImage).url, gifUrl);
+  });
+
+  testWidgets('renders inline audio and pdf previews for direct media links', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        LinkCardWidget(
+          node: _node(
+            LinkPayload(
+              url: 'https://example.com/podcast.mp3',
+              title: 'podcast.mp3',
+              siteName: 'example.com',
+              mediaType: 'audio',
+              previewStatus: LinkPreviewStatus.ready,
+            ),
+          ),
+          selected: false,
+          onSubmitUrl: (_) {},
+          onRefresh: () {},
+          onOpenInApp: () {},
+          onOpenExternal: () {},
+        ),
+        size: const Size(360, 320),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(InlineAudioCardWidget), findsOneWidget);
+
+    await tester.pumpWidget(
+      _app(
+        LinkCardWidget(
+          node: _node(
+            LinkPayload(
+              url: 'https://example.com/khs.pdf',
+              title: 'khs.pdf',
+              siteName: 'example.com',
+              mediaType: 'pdf',
+              previewStatus: LinkPreviewStatus.ready,
+            ),
+          ),
+          selected: false,
+          onSubmitUrl: (_) {},
+          onRefresh: () {},
+          onOpenInApp: () {},
+          onOpenExternal: () {},
+        ),
+        size: const Size(360, 320),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(InlineEmbedFrame), findsOneWidget);
   });
 }
 

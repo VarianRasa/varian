@@ -70,4 +70,27 @@ void main() {
       throwsA(isA<LinkUrlValidationException>()),
     );
   });
+
+  test('recognizes direct video, audio, pdf, and gif URLs', () {
+    expect(
+      isDirectVideoUrl(
+        'https://v1.pinimg.com/videos/mc/720p/00/04/62/000462f8600a17af03aaab183d76c1de_720w.mp4',
+      ),
+      isTrue,
+    );
+    expect(isDirectVideoUrl('https://example.com/clip.webm?token=1'), isTrue);
+    expect(isDirectVideoUrl('https://example.com/article'), isFalse);
+
+    expect(isDirectAudioUrl('https://example.com/track.mp3'), isTrue);
+    expect(isDirectAudioUrl('https://example.com/track.ogg'), isTrue);
+    expect(isDirectAudioUrl('https://example.com/article'), isFalse);
+
+    expect(isDirectPdfUrl('https://example.com/khs.pdf?dl=1'), isTrue);
+    expect(isDirectPdfUrl('https://example.com/khs.png'), isFalse);
+
+    expect(
+      isDirectImageUrl('https://media.giphy.com/media/123/giphy.gif'),
+      isTrue,
+    );
+  });
 }

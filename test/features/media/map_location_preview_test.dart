@@ -5,56 +5,38 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/media/map_location_preview.dart';
 
 void main() {
-  testWidgets('map preview uses theme tokens and separates map attribution', (
-    tester,
-  ) async {
-    ClipRRect? preview;
-    final payload = MapPayload(
-      locationTitle: 'Fixture location',
-      address: 'Fixture address',
-    );
-
+  testWidgets('map preview shows location with themed surface', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.darkTheme,
-        home: Builder(
-          builder: (context) {
-            preview =
-                MapLocationPreview(payload: payload).build(context)
-                    as ClipRRect;
-            return const SizedBox.shrink();
-          },
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 300,
+            child: MapLocationPreview(
+              payload: MapPayload(
+                locationTitle: 'Fixture location',
+                address: 'Fixture address',
+              ),
+            ),
+          ),
         ),
       ),
     );
-
-    expect(preview, isNotNull);
-    expect(preview!.borderRadius, BorderRadius.circular(AppRadius.control));
-    final layers = (preview!.child as Stack).children;
-    final labelPositioned = layers[1] as Positioned;
-    final labelBox = labelPositioned.child as DecoratedBox;
-    final labelPadding = labelBox.child as Padding;
-    final labelTooltip = labelPadding.child as Tooltip;
-    final labelText = labelTooltip.child as Text;
-    expect(
-      labelPadding.padding,
-      const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: AppSpacing.xs,
-      ),
+    final preview = tester.widget<ClipRRect>(
+      find
+          .descendant(
+            of: find.byType(MapLocationPreview),
+            matching: find.byType(ClipRRect),
+          )
+          .first,
     );
-    expect(labelTooltip.message, 'Fixture location');
-    expect(labelPositioned.bottom, AppSpacing.md);
-    expect(labelBox.decoration, isA<BoxDecoration>());
-    expect(labelText.style?.fontSize, AppTypography.labelSize);
-    final attribution = layers[2] as Positioned;
-    expect(attribution.top, AppSpacing.xs);
-    expect(attribution.bottom, isNull);
-    final attributionBox = attribution.child as DecoratedBox;
-    final attributionPadding = attributionBox.child as Padding;
-    final attributionLabel = attributionPadding.child as Text;
-    expect(attributionLabel.data, '\u00A9 OpenStreetMap');
-    expect(attributionLabel.style?.fontSize, AppTypography.metadataSize);
-    expect(tester.takeException(), isNull);
+    expect(preview.borderRadius, BorderRadius.circular(AppRadius.control));
+    expect(find.byTooltip('Fixture location'), findsOneWidget);
+    final label = tester.widget<Text>(find.text('Fixture location'));
+    expect(label.style?.color, AppTheme.darkTheme.extension<AppTokens>()!.text);
+    expect(find.byTooltip('Pan & zoom map'), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

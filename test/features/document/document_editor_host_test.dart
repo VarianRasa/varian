@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/node.dart';
@@ -10,6 +13,7 @@ import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/document/presentation/document_editor_screen.dart';
+import 'package:varian/features/media/inline_video_card_widget.dart';
 
 import '../../test_app.dart';
 
@@ -111,6 +115,103 @@ void main() {
     expect(find.text('DOCUMENT CARD'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Canvas previews saved document image and video embeds', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    const imageSource =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYYQAAAAASUVORK5CYII=';
+    const videoSource = 'varian-video://22222222-2222-4222-8222-222222222222';
+    final payload = DocumentPayload(
+      title: 'Media preview',
+      deltaJson: jsonEncode([
+        {
+          'insert': 'Saved formatting',
+          'attributes': {'bold': true},
+        },
+        {'insert': '\n'},
+        {
+          'insert': {'image': imageSource},
+        },
+        {'insert': '\n'},
+        {
+          'insert': {'video': videoSource},
+        },
+        {'insert': '\n'},
+      ]),
+    );
+    final node = _documentNode(
+      'canvas-media-document',
+    ).copyWith(payload: payload, width: 595, height: 842);
+    final container = _containerWithDocument(node);
+    addTearDown(container.dispose);
+    final panels = CanvasEditorPanelController(initialShowInspector: true);
+    addTearDown(panels.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          CanvasEditorSurface(
+            projectId: 'document-media-preview-test',
+            panelController: panels,
+            services: CanvasEditorServices.embedded,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final canvasNode = find.byKey(
+      const ValueKey('canvas-node-layer-canvas-media-document'),
+    );
+    final documentPosition = tester.getRect(canvasNode).center;
+    await tester.tapAt(documentPosition);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(documentPosition);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    expect(find.byType(DocumentEditorScreen), findsOneWidget);
+    final saveAndClose = find.text('SAVE & CLOSE');
+    await tester.ensureVisible(saveAndClose);
+    await tester.tap(saveAndClose);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byType(DocumentEditorScreen), findsNothing);
+    final savedPayload =
+        container.read(documentNodesProvider).single.payload as DocumentPayload;
+    final savedDelta = jsonDecode(savedPayload.deltaJson!) as List;
+    expect(
+      savedDelta.any((operation) => operation['insert'] == 'Saved formatting'),
+      isTrue,
+    );
+    expect(
+      savedDelta.any(
+        (operation) =>
+            operation['insert'] is Map &&
+            operation['insert']['image'] == imageSource,
+      ),
+      isTrue,
+    );
+    expect(
+      savedDelta.any(
+        (operation) =>
+            operation['insert'] is Map &&
+            operation['insert']['video'] == videoSource,
+      ),
+      isTrue,
+    );
+    expect(find.byType(quill.QuillEditor), findsOneWidget);
+    expect(find.byType(InlineVideoCardWidget), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 CanvasNode _documentNode(String id) => CanvasNode(
@@ -130,7 +231,11 @@ ProviderContainer _containerWithDocument(CanvasNode node) {
 }
 
 Future<void> _renameSaveAndReturn(WidgetTester tester, String title) async {
-  final titleField = find.byType(TextField).first;
+  final titleField = find.descendant(
+    of: find.byKey(const ValueKey('document-editor-title')),
+    matching: find.byType(EditableText),
+  );
+  expect(titleField, findsOneWidget);
   await tester.enterText(titleField, title);
   await tester.pumpAndSettle();
   final saveAndClose = find.text('SAVE & CLOSE');
