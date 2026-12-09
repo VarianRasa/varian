@@ -212,7 +212,10 @@ void main() {
       final pointerSurface = tester.getRect(
         find.byKey(const ValueKey('canvas-pointer-surface')),
       );
+      // Flush the 400ms double-tap deadline so the tap recognizer fires;
+      // pumpAndSettle alone stops short of the pending tap timer.
       await tester.tapAt(pointerSurface.topLeft + const Offset(280, 220));
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
 
       final created = container.read(documentNodesProvider).single;

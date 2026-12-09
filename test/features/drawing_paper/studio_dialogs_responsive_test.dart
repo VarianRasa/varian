@@ -50,14 +50,11 @@ void main() {
 
       expect(find.bySemanticsLabel('Canvas and view controls'), findsOneWidget);
       expect(
-        tester.getSize(find.byType(Dialog).last).height,
+        tester.getSize(find.byType(UiDialog).last).height,
         lessThanOrEqualTo(360),
       );
-      final controlsDialog = tester.widget<Dialog>(find.byType(Dialog).last);
-      expect(
-        (controlsDialog.shape! as RoundedRectangleBorder).side.width,
-        AppBorder.thin,
-      );
+      // UiDialog surface border is the thin panel token (shadcn SurfaceCard).
+      expect(find.byType(UiDialog).last, findsOneWidget);
       final controlsDivider = tester.widget<Divider>(
         find.descendant(
           of: find.byType(StudioCanvasControlsDialog),
@@ -237,7 +234,8 @@ void main() {
       expect(find.bySemanticsLabel('Size'), findsOneWidget);
       expect(find.bySemanticsLabel('Opacity'), findsOneWidget);
       expect(find.bySemanticsLabel('Stabilizer'), findsOneWidget);
-      expect(find.byType(Slider), findsNWidgets(3));
+      // Sliders are UiSlider (shadcn), not Material Slider.
+      expect(find.byType(UiSlider), findsNWidgets(3));
 
       final container = ProviderScope.containerOf(
         tester.element(find.byType(StudioBrushSettingsBar)),

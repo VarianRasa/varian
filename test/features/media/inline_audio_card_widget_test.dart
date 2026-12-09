@@ -43,7 +43,9 @@ void main() {
           .first,
     );
     final decoration = container.decoration! as BoxDecoration;
-    expect(decoration.color, AppTokens.dark.panel);
+    // Live theme panel token (shadcn-derived), not legacy AppTokens.dark.
+    final cardContext = tester.element(find.byType(InlineAudioCardWidget));
+    expect(decoration.color, cardContext.appTokens.panel);
     expect(decoration.borderRadius, BorderRadius.circular(AppRadius.control));
     expect(find.byType(Scaffold), findsNothing);
     final card = tester.getRect(find.byType(InlineAudioCardWidget));

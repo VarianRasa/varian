@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/media_timeline.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/media/media_timeline_editor_dialog.dart';
 
 import '../../test_app.dart';
@@ -39,7 +40,7 @@ void main() {
       );
       await tester.tap(find.text('Open timeline'));
       await tester.pumpAndSettle();
-      final dialog = tester.getRect(find.byType(Dialog));
+      final dialog = tester.getRect(find.byType(UiDialog).last);
       expect(dialog.left, greaterThanOrEqualTo(0));
       expect(dialog.right, lessThanOrEqualTo(320));
       expect(dialog.top, greaterThanOrEqualTo(0));

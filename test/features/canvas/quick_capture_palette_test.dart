@@ -31,7 +31,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final paletteContext = tester.element(find.byType(QuickCapturePalette));
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
     expect(
       dialog.constraints,
       AppResponsive.dialogConstraints(
@@ -40,7 +40,7 @@ void main() {
         maxHeight: 520,
       ),
     );
-    final dialogBounds = tester.getRect(find.byType(Dialog));
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(dialogBounds.left, greaterThanOrEqualTo(0));
     expect(dialogBounds.right, lessThanOrEqualTo(320));
     expect(dialogBounds.top, greaterThanOrEqualTo(0));
@@ -48,7 +48,7 @@ void main() {
 
     for (final finder in [
       find.text('QUICK CAPTURE'),
-      find.byType(TextField),
+      find.byType(UiTextField),
       find.text('Add text'),
       find.text('↑ ↓ Navigate   Enter Select   Esc Close'),
     ]) {

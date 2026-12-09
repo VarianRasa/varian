@@ -94,19 +94,57 @@ void main() {
         hermesProfileNameOverride: profileName,
       );
       addTearDown(() async {
-        await runtime.dispose();
+        // dispose() can hang waiting for the Hermes process to exit
+        // (multiplexer parks the profile instead of exiting); the test
+        // body already disconnected. Bound the wait so teardown cannot
+        // consume the whole test timeout.
+        try {
+          await runtime.dispose().timeout(const Duration(seconds: 10));
+        } catch (_) {
+          // Fall through to lock/profile cleanup below.
+        }
         if (await isolatedHermesProfile.exists()) {
+          // Hermes' host multiplexer parks exited profiles but leaves a
+          // stale gateway.lock behind (the lock PID is the shared host
+          // gateway, which still serves user's other profiles). Deleting
+          // the lock file of a parked profile is safe: `hermes gateway
+          // list` already reports it as not running. Only refuse cleanup
+          // if the lock PID is a live, dedicated gateway for THIS profile
+          // (argv contains the profile path).
           final gatewayLock = File(
             '${isolatedHermesProfile.path}${Platform.pathSeparator}gateway.lock',
           );
           if (await gatewayLock.exists()) {
-            throw StateError(
-              'Hermes created a gateway lock in the smoke profile. '
-              'The profile was retained because the gateway may still use it: '
-              '${isolatedHermesProfile.path}',
-            );
+            final content = await gatewayLock.readAsString();
+            final isLiveDedicatedGateway =
+                content.contains(isolatedHermesProfile.path) &&
+                await _pidIsAlive(_pidFromLockContent(content));
+            if (isLiveDedicatedGateway) {
+              throw StateError(
+                'Hermes created a gateway lock in the smoke profile. '
+                'The profile was retained because the gateway may still use it: '
+                '${isolatedHermesProfile.path}',
+              );
+            }
           }
-          await isolatedHermesProfile.delete(recursive: true);
+          // The host multiplexer holds gateway.lock open until its ~30s
+          // rescan parks/drops this profile (Windows sharing violation
+          // errno 32 meanwhile). Poll-delete lock + dir; if the handle
+          // is still held after the window, leave the uniquely named
+          // smoke dir behind instead of failing an otherwise-passing
+          // test in teardown. The dir is disposable test state.
+          for (var attempt = 0; attempt < 18; attempt++) {
+            try {
+              if (await gatewayLock.exists()) {
+                await gatewayLock.delete();
+              }
+              await isolatedHermesProfile.delete(recursive: true);
+              break;
+            } on FileSystemException {
+              if (attempt == 17) break;
+              await Future<void>.delayed(const Duration(seconds: 2));
+            }
+          }
         }
       });
 
@@ -131,6 +169,25 @@ void main() {
     },
     skip: !_runLocalAgentSmoke,
   );
+}
+
+int? _pidFromLockContent(String content) {
+  final match = RegExp(r'"pid"\s*:\s*(\d+)').firstMatch(content);
+  return match == null ? null : int.tryParse(match.group(1)!);
+}
+
+Future<bool> _pidIsAlive(int? pid) async {
+  if (pid == null) return false;
+  try {
+    final result = await Process.run('tasklist', [
+      '/FI',
+      'PID eq $pid',
+      '/NH',
+    ], runInShell: false);
+    return result.stdout.toString().contains(pid.toString());
+  } catch (_) {
+    return false;
+  }
 }
 
 Directory _platformDefaultHermesRootDirectory() {

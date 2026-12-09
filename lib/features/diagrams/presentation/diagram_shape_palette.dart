@@ -294,7 +294,7 @@ class _ShapeButton extends StatelessWidget {
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: selected ? tokens.accentForeground : tokens.text,
-                      fontSize: 11,
+                      fontSize: AppTypography.metadataSize,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                       height: 1.15,
                     ),

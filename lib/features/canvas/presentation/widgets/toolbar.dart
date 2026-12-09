@@ -1285,7 +1285,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                 style: Theme.of(context).textTheme.labelSmall
                                     ?.copyWith(
                                       color: tokens.textMuted,
-                                      fontSize: 10,
+                                      fontSize: AppTypography.metadataSize,
                                     ),
                               ),
                             ],
@@ -2858,7 +2858,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                 color: brushConfig.opacity < 0.99
                     ? tokens.accent
                     : tokens.textMuted,
-                fontSize: 11,
+                fontSize: AppTypography.metadataSize,
                 fontWeight: FontWeight.w600,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
@@ -2908,7 +2908,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                   'Snap',
                   style: TextStyle(
                     color: autoSnap ? tokens.text : tokens.textMuted,
-                    fontSize: 11,
+                    fontSize: AppTypography.metadataSize,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -2950,7 +2950,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                   'Paper Studio',
                   style: TextStyle(
                     color: tokens.text,
-                    fontSize: 11,
+                    fontSize: AppTypography.metadataSize,
                     fontWeight: FontWeight.w600,
                   ),
                 ),

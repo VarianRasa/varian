@@ -7,6 +7,20 @@ class LinkUrlValidationException implements Exception {
   String toString() => message;
 }
 
+/// Non-throwing variant of [normalizeLinkUrl] for stored/collaborator
+/// URLs. Returns null when the value is not a safe absolute http(s) URL
+/// (private/localhost literals, userinfo, or other schemes). Callers
+/// rendering stored payloads must treat null as "do not load", never as
+/// "load the raw string".
+Uri? tryNormalizeLinkUrl(String? input) {
+  if (input == null) return null;
+  try {
+    return normalizeLinkUrl(input);
+  } on LinkUrlValidationException {
+    return null;
+  }
+}
+
 Uri normalizeLinkUrl(String input) {
   final trimmed = input.trim();
   final uri = Uri.tryParse(trimmed);

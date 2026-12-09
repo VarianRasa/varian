@@ -41,9 +41,11 @@ const _maxVersionsPerNote = 25;
 /// Email/Google users and local guests retain separate notes, folders, pins,
 /// templates, trash, and version history directly on their device/browser.
 class LocalNotesVaultRepository implements WorkspaceNoteRepository {
-  LocalNotesVaultRepository({required String? Function() resolveAccountId})
-    : _resolveAccountId =
-          resolveAccountId; // ignore: prefer_initializing_formals
+  LocalNotesVaultRepository({
+    // Preserve this public named argument while the backing field stays private.
+    required String? Function() resolveAccountId,
+  }) : _resolveAccountId = // ignore: prefer_initializing_formals
+           resolveAccountId; // ignore: prefer_initializing_formals // ignore: prefer_initializing_formals
 
   final String? Function() _resolveAccountId;
   Future<void> _queue = Future<void>.value();

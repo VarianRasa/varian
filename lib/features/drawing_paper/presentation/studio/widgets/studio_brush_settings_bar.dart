@@ -26,11 +26,16 @@ class StudioBrushSettingsBar extends ConsumerWidget {
     );
     final tokens = context.appTokens;
     final compact = AppResponsive.isCompact(context);
+    final hasLabeledSelect =
+        state.activeTool == StudioTool.shapes ||
+        state.activeTool == StudioTool.selection ||
+        state.activeTool == StudioTool.ruler ||
+        state.activeTool == StudioTool.speechBalloon;
 
     return MixScope.inherit(
       colors: AppMixTokens.colors(tokens),
       child: SizedBox(
-        height: 60,
+        height: hasLabeledSelect ? 72 : 60,
         child: Box(
           style: BoxStyler()
               .color(AppMixTokens.panelElevated())
@@ -274,8 +279,8 @@ class _StudioSlider extends StatelessWidget {
           SizedBox(
             width: width,
             child: UiSlider(
-              label: label,
-              semanticValueFormatterCallback: (_) => '$label $valueLabel',
+              semanticsLabel: label,
+              semanticValueFormatterCallback: (_) => valueLabel,
               value: max == min
                   ? 0.0
                   : ((value.clamp(min, max) - min) / (max - min)),
@@ -509,7 +514,8 @@ class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
                                                 .textTheme
                                                 .labelSmall!
                                                 .copyWith(
-                                                  fontSize: 10,
+                                                  fontSize: AppTypography
+                                                      .metadataSize,
                                                   color: isEraser
                                                       ? overlayTokens.danger
                                                       : (isSelected

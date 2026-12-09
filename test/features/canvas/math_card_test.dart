@@ -225,10 +225,13 @@ void main() {
           .getRect(find.byKey(const ValueKey('canvas-pointer-surface')))
           .center;
 
-      // 1. Single-click placement with CanvasTool.mathNode
+      // 1. Single-click placement with CanvasTool.mathNode.
+      // Flush the 400ms double-tap deadline so the tap recognizer fires;
+      // pumpAndSettle alone stops short of the pending tap timer.
       container.read(activeToolProvider.notifier).setTool(CanvasTool.mathNode);
       await tester.pump();
       await tester.tapAt(canvasCenter - const Offset(180, 120));
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
 
       final nodesAfterTap = container.read(documentNodesProvider);

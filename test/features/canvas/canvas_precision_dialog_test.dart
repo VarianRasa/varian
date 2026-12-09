@@ -48,8 +48,8 @@ void main() {
     await tester.tap(find.text('Open precision settings'));
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    final dialogBounds = tester.getRect(find.byType(Dialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(dialogBounds.left, greaterThanOrEqualTo(0));
     expect(dialogBounds.top, greaterThanOrEqualTo(0));
     expect(dialogBounds.right, lessThanOrEqualTo(390));
@@ -115,7 +115,8 @@ void main() {
     await tester.tap(addGuide);
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField).last, '48.5');
+    // Guide position field is a UiTextField (shadcn), not Material TextField.
+    await tester.enterText(find.byType(UiTextField).last, '48.5');
     await tester.tap(find.text('Add').last);
     await tester.pumpAndSettle();
 
@@ -207,7 +208,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<UiDialog>(find.byType(UiDialog)).constraints!.maxWidth,
+      tester.widget<UiDialog>(find.byType(UiDialog).last).constraints!.maxWidth,
       560,
     );
     expect(find.text('Precision settings'), findsOneWidget);

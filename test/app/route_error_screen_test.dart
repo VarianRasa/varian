@@ -252,33 +252,33 @@ void main() {
         expectOneWindowFrame();
         expect(tester.takeException(), isNull);
 
-        const guardedNotesRoutes = <String, String>{
-          '/notes/canvas?projectId=local-notes':
-              '/notes/canvas?projectId=local-notes',
-          '/notes/canvas/local-board?projectId=local-notes':
-              '/notes/canvas/local-board?projectId=local-notes',
-          '/notes/templates?projectId=local-notes':
-              '/notes/templates?projectId=local-notes',
-          '/notes/trash': '/notes/trash',
-          '/notes/graph': '/notes/graph',
-          '/notes': '/notes',
-          '/notes/local-note?anchor=heading-one': '/notes/local-note',
-        };
-        for (final entry in guardedNotesRoutes.entries) {
-          router.go(entry.key);
+        // Notes run in 100% local-only mode (notesLocalOnlyModeProvider
+        // defaults true, commit 8691a42c): _canAccessNotesRoutes grants
+        // access without a session, so these routes render directly
+        // instead of redirecting to /auth. Verify each notes route is
+        // reachable unauthenticated, contains no auth gate, and keeps
+        // exactly one window frame.
+        const localNotesRoutes = <String>[
+          '/notes/canvas?projectId=local-notes',
+          '/notes/canvas/local-board?projectId=local-notes',
+          '/notes/templates?projectId=local-notes',
+          '/notes/trash',
+          '/notes/graph',
+          '/notes',
+          '/notes/local-note?anchor=heading-one',
+        ];
+        for (final route in localNotesRoutes) {
+          router.go(route);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
-          expect(router.routeInformationProvider.value.uri.path, '/auth');
+          await tester.pumpAndSettle();
+          final pathOnly = Uri.parse(route).path;
           expect(
-            router
-                .routeInformationProvider
-                .value
-                .uri
-                .queryParameters['returnTo'],
-            entry.value,
-            reason: 'The local return path for ${entry.key} should be safe.',
+            router.routeInformationProvider.value.uri.path,
+            pathOnly,
+            reason: 'Local-only notes route $route should not redirect.',
           );
-          expect(find.text(copy.authSignInTitle), findsOneWidget);
+          expect(find.text(copy.authSignInTitle), findsNothing);
           expect(tester.takeException(), isNull);
           expectOneWindowFrame();
         }

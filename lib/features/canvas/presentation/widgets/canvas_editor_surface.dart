@@ -98,7 +98,6 @@ import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/domain/vector_path_editing.dart';
 import 'package:varian/features/canvas/presentation/widgets/table_matrix_editor_modal.dart';
-import 'package:varian/features/canvas/presentation/widgets/todo_list_editor_modal.dart';
 import 'package:varian/features/canvas/presentation/widgets/todo_list_inline_editor.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_inline_editor.dart';
 export 'package:varian/features/canvas/presentation/widgets/nested_board_inline_editor.dart'
@@ -491,6 +490,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   String? _validatedImageStoragePath(String? rawPath) {
+    final value = rawPath?.trim();
+    if (value == null || value.isEmpty || value != rawPath) return null;
+    final resolver = ref.read(canvasStorageResolverProvider(widget.projectId));
+    return resolver
+        .parseReference(path: value, projectId: widget.projectId)
+        ?.path;
+  }
+
+  String? _validatedFileStoragePath(String? rawPath) {
     final value = rawPath?.trim();
     if (value == null || value.isEmpty || value != rawPath) return null;
     final resolver = ref.read(canvasStorageResolverProvider(widget.projectId));
@@ -5464,8 +5472,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _startMatrix2x2InlineEdit(CanvasNode node) {
     if (_collaborationReadOnly ||
         node.locked ||
-        node.payload is! Matrix2x2Payload)
+        node.payload is! Matrix2x2Payload) {
       return;
+    }
     setState(() {
       _editingNodeId = node.id;
       _editingMatrix2x2 = true;
@@ -5485,8 +5494,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _startTimelineInlineEdit(CanvasNode node) {
     if (_collaborationReadOnly ||
         node.locked ||
-        node.payload is! TimelinePayload)
+        node.payload is! TimelinePayload) {
       return;
+    }
     setState(() {
       _editingNodeId = node.id;
       _editingTimeline = true;
@@ -5506,8 +5516,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _startComponentInlineEdit(CanvasNode node) {
     if (_collaborationReadOnly ||
         node.locked ||
-        node.payload is! ComponentPayload)
+        node.payload is! ComponentPayload) {
       return;
+    }
     setState(() {
       _editingNodeId = node.id;
       _editingComponent = true;
@@ -5527,8 +5538,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _startActionButtonInlineEdit(CanvasNode node) {
     if (_collaborationReadOnly ||
         node.locked ||
-        node.payload is! ActionButtonPayload)
+        node.payload is! ActionButtonPayload) {
       return;
+    }
     setState(() {
       _editingNodeId = node.id;
       _editingActionButton = true;
@@ -5742,25 +5754,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
   }
 
-  Future<void> _openTableMatrixEditor(CanvasNode node) async {
-    if (_collaborationReadOnly || node.locked) return;
-    await _openDockedEditorPanel<void>(
-      title: 'Table Matrix',
-      icon: LucideIcons.table,
-      preferredWidth: 760,
-      preferredHeight: 480,
-      builder: (_) => TableMatrixEditorModal(
-        node: node,
-        onSave: (updatedNode) {
-          if (_collaborationReadOnly) return;
-          ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
-          _closeDockedEditorPanel();
-        },
-        onCancel: _closeDockedEditorPanel,
-      ),
-    );
-  }
-
   Future<void> _openSketchCardEditor(CanvasNode node) async {
     if (_collaborationReadOnly || node.locked) return;
     await _openDockedEditorPanel<void>(
@@ -5774,54 +5767,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ref
               .read(documentNodesProvider.notifier)
               .updateNode(node.copyWith(payload: updatedPayload));
-        },
-      ),
-    );
-  }
-
-  Future<void> _openComponentEditor(CanvasNode node) async {
-    if (_collaborationReadOnly || node.locked) return;
-    await _openDockedEditorPanel<void>(
-      title: 'Component',
-      icon: LucideIcons.box,
-      preferredWidth: 720,
-      preferredHeight: 500,
-      builder: (_) => ComponentEditorModal(
-        node: node,
-        onUpdate: (updatedNode) {
-          ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
-        },
-      ),
-    );
-  }
-
-  Future<void> _openColumnCardEditor(CanvasNode node) async {
-    if (_collaborationReadOnly || node.locked) return;
-    await _openDockedEditorPanel<void>(
-      title: 'Column Card',
-      icon: LucideIcons.columns3,
-      preferredWidth: 680,
-      preferredHeight: 480,
-      builder: (_) => ColumnCardEditorModal(
-        node: node,
-        onUpdate: (updatedNode) {
-          ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
-        },
-      ),
-    );
-  }
-
-  Future<void> _openTodoListEditor(CanvasNode node) async {
-    if (_collaborationReadOnly || node.locked) return;
-    await _openDockedEditorPanel<void>(
-      title: 'To-do List',
-      icon: LucideIcons.squareCheck,
-      preferredWidth: 620,
-      preferredHeight: 460,
-      builder: (_) => TodoListEditorModal(
-        node: node,
-        onUpdate: (updatedNode) {
-          ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
         },
       ),
     );
@@ -9827,70 +9772,78 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           ),
                         ),
                         ClipRect(
-                          child: AnimatedSize(
-                            duration: AppMotion.durationFor(
-                              context,
-                              AppMotion.settle,
-                            ),
-                            curve: AppMotion.settleCurve,
-                            alignment: Alignment.topCenter,
-                            child:
-                                !focusMode &&
-                                    studioMode == WorkspaceStudioMode.motion
-                                ? Theme(
-                                    data: blueprintChromeTheme,
-                                    child: MotionTimelineDockStrip(
-                                      nodes: nodes,
-                                      selectedNodeIds: selectedIds,
-                                      onSelectNode: (nodeId) => ref
-                                          .read(selectionProvider.notifier)
-                                          .select(nodeId),
-                                      isExporting: _isMotionExporting,
-                                      onExportGif: _collaborationReadOnly
-                                          ? null
-                                          : () => unawaited(
-                                              _exportMotionGifClip(
-                                                nodes,
-                                                edges,
-                                                CanvasRenderTokens.fromAppTokens(
-                                                  tokens,
-                                                ),
-                                                designTokens,
-                                              ),
-                                            ),
-                                    ),
-                                  )
-                                : !focusMode &&
-                                      studioMode == WorkspaceStudioMode.decks
-                                ? Theme(
-                                    data: blueprintChromeTheme,
-                                    child: DecksFormatToolbarStrip(
-                                      nodes: nodes,
-                                      selectedNodeIds: selectedIds,
-                                      onInsertDeckFrame: _addDeckPresetFrame,
-                                      onFocusFrame: (frameNode) {
-                                        ref
+                          child: Builder(
+                            builder: (context) {
+                              final Widget dock =
+                                  !focusMode &&
+                                      studioMode == WorkspaceStudioMode.motion
+                                  ? Theme(
+                                      data: blueprintChromeTheme,
+                                      child: MotionTimelineDockStrip(
+                                        nodes: nodes,
+                                        selectedNodeIds: selectedIds,
+                                        onSelectNode: (nodeId) => ref
                                             .read(selectionProvider.notifier)
-                                            .select(frameNode.id);
-                                        _focusCreatedAiNode(frameNode);
-                                      },
-                                      onDuplicateSelectedFrame:
-                                          _collaborationReadOnly
-                                          ? null
-                                          : () => _duplicateSelectedDeckSlide(
-                                              nodes,
-                                            ),
-                                      onTidyDeckFrames: _collaborationReadOnly
-                                          ? null
-                                          : () => _tidyDeckFrames(nodes),
-                                      onStartPresentation: () =>
-                                          _startDeckPresentation(nodes),
-                                    ),
-                                  )
-                                : const SizedBox(
-                                    width: double.infinity,
-                                    height: 0,
-                                  ),
+                                            .select(nodeId),
+                                        isExporting: _isMotionExporting,
+                                        onExportGif: _collaborationReadOnly
+                                            ? null
+                                            : () => unawaited(
+                                                _exportMotionGifClip(
+                                                  nodes,
+                                                  edges,
+                                                  CanvasRenderTokens.fromAppTokens(
+                                                    tokens,
+                                                  ),
+                                                  designTokens,
+                                                ),
+                                              ),
+                                      ),
+                                    )
+                                  : !focusMode &&
+                                        studioMode == WorkspaceStudioMode.decks
+                                  ? Theme(
+                                      data: blueprintChromeTheme,
+                                      child: DecksFormatToolbarStrip(
+                                        nodes: nodes,
+                                        selectedNodeIds: selectedIds,
+                                        onInsertDeckFrame: _addDeckPresetFrame,
+                                        onFocusFrame: (frameNode) {
+                                          ref
+                                              .read(selectionProvider.notifier)
+                                              .select(frameNode.id);
+                                          _focusCreatedAiNode(frameNode);
+                                        },
+                                        onDuplicateSelectedFrame:
+                                            _collaborationReadOnly
+                                            ? null
+                                            : () => _duplicateSelectedDeckSlide(
+                                                nodes,
+                                              ),
+                                        onTidyDeckFrames: _collaborationReadOnly
+                                            ? null
+                                            : () => _tidyDeckFrames(nodes),
+                                        onStartPresentation: () =>
+                                            _startDeckPresentation(nodes),
+                                      ),
+                                    )
+                                  : const SizedBox(
+                                      width: double.infinity,
+                                      height: 0,
+                                    );
+                              if (MediaQuery.disableAnimationsOf(context)) {
+                                return dock;
+                              }
+                              return AnimatedSize(
+                                duration: AppMotion.durationFor(
+                                  context,
+                                  AppMotion.settle,
+                                ),
+                                curve: AppMotion.settleCurve,
+                                alignment: Alignment.topCenter,
+                                child: dock,
+                              );
+                            },
                           ),
                         ),
                       ],
@@ -11483,6 +11436,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     onEditChartData: _collaborationReadOnly
                         ? null
                         : _openChartDataEditor,
+                    onOpenNestedBoard: _openNestedBoardEditor,
                   ),
               onAddComment: () => _showAddCommentEditor(
                 Offset(node.x + node.width, node.y),
@@ -15037,45 +14991,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _commitInteractiveNodePayload(node, result);
   }
 
-  Future<void> _openMatrix2x2EditorDialog(CanvasNode node) async {
-    if (!mounted ||
-        node.locked ||
-        _collaborationReadOnly ||
-        node.payload is! Matrix2x2Payload) {
-      return;
-    }
-    final result = await _openDockedEditorPanel<Matrix2x2Payload>(
-      title: '2×2 Matrix',
-      icon: LucideIcons.layoutGrid,
-      preferredWidth: 640,
-      preferredHeight: 480,
-      builder: (_) => Matrix2x2EditorDialog(
-        initialPayload: node.payload as Matrix2x2Payload,
-      ),
-    );
-    if (result == null) return;
-    _commitInteractiveNodePayload(node, result);
-  }
-
-  Future<void> _openTimelineEditorDialog(CanvasNode node) async {
-    if (!mounted ||
-        node.locked ||
-        _collaborationReadOnly ||
-        node.payload is! TimelinePayload) {
-      return;
-    }
-    final result = await _openDockedEditorPanel<TimelinePayload>(
-      title: 'Timeline / Roadmap',
-      icon: LucideIcons.chartBar,
-      preferredWidth: 700,
-      preferredHeight: 480,
-      builder: (_) =>
-          TimelineEditorDialog(initialPayload: node.payload as TimelinePayload),
-    );
-    if (result == null) return;
-    _commitInteractiveNodePayload(node, result);
-  }
-
   Future<void> _runSelectedAiFlowNode() async {
     if (!mounted) return;
     if (_collaborationReadOnly) {
@@ -17650,42 +17565,161 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   Future<void> _pickFileForExistingNode(CanvasNode node) async {
     if (_collaborationReadOnly || node.locked) return;
-    final payload = node.payload;
-    if (payload is! FilePayload) return;
-    final filePicker = AssetService(ref.read(supabaseSyncServiceProvider));
-    final picked = await filePicker.pickAnyFile(projectId: widget.projectId);
-    if (picked == null || !mounted) return;
-    final bytes = picked.bytes;
-    final fileName = picked.name.trim().isEmpty ? 'Document.pdf' : picked.name;
-    final ext = picked.fileExt.isEmpty ? 'FILE' : picked.fileExt.toUpperCase();
-    final sizeStr = picked.formattedSize;
-    final savedFile = bytes == null || bytes.isEmpty
-        ? null
-        : await _fileArtifactStore.save(bytes, fileName: fileName);
-    if (!mounted) return;
-    final latest = ref
+    final capturedNode = ref
         .read(documentNodesProvider)
-        .firstWhere((n) => n.id == node.id, orElse: () => node);
-    if (latest.payload is! FilePayload) return;
-    final current = latest.payload as FilePayload;
-    ref
-        .read(documentNodesProvider.notifier)
-        .updateNode(
-          latest.copyWith(
-            width: ext == 'PDF' ? math.max(latest.width, 360.0) : latest.width,
-            height: ext == 'PDF'
-                ? math.max(latest.height, 440.0)
-                : latest.height,
-            payload: current.copyWith(
-              fileName: fileName,
-              fileExtension: ext,
-              fileSizeText: sizeStr,
-              artifactReference:
-                  savedFile?.reference ?? current.artifactReference,
-              storagePath: picked.storagePath ?? current.storagePath,
-            ),
-          ),
+        .where((candidate) => candidate.id == node.id)
+        .firstOrNull;
+    if (capturedNode == null || capturedNode.payload is! FilePayload) return;
+
+    final operationGeneration = ++_artifactOperationGeneration;
+    final projectId = widget.projectId;
+    final sync = ref.read(supabaseSyncServiceProvider);
+    final accountId = sync.currentUserId;
+    try {
+      final picker = AssetService(sync);
+      final picked =
+          await (widget.services.pickAnyFile?.call(projectId: projectId) ??
+              picker.pickAnyFile(projectId: projectId));
+      if (!_isArtifactOperationCurrent(
+            generation: operationGeneration,
+            projectId: projectId,
+            accountId: accountId,
+          ) ||
+          picked == null) {
+        return;
+      }
+
+      final bytes = picked.bytes;
+      final fileName = picked.name.trim().isEmpty
+          ? 'Document.pdf'
+          : picked.name;
+      final extension = picked.fileExt.isEmpty
+          ? 'FILE'
+          : picked.fileExt.toUpperCase();
+      final storagePath = _validatedFileStoragePath(picked.storagePath);
+      final savedFile = bytes == null || bytes.isEmpty
+          ? null
+          : await _fileArtifactStore.save(bytes, fileName: fileName);
+      if (!_isArtifactOperationCurrent(
+        generation: operationGeneration,
+        projectId: projectId,
+        accountId: accountId,
+      )) {
+        return;
+      }
+
+      final artifactReference = validFileArtifactReference(
+        savedFile?.reference,
+      );
+      if (artifactReference == null && storagePath == null) {
+        if (!mounted) return;
+        showUiToast(
+          context,
+          'The file could not be stored in owned artifact storage.',
+          variant: UiToastVariant.error,
         );
+        return;
+      }
+
+      final current = ref
+          .read(documentNodesProvider)
+          .where((candidate) => candidate.id == capturedNode.id)
+          .firstOrNull;
+      if (current == null || current.payload is! FilePayload) return;
+      if (!canCommitDocumentAssetReplacement(
+        capturedNode: capturedNode,
+        currentNode: current,
+        operationProjectId: projectId,
+        currentProjectId: widget.projectId,
+        expectedAccountId: accountId,
+        currentAccountId: ref.read(supabaseSyncServiceProvider).currentUserId,
+      )) {
+        return;
+      }
+
+      final currentPayload = current.payload as FilePayload;
+      final originalManifest = ref.read(documentAssetsProvider);
+      final assetId = stableDocumentAssetId(
+        candidate: currentPayload.assetId ?? current.id,
+        manifest: originalManifest,
+        nodes: ref.read(documentNodesProvider),
+        ownerNodeId: current.id,
+        fallback: current.id,
+      );
+      final asset = buildDocumentAsset(
+        id: assetId,
+        kind: DocumentAssetKind.document,
+        name: fileName,
+        mimeType: picked.detectedMimeType,
+        artifactReference: artifactReference,
+        storagePath: storagePath,
+        declaredSize: picked.size,
+        bytes: bytes,
+        existing: originalManifest[assetId],
+      );
+      if (asset == null) {
+        if (!mounted) return;
+        showUiToast(
+          context,
+          'The file could not be registered in the asset manifest.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+
+      final updatedNode = current.copyWith(
+        width: extension == 'PDF'
+            ? math.max(current.width, 360.0)
+            : current.width,
+        height: extension == 'PDF'
+            ? math.max(current.height, 440.0)
+            : current.height,
+        payload: currentPayload.copyWith(
+          fileName: fileName,
+          fileExtension: extension,
+          fileSizeText: picked.formattedSize,
+          assetId: assetId,
+          artifactReference: artifactReference,
+          storagePath: storagePath,
+          clearArtifactReference: artifactReference == null,
+          clearStoragePath: storagePath == null,
+          clearLocalPath: true,
+          clearBase64Data: true,
+          clearRemoteUrl: true,
+          clearPdfAnnotations: true,
+        ),
+      );
+      if (!_isArtifactOperationCurrent(
+        generation: operationGeneration,
+        projectId: projectId,
+        accountId: accountId,
+      )) {
+        return;
+      }
+      publishDocumentAssetAndNode(
+        originalManifest: originalManifest,
+        committedManifest: originalManifest.upsert(asset),
+        setManifest: (next) =>
+            ref.read(documentAssetsProvider.notifier).setManifest(next),
+        publishNode: () =>
+            ref.read(documentNodesProvider.notifier).updateNode(updatedNode),
+      );
+    } catch (error) {
+      if (!_isArtifactOperationCurrent(
+        generation: operationGeneration,
+        projectId: projectId,
+        accountId: accountId,
+      )) {
+        return;
+      }
+      debugPrint('[CanvasEditorSurface] Error attaching file card: $error');
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'The file could not be stored in owned artifact storage.',
+        variant: UiToastVariant.error,
+      );
+    }
   }
 
   void _openEmbed(CanvasNode node) {
@@ -18752,6 +18786,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         activeTool == CanvasTool.mermaid ||
         activeTool == CanvasTool.chart ||
         activeTool == CanvasTool.mathNode ||
+        activeTool == CanvasTool.colorSwatch ||
         activeTool == CanvasTool.diagramShape) {
       _spawnNodeAt(activeTool, worldPos);
       _maybeReturnToSelectTool();
@@ -19779,84 +19814,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         newNode = preparedModel.node;
         break;
       case CanvasTool.fileCard:
-        final generation = ++_artifactOperationGeneration;
-        final projectId = widget.projectId;
-        final accountId = ref.read(supabaseSyncServiceProvider).currentUserId;
-        final filePicker = AssetService(ref.read(supabaseSyncServiceProvider));
-        final fileResult =
-            await (widget.services.pickAnyFile?.call(projectId: projectId) ??
-                filePicker.pickAnyFile(projectId: projectId));
-        if (!_isArtifactOperationCurrent(
-              generation: generation,
-              projectId: projectId,
-              accountId: accountId,
-            ) ||
-            fileResult == null) {
-          return;
-        }
-        final fileName = fileResult.name;
-        final ext = fileResult.fileExt;
-        final sizeStr = fileResult.formattedSize;
-        final bytes = fileResult.bytes;
-        final savedFile = bytes == null || bytes.isEmpty
-            ? null
-            : await _fileArtifactStore.save(bytes, fileName: fileName);
-        if (!_isArtifactOperationCurrent(
-          generation: generation,
-          projectId: projectId,
-          accountId: accountId,
-        )) {
-          return;
-        }
-        final artifactReference = validFileArtifactReference(
-          savedFile?.reference,
-        );
-        if (!mounted) return;
-        if (artifactReference == null) {
-          showUiToast(
-            context,
-            'The file could not be stored in owned artifact storage.',
-            variant: UiToastVariant.error,
-          );
-          return;
-        }
-        final asset = buildDocumentAsset(
-          id: id,
-          kind: DocumentAssetKind.document,
-          name: fileName,
-          mimeType: fileResult.detectedMimeType,
-          artifactReference: artifactReference,
-          storagePath: null,
-          declaredSize: fileResult.size,
-          bytes: bytes,
-        );
-        if (asset == null) {
-          if (!mounted) return;
-          showUiToast(
-            context,
-            'The file could not be registered in the asset manifest.',
-            variant: UiToastVariant.error,
-          );
-          return;
-        }
-        pendingAsset = asset;
-        pendingArtifactGeneration = generation;
-        pendingArtifactProjectId = projectId;
-        pendingArtifactAccountId = accountId;
-
         newNode = CanvasNode(
           id: id,
           type: NodeType.fileCard,
-          x: pos.dx - 120,
-          y: pos.dy - 35,
-          width: 240,
-          height: 70,
+          x: pos.dx - 160,
+          y: pos.dy - 95,
+          width: 320,
+          height: 190,
           payload: FilePayload(
-            fileName: fileName,
-            fileExtension: ext,
-            fileSizeText: sizeStr,
-            assetId: id,
-            artifactReference: artifactReference,
+            fileName: '',
+            fileExtension: '',
+            fileSizeText: '',
             backgroundColor: _canvasObjectDefaults.cardBackground,
             borderColor: _canvasObjectDefaults.ink,
           ),
@@ -20221,35 +20189,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         unawaited(_openMermaidEditor(newNode));
       }
     }
-  }
-
-  void _commitBrushDot(Offset worldPos, BrushConfig brushConfig) {
-    final visualWidth = switch (brushConfig.brushType) {
-      BrushType.highlighter => brushConfig.strokeWidth * 2.5,
-      BrushType.watercolor => brushConfig.strokeWidth * 1.8,
-      BrushType.fudeBrush => brushConfig.strokeWidth * 1.5,
-      BrushType.oilPastel => brushConfig.strokeWidth * 1.3,
-      BrushType.screentone => brushConfig.strokeWidth * 1.3,
-      _ => brushConfig.strokeWidth,
-    };
-    final half = math.max(2.0, visualWidth / 2.0);
-    final dotNode = CanvasNode(
-      id: const Uuid().v4(),
-      type: NodeType.drawing,
-      x: worldPos.dx - half,
-      y: worldPos.dy - half,
-      width: half * 2.0,
-      height: half * 2.0,
-      payload: DrawingPayload(
-        points: [Offset(half, half)],
-        brushType: brushConfig.brushType,
-        strokeColor: brushConfig.color,
-        strokeWidth: brushConfig.strokeWidth,
-        opacity: brushConfig.opacity,
-        isSmoothed: false,
-      ),
-    );
-    ref.read(documentNodesProvider.notifier).addNode(dotNode);
   }
 
   void _maybeReturnToSelectTool() {

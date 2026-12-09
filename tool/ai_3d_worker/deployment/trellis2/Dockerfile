@@ -90,7 +90,7 @@ RUN pip install --no-cache-dir --no-deps plyfile==1.1.2
 
 COPY tool/ai_3d_worker /opt/varian/tool/ai_3d_worker
 
-RUN pip install --no-cache-dir -r /opt/varian/tool/ai_3d_worker/requirements.txt \
+RUN pip install --no-cache-dir -r /opt/varian/tool/ai_3d_worker/requirements.lock \
     && mkdir -p /opt/varian/provenance /var/lib/varian-ai-3d \
     && pip freeze > /opt/varian/provenance/pip-freeze.txt \
     && blender --version > /opt/varian/provenance/blender-version.txt \

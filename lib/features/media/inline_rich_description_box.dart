@@ -30,6 +30,10 @@ class InlineRichDescriptionBox extends StatefulWidget {
 class _InlineRichDescriptionBoxState extends State<InlineRichDescriptionBox> {
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode(debugLabel: 'Inline rich description');
+  final FocusNode _previewFocusNode = FocusNode(
+    debugLabel: 'Inline rich description preview',
+  );
+  bool _previewFocused = false;
   bool _editing = false;
 
   @override
@@ -66,6 +70,7 @@ class _InlineRichDescriptionBoxState extends State<InlineRichDescriptionBox> {
   void dispose() {
     _focusNode.removeListener(_handleFocusChange);
     _focusNode.dispose();
+    _previewFocusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -289,24 +294,64 @@ class _InlineRichDescriptionBoxState extends State<InlineRichDescriptionBox> {
                   ],
                 ),
               )
-            : GestureDetector(
-                key: text.isEmpty
-                    ? const Key('rich-desc-placeholder')
-                    : const Key('rich-desc-text'),
-                behavior: HitTestBehavior.opaque,
-                onTap: canEdit ? _startEditing : null,
-                child: text.isEmpty
-                    ? Text(
-                        widget.hint,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                          color: tokens.textMuted.withValues(alpha: 0.75),
-                          fontStyle: FontStyle.italic,
-                        ),
-                      )
-                    : _buildRichText(text, tokens),
+            : _buildPreview(canEdit, text, tokens),
+      ),
+    );
+  }
+
+  Widget _buildPreview(bool canEdit, String text, AppTokens tokens) {
+    final Widget preview = GestureDetector(
+      key: text.isEmpty
+          ? const Key('rich-desc-placeholder')
+          : const Key('rich-desc-text'),
+      behavior: HitTestBehavior.opaque,
+      onTap: canEdit ? _startEditing : null,
+      child: text.isEmpty
+          ? Text(
+              widget.hint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                color: tokens.textMuted.withValues(alpha: 0.75),
+                fontStyle: FontStyle.italic,
               ),
+            )
+          : _buildRichText(text, tokens),
+    );
+    if (!canEdit) return preview;
+    return FocusableActionDetector(
+      focusNode: _previewFocusNode,
+      onShowFocusHighlight: (focused) {
+        if (_previewFocused != focused) {
+          setState(() => _previewFocused = focused);
+        }
+      },
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+      },
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            _startEditing();
+            return null;
+          },
+        ),
+      },
+      child: Semantics(
+        button: true,
+        label: 'Edit description',
+        onTap: _startEditing,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: _previewFocused ? tokens.selection : Colors.transparent,
+              width: AppBorder.focus,
+            ),
+            borderRadius: BorderRadius.circular(AppRadius.control),
+          ),
+          child: preview,
+        ),
       ),
     );
   }

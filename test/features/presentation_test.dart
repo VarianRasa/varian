@@ -458,7 +458,7 @@ void main() {
       );
       await tester.tap(find.text('Edit component'));
       await tester.pumpAndSettle();
-      expect(tester.getSize(find.byType(Dialog).last).height, greaterThan(0));
+      expect(tester.getSize(find.byType(UiDialog).last).height, greaterThan(0));
       await tester.tap(find.text('New Prop'));
       await tester.pumpAndSettle();
 

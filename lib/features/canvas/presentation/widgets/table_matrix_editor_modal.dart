@@ -23,6 +23,30 @@ class TableMatrixEditorModal extends StatefulWidget {
     this.embedded = false,
   });
 
+  /// Opens the table editor in a dialog that forwards saves to [onUpdate]
+  /// and closes on save/cancel. Matches the TodoList/Component show pattern
+  /// the responsive editor tests and canvas callers expect.
+  static Future<void> show(
+    BuildContext context, {
+    required CanvasNode node,
+    required ValueChanged<CanvasNode> onUpdate,
+  }) {
+    return showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => TableMatrixEditorModal(
+        node: node,
+        embedded: false,
+        onSave: (updated) {
+          onUpdate(updated);
+          if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+        },
+        onCancel: () {
+          if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+        },
+      ),
+    );
+  }
+
   @override
   State<TableMatrixEditorModal> createState() => _TableMatrixEditorModalState();
 }
@@ -928,6 +952,7 @@ class _TableMatrixEditorModalState extends State<TableMatrixEditorModal> {
             UiCheckbox(
               value: checked,
               semanticsLabel: 'Toggle row ${rowIndex + 1}',
+              hitTargetSize: AppControlSize.minimumHitTarget,
               onChange: (b) {
                 setState(() {
                   _rows[rowIndex][colIndex] = b ? 'true' : 'false';

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:varian/features/media/inline_website_preview_widget.dart';
 import 'package:varian/features/media/inline_windows_webview_widget.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -38,14 +39,21 @@ class _InlineEmbedFrameState extends State<InlineEmbedFrame> {
     _initController();
   }
 
+  Uri? get _safeUri => tryNormalizeLinkUrl(widget.url);
+
   @override
   void didUpdateWidget(covariant InlineEmbedFrame oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
       final controller = _controller;
+      final uri = _safeUri;
       if (controller != null) {
+        if (uri == null) {
+          setState(() => _loading = false);
+          return;
+        }
         setState(() => _loading = true);
-        unawaited(controller.loadRequest(Uri.parse(widget.url)));
+        unawaited(controller.loadRequest(uri));
       } else {
         _initController();
       }
@@ -57,10 +65,17 @@ class _InlineEmbedFrameState extends State<InlineEmbedFrame> {
         WebViewPlatform.instance == null) {
       return;
     }
+    final uri = _safeUri;
+    if (uri == null) return;
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (request) {
+            return tryNormalizeLinkUrl(request.url) != null
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent;
+          },
           onPageStarted: (_) {
             if (mounted) setState(() => _loading = true);
           },
@@ -73,21 +88,25 @@ class _InlineEmbedFrameState extends State<InlineEmbedFrame> {
           },
         ),
       )
-      ..loadRequest(Uri.parse(widget.url));
+      ..loadRequest(uri);
   }
 
   @override
   Widget build(BuildContext context) {
+    final safeUri = _safeUri;
+    if (safeUri == null) {
+      return const Center(child: Text('Invalid embed URL'));
+    }
     if (InlineEmbedFrame._usesWindowsWebView) {
       return InlineWindowsWebViewWidget(
-        url: widget.url,
+        url: safeUri.toString(),
         onLoaded: widget.onLoaded,
       );
     }
     final controller = _controller;
     if (controller == null) {
       return InlineWebsitePreviewWidget(
-        url: widget.url,
+        url: safeUri.toString(),
         onLoaded: widget.onLoaded,
       );
     }

@@ -55,6 +55,10 @@ SUPPORTED_PROVIDERS = {"triposr", "trellis", "hunyuan3d", "comfyui", "demo"}
 
 WORK_DIR = Path(os.getenv("AI_3D_WORK_DIR", str(Path.cwd() / "ai_3d_jobs"))).resolve()
 WORKER_TOKEN = os.getenv("VARIAN_3D_WORKER_TOKEN", "").strip()
+# Fail closed by default: without a token the worker rejects every
+# protected call. Local demo flows opt in explicitly (loopback bind in
+# start_worker.ps1 sets this); never set it for a network-exposed worker.
+ALLOW_INSECURE_NO_AUTH = _env_bool("AI_3D_ALLOW_INSECURE_NO_AUTH", False)
 DEFAULT_PROVIDER = os.getenv("AI_3D_DEFAULT_PROVIDER", "triposr").strip().lower()
 PUBLIC_BASE_URL = os.getenv("AI_3D_PUBLIC_BASE_URL", "").strip().rstrip("/")
 ALLOW_SOURCE_URLS = _env_bool("AI_3D_ALLOW_SOURCE_URLS", True)
@@ -117,8 +121,13 @@ _jobs: dict[str, JobRecord] = {}
 _jobs_lock = asyncio.Lock()
 _job_slots = asyncio.Semaphore(MAX_CONCURRENT_JOBS)
 
+_DEFAULT_CORS_ORIGINS = (
+    "http://127.0.0.1:20131,http://localhost:20131,http://127.0.0.1:20130,http://localhost:20130"
+)
 cors_origins = [
-    value.strip() for value in os.getenv("AI_3D_CORS_ORIGINS", "*").split(",") if value.strip()
+    value.strip()
+    for value in os.getenv("AI_3D_CORS_ORIGINS", _DEFAULT_CORS_ORIGINS).split(",")
+    if value.strip()
 ]
 app.add_middleware(
     CORSMiddleware,
@@ -660,7 +669,15 @@ def _log_job_event(record: JobRecord, event: str) -> None:
 
 def _require_auth(request: Request) -> None:
     if not WORKER_TOKEN:
-        return
+        if ALLOW_INSECURE_NO_AUTH:
+            return
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Worker token is not configured. Set VARIAN_3D_WORKER_TOKEN, "
+                "or set AI_3D_ALLOW_INSECURE_NO_AUTH=true for loopback demo use."
+            ),
+        )
     header = request.headers.get("authorization", "").strip()
     if not header.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Authentication is required.")

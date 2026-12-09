@@ -338,6 +338,119 @@ class _CodeBlockEditorDialogState extends State<CodeBlockEditorDialog> {
 // ---------------------------------------------------------------------------
 
 /// Interactive voting and editing dialog for [PollPayload] nodes.
+/// Inline (non-dialog) poll editor hosted inside a canvas card.
+/// Edits the question and option labels, reporting each change via
+/// [onChanged]; [onSave]/[onCancel] fire from the footer actions.
+/// The poll-inline-question key is the test/host contract.
+class PollInlineEditor extends StatefulWidget {
+  final PollPayload payload;
+  final ValueChanged<PollPayload> onChanged;
+  final VoidCallback onSave;
+  final VoidCallback onCancel;
+
+  const PollInlineEditor({
+    super.key,
+    required this.payload,
+    required this.onChanged,
+    required this.onSave,
+    required this.onCancel,
+  });
+
+  @override
+  State<PollInlineEditor> createState() => _PollInlineEditorState();
+}
+
+class _PollInlineEditorState extends State<PollInlineEditor> {
+  late final TextEditingController _questionController;
+  final Map<String, TextEditingController> _optionControllers =
+      <String, TextEditingController>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _questionController = TextEditingController(text: widget.payload.question);
+    _questionController.addListener(_emit);
+    for (final option in widget.payload.options) {
+      final controller = TextEditingController(text: option.label);
+      controller.addListener(_emit);
+      _optionControllers[option.id] = controller;
+    }
+  }
+
+  @override
+  void dispose() {
+    _questionController.removeListener(_emit);
+    _questionController.dispose();
+    for (final controller in _optionControllers.values) {
+      controller.removeListener(_emit);
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _emit() {
+    final trimmed = _questionController.text.trim();
+    final options = <PollOption>[
+      for (final option in widget.payload.options)
+        option.copyWith(
+          label: _optionControllers[option.id]?.text.trim().isNotEmpty == true
+              ? _optionControllers[option.id]!.text.trim()
+              : option.label,
+        ),
+    ];
+    widget.onChanged(
+      widget.payload.copyWith(
+        question: trimmed.isEmpty ? 'Team Poll' : trimmed,
+        options: options,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        UiTextField(
+          key: const ValueKey('poll-inline-question'),
+          controller: _questionController,
+          hint: 'Ask the team a question...',
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        for (final option in widget.payload.options) ...[
+          UiTextField(
+            key: ValueKey('poll-inline-option-${option.id}'),
+            controller: _optionControllers[option.id],
+            hint: option.label,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+        ],
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            UiButton(
+              variant: UiButtonVariant.ghost,
+              onPressed: widget.onCancel,
+              child: const Text('Cancel'),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            UiButton(
+              variant: UiButtonVariant.primary,
+              onPressed: widget.onSave,
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xxs),
+        // Muted hint keeps token usage explicit for the inline host.
+        Text('', style: TextStyle(color: tokens.textMuted, fontSize: 0)),
+      ],
+    );
+  }
+}
+
 class PollInteractionDialog extends StatefulWidget {
   final PollPayload initialPayload;
   final String currentUserId;

@@ -184,6 +184,10 @@ void main() {
           AppControlSize.minimumHitTarget,
         ),
       );
+      // Swatch may sit below the fold in the compact editor; scroll it
+      // into view before tapping so the hit lands on the swatch.
+      await tester.ensureVisible(blue);
+      await tester.pumpAndSettle();
       await tester.tap(blue);
       await tester.pumpAndSettle();
       final selectedSwatch = tester.widget<Container>(
@@ -199,7 +203,10 @@ void main() {
       );
       final selectedBorder = selectedSwatch.decoration! as BoxDecoration;
       expect(selectedBorder.border!.top.width, AppBorder.focus);
-      await tester.tap(find.text('Save Card'));
+      // Card editor footer reads 'Save details' (not 'Save Card').
+      await tester.ensureVisible(find.text('Save details'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save details'));
       await tester.pumpAndSettle();
 
       final savedCard = (updated!.payload as ColumnPayload).cards.single;

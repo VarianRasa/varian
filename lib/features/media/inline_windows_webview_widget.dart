@@ -8,6 +8,7 @@ import 'package:path/path.dart' as path;
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:varian/features/media/embed_url_service.dart';
 import 'package:varian/features/media/inline_website_preview_widget.dart';
 import 'package:varian/features/media/inline_youtube_desktop_player.dart';
@@ -60,15 +61,19 @@ class _InlineWindowsWebViewWidgetState
     unawaited(_initWebView());
   }
 
+  /// Normalized initial URL, or null for stored values that must not load.
+  String? get _safeUrl => tryNormalizeLinkUrl(widget.url)?.toString();
+
   @override
   void didUpdateWidget(covariant InlineWindowsWebViewWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
       _currentUrl = widget.url;
       _loadError = null;
-      if (_initialized && !_fallbackToReader) {
+      final safeUrl = _safeUrl;
+      if (_initialized && !_fallbackToReader && safeUrl != null) {
         setState(() => _loadingState = LoadingState.loading);
-        unawaited(_controller.loadUrl(widget.url));
+        unawaited(_controller.loadUrl(safeUrl));
       }
     }
   }
@@ -178,7 +183,10 @@ class _InlineWindowsWebViewWidgetState
       try {
         await _controller.setBackgroundColor(Colors.white);
       } catch (_) {}
-      await _controller.loadUrl(widget.url);
+      final safeUrl = _safeUrl;
+      if (safeUrl != null) {
+        await _controller.loadUrl(safeUrl);
+      }
 
       if (mounted) {
         setState(() => _initialized = true);

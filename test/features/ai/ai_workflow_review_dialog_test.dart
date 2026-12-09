@@ -73,17 +73,11 @@ void main() {
       expect(find.text('0 of 2 compare slots used'), findsOneWidget);
       expect(find.text('Use comparison'), findsOneWidget);
       expect(
-        tester.getSize(find.byType(Dialog).last).height,
+        tester.getSize(find.byType(UiDialog).last).height,
         lessThanOrEqualTo(480),
       );
       expect(tester.takeException(), isNull);
-      final dialogSurface = find.descendant(
-        of: find.byType(Dialog).last,
-        matching: find.byWidgetPredicate(
-          (widget) => widget is Material && widget.shape != null,
-        ),
-      );
-      final dialogBounds = tester.getRect(dialogSurface);
+      final dialogBounds = tester.getRect(find.byType(UiDialog).last);
       expect(dialogBounds.left, greaterThanOrEqualTo(0));
       expect(dialogBounds.top, greaterThanOrEqualTo(0));
       expect(dialogBounds.right, lessThanOrEqualTo(360));

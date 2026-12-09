@@ -412,7 +412,7 @@ class _CanvasMenuRowState<A, S> extends State<CanvasMenuRow<A, S>> {
                           AppTypography.mono(
                             context,
                             color: tokens.textMuted,
-                            fontSize: 11,
+                            fontSize: AppTypography.metadataSize,
                             fontWeight: FontWeight.w500,
                           ).copyWith(
                             fontFeatures: const [FontFeature.tabularFigures()],
@@ -433,7 +433,7 @@ class _CanvasMenuRowState<A, S> extends State<CanvasMenuRow<A, S>> {
                                 : entry.destructive
                                 ? destructiveColor.withValues(alpha: 0.78)
                                 : tokens.textMuted,
-                            fontSize: 11,
+                            fontSize: AppTypography.metadataSize,
                             fontWeight: FontWeight.w500,
                           ).copyWith(
                             fontFeatures: const [FontFeature.tabularFigures()],
@@ -513,7 +513,7 @@ class CanvasMenuSubmenuList<A, S> extends StatelessWidget {
                 groups[i].label,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: tokens.textMuted,
-                  fontSize: 10.5,
+                  fontSize: AppTypography.metadataSize,
                   fontWeight: FontWeight.w600,
                   letterSpacing: AppTypography.menuSectionTracking,
                 ),
@@ -601,48 +601,87 @@ class CanvasMenuBackButton extends StatefulWidget {
 
 class _CanvasMenuBackButtonState extends State<CanvasMenuBackButton> {
   bool _hovered = false;
+  bool _focused = false;
+  final FocusNode _focusNode = FocusNode(debugLabel: 'Canvas menu back');
+
+  void _activate() => widget.onTap();
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     return Expanded(
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: Container(
-            height: 30,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-            decoration: BoxDecoration(
-              color: _hovered ? tokens.panel : Colors.transparent,
-              borderRadius: BorderRadius.circular(
-                math.max(4.0, tokens.controlRadius - 2),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  shadcn.LucideIcons.chevronLeft,
-                  size: AppIconSize.compact,
-                  color: tokens.textMuted,
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Expanded(
-                  child: Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.text,
-                    ),
+      child: FocusableActionDetector(
+        focusNode: _focusNode,
+        onShowFocusHighlight: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+        },
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _activate();
+              return null;
+            },
+          ),
+        },
+        child: Semantics(
+          button: true,
+          label: 'Back: ${widget.title}',
+          onTap: _activate,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _activate,
+              child: Container(
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                decoration: BoxDecoration(
+                  color: _hovered ? tokens.panel : Colors.transparent,
+                  border: _focused
+                      ? Border.all(
+                          color: tokens.selection,
+                          width: AppBorder.focus,
+                        )
+                      : null,
+                  borderRadius: BorderRadius.circular(
+                    math.max(4.0, tokens.controlRadius - 2),
                   ),
                 ),
-              ],
+                child: Row(
+                  children: [
+                    Icon(
+                      shadcn.LucideIcons.chevronLeft,
+                      size: AppIconSize.compact,
+                      color: tokens.textMuted,
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.text,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

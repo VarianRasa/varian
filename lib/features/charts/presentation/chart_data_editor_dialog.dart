@@ -384,6 +384,12 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
     final height = AppResponsive.dialogHeight(context, preferred: 760);
     final isDocked = UiDockedPanelScope.isDockedOf(context);
 
+    // Inner SizedBox height must fit inside UiDialog constraints minus
+    // UiDialog's own 8px padding (AppSpacing.md on all sides in
+    // ui_primitives). Using the full dialogHeight here overflowed the
+    // surface by 16px at compact heights, pushing the footer save
+    // button 11px past the dialog bottom.
+    final innerHeight = (height - AppSpacing.md * 2).clamp(0.0, height);
     return UiDialog(
       semanticsLabel: 'Edit chart data',
       constraints: AppResponsive.dialogConstraints(
@@ -393,7 +399,7 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
       ),
       builder: (context, style) => SizedBox(
         width: width,
-        height: height,
+        height: innerHeight,
         child: UiSurface(
           padding: EdgeInsets.zero,
           color: isDocked ? Colors.transparent : tokens.panel,

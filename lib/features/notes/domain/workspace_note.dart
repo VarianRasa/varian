@@ -68,4 +68,32 @@ class WorkspaceNote {
         ? null
         : DateTime.parse(json['deleted_at'] as String).toUtc(),
   );
+
+  /// Summary projection for list surfaces: identity, title, timestamps,
+  /// revision, and scope fields only. The full body stays server-side until
+  /// the note is opened via `get`. Rows decoded from a summary select carry
+  /// no `markdown_content` column, so this never invents body text.
+  factory WorkspaceNote.fromSummaryJson(Map<String, dynamic> json) =>
+      WorkspaceNote(
+        id: json['id'] as String,
+        ownerUserId: json['owner_user_id'] as String,
+        title: json['title'] as String? ?? '',
+        markdownContent: '',
+        createdAt: DateTime.parse(json['created_at'] as String).toUtc(),
+        updatedAt: DateTime.parse(json['updated_at'] as String).toUtc(),
+        revision: json['revision'] as int? ?? 1,
+        projectId: json['project_id'] as String?,
+        folderId: json['folder_id'] as String?,
+        dailyNoteDate: json['daily_note_date'] as String?,
+        createdBy:
+            json['created_by'] as String? ?? json['owner_user_id'] as String,
+        deletedAt: json['deleted_at'] == null
+            ? null
+            : DateTime.parse(json['deleted_at'] as String).toUtc(),
+      );
+
+  /// True when this instance carries a fetched body. Summary projections
+  /// have an empty body by construction; callers that need content must
+  /// fetch the full note instead of rendering an empty editor.
+  bool get hasMarkdownContent => markdownContent.isNotEmpty;
 }

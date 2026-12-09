@@ -25,7 +25,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final dialogBounds = tester.getRect(find.byType(Dialog));
+    // PdfViewerDialog is a full-screen Scaffold (not a UiDialog); its
+    // bounds are the viewport itself.
+    final dialogBounds = tester.getRect(find.byType(PdfViewerDialog));
     expect(dialogBounds, const Rect.fromLTWH(0, 0, 320, 640));
     final surfaces = find.byType(UiSurface);
     expect(surfaces, findsNWidgets(2));

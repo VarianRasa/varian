@@ -42,10 +42,10 @@ void main() {
     await tester.tap(find.text('Open timeline'));
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
     expect(dialog.constraints!.maxWidth, 304);
     expect(dialog.constraints!.maxHeight, 464);
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));

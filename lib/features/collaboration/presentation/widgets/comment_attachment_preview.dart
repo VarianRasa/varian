@@ -1,5 +1,4 @@
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
-import 'package:cross_file/cross_file.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -7,6 +6,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
 
 bool isImageCommentAttachment(CommentAttachment attachment) {
   final mime = attachment.mimeType.trim().toLowerCase();
@@ -83,6 +83,8 @@ String _formatAttachmentSize(int bytes) {
   return (icon: shadcn.LucideIcons.file, color: const Color(0xFF64748B));
 }
 
+const int _maxCommentAttachmentBytes = 25 * 1024 * 1024;
+
 Future<Uint8List?> loadCommentAttachmentBytes(
   CommentAttachment attachment,
 ) async {
@@ -91,30 +93,29 @@ Future<Uint8List?> loadCommentAttachmentBytes(
 
   if (rawUri.startsWith('data:')) {
     try {
-      return UriData.parse(rawUri).contentAsBytes();
+      final bytes = UriData.parse(rawUri).contentAsBytes();
+      return bytes.length <= _maxCommentAttachmentBytes ? bytes : null;
     } catch (_) {
       return null;
     }
   }
 
-  final parsed = Uri.tryParse(rawUri);
-  if (parsed != null && (parsed.scheme == 'http' || parsed.scheme == 'https')) {
+  // Stored attachment URIs are collaborator-controlled: only normalized
+  // public http(s) targets are fetched. Bare filesystem paths from a
+  // persisted payload are never read — local files only flow through the
+  // picker at attach time, which uploads or embeds bytes directly.
+  final parsed = tryNormalizeLinkUrl(rawUri);
+  if (parsed != null) {
     try {
       final response = await http
           .get(parsed)
           .timeout(const Duration(seconds: 20));
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        return response.bodyBytes;
+        return response.bodyBytes.length <= _maxCommentAttachmentBytes
+            ? response.bodyBytes
+            : null;
       }
       return null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  if (!kIsWeb) {
-    try {
-      return await XFile(rawUri).readAsBytes();
     } catch (_) {
       return null;
     }
@@ -230,11 +231,11 @@ class _ImageAttachmentCardState extends State<_ImageAttachmentCard> {
     }
   }
 
-  bool get _isNetworkUrl {
-    final uri = (widget.attachment.uri ?? widget.attachment.assetId)?.trim();
-    return uri != null &&
-        (uri.startsWith('http://') || uri.startsWith('https://'));
-  }
+  Uri? get _networkUri => tryNormalizeLinkUrl(
+    (widget.attachment.uri ?? widget.attachment.assetId)?.trim(),
+  );
+
+  bool get _isNetworkUrl => _networkUri != null;
 
   Future<Uint8List?>? _resolveLocalOrDataBytes() {
     if (_isNetworkUrl) return null;
@@ -311,11 +312,10 @@ class _ImageAttachmentCardState extends State<_ImageAttachmentCard> {
   }
 
   Widget _buildImageWidget(AppTokens tokens, {BoxFit fit = BoxFit.cover}) {
-    final networkUrl = (widget.attachment.uri ?? widget.attachment.assetId)
-        ?.trim();
-    if (_isNetworkUrl && networkUrl != null) {
+    final networkUri = _networkUri;
+    if (networkUri != null) {
       return Image.network(
-        networkUrl,
+        networkUri.toString(),
         fit: fit,
         errorBuilder: (_, _, _) => _fallbackPlaceholder(tokens),
       );

@@ -1236,7 +1236,7 @@ class _NodeMenuHeader extends StatelessWidget {
             style: AppTypography.mono(
               context,
               color: tokens.textMuted,
-              fontSize: 10.5,
+              fontSize: AppTypography.metadataSize,
               fontWeight: FontWeight.w500,
             ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),

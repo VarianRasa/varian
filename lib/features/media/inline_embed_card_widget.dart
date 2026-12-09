@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:varian/features/media/embed_url_service.dart';
 import 'package:varian/features/media/inline_embed_frame.dart';
 import 'package:varian/features/media/inline_youtube_desktop_player.dart';
@@ -228,10 +229,16 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
       info = null;
     }
     final providerLabel = info?.providerLabel ?? widget.payload.provider;
-    final thumbnail = widget.payload.thumbnailUrl?.trim().isNotEmpty == true
-        ? widget.payload.thumbnailUrl!.trim()
-        : info?.thumbnailUrl;
-    final launchUrl = info?.launchUrl.toString() ?? rawUrl;
+    // Stored thumbnails are collaborator-controlled: only normalized
+    // public http(s) values may auto-load. The provider-derived
+    // thumbnail (YouTube) is already normalized by parseEmbedUrl.
+    final storedThumbnail = tryNormalizeLinkUrl(widget.payload.thumbnailUrl);
+    final thumbnail =
+        (storedThumbnail ?? tryNormalizeLinkUrl(info?.thumbnailUrl))
+            ?.toString();
+    // No raw fallback: an unparsable stored URL yields no launch target.
+    final launchUrl =
+        info?.launchUrl.toString() ?? tryNormalizeLinkUrl(rawUrl)?.toString();
     final isYouTube = info?.provider == EmbedProvider.youtube;
     final youtubeId = isYouTube && info != null
         ? extractYouTubeVideoId(info.url)
@@ -317,13 +324,13 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                           size: UiButtonSize.sm,
                           onPressed: triggerInlinePreview,
                         ),
-                      if (showSecondary)
+                      if (showSecondary && launchUrl != null)
                         UiIconButton(
                           icon: LucideIcons.externalLink,
                           tooltip: 'Open in browser',
                           size: UiButtonSize.sm,
                           onPressed: () {
-                            final uri = Uri.tryParse(rawUrl);
+                            final uri = tryNormalizeLinkUrl(launchUrl);
                             if (uri != null) unawaited(launchUrlExternal(uri));
                           },
                         ),
@@ -335,7 +342,9 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
             if (_editingUrl) _buildInlineUrlEditor(tokens),
             Expanded(
               child: _liveActive
-                  ? (usesYouTubeDesktopPlayer
+                  ? (launchUrl == null
+                        ? const Center(child: Text('Invalid embed URL'))
+                        : usesYouTubeDesktopPlayer
                         ? InlineYouTubeDesktopPlayer(
                             videoId: youtubeId,
                             originalUrl: rawUrl,

@@ -126,7 +126,7 @@ class _TimelapsePlaybackDialogState
                   Expanded(
                     child: UiSlider(
                       key: const ValueKey('timelapse-frame-slider'),
-                      label: 'Time-lapse frame',
+                      semanticsLabel: 'Time-lapse frame',
                       semanticValueFormatterCallback: (value) {
                         final frame = (value * (totalFrames - 1)).round() + 1;
                         return 'Frame $frame of $totalFrames';

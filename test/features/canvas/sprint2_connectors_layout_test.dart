@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -14,6 +14,8 @@ import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart
 import 'package:varian/features/canvas/presentation/widgets/canvas_command_palette.dart';
 import 'package:varian/features/canvas/utils/auto_layout_engine.dart';
 import 'package:varian/features/canvas/utils/connector_quick_create.dart';
+
+import '../../test_app.dart';
 
 CanvasNode _makeRect(
   String id, {
@@ -578,9 +580,8 @@ void main() {
         );
 
         await tester.pumpWidget(
-          MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: Scaffold(
+          testApp(
+            Scaffold(
               body: CanvasCommandPalette(
                 commands: const [],
                 onSelected: (_) {},
@@ -599,7 +600,7 @@ void main() {
         expect(find.text('Right of target'), findsOneWidget);
 
         // Filter to "below"
-        await tester.enterText(find.byType(TextField), 'below');
+        await tester.enterText(find.byType(UiTextField), 'below');
         await tester.pumpAndSettle();
 
         expect(find.text('Below target'), findsOneWidget);

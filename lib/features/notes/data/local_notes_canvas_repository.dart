@@ -11,9 +11,11 @@ const _canvasStoragePrefix = 'ccs_local_notes_canvas_v1_';
 
 /// Local-only spatial Notes Canvas repository backed by [SharedPreferences].
 class LocalNotesCanvasRepository implements NotesCanvasRepository {
-  LocalNotesCanvasRepository({required String? Function() resolveAccountId})
-    : _resolveAccountId =
-          resolveAccountId; // ignore: prefer_initializing_formals
+  LocalNotesCanvasRepository({
+    // Preserve this public named argument while the backing field stays private.
+    required String? Function() resolveAccountId,
+  }) : _resolveAccountId = // ignore: prefer_initializing_formals
+           resolveAccountId; // ignore: prefer_initializing_formals // ignore: prefer_initializing_formals
 
   final String? Function() _resolveAccountId;
   Future<void> _queue = Future<void>.value();

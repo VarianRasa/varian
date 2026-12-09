@@ -382,6 +382,7 @@ class InspectorPanel extends ConsumerWidget {
   final ValueChanged<CanvasNode>? onResetModel3d;
   final ValueChanged<CanvasNode>? onRetryModel3d;
   final Future<void> Function(CanvasNode node)? onReplaceModel3d;
+  final ValueChanged<CanvasNode>? onOpenNestedBoard;
   final ValueChanged<CanvasNode>? onEditMermaid;
   final ValueChanged<CanvasNode>? onEditChartData;
   final ValueChanged<CanvasNode>? onUploadUniversalFile;
@@ -477,6 +478,7 @@ class InspectorPanel extends ConsumerWidget {
     this.onRetryModel3d,
     this.onReplaceModel3d,
     this.onEditMermaid,
+    this.onOpenNestedBoard,
     this.onEditChartData,
     this.onUploadUniversalFile,
     this.onSubmitUniversalUrl,
@@ -2583,6 +2585,392 @@ class InspectorPanel extends ConsumerWidget {
         .toList();
   }
 
+  Widget _buildTodoListControls(
+    BuildContext context,
+    WidgetRef ref,
+    CanvasNode node,
+    TodoListPayload payload,
+  ) {
+    final tokens = context.appTokens;
+    final canEdit = !readOnly && !node.locked;
+    final completedCount = payload.items.where((item) => item.isDone).length;
+    final progress = payload.items.isEmpty
+        ? 0.0
+        : completedCount / payload.items.length;
+    final visibleItems = switch (payload.filterMode) {
+      'active' => payload.items.where((item) => !item.isDone).toList(),
+      'completed' ||
+      'done' => payload.items.where((item) => item.isDone).toList(),
+      _ => payload.items,
+    };
+
+    void updatePayload(TodoListPayload updatedPayload) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(node.copyWith(payload: updatedPayload));
+    }
+
+    void updateItem(TodoItem updatedItem) {
+      updatePayload(
+        payload.copyWith(
+          items: [
+            for (final item in payload.items)
+              if (item.id == updatedItem.id) updatedItem else item,
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'CHECKLIST',
+          style: TextStyle(
+            color: tokens.textMuted,
+            fontSize: AppTypography.metadataSize,
+            fontWeight: FontWeight.bold,
+            letterSpacing: AppTypography.inspectorSectionLabelTracking,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        UiTextField(
+          key: ValueKey('inspector-checklist-title-${node.id}'),
+          initialValue: payload.title,
+          label: 'Checklist Title',
+          onChanged: canEdit
+              ? (value) => updatePayload(payload.copyWith(title: value))
+              : null,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Container(
+          key: const ValueKey('inspector-checklist-progress'),
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$completedCount of ${payload.items.length} tasks complete',
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: AppTypography.labelSize,
+                  ),
+                ),
+              ),
+              Text(
+                '${(progress * 100).round()}%',
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
+        Row(
+          children: [
+            Text(
+              'Filter: ',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            for (final mode in ['all', 'active', 'completed'])
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: AppSpacing.xxs),
+                  child: UiButton(
+                    onPressed: canEdit
+                        ? () =>
+                              updatePayload(payload.copyWith(filterMode: mode))
+                        : null,
+                    variant: payload.filterMode == mode
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.outline,
+                    size: UiButtonSize.sm,
+                    child: Text(
+                      mode == 'completed' ? 'DONE' : mode.toUpperCase(),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        UiButton(
+          prefix: const Icon(LucideIcons.plus, size: 14),
+          onPressed: canEdit
+              ? () => updatePayload(
+                  payload.copyWith(
+                    items: [
+                      ...payload.items,
+                      TodoItem(id: const Uuid().v4(), text: 'New Task'),
+                    ],
+                  ),
+                )
+              : null,
+          child: const Text('Add Task'),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        for (var index = 0; index < visibleItems.length; index++) ...[
+          if (index > 0) const SizedBox(height: AppSpacing.xs),
+          Builder(
+            builder: (context) {
+              final item = visibleItems[index];
+              return Container(
+                key: ValueKey(item.id),
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                decoration: BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        UiCheckbox(
+                          value: item.isDone,
+                          semanticsLabel: item.isDone
+                              ? 'Mark task active'
+                              : 'Mark task done',
+                          onChange: canEdit
+                              ? (value) =>
+                                    updateItem(item.copyWith(isDone: value))
+                              : null,
+                        ),
+                        const SizedBox(
+                          key: ValueKey('inspector-checklist-task-control-gap'),
+                          width: AppSpacing.sm,
+                        ),
+                        Expanded(
+                          child: UiTextField(
+                            key: ValueKey('item_text_${item.id}'),
+                            initialValue: item.text,
+                            hint: 'Task',
+                            onChanged: canEdit
+                                ? (value) =>
+                                      updateItem(item.copyWith(text: value))
+                                : null,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(
+                      key: ValueKey('inspector-checklist-assignee-gap'),
+                      height: AppSpacing.xs,
+                    ),
+                    if (item.assignee case final assignee?)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          assignee,
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: AppTypography.metadataSize,
+                          ),
+                        ),
+                      ),
+                    if (item.dueDate case final dueDate?)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          dueDate,
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: AppTypography.metadataSize,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildNestedBoardControls(
+    BuildContext context,
+    WidgetRef ref,
+    CanvasNode node,
+    NestedBoardPayload payload,
+  ) {
+    final tokens = context.appTokens;
+    final canEdit = !readOnly && !node.locked;
+    final childCount = payload.subNodes.isNotEmpty
+        ? payload.subNodes.length
+        : payload.childNodeCount;
+
+    void updatePayload(NestedBoardPayload updatedPayload) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(node.copyWith(payload: updatedPayload));
+    }
+
+    final openBoard = !canEdit || onOpenNestedBoard == null
+        ? null
+        : () => onOpenNestedBoard!(node);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'NESTED BOARD',
+          style: TextStyle(
+            color: tokens.textMuted,
+            fontSize: AppTypography.metadataSize,
+            fontWeight: FontWeight.bold,
+            letterSpacing: AppTypography.inspectorSectionLabelTracking,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        UiTextField(
+          key: ValueKey('nested-board-name-${node.id}'),
+          initialValue: payload.boardName,
+          label: 'Board Name',
+          onChanged: canEdit
+              ? (value) => updatePayload(payload.copyWith(boardName: value))
+              : null,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        UiTextField(
+          key: ValueKey('nested-board-description-${node.id}'),
+          initialValue: payload.description,
+          label: 'Description',
+          onChanged: canEdit
+              ? (value) => updatePayload(payload.copyWith(description: value))
+              : null,
+        ),
+        const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
+        Container(
+          key: const ValueKey('inspector-nested-board-summary'),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm + AppSpacing.xxs,
+            vertical: AppSpacing.sm,
+          ),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Text(
+            'Contains $childCount canvas items',
+            style: TextStyle(
+              color: tokens.text,
+              fontSize: AppTypography.labelSize,
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
+        UiButton(
+          onPressed: openBoard,
+          prefix: const Icon(LucideIcons.folderOpen, size: 14),
+          child: const Text('Open Sub-Canvas'),
+        ),
+        const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
+        UiButton(
+          onPressed: openBoard,
+          prefix: const Icon(LucideIcons.externalLink, size: 14),
+          child: const Text('Open Sub-Canvas Workspace'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildComponentControls(
+    BuildContext context,
+    ComponentPayload payload,
+  ) {
+    final tokens = context.appTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '◇ Instance',
+          style: TextStyle(
+            color: tokens.text,
+            fontSize: AppTypography.labelSize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'BOUND DESIGN TOKENS',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+                fontWeight: FontWeight.bold,
+                letterSpacing: AppTypography.inspectorSectionLabelTracking,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            for (final entry in payload.tokenBindings.entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Text(
+                  '${entry.key}: ${entry.value}',
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: AppTypography.labelSize,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'CONTENT SLOTS',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+                fontWeight: FontWeight.bold,
+                letterSpacing: AppTypography.inspectorSectionLabelTracking,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            for (final slot in payload.slots)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Text(
+                  slot.name,
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: AppTypography.labelSize,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _buildPayloadControls(
     BuildContext context,
     WidgetRef ref,
@@ -4127,7 +4515,7 @@ class InspectorPanel extends ConsumerWidget {
         ],
       );
     } else if (node.payload is ComponentPayload) {
-      return const SizedBox.shrink();
+      return _buildComponentControls(context, node.payload as ComponentPayload);
     } else if (node.payload is DrawingPayload) {
       final payload = node.payload as DrawingPayload;
       return Column(
@@ -4501,11 +4889,15 @@ class InspectorPanel extends ConsumerWidget {
             }),
         ],
       );
-    } else if (node.payload is TablePayload ||
-        node.payload is TodoListPayload ||
-        node.payload is ColumnPayload ||
-        node.payload is NestedBoardPayload) {
+    } else if (node.payload is TablePayload) {
       return const SizedBox.shrink();
+    } else if (node.payload is TodoListPayload) {
+      return _buildTodoListControls(
+        context,
+        ref,
+        node,
+        node.payload as TodoListPayload,
+      );
     } else if (node.payload is ColumnPayload) {
       final payload = node.payload as ColumnPayload;
       final totalCards = payload.cards.length;
@@ -4996,7 +5388,12 @@ class InspectorPanel extends ConsumerWidget {
         ],
       );
     } else if (node.payload is NestedBoardPayload) {
-      return const SizedBox.shrink();
+      return _buildNestedBoardControls(
+        context,
+        ref,
+        node,
+        node.payload as NestedBoardPayload,
+      );
     } else if (node.payload is VideoPayload) {
       final payload = node.payload as VideoPayload;
       return Column(

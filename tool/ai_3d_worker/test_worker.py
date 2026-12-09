@@ -19,6 +19,10 @@ _work_dir = tempfile.TemporaryDirectory()
 os.environ.setdefault("PYTHONPATH", str(Path(__file__).resolve().parents[2]))
 os.environ["AI_3D_DEFAULT_PROVIDER"] = "demo"
 os.environ["AI_3D_WORK_DIR"] = _work_dir.name
+# The test suite exercises the full lifecycle without a token; opt into
+# the loopback-demo bypass explicitly. Fail-closed behavior is covered
+# by test_worker_token_empty_fails_closed below.
+os.environ["AI_3D_ALLOW_INSECURE_NO_AUTH"] = "true"
 
 # Import after environment setup because app.py reads configuration at import time.
 from . import app as worker_module  # noqa: E402
@@ -393,6 +397,32 @@ class WorkerTest(unittest.TestCase):
                     "/v1/health", headers={"Authorization": "Bearer worker-secret"}
                 )
                 self.assertEqual(valid.status_code, 200)
+
+    def test_worker_token_empty_fails_closed(self) -> None:
+        asyncio.run(self._fail_closed_checks())
+
+    async def _fail_closed_checks(self) -> None:
+        transport = httpx.ASGITransport(app=app)
+        with (
+            patch.object(worker_module, "WORKER_TOKEN", ""),
+            patch.object(worker_module, "ALLOW_INSECURE_NO_AUTH", False),
+        ):
+            async with httpx.AsyncClient(transport=transport, base_url="http://worker") as client:
+                response = await client.get("/v1/health")
+                self.assertEqual(response.status_code, 503)
+                # Explicit loopback-demo opt-in restores unauthenticated use.
+                with patch.object(worker_module, "ALLOW_INSECURE_NO_AUTH", True):
+                    allowed = await client.get("/v1/health")
+                    self.assertEqual(allowed.status_code, 200)
+                # Unknown origins never receive a wildcard CORS grant.
+                preflight = await client.options(
+                    "/v1/3d/jobs",
+                    headers={
+                        "Origin": "https://evil.example",
+                        "Access-Control-Request-Method": "POST",
+                    },
+                )
+                self.assertNotEqual(preflight.headers.get("access-control-allow-origin"), "*")
 
     def test_request_size_and_job_id_path_traversal_are_rejected(self) -> None:
         asyncio.run(self._request_validation_checks())

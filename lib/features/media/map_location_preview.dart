@@ -34,6 +34,10 @@ class _MapLocationPreviewState extends State<MapLocationPreview> {
   final FocusNode _descriptionFocusNode = FocusNode(
     debugLabel: 'Map location description',
   );
+  final FocusNode _previewFocusNode = FocusNode(
+    debugLabel: 'Map description preview',
+  );
+  bool _previewFocused = false;
   final MapLocationService _locationService = MapLocationService();
   bool _interactive = false;
   bool _showSearch = false;
@@ -52,6 +56,7 @@ class _MapLocationPreviewState extends State<MapLocationPreview> {
   void dispose() {
     _descriptionFocusNode.removeListener(_handleDescriptionFocusChange);
     _descriptionFocusNode.dispose();
+    _previewFocusNode.dispose();
     _descriptionController.dispose();
     _mapController.dispose();
     _searchController.dispose();
@@ -291,8 +296,9 @@ class _MapLocationPreviewState extends State<MapLocationPreview> {
 
     final text = widget.payload.description?.trim() ?? '';
     final canEdit = widget.onUpdatePayload != null;
+    final Widget preview;
     if (text.isEmpty) {
-      return GestureDetector(
+      preview = GestureDetector(
         key: const Key('map-card-description-placeholder'),
         behavior: HitTestBehavior.opaque,
         onTap: canEdit ? _startEditingDescription : null,
@@ -306,13 +312,49 @@ class _MapLocationPreviewState extends State<MapLocationPreview> {
           ),
         ),
       );
+    } else {
+      preview = GestureDetector(
+        key: const Key('map-card-description-text'),
+        behavior: HitTestBehavior.opaque,
+        onTap: canEdit ? _startEditingDescription : null,
+        child: _buildRichDescription(text, tokens),
+      );
     }
-
-    return GestureDetector(
-      key: const Key('map-card-description-text'),
-      behavior: HitTestBehavior.opaque,
-      onTap: canEdit ? _startEditingDescription : null,
-      child: _buildRichDescription(text, tokens),
+    if (!canEdit) return preview;
+    return FocusableActionDetector(
+      focusNode: _previewFocusNode,
+      onShowFocusHighlight: (focused) {
+        if (_previewFocused != focused) {
+          setState(() => _previewFocused = focused);
+        }
+      },
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+      },
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            _startEditingDescription();
+            return null;
+          },
+        ),
+      },
+      child: Semantics(
+        button: true,
+        label: 'Edit description',
+        onTap: _startEditingDescription,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: _previewFocused ? tokens.selection : Colors.transparent,
+              width: AppBorder.focus,
+            ),
+            borderRadius: BorderRadius.circular(AppRadius.control),
+          ),
+          child: preview,
+        ),
+      ),
     );
   }
 

@@ -978,7 +978,7 @@ class _ObsidianFileRow extends StatelessWidget {
                   Text(
                     'Shared project',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontSize: 10,
+                      fontSize: AppTypography.metadataSize,
                       color: tokens.textMuted,
                     ),
                   ),

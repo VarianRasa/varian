@@ -853,6 +853,7 @@ abstract final class AppTypography {
   static const double headingSize = 18;
   static const double displaySize = 22;
   static const double displayTracking = -0.3;
+  static const double landingHeroTracking = -1.25;
   static const double headingTracking = -0.35;
   static const double compactHeadingTracking = -0.18;
   static const double sectionHeadingTracking = -0.2;

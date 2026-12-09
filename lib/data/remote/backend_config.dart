@@ -625,6 +625,38 @@ Future<void> clearAccountScopedBackendConfig({
     }
     await prefs.remove('cfg_user_name');
     await prefs.remove('cfg_user_name_owner');
+    // Provider secrets are account-scoped on native: the entries below
+    // mirror the keys written by _saveConfigUnlocked. On web there is no
+    // secure storage persistence (session variables cleared by
+    // clearWebBackendConfigSession), so this is a no-op there.
+    if (!kIsWeb) {
+      const secureStorage = FlutterSecureStorage();
+      for (final key in const [
+        'openai_api_key',
+        'video_api_key',
+        'video_bridge_token',
+        'wan_hf_token',
+        'three_d_api_key',
+      ]) {
+        try {
+          await secureStorage.delete(key: key);
+        } catch (_) {
+          // Best effort: a broken platform channel must not block the
+          // rest of account cleanup.
+        }
+      }
+    }
+    // Legacy plaintext copies of the same secrets, removed on load in
+    // current builds but cleared here for older installs.
+    for (final legacyKey in const [
+      'cfg_openai_key',
+      'cfg_video_key',
+      'cfg_video_bridge_token',
+      'cfg_wan_hf_token',
+      'cfg_three_d_api_key',
+    ]) {
+      await prefs.remove(legacyKey);
+    }
   });
 }
 

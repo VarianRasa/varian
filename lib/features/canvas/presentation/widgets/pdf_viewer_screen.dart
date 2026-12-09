@@ -16,6 +16,7 @@ import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_annotation_l
 import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_search_bar.dart';
 import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_sidebar.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/transient_file_source_resolver.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
 
 enum PdfViewMode { singlePage, continuous }
 
@@ -1427,9 +1428,12 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       ],
       linkHandlerParams: PdfLinkHandlerParams(
         onLinkTap: (link) async {
-          if (link.url != null) {
+          // PDF link annotations are document-controlled: only
+          // normalized public http(s) targets may launch externally.
+          final safeUrl = tryNormalizeLinkUrl(link.url?.toString());
+          if (safeUrl != null) {
             try {
-              await launchUrl(link.url!, mode: LaunchMode.externalApplication);
+              await launchUrl(safeUrl, mode: LaunchMode.externalApplication);
             } catch (_) {}
           } else if (link.dest != null) {
             _pdfController.goToDest(link.dest!);

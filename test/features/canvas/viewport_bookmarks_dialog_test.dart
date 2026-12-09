@@ -56,8 +56,8 @@ void main() {
 
     await tester.tap(find.text('Open bookmarks'));
     await tester.pumpAndSettle();
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).first);
-    final dialogContext = tester.element(find.byType(UiDialog).first);
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    final dialogContext = tester.element(find.byType(UiDialog).last);
     expect(
       dialog.constraints!.maxWidth,
       AppResponsive.dialogWidth(dialogContext, preferred: 520),
@@ -66,7 +66,7 @@ void main() {
       dialog.constraints!.maxHeight,
       AppResponsive.dialogHeight(dialogContext, preferred: 560),
     );
-    final dialogBounds = tester.getRect(find.byType(Dialog));
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(dialogBounds.left, greaterThanOrEqualTo(0));
     expect(dialogBounds.right, lessThanOrEqualTo(390));
     expect(dialogBounds.top, greaterThanOrEqualTo(0));
@@ -80,7 +80,7 @@ void main() {
 
     await tester.tap(find.byIcon(LucideIcons.trash2));
     await tester.pumpAndSettle();
-    final confirmationBounds = tester.getRect(find.byType(Dialog).last);
+    final confirmationBounds = tester.getRect(find.byType(UiDialog).last);
     expect(confirmationBounds.left, greaterThanOrEqualTo(0));
     expect(confirmationBounds.right, lessThanOrEqualTo(390));
     expect(confirmationBounds.top, greaterThanOrEqualTo(0));

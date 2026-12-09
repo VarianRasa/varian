@@ -13,6 +13,8 @@ import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
 import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
 import 'package:varian/features/presentation/domain/talktrack_recording.dart';
 
+import '../../test_app.dart';
+
 void main() {
   group('A13: Visual AI Flow Node & AiFlowGraphRunner', () {
     test('AiFlowNodePayload JSON round-trip and normalization', () {
@@ -457,9 +459,11 @@ void main() {
           ),
         ];
 
+        // BoardA11yDialog requires AppTokens (UiDialog); use testApp harness
+        // instead of a bare MaterialApp.
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
+          testApp(
+            Scaffold(
               body: BoardA11yDialog(
                 issues: issues,
                 totalNodesAudited: 4,

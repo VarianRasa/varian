@@ -91,10 +91,10 @@ void main() {
     await tester.tap(find.text('Open import dialog'));
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
     expect(dialog.constraints!.maxWidth, 344);
     expect(dialog.constraints!.maxHeight, 464);
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(360));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
@@ -147,7 +147,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(canvasJsonTab);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, rawJson);
+    await tester.enterText(find.byType(UiTextField).last, rawJson);
     await tester.tap(find.text('Preview Import'));
     await tester.pumpAndSettle();
 
@@ -190,7 +190,7 @@ void main() {
     await tester.tap(canvasJsonTab);
     await tester.pumpAndSettle();
 
-    final editor = find.byType(TextField).last;
+    final editor = find.byType(UiTextField).last;
     await tester.enterText(editor, rawJson);
     await tester.tap(find.text('Preview Import'));
     await tester.pumpAndSettle();
@@ -298,7 +298,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(canvasJsonTab);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, rawJson);
+    await tester.enterText(find.byType(UiTextField).last, rawJson);
     await tester.tap(find.text('Preview Import'));
     await tester.pumpAndSettle();
 
@@ -335,7 +335,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(canvasJsonTab);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, rawJson);
+    await tester.enterText(find.byType(UiTextField).last, rawJson);
     await tester.tap(find.text('Preview Import'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Import Nodes'));
@@ -412,7 +412,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(canvasJsonTab);
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).last, rawJson);
+      await tester.enterText(find.byType(UiTextField).last, rawJson);
       await tester.tap(find.text('Preview Import'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Import Nodes'));

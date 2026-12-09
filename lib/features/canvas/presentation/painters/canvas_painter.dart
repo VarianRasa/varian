@@ -304,23 +304,10 @@ class CanvasPainter extends CustomPainter {
             }
           }
         }
-        final projectionMatrix = _projectedCanvasMatrix(
-          node,
-          projectionAncestors,
-        );
-        final projectedNode = projectionMatrix != null;
-        final restoreClipBeforeProjection =
-            projectedNode &&
-            node.type == NodeType.frame &&
-            clippingFrames.isNotEmpty;
-        if (restoreClipBeforeProjection) {
-          canvas.restore();
-          canvas.save();
-        }
-        if (projectionMatrix != null) {
-          canvas.save();
-          FrameProjection.applyMatrix(canvas, projectionMatrix);
-        }
+        // NodePainter receives frameAncestors below and applies the
+        // ancestor projection itself (canvasMatrixForAncestors/Frame +
+        // child translate). Applying _projectedCanvasMatrix here as well
+        // double-transformed projected children off-canvas.
         if (node.type == NodeType.frame && node.payload is FramePayload) {
           final framePayload = node.payload as FramePayload;
           final layerBlur = framePayload.effectiveEffects
@@ -355,6 +342,9 @@ class CanvasPainter extends CustomPainter {
           textPathNode: textPathNode,
           designTokens: designTokens,
           imageCache: imageCache,
+          // NodePainter applies the ancestor projection itself; do not
+          // also apply _projectedCanvasMatrix above (double transform).
+          frameAncestors: projectionAncestors,
         );
         if (privateModeMaskStickies &&
             nodeToPaint.type == NodeType.stickyNote) {
@@ -363,7 +353,8 @@ class CanvasPainter extends CustomPainter {
         if (clippingFrames.isNotEmpty && !deferClippingRestore) {
           canvas.restore();
         }
-        if (projectedNode) canvas.restore();
+        // projectedNode no longer opens a save here (see above); the
+        // legacy restore is kept balanced by closesOwnProjectionClip.
         if (closesOwnProjectionClip) canvas.restore();
         if (hasVectorMask) {
           _paintVectorMask(
@@ -449,50 +440,6 @@ class CanvasPainter extends CustomPainter {
     return null;
   }
 
-  void _paintGridGuides(Canvas canvas, CanvasNode frame, FramePayload payload) {
-    final guides = payload.effectiveLayoutGuides.where(
-      (guide) => guide.visible,
-    );
-    if (guides.isEmpty) return;
-    final ancestors = FrameProjection.ancestorsFor(frame, {
-      for (final node in nodes) node.id: node,
-    });
-    final matrix = _projectedCanvasMatrix(frame, ancestors);
-    canvas.save();
-    if (matrix != null) {
-      FrameProjection.applyMatrix(canvas, matrix);
-    } else {
-      canvas.translate(frame.x, frame.y);
-      if (frame.rotation != 0) {
-        canvas.translate(frame.width / 2, frame.height / 2);
-        canvas.rotate(frame.rotation);
-        canvas.translate(-frame.width / 2, -frame.height / 2);
-      }
-    }
-    final rect = Rect.fromLTWH(0, 0, frame.width, frame.height);
-    canvas.clipRRect(
-      RRect.fromRectAndCorners(
-        rect,
-        topLeft: Radius.circular(
-          payload.cornerRadii?.topLeft ?? payload.cornerRadius,
-        ),
-        topRight: Radius.circular(
-          payload.cornerRadii?.topRight ?? payload.cornerRadius,
-        ),
-        bottomRight: Radius.circular(
-          payload.cornerRadii?.bottomRight ?? payload.cornerRadius,
-        ),
-        bottomLeft: Radius.circular(
-          payload.cornerRadii?.bottomLeft ?? payload.cornerRadius,
-        ),
-      ),
-    );
-    for (final guide in guides) {
-      _paintFrameLayoutGuide(canvas, rect, guide);
-    }
-    canvas.restore();
-  }
-
   static Path _polygonPath(List<Offset> polygon) {
     if (polygon.length < 3) return Path();
     final path = Path()..moveTo(polygon.first.dx, polygon.first.dy);
@@ -512,7 +459,8 @@ class CanvasPainter extends CustomPainter {
       }
 
       final payload = frame.payload as FramePayload;
-      _paintGridGuides(canvas, frame, payload);
+      // Single paint pass below; _paintGridGuides previously painted the
+      // same guides a second time (double alpha compositing).
       final visibleGuides = payload.effectiveLayoutGuides
           .where((guide) => guide.visible)
           .toList(growable: false);
@@ -690,6 +638,13 @@ class CanvasPainter extends CustomPainter {
     final center = frameRect.center;
     final cosine = math.cos(rotation);
     final sine = math.sin(rotation);
+    // Path.transform takes a column-major 4x4 matrix:
+    //   x' = m[0]*x + m[4]*y + m[12], y' = m[1]*x + m[5]*y + m[13].
+    // Rotating about the center by +rotation in canvas space
+    // (x' = cx + (x-cx)cos - (y-cy)sin, y' = cy + (x-cx)sin + (y-cy)cos)
+    // needs m[4] = -sin. The previous matrix had m[4] = +sin AND
+    // m[1] = +sin, which shears the rect (x' grows with both x and y)
+    // instead of rotating it, pushing the clip off the child pixels.
     final translateX = center.dx - cosine * center.dx + sine * center.dy;
     final translateY = center.dy - sine * center.dx - cosine * center.dy;
     return path.transform(

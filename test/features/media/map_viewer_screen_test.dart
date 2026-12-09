@@ -66,7 +66,7 @@ void main() {
 
     final searchField = find.descendant(
       of: find.byType(UiTextField).first,
-      matching: find.byType(TextField),
+      matching: find.byType(EditableText),
     );
     await tester.enterText(searchField, 'fixture');
     await tester.tap(find.byTooltip('Search address'));
@@ -83,20 +83,14 @@ void main() {
       const Size(390, 844),
       locationService: _NoopMapLocationService(),
     );
-    await tester.tap(find.text('Set coordinates manually'));
+    await tester.tap(find.text('Coordinates'));
     await tester.pump();
     await tester.enterText(
-      find.descendant(
-        of: find.byKey(const ValueKey('map-latitude-field')),
-        matching: find.byType(TextFormField),
-      ),
+      find.byKey(const ValueKey('map-latitude-field')),
       '35.68',
     );
     await tester.enterText(
-      find.descendant(
-        of: find.byKey(const ValueKey('map-longitude-field')),
-        matching: find.byType(TextFormField),
-      ),
+      find.byKey(const ValueKey('map-longitude-field')),
       '139.76',
     );
     await tester.tap(find.text('Update map location'));
@@ -118,20 +112,14 @@ void main() {
       locationService: _NoopMapLocationService(),
     );
 
-    await tester.tap(find.text('Set coordinates manually'));
+    await tester.tap(find.text('Coordinates'));
     await tester.pump();
     await tester.enterText(
-      find.descendant(
-        of: find.byKey(const ValueKey('map-latitude-field')),
-        matching: find.byType(TextFormField),
-      ),
+      find.byKey(const ValueKey('map-latitude-field')),
       '-91',
     );
     await tester.enterText(
-      find.descendant(
-        of: find.byKey(const ValueKey('map-longitude-field')),
-        matching: find.byType(TextFormField),
-      ),
+      find.byKey(const ValueKey('map-longitude-field')),
       '181',
     );
     await tester.tap(find.text('Update map location'));
@@ -154,20 +142,14 @@ void main() {
       locationService: _NoopMapLocationService(),
     );
 
-    await tester.tap(find.text('Set coordinates manually'));
+    await tester.tap(find.text('Coordinates'));
     await tester.pump();
     final latitudeField = find.byKey(const ValueKey('map-latitude-field'));
     final longitudeField = find.byKey(const ValueKey('map-longitude-field'));
     await tester.ensureVisible(latitudeField);
-    await tester.enterText(
-      find.descendant(of: latitudeField, matching: find.byType(TextFormField)),
-      '35.68',
-    );
+    await tester.enterText(latitudeField, '35.68');
     await tester.ensureVisible(longitudeField);
-    await tester.enterText(
-      find.descendant(of: longitudeField, matching: find.byType(TextFormField)),
-      '139.76',
-    );
+    await tester.enterText(longitudeField, '139.76');
     final applyCoordinates = find.text('Update map location');
     await tester.ensureVisible(applyCoordinates);
     await tester.tap(applyCoordinates);

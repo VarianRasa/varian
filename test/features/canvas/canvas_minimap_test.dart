@@ -85,7 +85,12 @@ void main() {
     );
     final frameBorder = (frame.decoration as BoxDecoration).border! as Border;
     expect(frameBorder.top.width, AppBorder.thin);
-    expect(frameBorder.top.color, AppTokens.light.panelBorder);
+    // Live theme panelBorder from the host's AppThemeScope light theme
+    // (shadcn-derived), not the legacy AppTokens.light constant.
+    final frameContext = tester.element(
+      find.byKey(const ValueKey('canvas-minimap-frame')),
+    );
+    expect(frameBorder.top.color, frameContext.appTokens.panelBorder);
 
     final mouse = await hoverMinimap(tester);
     expect(tester.widget<AnimatedOpacity>(controls).opacity, 1.0);
@@ -107,6 +112,14 @@ void main() {
 
     final mouse = await hoverMinimap(tester);
 
+    // Controls start at opacity 0 but remain in the tree inside a
+    // horizontal scroll view; ensureVisible scrolls the Fit button into
+    // the viewport before tapping (warnIfMissed tap landed on the
+    // obscuring AnimatedOpacity layer and never fired onPressed).
+    await tester.ensureVisible(find.byTooltip('Fit canvas content'));
+    await tester.pumpAndSettle();
+    await mouse.moveTo(tester.getCenter(find.byTooltip('Fit canvas content')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Fit canvas content'));
     await tester.pump(const Duration(milliseconds: 100));
     expect(fitCalls, 1);

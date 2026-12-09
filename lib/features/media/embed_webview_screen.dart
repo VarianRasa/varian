@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:varian/features/media/embed_url_service.dart';
 import 'package:varian/features/media/inline_embed_frame.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -30,13 +31,18 @@ class _EmbedWebviewScreenState extends State<EmbedWebviewScreen> {
           defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.macOS);
 
-  String _resolvedLaunchUrl() {
+  /// Embed launch URL, or null when the stored URL does not normalize.
+  /// Stored collaborator URLs must never fall back to the raw string:
+  /// an unparsable value is shown as invalid instead of being loaded.
+  String? get _resolvedLaunchUrl {
     try {
       return parseEmbedUrl(widget.url).launchUrl.toString();
     } catch (_) {
-      return widget.url;
+      return null;
     }
   }
+
+  Uri? get _safeInitialUri => tryNormalizeLinkUrl(widget.url);
 
   @override
   void didChangeDependencies() {
@@ -47,18 +53,26 @@ class _EmbedWebviewScreenState extends State<EmbedWebviewScreen> {
       unawaited(existingController.setBackgroundColor(backgroundColor));
       return;
     }
-    if (!_hasEmbeddedWebView) return;
+    final initialUri = _safeInitialUri;
+    if (!_hasEmbeddedWebView || initialUri == null) return;
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(backgroundColor)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (request) {
+            // Stored page content may link anywhere; only allow
+            // navigations to normalized public http(s) destinations.
+            return tryNormalizeLinkUrl(request.url) != null
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent;
+          },
           onPageStarted: (_) => setState(() => _loading = true),
           onPageFinished: (_) => setState(() => _loading = false),
           onWebResourceError: (_) => setState(() => _loading = false),
         ),
       )
-      ..loadRequest(Uri.parse(widget.url));
+      ..loadRequest(initialUri);
   }
 
   @override
@@ -93,14 +107,17 @@ class _EmbedWebviewScreenState extends State<EmbedWebviewScreen> {
             tooltip: 'Reload page',
           ),
         ],
-        UiIconButton(
-          icon: LucideIcons.externalLink,
-          onPressed: () => launchUrl(Uri.parse(widget.url)),
-          tooltip: 'Open in new browser tab',
-        ),
+        if (_resolvedLaunchUrl != null)
+          UiIconButton(
+            icon: LucideIcons.externalLink,
+            onPressed: () => launchUrl(Uri.parse(_resolvedLaunchUrl!)),
+            tooltip: 'Open in new browser tab',
+          ),
       ],
       child: kIsWeb || !_hasEmbeddedWebView
-          ? InlineEmbedFrame(url: _resolvedLaunchUrl())
+          ? (_resolvedLaunchUrl == null
+                ? const Center(child: Text('Invalid embed URL'))
+                : InlineEmbedFrame(url: _resolvedLaunchUrl!))
           : Stack(
               children: [
                 if (_controller != null)

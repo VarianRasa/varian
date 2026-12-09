@@ -1,5 +1,7 @@
 import {
   buildGradioInput,
+  CreateRateLimiter,
+  CreateRateLimitExceeded,
   gradioApiUrl,
   isSupportedVideoCapability,
   normalizeSpaceUrl,
@@ -129,4 +131,63 @@ Deno.test("normalizeSpaceUrl defaults and rejects non-HF hosts", () => {
     rejected = true;
   }
   if (!rejected) throw new Error("non-HF host must be rejected");
+});
+
+Deno.test("create limiter bounds a subject and charges both buckets", () => {
+  const limiter = new CreateRateLimiter({
+    windowMs: 60_000,
+    subjectMax: 2,
+    ipMax: 10,
+  });
+  limiter.check("user-a", "203.0.113.1", 1_000);
+  limiter.check("user-a", "203.0.113.1", 1_001);
+  let rejected = false;
+  try {
+    limiter.check("user-a", "203.0.113.1", 1_002);
+  } catch (error) {
+    rejected = error instanceof CreateRateLimitExceeded;
+  }
+  if (!rejected) throw new Error("subject limit must reject the third create");
+  // A different subject from the same IP has IP quota left (max 10).
+  limiter.check("user-b", "203.0.113.1", 1_003);
+});
+
+Deno.test("create limiter bounds re-minted identities per IP", () => {
+  const limiter = new CreateRateLimiter({
+    windowMs: 60_000,
+    subjectMax: 5,
+    ipMax: 3,
+  });
+  limiter.check("anon-1", "203.0.113.9", 2_000);
+  limiter.check("anon-2", "203.0.113.9", 2_001);
+  limiter.check("anon-3", "203.0.113.9", 2_002);
+  let rejected = false;
+  try {
+    limiter.check("anon-4", "203.0.113.9", 2_003);
+  } catch (error) {
+    rejected = error instanceof CreateRateLimitExceeded;
+  }
+  if (!rejected) throw new Error("IP limit must reject a fresh identity");
+  // A rejected request charges neither bucket: a new subject on the same
+  // IP is still rejected, but the same subject from a fresh IP succeeds.
+  limiter.check("anon-4", "203.0.113.10", 2_004);
+  // No IP header: subject bucket alone applies.
+  limiter.check("anon-4", null, 2_005);
+});
+
+Deno.test("create limiter resets after the window expires", () => {
+  const limiter = new CreateRateLimiter({
+    windowMs: 1_000,
+    subjectMax: 1,
+    ipMax: 1,
+  });
+  limiter.check("user-a", "203.0.113.20", 3_000);
+  let rejected = false;
+  try {
+    limiter.check("user-a", "203.0.113.20", 3_500);
+  } catch (error) {
+    rejected = error instanceof CreateRateLimitExceeded;
+  }
+  if (!rejected) throw new Error("in-window repeat must be rejected");
+  limiter.check("user-a", "203.0.113.20", 4_001);
 });

@@ -127,3 +127,77 @@ export function parseGradioEventStream(
 function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+export class CreateRateLimitExceeded extends Error {
+  constructor() {
+    super("Too many video requests. Try again later.");
+    this.name = "CreateRateLimitExceeded";
+  }
+}
+
+type RateBucket = {
+  startedAt: number;
+  count: number;
+};
+
+// Per-subject and per-IP fixed-window limiter for the create action.
+// Anonymous identities can be re-minted to reset the per-subject bucket,
+// so the IP bucket (from cf-connecting-ip, assigned by the platform and
+// not spoofable by clients) bounds total creates from one address
+// regardless of identity. Both buckets are checked before either is
+// charged, so a rejected request consumes no quota.
+export class CreateRateLimiter {
+  readonly windowMs: number;
+  readonly subjectMax: number;
+  readonly ipMax: number;
+  readonly maxBuckets: number;
+  private readonly buckets = new Map<string, RateBucket>();
+
+  constructor(
+    options: {
+      windowMs?: number;
+      subjectMax?: number;
+      ipMax?: number;
+      maxBuckets?: number;
+    } = {},
+  ) {
+    this.windowMs = options.windowMs ?? 60_000;
+    this.subjectMax = options.subjectMax ?? 5;
+    this.ipMax = options.ipMax ?? 10;
+    this.maxBuckets = options.maxBuckets ?? 10_000;
+  }
+
+  check(ownerSubject: string, clientIp: string | null, now: number = Date.now()): void {
+    for (const [key, bucket] of this.buckets) {
+      if (now - bucket.startedAt >= this.windowMs) {
+        this.buckets.delete(key);
+      }
+    }
+    const ip = clientIp?.trim() ?? "";
+    const ipKey = ip.length > 0 ? `ip:${ip}` : null;
+    const keys: Array<{ key: string; limit: number }> = [
+      { key: ownerSubject, limit: this.subjectMax },
+    ];
+    if (ipKey !== null) {
+      keys.push({ key: ipKey, limit: this.ipMax });
+    }
+    for (const { key, limit } of keys) {
+      const existing = this.buckets.get(key);
+      if (existing !== undefined && existing.count >= limit) {
+        throw new CreateRateLimitExceeded();
+      }
+    }
+    for (const { key } of keys) {
+      if (!this.buckets.has(key) && this.buckets.size >= this.maxBuckets) {
+        const oldest = this.buckets.keys().next().value;
+        if (typeof oldest === "string") this.buckets.delete(oldest);
+      }
+      const existing = this.buckets.get(key);
+      if (existing === undefined) {
+        this.buckets.set(key, { startedAt: now, count: 1 });
+      } else {
+        existing.count += 1;
+      }
+    }
+  }
+}

@@ -25,22 +25,20 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      // Windows now renders a live WebView2 (InlineWindowsWebViewWidget)
+      // whose init/loading animations never settle under fake async;
+      // bounded pumps let the fallback assertions run without waiting
+      // for the spinner to stop.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
 
       expect(find.text('REFERENCE DOCUMENT'), findsOneWidget);
       expect(find.text('https://example.com/document'), findsOneWidget);
-      expect(find.text('OPEN EXTERNAL LINK'), findsOneWidget);
+      // Windows renders the live WebView2 host ('Loading live website...')
+      // instead of the former reader fallback with OPEN EXTERNAL LINK.
+      expect(find.text('Loading live website...'), findsOneWidget);
       expect(find.byType(UiPageScaffold), findsOneWidget);
-      final externalLinkButton = find.ancestor(
-        of: find.text('OPEN EXTERNAL LINK'),
-        matching: find.byType(UiButton),
-      );
-      expect(externalLinkButton, findsOneWidget);
-      final buttonRect = tester.getRect(externalLinkButton);
-      expect(buttonRect.left, greaterThanOrEqualTo(0));
-      expect(buttonRect.right, lessThanOrEqualTo(320));
-      expect(buttonRect.top, greaterThanOrEqualTo(0));
-      expect(buttonRect.bottom, lessThanOrEqualTo(568));
+      expect(find.byTooltip('Open in new browser tab'), findsOneWidget);
       expect(find.byType(WebViewWidget), findsNothing);
       expect(tester.takeException(), isNull);
     } finally {

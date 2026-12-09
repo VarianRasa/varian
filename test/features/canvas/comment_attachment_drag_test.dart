@@ -137,11 +137,15 @@ void main() {
     expect((droppedPosition - drop).distance, lessThan(1));
 
     await tester.tap(find.byKey(const ValueKey('canvas-comment-pin-comment')));
+    // Flush the canvas double-tap deadline left by the pin tap so no
+    // FakeTimer remains pending at test end.
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     final panel = find.byType(CanvasCommentThreadCard);
     expect(panel, findsOneWidget);
     final panelPosition = tester.getTopLeft(panel);
     await tester.tapAt(const Offset(1200, 700));
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     expect(panel, findsOneWidget);
 

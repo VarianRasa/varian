@@ -359,13 +359,18 @@ void main() {
       const ValueKey('frame-effect-add-frame-effect-edit'),
     );
     await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
     await tester.tap(add);
     await tester.pumpAndSettle();
-    final firstType = find.descendant(
-      of: find.byKey(const ValueKey('frame-effect-type-frame-effect-edit-0')),
-      matching: find.byType(UiSelect<FrameEffectType>),
+    // The key lives on _InspectorSelect (a wrapper), not a UiSelect,
+    // so descendant-byType(UiSelect) matched nothing. Tap the keyed
+    // wrapper directly to open its menu.
+    final firstType = find.byKey(
+      const ValueKey('frame-effect-type-frame-effect-edit-0'),
     );
+    expect(firstType, findsOneWidget);
     await tester.ensureVisible(firstType);
+    await tester.pumpAndSettle();
     await tester.tap(firstType);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Layer blur').last);
@@ -1253,8 +1258,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byType(UiSwitch).first);
-    await tester.tap(find.byType(UiSwitch).first);
+    // Toggle Independent Corners specifically (first switch is Pattern).
+    final independentCorners = find.byWidgetPredicate(
+      (widget) =>
+          widget is UiSwitch && widget.semanticsLabel == 'Independent Corners',
+    );
+    expect(independentCorners, findsOneWidget);
+    await tester.ensureVisible(independentCorners);
+    await tester.pumpAndSettle();
+    await tester.tap(independentCorners);
     await tester.pumpAndSettle();
 
     final radiusFields = find.byType(UiTextField).evaluate().where((element) {

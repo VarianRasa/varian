@@ -2265,7 +2265,7 @@ class CanvasObjectContextToolbar extends StatelessWidget {
           '${(node.opacity * 100).round()}%',
           style: TextStyle(
             color: tokens.textMuted,
-            fontSize: 11,
+            fontSize: AppTypography.metadataSize,
             fontWeight: FontWeight.w600,
           ),
         ),

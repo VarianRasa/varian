@@ -21,7 +21,12 @@ class BoardA11yDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tokens = context.appTokens;
+    // Fall back to the dark slate tokens when no AppTheme extension is
+    // installed (bare MaterialApp in isolated tests / previews). Production
+    // always installs AppTokens via AppThemeScope, so this only affects
+    // standalone harnesses. Mirrors UiDialog's own tolerance for missing
+    // extensions in docked/test contexts.
+    final tokens = theme.extension<AppTokens>() ?? AppTokens.dark;
     final borderColor = tokens.panelBorder;
     final textColor = tokens.text;
     final mutedColor = tokens.textMuted;

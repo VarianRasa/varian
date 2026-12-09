@@ -1111,17 +1111,58 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
     }
     if (state.renamingNoteIds.contains(noteId)) return null;
 
-    final targets = state.notes.where((note) => note.id == noteId).toList();
-    if (targets.length != 1 ||
-        (targets.single.projectId == null &&
-            targets.single.ownerUserId != accountId)) {
-      state = state.copyWith(error: const WorkspaceNoteUnavailableError());
-      return const WorkspaceNoteRenameUnavailable();
+    // Rename-with-links rewrites wikilinks inside note bodies, so it needs
+    // full bodies. Cloud `list()` is a summary projection; hydrate bodies
+    // on demand (one `get` per note) instead of transferring every body
+    // for ordinary list/search rendering. Local vaults already hold
+    // bodies locally and return them from `get` without network cost.
+    final generation = _generation;
+    final WorkspaceNote target;
+    final List<WorkspaceNote> snapshot;
+    try {
+      final targets = state.notes.where((note) => note.id == noteId).toList();
+      if (targets.length != 1 ||
+          (targets.single.projectId == null &&
+              targets.single.ownerUserId != accountId)) {
+        state = state.copyWith(error: const WorkspaceNoteUnavailableError());
+        return const WorkspaceNoteRenameUnavailable();
+      }
+      final summaryTarget = targets.single;
+      target = summaryTarget.hasMarkdownContent
+          ? summaryTarget
+          : await repository.get(noteId, expectedAccountId: accountId);
+      if (!_isCurrent(accountId, generation)) return null;
+      final hydratedById = <String, WorkspaceNote>{target.id: target};
+      if (summaryTarget.hasMarkdownContent) {
+        for (final note in state.notes) {
+          if (!note.hasMarkdownContent) {
+            hydratedById[note.id] = await repository.get(
+              note.id,
+              expectedAccountId: accountId,
+            );
+            if (!_isCurrent(accountId, generation)) return null;
+          }
+        }
+      } else {
+        // Cloud path with summary rows: hydrate every active note body.
+        for (final note in state.notes) {
+          if (note.id == target.id) continue;
+          hydratedById[note.id] = await repository.get(
+            note.id,
+            expectedAccountId: accountId,
+          );
+          if (!_isCurrent(accountId, generation)) return null;
+        }
+      }
+      snapshot = [
+        for (final note in state.notes)
+          if (note.deletedAt == null) hydratedById[note.id] ?? note,
+      ];
+    } catch (error) {
+      if (!_isCurrent(accountId, generation)) return null;
+      state = state.copyWith(error: error);
+      return WorkspaceNoteRenameFailure(error);
     }
-    final target = targets.single;
-    final snapshot = state.notes
-        .where((note) => note.deletedAt == null)
-        .toList(growable: false);
     final WorkspaceNoteRenamePlan plan;
     try {
       plan = planWorkspaceNoteRename(

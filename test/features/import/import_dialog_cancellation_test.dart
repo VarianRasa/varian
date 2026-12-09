@@ -41,7 +41,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(canvasJsonTab);
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).last, rawJson);
+      await tester.enterText(find.byType(UiTextField).last, rawJson);
       await tester.tap(find.text('Preview Import'));
       await tester.pumpAndSettle();
 

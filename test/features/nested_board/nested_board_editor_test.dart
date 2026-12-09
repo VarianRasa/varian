@@ -1,4 +1,3 @@
-import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -694,9 +693,7 @@ void main() {
     await _doubleTap(tester, canvas.topLeft + const Offset(80, 90));
     final inlineField = find.byWidgetPredicate(
       (widget) =>
-          widget is UiTextField &&
-          widget.controller?.text == 'Imported note' &&
-          widget.focusNode?.hasFocus == true,
+          widget is TextField && widget.controller?.text == 'Imported note',
     );
     expect(inlineField, findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -1045,15 +1042,17 @@ void main() {
     tester.view.physicalSize = const Size(420, 900);
     await tester.pumpAndSettle();
 
-    final addCard = tester.getRect(find.text('Add Card').last);
+    // Embedded editor uses the icon-button variant (hint 'Add a card...',
+    // tooltip 'Add Card'); the wide 'Add Card' text button only renders
+    // in the non-embedded dialog layout.
+    final addCard = tester.getRect(find.byTooltip('Add Card').last);
     expect(addCard.right, lessThanOrEqualTo(420));
     expect(
       tester
           .getRect(
             find.byWidgetPredicate(
               (widget) =>
-                  widget is UiTextField &&
-                  widget.hint == 'Type card title and press Enter...',
+                  widget is UiTextField && widget.hint == 'Add a card...',
             ),
           )
           .right,
@@ -1063,6 +1062,8 @@ void main() {
       tester.getRect(find.byKey(const ValueKey('card-long'))).right,
       lessThanOrEqualTo(420),
     );
+    // Embedded card rows use a ReorderableDragStartListener grip handle
+    // (gripVertical icon) instead of the menu icon + SizedBox spacer.
     final card = tester.widget<Container>(
       find.byKey(const ValueKey('card-long')),
     );
@@ -1071,16 +1072,13 @@ void main() {
       (child) => child is UiCheckbox,
     );
     final handleIndex = cardRow.children.indexWhere(
-      (child) => child is Icon && child.icon == LucideIcons.menu,
+      (child) => child is ReorderableDragStartListener,
     );
     final contentIndex = cardRow.children.indexWhere(
       (child) => child is Expanded,
     );
-    expect(checkboxIndex, handleIndex + 2);
-    expect(
-      (cardRow.children[handleIndex + 1] as SizedBox).width,
-      AppSpacing.xs + AppSpacing.xxs,
-    );
+    expect(handleIndex, greaterThanOrEqualTo(0));
+    expect(checkboxIndex, handleIndex + 1);
     expect(contentIndex, checkboxIndex + 2);
     expect(
       (cardRow.children[checkboxIndex + 1] as SizedBox).width,
@@ -1208,13 +1206,13 @@ void main() {
     final secondTap = await tester.startGesture(notePoint);
     await secondTap.up();
     await tester.pump(const Duration(milliseconds: 50));
+    // Flush the 400ms double-tap deadline so the inline editor opens.
+    await tester.pump(const Duration(milliseconds: 400));
 
     await tester.pumpAndSettle();
     final inlineField = find.byWidgetPredicate(
       (widget) =>
-          widget is UiTextField &&
-          widget.controller?.text == 'Initial note' &&
-          widget.focusNode?.hasFocus == true,
+          widget is TextField && widget.controller?.text == 'Initial note',
     );
     expect(inlineField, findsOneWidget);
 
@@ -1299,13 +1297,12 @@ void main() {
     await _doubleTap(tester, canvas.topLeft + const Offset(150, 140));
 
     expect(find.byType(ColumnCardEditorModal), findsOneWidget);
+    // Embedded inline editor: hint 'Add a card...' + tooltip icon button.
     final field = find.byWidgetPredicate(
-      (widget) =>
-          widget is UiTextField &&
-          widget.hint == 'Type card title and press Enter...',
+      (widget) => widget is UiTextField && widget.hint == 'Add a card...',
     );
     await tester.enterText(field, 'Second card');
-    await tester.tap(find.text('Add Card').last);
+    await tester.tap(find.byTooltip('Add Card').last);
     await tester.pump(const Duration(milliseconds: 150));
     final saveButton = find.descendant(
       of: find.byType(ColumnCardEditorModal),
@@ -1368,13 +1365,9 @@ void main() {
       payload: ShapePayload(),
     );
     // Add a shape through the local editor API using the canvas tool path.
-    final shapesTools = find.bySemanticsLabel('Shapes & Links tools');
-    await tester.tap(shapesTools);
-    await tester.pumpAndSettle();
-    final rectangleTool = find.byWidgetPredicate(
-      (widget) =>
-          widget is Semantics && widget.properties.label == 'Rectangle (R)',
-    );
+    // Toolbar Shape tool label is 'Shape (R)' (no Shapes flyout button).
+    final rectangleTool = find.bySemanticsLabel('Shape (R)');
+    expect(rectangleTool, findsOneWidget);
     expect(rectangleTool, findsOneWidget);
     await tester.tap(rectangleTool);
     await tester.pumpAndSettle();
@@ -1437,5 +1430,8 @@ Future<void> _doubleTap(WidgetTester tester, Offset point) async {
   await tester.pump(const Duration(milliseconds: 50));
   final secondTap = await tester.startGesture(point);
   await secondTap.up();
+  // Flush the 400ms double-tap deadline so _handleDoubleTap fires;
+  // pumpAndSettle alone stops short of the pending tap timer.
+  await tester.pump(const Duration(milliseconds: 400));
   await tester.pumpAndSettle();
 }

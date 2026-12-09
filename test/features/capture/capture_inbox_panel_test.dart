@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/capture/data/capture_asset_store.dart';
 import 'package:varian/features/capture/data/capture_repository.dart';
 import 'package:varian/features/capture/domain/capture_item.dart';
@@ -23,7 +24,7 @@ void main() {
     );
     await tester.pumpWidget(_host(repository));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'New reference');
+    await tester.enterText(find.byType(UiTextField).first, 'New reference');
     await tester.tap(find.byKey(const ValueKey('capture-inbox-submit')));
     await tester.pumpAndSettle();
     expect(find.text('New reference'), findsWidgets);

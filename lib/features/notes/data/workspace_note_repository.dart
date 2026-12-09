@@ -74,6 +74,11 @@ class WorkspaceNoteRepository {
 
   static const _columns =
       'id, owner_user_id, title, markdown_content, created_at, updated_at, revision, deleted_at, project_id, folder_id, created_by, daily_note_date';
+  // List surfaces (library, trash, pins) render title, timestamps, scope,
+  // and a locally derived excerpt only. Bodies are fetched on open via
+  // `get`, so list queries must not transfer every note's markdown.
+  static const _summaryColumns =
+      'id, owner_user_id, title, created_at, updated_at, revision, deleted_at, project_id, folder_id, created_by, daily_note_date';
   static const _folderColumns =
       'id, owner_user_id, project_id, parent_folder_id, name, sort_order, created_at, updated_at';
   static const _templateColumns =
@@ -99,12 +104,12 @@ class WorkspaceNoteRepository {
     final accountId = _requireAccount(expectedAccountId);
     final rows = await _client
         .from('workspace_notes')
-        .select(_columns)
+        .select(_summaryColumns)
         .isFilter('deleted_at', null)
         .order('updated_at', ascending: false);
     _requireAccount(accountId);
     return rows
-        .map((row) => WorkspaceNote.fromJson(row))
+        .map((row) => WorkspaceNote.fromSummaryJson(row))
         .toList(growable: false);
   }
 
@@ -122,12 +127,12 @@ class WorkspaceNoteRepository {
     final accountId = _requireAccount(expectedAccountId);
     final rows = await _client
         .from('workspace_notes')
-        .select(_columns)
+        .select(_summaryColumns)
         .not('deleted_at', 'is', null)
         .order('deleted_at', ascending: false);
     _requireAccount(accountId);
     return rows
-        .map((row) => WorkspaceNote.fromJson(row))
+        .map((row) => WorkspaceNote.fromSummaryJson(row))
         .toList(growable: false);
   }
 
@@ -1019,12 +1024,12 @@ class WorkspaceNoteRepository {
     final accountId = _requireAccount(expectedAccountId);
     final rows = await _client
         .from('workspace_note_preferences')
-        .select('note:workspace_notes($_columns)')
+        .select('note:workspace_notes($_summaryColumns)')
         .eq('user_id', accountId);
     _requireAccount(accountId);
     return rows
         .map(
-          (row) => WorkspaceNote.fromJson(
+          (row) => WorkspaceNote.fromSummaryJson(
             Map<String, dynamic>.from(row['note'] as Map),
           ),
         )

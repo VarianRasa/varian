@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/data/remote/supabase_sync_provider.dart';
 import 'package:varian/data/remote/supabase_service.dart';
@@ -144,7 +145,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final scrollable = find.descendant(
-      of: find.byType(Dialog),
+      of: find.byType(UiDialog).last,
       matching: find.byType(Scrollable),
     );
     expect(find.text('Add capture to canvas'), findsOneWidget);

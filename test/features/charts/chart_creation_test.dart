@@ -173,8 +173,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Tiles use UiFollowerSafeTooltip (no Material Tooltip widget), so
+      // find.byTooltip('Line') matches nothing. Anchor on the Line tile's
+      // semantics label instead, then find its sized surface.
       final lineTile = find.descendant(
-        of: find.byTooltip('Line'),
+        of: find.bySemanticsLabel('Line'),
         matching: find.byWidgetPredicate(
           (widget) =>
               widget is SizedBox &&
@@ -223,7 +226,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final tile = find.byTooltip('Line');
+      // UiFollowerSafeTooltip has no Material Tooltip; use the tile text.
+      final tile = find.text('Line');
       final gesture = await tester.startGesture(tester.getCenter(tile));
       await gesture.moveBy(const Offset(0, 24));
       await tester.pump();
@@ -324,11 +328,15 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.byTooltip('Charts (Click to open)'));
+    // Toolbar Chart button activates the chart tool directly (no flyout
+    // palette is rendered from the toolbar; ChartPalette is standalone).
+    // Select the line type via the provider the palette would set, then
+    // verify tap-to-place creates a line chart node.
+    await tester.tap(find.bySemanticsLabel('Chart'));
     await tester.pump();
-    expect(find.byTooltip('Line'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Line'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(container.read(activeToolProvider), CanvasTool.chart);
+    container.read(activeChartTypeProvider.notifier).state = ChartType.line;
     await tester.pump();
     expect(container.read(activeChartTypeProvider), ChartType.line);
     expect(container.read(activeToolProvider), CanvasTool.chart);

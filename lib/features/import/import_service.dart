@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../../domain/models/connector_edge.dart';
@@ -26,9 +25,15 @@ import '../../domain/models/media_timeline.dart';
 import '../model3d/data/model3d_artifact_store.dart';
 import '../canvas/domain/document_asset_registry.dart';
 import '../diagrams/data/drawio_xml_codec.dart';
+import 'bounded_zip.dart';
 import 'import_loss_report.dart';
 import 'pdf_editable_importer.dart';
 import 'pptx_editable_importer.dart';
+
+/// Compressed-size ceiling applied at every import entry point before any
+/// decoder runs. ZIP-container formats additionally enforce
+/// [BoundedZipLimits] on entry count and uncompressed sizes.
+const int maxImportCompressedBytes = 50 * 1024 * 1024;
 
 class ImportResult {
   final List<CanvasNode> nodes;
@@ -1092,6 +1097,9 @@ class ImportService {
     required Uint8List bytes,
     String? password,
   }) {
+    if (bytes.length > maxImportCompressedBytes) {
+      return ImportResult(error: 'Imported file exceeds the maximum size.');
+    }
     final normalizedName = fileName.trim().isEmpty
         ? 'imported-file'
         : fileName.trim();
@@ -1233,8 +1241,11 @@ class ImportService {
   }
 
   static ImportResult importFromImageBundle(Uint8List bytes) {
+    if (bytes.length > maxImportCompressedBytes) {
+      return ImportResult(error: 'Image bundle exceeds the maximum size.');
+    }
     try {
-      final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+      final archive = BoundedZip.decode(bytes);
       final now = DateTime.now().toUtc();
       var assets = const DocumentAssetManifest();
       final nodes = <CanvasNode>[];
@@ -1250,7 +1261,8 @@ class ImportService {
           continue;
         }
         final assetId = const Uuid().v4();
-        final payload = Uint8List.fromList(List<int>.from(file.content));
+        final payload = BoundedZip.readEntry(file);
+        if (payload == null) continue;
         final asset = DocumentAsset(
           id: assetId,
           kind: DocumentAssetKind.image,

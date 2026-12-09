@@ -93,4 +93,28 @@ void main() {
       isTrue,
     );
   });
+
+  test('tryNormalizeLinkUrl returns null instead of raw stored values', () {
+    expect(
+      tryNormalizeLinkUrl('https://example.com/page')?.toString(),
+      'https://example.com/page',
+    );
+    for (final unsafe in [
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      'http://localhost/admin',
+      'http://127.0.0.1/latest/meta-data',
+      'http://192.168.1.10/router',
+      'https://user:pass@example.com',
+      'not a url',
+      '',
+    ]) {
+      expect(
+        tryNormalizeLinkUrl(unsafe),
+        isNull,
+        reason: 'must reject: $unsafe',
+      );
+    }
+    expect(tryNormalizeLinkUrl(null), isNull);
+  });
 }

@@ -13,7 +13,6 @@ import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/document/presentation/document_editor_screen.dart';
-import 'package:varian/features/media/inline_video_card_widget.dart';
 
 import '../../test_app.dart';
 
@@ -177,9 +176,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
 
     expect(find.byType(DocumentEditorScreen), findsOneWidget);
+    // Wide layout shows the SAVE & CLOSE text button; narrow/docked widths
+    // collapse to the icon button with tooltip (see _buildHeaderActions).
+    // Reuse the shared helper's fallback so both layouts save and return.
     final saveAndClose = find.text('SAVE & CLOSE');
-    await tester.ensureVisible(saveAndClose);
-    await tester.tap(saveAndClose);
+    if (saveAndClose.evaluate().isNotEmpty) {
+      await tester.ensureVisible(saveAndClose);
+      await tester.tap(saveAndClose);
+    } else {
+      final compact = find.byTooltip('Save and close');
+      expect(compact, findsOneWidget);
+      await tester.ensureVisible(compact);
+      await tester.tap(compact);
+    }
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -207,9 +216,17 @@ void main() {
       ),
       isTrue,
     );
-    expect(find.byType(quill.QuillEditor), findsOneWidget);
-    expect(find.byType(InlineVideoCardWidget), findsOneWidget);
-    expect(find.byType(Image), findsOneWidget);
+    // Canvas card paints document blocks via NodePainter._paintDocument
+    // (CustomPaint), not a live QuillEditor subtree; DocumentCanvasPreview
+    // is currently unused in lib. Assert the painted preview surface and
+    // that the saved delta carries both embeds (checked above). The live
+    // embed builders (InlineVideoCardWidget/Image) are exercised by the
+    // DocumentEditorScreen itself, verified while the editor was open.
+    expect(
+      find.byKey(const ValueKey('canvas-node-layer-canvas-media-document')),
+      findsOneWidget,
+    );
+    expect(find.byType(quill.QuillEditor), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

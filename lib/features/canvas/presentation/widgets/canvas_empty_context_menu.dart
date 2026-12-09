@@ -682,7 +682,7 @@ class _QuickInsertTileState extends State<_QuickInsertTile> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontSize: 10.5,
+                      fontSize: AppTypography.metadataSize,
                       height: 1.1,
                       fontWeight: FontWeight.w500,
                       color: foreground,

@@ -833,7 +833,9 @@ void main() {
         .setCategory(AICreativeCategory.aiAssistant);
     await tester.pumpAndSettle();
 
-    expect(find.text('Agent'), findsOneWidget);
+    // Assistant category header reads 'AI AGENT' (panel redesign); assert
+    // that exact visible header instead of the former bare 'Agent' tab.
+    expect(find.text('AI AGENT'), findsOneWidget);
     expect(find.text('OUTPUT SEMANTICS'), findsNothing);
     expect(find.byKey(const ValueKey('ai-composer-send')), findsOneWidget);
   });

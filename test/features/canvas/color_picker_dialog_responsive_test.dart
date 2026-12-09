@@ -54,11 +54,19 @@ void main() {
         ),
         findsOneWidget,
       );
-      final colorPreview = find.byWidgetPredicate(
-        (widget) =>
-            widget is DecoratedBox &&
-            (widget.decoration as BoxDecoration).color == Colors.black,
-      );
+      // Preview surface may be BoxDecoration or shadcn ShapeDecoration;
+      // match either with a black fill instead of an unsafe cast.
+      final colorPreview = find.byWidgetPredicate((widget) {
+        if (widget is! DecoratedBox) return false;
+        final decoration = widget.decoration;
+        if (decoration is BoxDecoration) {
+          return decoration.color == Colors.black;
+        }
+        if (decoration is ShapeDecoration) {
+          return decoration.color == Colors.black;
+        }
+        return false;
+      });
       expect(colorPreview, findsOneWidget);
       for (final key in [
         const ValueKey('color-picker-selected-swatch'),
@@ -66,9 +74,23 @@ void main() {
         const ValueKey('color-picker-channel-frame'),
       ]) {
         final surface = tester.widget<DecoratedBox>(find.byKey(key));
-        final border = (surface.decoration as BoxDecoration).border! as Border;
-        expect(border.top.width, AppBorder.thin);
-        expect(border.top.color, AppTokens.dark.panelBorder);
+        final decoration = surface.decoration;
+        // Accept BoxDecoration border or shadcn ShapeDecoration outline;
+        // both must use the thin token width and live theme panelBorder.
+        final surfaceContext = tester.element(find.byKey(key));
+        if (decoration is BoxDecoration) {
+          final border = decoration.border! as Border;
+          expect(border.top.width, AppBorder.thin);
+          expect(border.top.color, surfaceContext.appTokens.panelBorder);
+        } else if (decoration is ShapeDecoration) {
+          final shape = decoration.shape;
+          expect(shape, isA<RoundedRectangleBorder>());
+          final side = (shape as RoundedRectangleBorder).side;
+          expect(side.width, AppBorder.thin);
+          expect(side.color, surfaceContext.appTokens.panelBorder);
+        } else {
+          fail('Unexpected decoration for $key: $decoration');
+        }
       }
       final previewSize = find.descendant(
         of: colorPreview,

@@ -223,7 +223,18 @@ void main() {
       await tester.pump();
       expect((current.payload as SpinnerWheelPayload).selectedIndex, isNotNull);
 
+      // Universal actions may overflow the 800px test surface; scroll
+      // them into view before tapping (off-screen tap misses hit test).
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('context-bar-comment')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('context-bar-comment')));
+      await tester.pump();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('context-bar-lock')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('context-bar-lock')));
       expect(commentTapped, isTrue);
       expect(lockTapped, isTrue);

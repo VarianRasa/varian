@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:varian/app/theme.dart';
 import 'package:varian/data/remote/backend_config.dart';
 import 'package:varian/domain/models/ai_job.dart';
 import 'package:varian/domain/models/node.dart';
@@ -14,6 +13,8 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surfac
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
+
+import '../../test_app.dart';
 
 class _ReadyConfig extends BackendConfigNotifier {
   @override
@@ -50,9 +51,10 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
-            child: MaterialApp(
-              theme: AppTheme.darkTheme,
-              home: const Scaffold(
+            // testApp installs the shadcn theme canvas menus require
+            // (bare MaterialApp threw 'No Theme found in context').
+            child: testApp(
+              const Scaffold(
                 body: CanvasEditorSurface(
                   projectId: 'clustering-test',
                   services: CanvasEditorServices(
@@ -101,10 +103,15 @@ void main() {
         await click.up();
         await tester.pumpAndSettle();
         expect(find.text('Edit with AI'), findsOneWidget);
+        // Cluster modes nest under the Smart Cluster submenu (labels are
+        // the bare mode names Keywords/Theme/Sentiment). Hover/tap the
+        // Smart Cluster row to drill in.
+        await tester.tap(find.text('Smart Cluster'));
+        await tester.pumpAndSettle();
         for (final mode in ['Keywords', 'Theme', 'Sentiment']) {
-          expect(find.text('Cluster by $mode'), findsOneWidget);
+          expect(find.text(mode), findsOneWidget);
         }
-        await tester.tap(find.text('Cluster by Theme'));
+        await tester.tap(find.text('Theme'));
         await tester.pumpAndSettle();
         if (count == 2) {
           expect(classifier.prompts.single, contains('Idea 1'));

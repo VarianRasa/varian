@@ -130,7 +130,9 @@ void main() {
 
     saveCompleter.complete(ExportSaveOutcome.saved);
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsNothing);
+    // .last on an empty finder throws during mismatch description;
+    // assert via byType without .last.
+    expect(find.byType(UiDialog), findsNothing);
   });
 
   testWidgets('catches export failures and keeps the dialog open', (
@@ -155,7 +157,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Save export'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(UiDialog).last, findsOneWidget);
     expect(find.text('Export failed. Please try again.'), findsOneWidget);
     expect(find.bySemanticsLabel('Save export'), findsOneWidget);
   });
@@ -180,7 +182,7 @@ void main() {
     await tester.tap(find.text('Open export center'));
     await tester.pumpAndSettle();
 
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));

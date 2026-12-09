@@ -202,9 +202,10 @@ void main() {
       of: find.text('Edit library asset'),
       matching: find.byType(UiDialog),
     );
+    // Edit dialog fields are UiTextField (shadcn), not Material TextFormField.
     final fields = find.descendant(
       of: editorDialog,
-      matching: find.byType(TextFormField),
+      matching: find.byType(UiTextField),
     );
     final nameField = fields.at(0);
     final tagsField = fields.at(1);

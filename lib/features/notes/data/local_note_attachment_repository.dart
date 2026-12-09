@@ -14,9 +14,10 @@ const _attachmentStoragePrefix = 'ccs_local_notes_attachments_v1_';
 class LocalWorkspaceNoteAttachmentRepository
     implements WorkspaceNoteAttachmentRepository {
   LocalWorkspaceNoteAttachmentRepository({
+    // Preserve this public named argument while the backing field stays private.
     required String? Function() resolveAccountId,
-  }) : _resolveAccountId =
-           resolveAccountId; // ignore: prefer_initializing_formals
+  }) : _resolveAccountId = // ignore: prefer_initializing_formals
+           resolveAccountId; // ignore: prefer_initializing_formals // ignore: prefer_initializing_formals
 
   final String? Function() _resolveAccountId;
   Future<void> _queue = Future<void>.value();

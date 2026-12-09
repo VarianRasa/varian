@@ -33,6 +33,8 @@ class PdfEditableImporter {
   static const double _defaultPageWidth = 612.0;
   static const double _defaultPageHeight = 792.0;
   static const int _maxImportBytes = 50 * 1024 * 1024;
+  static const int _maxInflatedStreamBytes = 64 * 1024 * 1024;
+  static const int _maxPages = 512;
 
   static PdfEditableImportResult? tryImport(Uint8List bytes) {
     if (bytes.isEmpty || bytes.length > _maxImportBytes) return null;
@@ -41,7 +43,7 @@ class PdfEditableImporter {
 
     final objects = _objects(source);
     final pages = objects.values.where(_isPageObject).toList();
-    if (pages.isEmpty) return null;
+    if (pages.isEmpty || pages.length > _maxPages) return null;
 
     final nodes = <CanvasNode>[];
     var assets = const DocumentAssetManifest();
@@ -574,10 +576,13 @@ class PdfEditableImporter {
   }
 
   static String _inflateStream(String rawStream) {
+    // Bound inflation: a small compressed stream must not expand into
+    // an unbounded allocation. Streams over the cap are treated as
+    // opaque (returned raw), matching the previous catch-all behavior.
     try {
-      return latin1.decode(
-        const ZLibDecoder().decodeBytes(latin1.encode(rawStream)),
-      );
+      final decoded = const ZLibDecoder().decodeBytes(latin1.encode(rawStream));
+      if (decoded.length > _maxInflatedStreamBytes) return rawStream;
+      return latin1.decode(decoded);
     } catch (_) {
       return rawStream;
     }
@@ -1217,9 +1222,9 @@ class PdfEditableImporter {
 
   static Uint8List? _inflateBytes(Uint8List compressedBytes) {
     try {
-      return Uint8List.fromList(
-        const ZLibDecoder().decodeBytes(compressedBytes),
-      );
+      final decoded = const ZLibDecoder().decodeBytes(compressedBytes);
+      if (decoded.length > _maxInflatedStreamBytes) return null;
+      return Uint8List.fromList(decoded);
     } catch (_) {
       return null;
     }

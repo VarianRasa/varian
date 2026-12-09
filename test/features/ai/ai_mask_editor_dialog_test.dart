@@ -44,7 +44,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     await expectLater(
-      find.byType(Dialog).last,
+      find.byType(UiDialog).last,
       matchesGoldenFile('../quality/goldens/ai_mask_editor_blueprint.png'),
     );
   });
@@ -86,11 +86,11 @@ void main() {
     final drawingArea = find.bySemanticsLabel('Mask drawing area');
     expect(drawingArea, findsOneWidget);
     expect(
-      tester.getSize(find.byType(Dialog).last).height,
+      tester.getSize(find.byType(UiDialog).last).height,
       lessThanOrEqualTo(420),
     );
     const viewport = Rect.fromLTWH(0, 0, 360, 420);
-    final dialog = tester.getRect(find.byType(Dialog).last);
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(viewport.left));
     expect(dialog.right, lessThanOrEqualTo(viewport.right));
     expect(dialog.top, greaterThanOrEqualTo(viewport.top));
@@ -164,13 +164,9 @@ void main() {
     await tester.pumpAndSettle();
 
     const keyboardTop = 420.0;
-    final dialogSurface = find.descendant(
-      of: find.byType(Dialog).last,
-      matching: find.byWidgetPredicate(
-        (widget) => widget is Material && widget.type == MaterialType.card,
-      ),
-    );
-    final dialog = tester.getRect(dialogSurface);
+    // UiDialog renders a shadcn SurfaceCard (no Material card surface).
+    // Measure the UiDialog itself as the dialog bounds.
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(0));
     expect(dialog.right, lessThanOrEqualTo(360));
     expect(dialog.top, greaterThanOrEqualTo(0));

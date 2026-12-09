@@ -39,9 +39,13 @@ class PsdExportService {
 
   /// Menghitung approximate CMYK channels dari RGB Color
   static (double c, double m, double y, double k) rgbToCmyk(Color color) {
-    final r = color.r / 255.0;
-    final g = color.g / 255.0;
-    final b = color.b / 255.0;
+    // Color.r/g/b are normalized 0..1 doubles in current Flutter
+    // (Color.red/green/blue are the deprecated 0..255 ints). Dividing by
+    // 255 here collapsed every channel to ~0 and reported K≈1 (black)
+    // for all colors.
+    final r = color.r;
+    final g = color.g;
+    final b = color.b;
 
     final k = 1.0 - [r, g, b].reduce((curr, next) => curr > next ? curr : next);
     if (k >= 1.0) {

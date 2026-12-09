@@ -65,7 +65,7 @@ void main() {
     expect(find.text('1 changes'), findsOneWidget);
     expect(find.text('1 node diubah'), findsOneWidget);
     expect(find.text('Local fixture'), findsOneWidget);
-    final dialog = tester.getRect(find.byType(Dialog));
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(0));
     expect(dialog.right, lessThanOrEqualTo(320));
     expect(dialog.bottom, lessThanOrEqualTo(480));

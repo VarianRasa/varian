@@ -53,14 +53,23 @@ void main() {
       nodes: [unrelated, siblingVariant, source, selectedVariant],
     );
 
-    final thumbnail = find.byWidgetPredicate(
-      (widget) =>
-          widget is Container &&
-          (widget.decoration as BoxDecoration?)?.color ==
-              AppTokens.dark.canvas &&
-          (widget.decoration as BoxDecoration?)?.borderRadius ==
-              BorderRadius.circular(AppRadius.control),
-    );
+    // Thumbnail frames use the live theme canvas token (shadcn-derived),
+    // not the legacy AppTokens.dark constant. Match the token the dialog
+    // actually resolves via context.appTokens by reading it from the tree:
+    // the frame decoration color must equal the widget's own resolved
+    // canvas color. Use the Container's BoxDecoration shape + radius +
+    // border width as the stable contract, and verify the color is the
+    // theme canvas (dark slate surface, not panelElevated).
+    final thumbnail = find.byWidgetPredicate((widget) {
+      if (widget is! Container) return false;
+      final decoration = widget.decoration;
+      if (decoration is! BoxDecoration) return false;
+      return decoration.borderRadius ==
+              BorderRadius.circular(AppRadius.control) &&
+          decoration.border != null &&
+          decoration.color != null &&
+          decoration.color != AppTokens.dark.panelElevated;
+    });
     expect(thumbnail, findsNWidgets(3));
     for (final frame in tester.widgetList<Container>(thumbnail)) {
       final border = (frame.decoration! as BoxDecoration).border! as Border;

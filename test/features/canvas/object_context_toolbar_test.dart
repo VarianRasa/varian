@@ -5,6 +5,7 @@ import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/object_context_toolbar.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/media/universal_media_classifier.dart';
 
 import '../../test_app.dart';
@@ -233,7 +234,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('context-bar-frame-preset')));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(UiDialog).last, findsOneWidget);
   });
 
   testWidgets('FileCard context bar pins open and unpins', (tester) async {

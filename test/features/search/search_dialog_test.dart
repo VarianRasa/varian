@@ -56,21 +56,22 @@ void main() {
 
     await tester.tap(find.text('Open search'));
     await tester.pumpAndSettle();
+    // Dialog semantics label + field label share the same text (2 nodes).
     expect(
       find.bySemanticsLabel('Search canvas objects and projects'),
-      findsOneWidget,
+      findsNWidgets(2),
     );
     expect(
-      tester.getSize(find.byType(Dialog).last).height,
+      tester.getSize(find.byType(UiDialog).last.last).height,
       lessThanOrEqualTo(420),
     );
-    final dialogRect = tester.getRect(find.byType(Dialog).last);
+    final dialogRect = tester.getRect(find.byType(UiDialog).last.last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(360));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
     expect(dialogRect.bottom, lessThanOrEqualTo(420));
     for (final action in [
-      find.byType(TextFormField),
+      find.byType(UiTextField),
       find.byTooltip('Close search'),
     ]) {
       final rect = tester.getRect(action);
@@ -80,7 +81,7 @@ void main() {
       expect(rect.bottom, lessThanOrEqualTo(420));
     }
 
-    await tester.enterText(find.byType(TextFormField), 'Needle');
+    await tester.enterText(find.byType(UiTextField), 'Needle');
     await tester.pumpAndSettle();
     final result = find.text('Needle note');
     expect(result, findsOneWidget);
@@ -124,19 +125,15 @@ void main() {
     await tester.pumpAndSettle();
 
     const keyboardTop = 420.0;
-    final dialogSurface = find.descendant(
-      of: find.byType(Dialog).last,
-      matching: find.byWidgetPredicate(
-        (widget) => widget is Material && widget.shape != null,
-      ),
-    );
-    final dialog = tester.getRect(dialogSurface);
+    // UiDialog renders a shadcn SurfaceCard (no Material shape surface);
+    // measure the UiDialog itself as the dialog bounds.
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(0));
     expect(dialog.right, lessThanOrEqualTo(360));
     expect(dialog.top, greaterThanOrEqualTo(0));
     expect(dialog.bottom, lessThanOrEqualTo(keyboardTop));
     for (final control in [
-      find.byType(TextFormField),
+      find.byType(UiTextField),
       find.byTooltip('Close search'),
     ]) {
       final rect = tester.getRect(control);
@@ -197,7 +194,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Open search'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'Needle');
+    await tester.enterText(find.byType(UiTextField), 'Needle');
     await tester.pumpAndSettle();
 
     final result = find.text(longTitle);

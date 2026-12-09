@@ -4,6 +4,7 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/mermaid/domain/mermaid_renderer.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/mermaid/presentation/mermaid_editor_dialog.dart';
 
 import '../../test_app.dart';
@@ -214,7 +215,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 320));
 
     final viewport = Rect.fromLTWH(0, 0, 320, 480);
-    final dialog = tester.getRect(find.byType(Dialog));
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(viewport.left));
     expect(dialog.top, greaterThanOrEqualTo(viewport.top));
     expect(dialog.right, lessThanOrEqualTo(viewport.right));
@@ -285,9 +286,13 @@ void main() {
     final footerBorder =
         (footer.decoration! as BoxDecoration).border! as Border;
     expect(headerBorder.bottom.width, AppBorder.thin);
-    expect(headerBorder.bottom.color, AppTokens.dark.panelBorder);
+    // Live theme panelBorder (shadcn-derived), not legacy AppTokens.dark.
+    final headerContext = tester.element(
+      find.byKey(const ValueKey('mermaid-editor-header')),
+    );
+    expect(headerBorder.bottom.color, headerContext.appTokens.panelBorder);
     expect(footerBorder.top.width, AppBorder.thin);
-    expect(footerBorder.top.color, AppTokens.dark.panelBorder);
+    expect(footerBorder.top.color, headerContext.appTokens.panelBorder);
     final preview = tester.widget<DecoratedBox>(
       find.byKey(const ValueKey('mermaid-editor-preview-frame')),
     );

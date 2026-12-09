@@ -186,8 +186,8 @@ abstract final class CanvasToolRegistry {
     // Diagrams
     CanvasToolDescriptor(
       tool: CanvasTool.mindMap,
-      categoryId: 'canvas',
-      categoryTitle: 'Canvas Tools',
+      categoryId: 'diagrams',
+      categoryTitle: 'Diagrams',
       icon: LucideIcons.gitBranch,
       label: 'Diagram',
       description:
@@ -372,8 +372,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.stickyStack,
-      categoryId: 'canvas',
-      categoryTitle: 'Canvas Tools',
+      categoryId: 'text',
+      categoryTitle: 'Text & Notes',
       icon: LucideIcons.fileText,
       label: 'Sticky Stack',
       description:
@@ -492,8 +492,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.matrix2x2,
-      categoryId: 'canvas',
-      categoryTitle: 'Canvas Tools',
+      categoryId: 'org',
+      categoryTitle: 'Structure',
       icon: LucideIcons.layoutGrid,
       label: '2×2 Matrix',
       description:
@@ -510,8 +510,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.timeline,
-      categoryId: 'canvas',
-      categoryTitle: 'Canvas Tools',
+      categoryId: 'org',
+      categoryTitle: 'Structure',
       icon: LucideIcons.chartBar,
       label: 'Timeline / Roadmap',
       description:
@@ -652,8 +652,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.poll,
-      categoryId: 'canvas',
-      categoryTitle: 'Canvas Tools',
+      categoryId: 'collab',
+      categoryTitle: 'Feedback',
       icon: LucideIcons.chartColumn,
       label: 'Engage Activity',
       description:
@@ -673,8 +673,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.alignmentScale,
-      categoryId: 'canvas',
-      categoryTitle: 'Canvas Tools',
+      categoryId: 'collab',
+      categoryTitle: 'Feedback',
       icon: LucideIcons.slidersHorizontal,
       label: 'Alignment Scale',
       description: 'Gauge team alignment along a continuous consensus scale.',
@@ -689,8 +689,8 @@ abstract final class CanvasToolRegistry {
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.spinnerWheel,
-      categoryId: 'canvas',
-      categoryTitle: 'Canvas Tools',
+      categoryId: 'collab',
+      categoryTitle: 'Feedback',
       icon: LucideIcons.box,
       label: 'Spinner Wheel',
       description: 'Spin a wheel to pick a random participant or option.',

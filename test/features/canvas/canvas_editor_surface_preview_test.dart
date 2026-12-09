@@ -563,13 +563,19 @@ void main() {
         .getRect(find.byKey(const ValueKey('canvas-pointer-surface')))
         .center;
 
-    // Draw a rectangle by drag.
+    // Draw a rectangle by drag. Each drag flushes the 400ms double-tap
+    // deadline after pointer-down so the pan recognizer (not the tap
+    // fallback) owns the gesture; single-step moveBy without the flush
+    // collapses to the default-size tap spawn (see _handlePanEnd).
     container.read(activeToolProvider.notifier).setTool(CanvasTool.rectangle);
     await tester.pump();
     final rectDrag = await tester.startGesture(
       canvasCenter - const Offset(120, 60),
     );
-    await rectDrag.moveBy(const Offset(100, 70));
+    await tester.pump(const Duration(milliseconds: 400));
+    await rectDrag.moveBy(const Offset(50, 35));
+    await tester.pump();
+    await rectDrag.moveBy(const Offset(50, 35));
     await tester.pump();
     await rectDrag.up();
     await tester.pump();
@@ -580,7 +586,10 @@ void main() {
     final arrowDrag = await tester.startGesture(
       canvasCenter + const Offset(20, -40),
     );
-    await arrowDrag.moveBy(const Offset(110, 0));
+    await tester.pump(const Duration(milliseconds: 400));
+    await arrowDrag.moveBy(const Offset(55, 0));
+    await tester.pump();
+    await arrowDrag.moveBy(const Offset(55, 0));
     await tester.pump();
     await arrowDrag.up();
     await tester.pump();
@@ -591,7 +600,10 @@ void main() {
     final frameDrag = await tester.startGesture(
       canvasCenter + const Offset(0, 60),
     );
-    await frameDrag.moveBy(const Offset(140, 80));
+    await tester.pump(const Duration(milliseconds: 400));
+    await frameDrag.moveBy(const Offset(70, 40));
+    await tester.pump();
+    await frameDrag.moveBy(const Offset(70, 40));
     await tester.pump();
     await frameDrag.up();
     await tester.pump();
@@ -602,7 +614,10 @@ void main() {
     final todoDrag = await tester.startGesture(
       canvasCenter + const Offset(-100, -80),
     );
-    await todoDrag.moveBy(const Offset(300, 190));
+    await tester.pump(const Duration(milliseconds: 400));
+    await todoDrag.moveBy(const Offset(150, 95));
+    await tester.pump();
+    await todoDrag.moveBy(const Offset(150, 95));
     await tester.pump();
     await todoDrag.up();
     await tester.pump();
@@ -612,7 +627,10 @@ void main() {
     final tableDrag = await tester.startGesture(
       canvasCenter + const Offset(-110, 70),
     );
-    await tableDrag.moveBy(const Offset(330, 240));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tableDrag.moveBy(const Offset(165, 120));
+    await tester.pump();
+    await tableDrag.moveBy(const Offset(165, 120));
     await tester.pump();
     await tableDrag.up();
     await tester.pump();
@@ -624,7 +642,10 @@ void main() {
     final columnDrag = await tester.startGesture(
       canvasCenter + const Offset(170, 220),
     );
-    await columnDrag.moveBy(const Offset(-300, -220));
+    await tester.pump(const Duration(milliseconds: 400));
+    await columnDrag.moveBy(const Offset(-150, -110));
+    await tester.pump();
+    await columnDrag.moveBy(const Offset(-150, -110));
     await tester.pump();
     await columnDrag.up();
     await tester.pump();

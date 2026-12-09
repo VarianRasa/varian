@@ -1,6 +1,7 @@
 import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:web/web.dart' as web;
 
 class InlineEmbedFrame extends StatefulWidget {
@@ -35,7 +36,7 @@ class _InlineEmbedFrameState extends State<InlineEmbedFrame> {
 
   void _registerView() {
     _viewType = 'varian-embed-iframe-${_nextViewId++}';
-    final targetUrl = widget.url;
+    final targetUrl = tryNormalizeLinkUrl(widget.url)?.toString() ?? '';
     ui_web.platformViewRegistry.registerViewFactory(_viewType, (int _) {
       final iframe = web.HTMLIFrameElement()
         ..src = targetUrl
@@ -44,7 +45,16 @@ class _InlineEmbedFrameState extends State<InlineEmbedFrame> {
         ..style.height = '100%'
         ..allowFullscreen = true
         ..allow =
-            'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+            'accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; web-share';
+      // Sandboxed embed: scripts/presentation/popups only, no
+      // same-origin access, no top navigation, no clipboard write.
+      // Stored collaborator URLs must not inherit app privileges.
+      // `sandbox` is read-only (DOMTokenList) in package:web, so it is
+      // set through the attribute.
+      iframe.setAttribute(
+        'sandbox',
+        'allow-scripts allow-presentation allow-popups allow-popups-to-escape-sandbox',
+      );
       iframe.onLoad.listen((_) => widget.onLoaded?.call());
       return iframe;
     });

@@ -1,5 +1,6 @@
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
@@ -246,29 +247,10 @@ class CommentMetadataPanel extends StatelessWidget {
                         ),
                         if (!readOnly) ...[
                           const SizedBox(width: AppSpacing.xxs),
-                          Semantics(
-                            label: 'Remove label $label',
-                            button: true,
-                            child: Tooltip(
-                              message: 'Remove label $label',
-                              excludeFromSemantics: true,
-                              child: GestureDetector(
-                                onTap: () => _removeLabel(label),
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(
-                                      AppSpacing.xxs,
-                                    ),
-                                    child: Icon(
-                                      shadcn.LucideIcons.x,
-                                      size: AppIconSize.small,
-                                      color: tokens.textMuted,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
+                          _RemoveLabelButton(
+                            label: label,
+                            color: tokens.textMuted,
+                            onTap: () => _removeLabel(label),
                           ),
                         ],
                       ],
@@ -472,5 +454,91 @@ class CommentMetadataPanel extends StatelessWidget {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+}
+
+/// Keyboard-focusable "×" remove affordance for a single comment label chip.
+///
+/// Extracted from [CommentMetadataPanel] so its [FocusNode] lives on widget
+/// state and is disposed with the chip instead of being recreated inline on
+/// every build.
+class _RemoveLabelButton extends StatefulWidget {
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _RemoveLabelButton({
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  State<_RemoveLabelButton> createState() => _RemoveLabelButtonState();
+}
+
+class _RemoveLabelButtonState extends State<_RemoveLabelButton> {
+  late final FocusNode _focusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode = FocusNode(debugLabel: 'Remove label ${widget.label}');
+  }
+
+  @override
+  void didUpdateWidget(covariant _RemoveLabelButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.label != widget.label) {
+      _focusNode.debugLabel = 'Remove label ${widget.label}';
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Remove label ${widget.label}',
+      button: true,
+      onTap: widget.onTap,
+      child: Tooltip(
+        message: 'Remove label ${widget.label}',
+        excludeFromSemantics: true,
+        child: FocusableActionDetector(
+          focusNode: _focusNode,
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          },
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                widget.onTap();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xxs),
+                child: Icon(
+                  shadcn.LucideIcons.x,
+                  size: AppIconSize.small,
+                  color: widget.color,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

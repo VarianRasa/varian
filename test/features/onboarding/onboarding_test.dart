@@ -74,8 +74,8 @@ void main() {
       of: find.byKey(const ValueKey('onboarding-dialog')),
       matching: find.byType(SingleChildScrollView),
     );
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    final dialogContext = tester.element(find.byType(UiDialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    final dialogContext = tester.element(find.byType(UiDialog).last);
     expect(
       dialog.constraints!.maxWidth,
       AppResponsive.dialogWidth(dialogContext, preferred: 520),
@@ -84,7 +84,7 @@ void main() {
       dialog.constraints!.maxHeight,
       AppResponsive.dialogHeight(dialogContext, preferred: 560),
     );
-    final dialogBounds = tester.getRect(find.byType(Dialog));
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(dialogBounds.left, greaterThanOrEqualTo(0));
     expect(dialogBounds.top, greaterThanOrEqualTo(0));
     expect(dialogBounds.right, lessThanOrEqualTo(800));
@@ -131,14 +131,14 @@ void main() {
     await tester.tap(find.text('Open onboarding'));
     await tester.pumpAndSettle();
 
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
     expect(dialogRect.bottom, lessThanOrEqualTo(480));
     final nextButton = find.byKey(const ValueKey('onboarding-next'));
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    final dialogContext = tester.element(find.byType(UiDialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    final dialogContext = tester.element(find.byType(UiDialog).last);
     expect(
       dialog.constraints!.maxWidth,
       AppResponsive.dialogWidth(dialogContext, preferred: 520),

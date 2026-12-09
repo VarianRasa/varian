@@ -2564,56 +2564,58 @@ class UiEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.lg,
-            vertical: AppSpacing.sm,
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: tokens.panel,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: tokens.panelBorder,
-                    width: AppBorder.thin,
+      child: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.sm,
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: tokens.panel,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(icon, size: 20, color: tokens.textMuted),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: AppTypography.calloutTitleTracking,
                   ),
                 ),
-                alignment: Alignment.center,
-                child: Icon(icon, size: 20, color: tokens.textMuted),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: AppTypography.calloutTitleTracking,
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: AppTypography.body(context, color: tokens.textMuted),
                 ),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: AppTypography.body(context, color: tokens.textMuted),
-              ),
-              const AppDivider(
-                variant: AppDividerVariant.small,
-                alignment: Alignment.center,
-                padding: EdgeInsets.only(top: AppSpacing.sm),
-              ),
-              if (action != null) ...[
-                const SizedBox(height: AppSpacing.md),
-                action!,
+                const AppDivider(
+                  variant: AppDividerVariant.small,
+                  alignment: Alignment.center,
+                  padding: EdgeInsets.only(top: AppSpacing.sm),
+                ),
+                if (action != null) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  action!,
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -3448,38 +3450,57 @@ class UiCheckbox extends StatelessWidget {
   final bool enabled;
   final ValueChanged<bool>? onChange;
   final String? semanticsLabel;
+  final double? hitTargetSize;
 
   const UiCheckbox({
     required this.value,
     required this.onChange,
     this.enabled = true,
     this.semanticsLabel,
+    this.hitTargetSize,
     super.key,
-  });
+  }) : assert(hitTargetSize == null || hitTargetSize > 0);
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final checkbox = _ensureShadcnTheme(
+      context,
+      shadcn.ComponentTheme<shadcn.CheckboxTheme>(
+        data: shadcn.CheckboxTheme(
+          activeColor: tokens.accent,
+          borderColor: tokens.panelBorder,
+        ),
+        child: shadcn.Checkbox(
+          state: value
+              ? shadcn.CheckboxState.checked
+              : shadcn.CheckboxState.unchecked,
+          onChanged: enabled && onChange != null
+              ? (nextState) {
+                  onChange!(nextState == shadcn.CheckboxState.checked);
+                }
+              : null,
+        ),
+      ),
+    );
+    final canChange = enabled && onChange != null;
+    if (hitTargetSize == null) {
+      return Semantics(label: semanticsLabel, checked: value, child: checkbox);
+    }
+
     return Semantics(
+      container: true,
       label: semanticsLabel,
       checked: value,
-      child: _ensureShadcnTheme(
-        context,
-        shadcn.ComponentTheme<shadcn.CheckboxTheme>(
-          data: shadcn.CheckboxTheme(
-            activeColor: tokens.accent,
-            borderColor: tokens.panelBorder,
-          ),
-          child: shadcn.Checkbox(
-            state: value
-                ? shadcn.CheckboxState.checked
-                : shadcn.CheckboxState.unchecked,
-            onChanged: enabled && onChange != null
-                ? (nextState) {
-                    onChange!(nextState == shadcn.CheckboxState.checked);
-                  }
-                : null,
-          ),
+      enabled: canChange,
+      onTap: canChange ? () => onChange!(!value) : null,
+      child: SizedBox.square(
+        dimension: hitTargetSize,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: canChange ? () => onChange!(!value) : null,
+          child: Center(child: ExcludeSemantics(child: checkbox)),
         ),
       ),
     );
@@ -3917,10 +3938,15 @@ Future<T?> showUiDialog<T>({
           },
         ),
       );
-      return SafeArea(
-        child: container == null
-            ? themed
-            : UncontrolledProviderScope(container: container, child: themed),
+      return AnimatedPadding(
+        padding: MediaQuery.viewInsetsOf(dialogContext),
+        duration: duration,
+        curve: AppMotion.snappyCurve,
+        child: SafeArea(
+          child: container == null
+              ? themed
+              : UncontrolledProviderScope(container: container, child: themed),
+        ),
       );
     },
     transitionBuilder: (dialogContext, animation, _, child) {

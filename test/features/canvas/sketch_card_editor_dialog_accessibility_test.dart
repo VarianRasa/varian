@@ -58,7 +58,12 @@ void main() {
       final headerBorder =
           (header.decoration as BoxDecoration).border! as Border;
       expect(headerBorder.bottom.width, AppBorder.thin);
-      expect(headerBorder.bottom.color, AppTokens.dark.panelBorder);
+      // Live theme panelBorder (shadcn-derived dark slate), not the legacy
+      // AppTokens.dark constant. testApp defaults to dark slate.
+      final headerContext = tester.element(
+        find.byKey(const ValueKey('sketch-card-editor-header')),
+      );
+      expect(headerBorder.bottom.color, headerContext.appTokens.panelBorder);
       final controls = tester
           .widgetList<ListView>(
             find.descendant(
@@ -136,22 +141,32 @@ void main() {
         tester.getSemantics(amber).flagsCollection.isSelected,
         ui.Tristate.isFalse,
       );
+      // Selected swatch shows a focus-width border. The swatch surface may
+      // use ShapeDecoration (shadcn) or BoxDecoration; accept either and
+      // assert a border with AppBorder.focus width exists.
       final selectedBlueSwatch = find.descendant(
         of: blueTarget,
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is DecoratedBox &&
-              (widget.decoration as BoxDecoration).border != null,
-        ),
+        matching: find.byWidgetPredicate((widget) {
+          if (widget is! DecoratedBox) return false;
+          final decoration = widget.decoration;
+          if (decoration is BoxDecoration) return decoration.border != null;
+          if (decoration is ShapeDecoration) {
+            return decoration.shape is RoundedRectangleBorder;
+          }
+          return false;
+        }),
       );
-      expect(
-        ((tester.widget<DecoratedBox>(selectedBlueSwatch).decoration)
-                as BoxDecoration)
-            .border!
-            .top
-            .width,
-        AppBorder.focus,
-      );
+      final swatchDecoration = tester
+          .widget<DecoratedBox>(selectedBlueSwatch)
+          .decoration;
+      if (swatchDecoration is BoxDecoration) {
+        expect(swatchDecoration.border!.top.width, AppBorder.focus);
+      } else if (swatchDecoration is ShapeDecoration) {
+        final shape = swatchDecoration.shape as RoundedRectangleBorder;
+        expect(shape.side.width, AppBorder.focus);
+      } else {
+        fail('Unexpected swatch decoration type: $swatchDecoration');
+      }
       expect(
         tester.getSemantics(blue).flagsCollection.isSelected,
         ui.Tristate.isTrue,

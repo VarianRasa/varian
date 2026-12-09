@@ -66,10 +66,16 @@ class ExtendedNodeInspectorSection extends StatelessWidget {
     if (payload is CodeBlockPayload) {
       return _buildCodeBlock(context, payload);
     }
-    if (payload is ActionButtonPayload ||
-        payload is Matrix2x2Payload ||
-        payload is TimelinePayload ||
-        payload is TodoListPayload ||
+    if (payload is ActionButtonPayload) {
+      return _buildActionButton(context, payload);
+    }
+    if (payload is Matrix2x2Payload) {
+      return _buildMatrix2x2(context, payload);
+    }
+    if (payload is TimelinePayload) {
+      return _buildTimeline(context, payload);
+    }
+    if (payload is TodoListPayload ||
         payload is TablePayload ||
         payload is ColumnPayload ||
         payload is NestedBoardPayload) {

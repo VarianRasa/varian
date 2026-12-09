@@ -504,7 +504,12 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                                           ),
                                         ),
                                       ),
-                                      if (_hasHiddenControls)
+                                      if (_hasHiddenControls &&
+                                          width >=
+                                              AppControlSize.minimumHitTarget *
+                                                      3 +
+                                                  AppSpacing.xxs * 2 +
+                                                  AppBorder.thin * 2)
                                         _MiniMapIconButton(
                                           key: const ValueKey(
                                             'canvas-minimap-scroll-more',

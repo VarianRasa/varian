@@ -101,27 +101,67 @@ class _InlineWebsitePreviewWidgetState
     }
 
     try {
-      final response = await _client
-          .get(
-            uri,
-            headers: const {
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-              'Accept':
-                  'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            },
-          )
-          .timeout(const Duration(seconds: 12));
+      // Manual redirect handling: each hop is re-normalized so a public
+      // URL cannot bounce the reader onto a private/localhost target,
+      // and streamed bodies are capped instead of buffered unbounded.
+      var current = uri;
+      http.StreamedResponse? streamed;
+      for (var hop = 0; hop <= 3; hop++) {
+        final request = http.Request('GET', current)
+          ..headers.addAll(const {
+            'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            'Accept':
+                'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          });
+        streamed = await _client
+            .send(request)
+            .timeout(const Duration(seconds: 12));
+        if (!mounted || generation != _loadGeneration) return;
+        final status = streamed.statusCode;
+        final isRedirect =
+            status == 301 ||
+            status == 302 ||
+            status == 303 ||
+            status == 307 ||
+            status == 308;
+        if (!isRedirect) break;
+        final location = streamed.headers['location'];
+        final next = location == null
+            ? null
+            : tryNormalizeLinkUrl(current.resolve(location).toString());
+        if (next == null || hop == 3) {
+          setState(() {
+            _loading = false;
+            _error =
+                'Redirect to an unsupported address while loading ${current.host}';
+          });
+          return;
+        }
+        current = next;
+        streamed = null;
+      }
+      final response = streamed;
+      if (response == null) return;
       if (!mounted || generation != _loadGeneration) return;
       if (response.statusCode < 200 || response.statusCode >= 400) {
         setState(() {
           _loading = false;
-          _error = 'HTTP ${response.statusCode} while loading ${uri.host}';
+          _error = 'HTTP ${response.statusCode} while loading ${current.host}';
         });
         return;
       }
-      final body = utf8.decode(response.bodyBytes, allowMalformed: true);
-      final parsed = parseWebpageContent(html: body, finalUri: uri);
+      final bytes = await _readCapped(response);
+      if (bytes == null) {
+        if (!mounted || generation != _loadGeneration) return;
+        setState(() {
+          _loading = false;
+          _error = 'Webpage preview is too large for ${current.host}.';
+        });
+        return;
+      }
+      final body = utf8.decode(bytes, allowMalformed: true);
+      final parsed = parseWebpageContent(html: body, finalUri: current);
       setState(() {
         _content = parsed;
         _loading = false;
@@ -134,6 +174,17 @@ class _InlineWebsitePreviewWidgetState
         _error = 'Unable to fetch webpage preview for ${uri.host}.';
       });
     }
+  }
+
+  static const int _maxPreviewBytes = 2 * 1024 * 1024;
+
+  Future<List<int>?> _readCapped(http.StreamedResponse response) async {
+    final buffer = <int>[];
+    await for (final chunk in response.stream) {
+      buffer.addAll(chunk);
+      if (buffer.length > _maxPreviewBytes) return null;
+    }
+    return buffer;
   }
 
   @override
@@ -240,7 +291,7 @@ class _InlineWebsitePreviewWidgetState
                     size: UiButtonSize.sm,
                     variant: UiButtonVariant.primary,
                     onPressed: () {
-                      final uri = Uri.tryParse(_currentUrl);
+                      final uri = tryNormalizeLinkUrl(_currentUrl);
                       if (uri != null) {
                         unawaited(
                           launchUrl(uri, mode: LaunchMode.externalApplication),
@@ -259,14 +310,18 @@ class _InlineWebsitePreviewWidgetState
 
     final parsed = _content!;
     final meta = parsed.metadata;
+    // og:image / favicon URLs come from the fetched page itself; only
+    // normalized public targets auto-load.
+    final safeImageUri = tryNormalizeLinkUrl(meta.imageUri?.toString());
+    final safeFaviconUri = tryNormalizeLinkUrl(meta.faviconUri?.toString());
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.sm),
       children: [
-        if (meta.imageUri != null) ...[
+        if (safeImageUri != null) ...[
           ClipRRect(
             borderRadius: BorderRadius.circular(AppRadius.control),
             child: Image.network(
-              meta.imageUri.toString(),
+              safeImageUri.toString(),
               height: 120,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => const SizedBox.shrink(),
@@ -276,9 +331,9 @@ class _InlineWebsitePreviewWidgetState
         ],
         Row(
           children: [
-            if (meta.faviconUri != null) ...[
+            if (safeFaviconUri != null) ...[
               Image.network(
-                meta.faviconUri.toString(),
+                safeFaviconUri.toString(),
                 width: 14,
                 height: 14,
                 errorBuilder: (_, _, _) =>

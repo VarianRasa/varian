@@ -6857,15 +6857,13 @@ class AlignmentScalePayload extends NodePayload {
   AlignmentScalePayload._fromNormalized({
     required List<AlignmentScaleQuestion> normalizedQuestions,
     required String? activeQuestionId,
-    required String title,
-    required String? hotspotTargetFrameId,
-  }) : title = title,
-       questions = List.unmodifiable(normalizedQuestions),
+    required this.title,
+    required super.hotspotTargetFrameId,
+  }) : questions = List.unmodifiable(normalizedQuestions),
        activeQuestionId = _resolveActiveId(
          normalizedQuestions,
          activeQuestionId,
-       ),
-       super(hotspotTargetFrameId: hotspotTargetFrameId);
+       );
 
   static List<AlignmentScaleQuestion> _normalizeQuestions(
     List<AlignmentScaleQuestion>? source, {

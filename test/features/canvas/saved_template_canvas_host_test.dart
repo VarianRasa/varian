@@ -85,13 +85,19 @@ void main() {
     await rightClick.up();
     await tester.pumpAndSettle();
 
+    // Empty-canvas menu nests Insert Saved Template under the Templates
+    // submenu (hover/tap the Templates row to drill in).
+    expect(find.text('Templates'), findsOneWidget);
+    await tester.tap(find.text('Templates'));
+    await tester.pumpAndSettle();
     expect(find.text('Insert Saved Template'), findsOneWidget);
     await tester.tap(find.text('Insert Saved Template'));
     await tester.pumpAndSettle();
 
     expect(find.text('INSERT SAVED TEMPLATE'), findsOneWidget);
     expect(find.text('Welcome kit'), findsOneWidget);
-    final dialog = tester.getRect(find.byType(Dialog));
+    // Picker renders as UiDialog (shadcn SurfaceCard), not a Material Dialog.
+    final dialog = tester.getRect(find.byType(UiDialog).first);
     expect(dialog.left, greaterThanOrEqualTo(0));
     expect(dialog.top, greaterThanOrEqualTo(0));
     expect(dialog.right, lessThanOrEqualTo(1280));

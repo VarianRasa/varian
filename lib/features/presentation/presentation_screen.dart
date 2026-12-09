@@ -18,6 +18,7 @@ import 'package:varian/features/presentation/domain/presentation_plan.dart';
 import 'package:varian/features/presentation/domain/presenter_remote_controller.dart';
 import 'package:varian/features/presentation/domain/remote_presenter_control.dart';
 import 'package:varian/features/presentation/domain/prototype_interaction_engine.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:varian/features/presentation/domain/storyboard_timeline.dart';
 import 'package:varian/features/presentation/domain/talktrack_recording.dart';
 import 'presentation_timeline_dialog.dart';
@@ -555,8 +556,10 @@ class _PresentationScreenState extends State<PresentationScreen> {
   }
 
   Future<void> _openPrototypeUrl(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null || !uri.hasScheme) {
+    // Prototype openUrl actions are document-controlled; only
+    // normalized public http(s) targets may launch.
+    final uri = tryNormalizeLinkUrl(rawUrl);
+    if (uri == null) {
       _showPrototypeError('URL prototype tidak valid.');
       return;
     }

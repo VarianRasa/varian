@@ -44,7 +44,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(result?.name, 'Brand kit');
-    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(UiDialog), findsNothing);
   });
   testWidgets('save actions remain reachable in a compact viewport', (
     tester,
@@ -74,10 +74,10 @@ void main() {
     await tester.tap(find.text('Open template dialog'));
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
     expect(dialog.constraints!.maxWidth, 304);
     expect(dialog.constraints!.maxHeight, 464);
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
@@ -196,7 +196,7 @@ void main() {
       await tester.tap(find.text('Open compact starter wizard'));
       await tester.pumpAndSettle();
 
-      final dialog = tester.getRect(find.byType(Dialog));
+      final dialog = tester.getRect(find.byType(UiDialog).last);
       expect(dialog.left, greaterThanOrEqualTo(0));
       expect(dialog.top, greaterThanOrEqualTo(0));
       expect(dialog.right, lessThanOrEqualTo(320));
@@ -252,9 +252,9 @@ void main() {
     );
     await tester.tap(find.text('Open saved templates'));
     await tester.pumpAndSettle();
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
     expect(dialog.constraints!.maxWidth, 304);
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));

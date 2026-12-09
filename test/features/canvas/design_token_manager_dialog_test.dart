@@ -21,21 +21,21 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    final dialogContext = tester.element(find.byType(UiDialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    final dialogContext = tester.element(find.byType(UiDialog).last);
     expect(
       dialog.constraints!.maxWidth,
       AppResponsive.dialogWidth(dialogContext, preferred: 860),
     );
     expect(find.byType(VerticalDivider), findsNothing);
-    final dialogBounds = tester.getRect(find.byType(Dialog));
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(dialogBounds.left, greaterThanOrEqualTo(0));
     expect(dialogBounds.top, greaterThanOrEqualTo(0));
     expect(dialogBounds.right, lessThanOrEqualTo(390));
     expect(dialogBounds.bottom, lessThanOrEqualTo(480));
 
     final compactList = find.descendant(
-      of: find.byType(Dialog),
+      of: find.byType(UiDialog).last,
       matching: find.byWidgetPredicate(
         (widget) => widget is SizedBox && widget.height == 220,
       ),
@@ -73,13 +73,13 @@ void main() {
       tester.widget<VerticalDivider>(find.byType(VerticalDivider)).width,
       AppSpacing.xl,
     );
-    final wideDialogBounds = tester.getRect(find.byType(Dialog));
+    final wideDialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(wideDialogBounds.left, greaterThanOrEqualTo(0));
     expect(wideDialogBounds.top, greaterThanOrEqualTo(0));
     expect(wideDialogBounds.right, lessThanOrEqualTo(1024));
     expect(wideDialogBounds.bottom, lessThanOrEqualTo(768));
     final tokenListColumn = find.descendant(
-      of: find.byType(Dialog),
+      of: find.byType(UiDialog).last,
       matching: find.byWidgetPredicate(
         (widget) => widget is SizedBox && widget.width == 300,
       ),

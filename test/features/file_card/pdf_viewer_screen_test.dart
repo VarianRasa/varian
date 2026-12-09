@@ -166,9 +166,9 @@ void main() {
           AppSpacing.xs * 2 + AppBorder.thin * 2,
         );
         expect(find.byIcon(LucideIcons.search), findsOneWidget);
-        expect(find.byType(TextField), findsOneWidget);
+        expect(find.byType(UiTextField), findsOneWidget);
 
-        await tester.enterText(find.byType(TextField), 'evaluation');
+        await tester.enterText(find.byType(UiTextField), 'evaluation');
         await tester.pump();
 
         await tester.tap(find.byTooltip('Close Search (Esc)'));

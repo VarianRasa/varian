@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/canvas/domain/command_palette.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_command_palette.dart';
+
+import '../../test_app.dart';
 
 void main() {
   testWidgets('command palette filters and invokes selected command', (
@@ -10,9 +12,8 @@ void main() {
   ) async {
     String? selected;
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.darkTheme,
-        home: Scaffold(
+      testApp(
+        Scaffold(
           body: CanvasCommandPalette(
             commands: const [
               CanvasCommandDescriptor(
@@ -38,7 +39,7 @@ void main() {
     expect(find.text('Search canvas'), findsOneWidget);
     expect(find.text('Undo'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField), 'undo');
+    await tester.enterText(find.byType(UiTextField), 'undo');
     await tester.pump();
     expect(find.text('Search canvas'), findsNothing);
     expect(find.text('Undo'), findsOneWidget);
@@ -56,9 +57,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.darkTheme,
-        home: Scaffold(
+      testApp(
+        Scaffold(
           body: CanvasCommandPalette(
             commands: const [
               CanvasCommandDescriptor(
@@ -81,7 +81,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final dialog = tester.getRect(find.byType(Dialog));
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(0));
     expect(dialog.right, lessThanOrEqualTo(320));
     expect(dialog.top, greaterThanOrEqualTo(0));
@@ -111,9 +111,8 @@ void main() {
     final semantics = tester.ensureSemantics();
 
     await tester.pumpWidget(
-      MaterialApp(
-        theme: AppTheme.darkTheme,
-        home: Scaffold(
+      testApp(
+        Scaffold(
           body: CanvasCommandPalette(
             commands: const [
               CanvasCommandDescriptor(

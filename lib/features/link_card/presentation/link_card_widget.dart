@@ -605,13 +605,22 @@ class _LinkCardWidgetState extends State<LinkCardWidget> {
         ? declaredImageUrl
         : null;
     if (imageUrl != null) {
-      final normalizedImageUrl = normalizeLinkPreviewAssetUri(imageUrl);
-      return Image.network(
-        normalizedImageUrl?.toString() ?? imageUrl,
-        fit: BoxFit.cover,
-        webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
-        errorBuilder: (_, _, _) => _imageFallback(),
-      );
+      // Collaborator-stored image URLs must normalize to a public
+      // http(s) target before any automatic fetch; otherwise show the
+      // fallback instead of issuing a request to a private host.
+      final proxyUri = normalizeLinkPreviewAssetUri(imageUrl);
+      final safeUri = proxyUri != null
+          ? tryNormalizeLinkUrl(proxyUri.toString())
+          : tryNormalizeLinkUrl(imageUrl);
+      final resolved = safeUri ?? proxyUri;
+      if (resolved != null) {
+        return Image.network(
+          resolved.toString(),
+          fit: BoxFit.cover,
+          webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
+          errorBuilder: (_, _, _) => _imageFallback(),
+        );
+      }
     }
     return _imageFallback();
   }
@@ -633,9 +642,10 @@ class _LinkCardWidgetState extends State<LinkCardWidget> {
   }
 
   Widget _favicon() {
-    if (_payload.faviconUrl?.isNotEmpty == true) {
+    final favicon = tryNormalizeLinkUrl(_payload.faviconUrl);
+    if (_payload.faviconUrl?.isNotEmpty == true && favicon != null) {
       return Image.network(
-        _payload.faviconUrl!,
+        favicon.toString(),
         width: 18,
         height: 18,
         errorBuilder: (_, _, _) => const Icon(LucideIcons.link, size: 18),
