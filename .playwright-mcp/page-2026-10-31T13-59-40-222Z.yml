@@ -1,3 +1,0 @@
-- generic [ref=e4] [cursor=pointer]:
-  - heading [level=3] [ref=e10]: Your app is being rebuilt.
-  - paragraph [ref=e11]: A non-hot-reloadable change occurred and we must rebuild.

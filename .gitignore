@@ -92,9 +92,14 @@ app.*.map.json
 # Local QA evidence and harness output (never source)
 /qa-evidence/
 /.playwright-mcp/
+/.omc/
 /.coverage
 build-agent-ui-check-*/
 build-*-validation-*/
+/build-varian-auth-review-*/
+/build-agent-cli-validation-*/
+/e2e/node_modules/
+/e2e/test-results/
 /.impeccable/
 .github/copilot/
 
@@ -111,8 +116,7 @@ android/key.properties
 /AI_AGENT_MILESTONE_BREAKDOWN.md
 /JCODE_CONTINUATION_PROMPT.md
 /docs/milestone-progress-breakdown-2026-09-22.md
-/.firebaserc
-/firebase.json
+# firebase.json and .firebaserc are tracked on purpose (hosting config, no secrets)
 
 /tool/mermaid_native_probe.dart
 /tool/mermaid_theme_probe.dart

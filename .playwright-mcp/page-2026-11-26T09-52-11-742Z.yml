@@ -1,3 +1,0 @@
-- generic [ref=f1e1] [cursor=pointer]:
-  - button "Enable accessibility" [ref=f1e2]
-  - textbox [active] [ref=f1e6]

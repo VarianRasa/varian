@@ -1,8 +1,0 @@
-- generic [ref=f3e3]:
-  - button "Enable accessibility" [ref=f3e4]
-  - generic [ref=f3e7]:
-    - generic:
-      - generic:
-        - textbox "you@example.com" [active] [ref=f3e8]
-        - textbox "Minimum 8 characters"
-        - button "Submit"
