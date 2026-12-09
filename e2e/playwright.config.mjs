@@ -30,7 +30,10 @@ export default defineConfig({
     video: 'retain-on-failure',
   },
   webServer: {
-    command: 'node serve_flutter.mjs',
+    // Production release build + static server (serve_release.mjs).
+    // `flutter run -d web-server` serves web/app_shell.js as text/html,
+    // which headless Chromium refuses to execute, so Flutter never booted.
+    command: 'node serve_release.mjs',
     cwd: e2eRoot,
     url: `${baseURL}/auth`,
     reuseExistingServer: false,
