@@ -186,6 +186,11 @@ void main() {
   test(
     'local harness rejects unsafe host and database name before connecting',
     () async {
+      if (!Platform.isWindows) {
+        // The harness under test is a PowerShell script; its loopback
+        // guards are PowerShell-only and cannot be exercised on Linux.
+        return;
+      }
       final unsafeHost = await Process.run('powershell.exe', <String>[
         '-NoProfile',
         '-NonInteractive',

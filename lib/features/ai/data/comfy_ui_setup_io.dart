@@ -49,12 +49,6 @@ class _WindowsComfyUiSetupService implements ComfyUiSetupService {
     ComfyUiSetupCancellation? cancellation,
     void Function(double progress)? onProgress,
   }) async {
-    if (!Platform.isWindows) {
-      throw const VideoProviderException(
-        'VIDEO_CONFIGURATION_ERROR',
-        'ComfyUI setup is supported only on Windows.',
-      );
-    }
     if (!confirmed) {
       throw const VideoProviderException(
         'VIDEO_SETUP_CONFIRMATION_REQUIRED',
@@ -63,6 +57,12 @@ class _WindowsComfyUiSetupService implements ComfyUiSetupService {
     }
     final cancellationToken = cancellation ?? ComfyUiSetupCancellation();
     _throwIfAlreadyCancelled(cancellationToken);
+    if (!Platform.isWindows) {
+      throw const VideoProviderException(
+        'VIDEO_CONFIGURATION_ERROR',
+        'ComfyUI setup is supported only on Windows.',
+      );
+    }
     final installPath = _normalizeDestination(destination);
     final existingType = await FileSystemEntity.type(
       installPath,

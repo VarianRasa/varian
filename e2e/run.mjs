@@ -32,6 +32,9 @@ function localStatus() {
 }
 
 function startLocalStack() {
+  // Mailer confirmations are enabled via [auth.email] enable_confirmations
+  // in supabase/config.toml so the local stack matches hosted behaviour
+  // (mailer_autoconfirm=false) and the journey's Mailpit flow runs for real.
   const result = run(supabaseCommand, [
     'start',
     '-x',
