@@ -35,7 +35,6 @@ void main() {
   test('rendering a generated artifact caches its decoded image', () async {
     final source = await _solidImage(Colors.red);
     final byteData = await source.toByteData(format: ui.ImageByteFormat.png);
-    source.dispose();
     final bytes = byteData!.buffer.asUint8List(
       byteData.offsetInBytes,
       byteData.lengthInBytes,
@@ -68,15 +67,33 @@ void main() {
     final picture = renderedRecorder.endRecording();
     final rendered = await picture.toImage(8, 8);
     final raw = await rendered.toByteData(format: ui.ImageByteFormat.rawRgba);
+    // Compare against the source image's own center pixel rather than a
+    // hardcoded red: codec/color-management differences across platforms
+    // (e.g. Linux in CI) shift the decoded value, while the invariant under
+    // test is that the cached render reproduces the source pixel exactly.
+    // The source image must stay alive until its raw bytes are read.
+    final sourceRaw = await source.toByteData(
+      format: ui.ImageByteFormat.rawRgba,
+    );
+    // Source is 4x4 (_solidImage); rendered frame is 8x8. Compare center
+    // pixels of each at their own stride.
+    final ri = (4 * 8 + 4) * 4;
+    final si = (2 * 4 + 2) * 4;
     expect(
       [
-        raw!.getUint8((4 * 8 + 4) * 4),
-        raw.getUint8((4 * 8 + 4) * 4 + 1),
-        raw.getUint8((4 * 8 + 4) * 4 + 2),
-        raw.getUint8((4 * 8 + 4) * 4 + 3),
+        raw!.getUint8(ri),
+        raw.getUint8(ri + 1),
+        raw.getUint8(ri + 2),
+        raw.getUint8(ri + 3),
       ],
-      [244, 67, 54, 255],
+      [
+        sourceRaw!.getUint8(si),
+        sourceRaw.getUint8(si + 1),
+        sourceRaw.getUint8(si + 2),
+        sourceRaw.getUint8(si + 3),
+      ],
     );
+    source.dispose();
     rendered.dispose();
     picture.dispose();
   });
