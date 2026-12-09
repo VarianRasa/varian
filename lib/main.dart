@@ -13,6 +13,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'app/error_reporting.dart';
 import 'app/media_kit_hot_restart_guard.dart';
 import 'app/platform/desktop_window_manager.dart';
 import 'app/legacy_project_migration_scheduler.dart';
@@ -79,6 +80,10 @@ class _CaptureInboxRouteScreen extends StatelessWidget {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Global error funnel (dependency-free). A hosted crash reporter plugs in
+  // via ErrorReportingConfig.sink / CRASH_REPORT_URL define; until then
+  // reports at least reach debugPrint instead of vanishing silently.
+  installErrorReporting(ErrorReportingConfig.fromEnvironment());
   AppTheme.registerBundledFontLicenses();
   if (kIsWeb) usePathUrlStrategy();
   ErrorWidget.builder = (details) =>
