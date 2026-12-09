@@ -151,3 +151,15 @@ See `RELEASE_CHECKLIST.md` for the executable form and `ROLLBACK_PLAN.md` for re
 - `ROLLBACK_PLAN.md`
 
 No production systems were modified. No deployment was performed or approved.
+
+## Update 2026-12-10 (checklist execution, same day)
+
+Owner-approved execution progress (detail in `RELEASE_CHECKLIST.md` progress log):
+
+- Candidate commit `7146f242` created from the dirty tree (source/tests/docs only; QA artifacts, golden failure diffs, and signing material excluded and gitignored). Not pushed.
+- Local fresh-reset verified: all 76 migrations apply from empty (`supabase db reset --local`), SEC-01/SEC-02 objects present.
+- Hosted migration `20261209125545` pushed with owner approval; hosted head now matches local; hosted objects verified (`canvas_room_policies=2`, attempts table, helpers). **B-2 closed.** Hosted room-code lockout probe remains inconclusive (email-confirmation flow blocks disposable signup probing; `mailer_autoconfirm=false`) — local behavior proven, hosted throttling evidence still open. Realtime Authorization dashboard toggle still not directly confirmed (B-3 narrowed: server-side policies now exist).
+- Hosted secrets inventory complete by name (22 secrets); all 9 Edge Functions ACTIVE (versions predate current source — redeploy still required, notably ai-video limiter). Auth: signup on, autoconfirm off, anonymous on. Accessory finding: `BILLING_WEBHOOK_SECRET` and `RETENTION_JOB_SECRET` share a digest — owner to confirm intentional or rotate.
+- Android signing implemented: upload keystore generated outside the repo (`%USERPROFILE%\.varian-signing\varian-upload.jks`, SHA-256 `28e0315c…c8`), `applicationId`/`namespace` `com.varian.canvas`, release config wired via gitignored `key.properties` with debug fallback. AAB/APK rebuilt; signer DN verified `CN=Varian, OU=Canvas, O=Varian…`; emulator install + launch smoke passed (landing renders, no FATAL). **B-1 closed, conditional on the owner backing up the keystore and passwords immediately.**
+- Windows release binary launch-smoked (responsive window, then stopped). Interactive sign-in inside the binary not exercised.
+- Still NO-GO for production publish until: web hosting publish + smoke, Edge Function redeploys, crash reporting, backup/restore drill + rollback rehearsal (B-5), hosted lockout/Auth evidence (B-3 remainder), version bump/tag/release record (B-4 remainder), and CI confirmation on the pushed candidate. No web publish, function deploy, or push was performed in this execution pass beyond the approved single migration.

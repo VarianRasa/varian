@@ -1,4 +1,4 @@
-package com.example.varian
+package com.varian.canvas
 
 import io.flutter.embedding.android.FlutterActivity
 

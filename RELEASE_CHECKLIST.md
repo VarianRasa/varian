@@ -4,10 +4,26 @@ Companion to `PRODUCTION_READINESS_REPORT.md` (verdict: **NO-GO** until every BL
 
 Release identity (fill in before starting):
 
-- Release version: `________` (bump from template `1.0.0+1` in `pubspec.yaml`)
-- Candidate commit SHA: `________`
-- Release owner: `________`
-- Date: `________`
+- Release version: `1.0.0+1` (unchanged — version bump deferred to the owner at publish time)
+- Candidate commit SHA: `7146f242` (source/docs commit, 2026-12-10; signing wiring follows in the next commit)
+- Release owner: project owner (decisions recorded via AskUser 2026-12-10: push migration, generate keystore locally, applicationId `com.varian.canvas`, scope Web+Windows+Android)
+- Date: `2026-12-10`
+- Platform scope: **Web + Windows + Android** (owner-approved). iOS/macOS/Linux explicitly out of scope for this release.
+
+## Progress log (2026-12-10)
+
+- [x] Candidate commit `7146f242` created (199 files: Phase 4.1 + security + performance + UI/UX + E2E sources + audit reports). `.gitignore` extended: `qa-evidence/`, `.playwright-mcp/`, `build-agent-ui-check-*/`, `build-*-validation-*/`, `.impeccable/`, `.github/copilot/`, auth/home golden failure diffs, `android/key.properties`, `*.jks`/`*.keystore`. NOT pushed. Remaining dirty entries are generated-only (9 tracked canvas failure PNGs, `.coverage`, 25 untracked `docs/research/stacki-*` captures, `e2e/node_modules`, `e2e/test-results`).
+- [x] Gates rerun on committed tree: format 0 changed, analyze clean, markdown links clean, Deno frozen 84/84, worker 17/17 pass. Full Flutter suite (4,087 pass / 73.61%) ran earlier the same day on the identical source tree; only `.gitignore`/docs changed since.
+- [x] Fresh-reset verified locally: `supabase db reset --local` applied all 76 migrations from empty; SEC-01 realtime policies (2), `collaboration_room_join_attempts` (1), helpers (2) present. Closes the fresh-reset half of B-2.
+- [x] Hosted migration pushed (owner-approved): `supabase db push --linked` applied `20261209125545`; hosted head now equals local head. Hosted verification: `canvas_room_policies=2`, `attempts_table=1`, `helpers=2`. Closes B-2.
+- [x] Hosted secrets inventory (names only, 22): AI_3D_* (5), `ALLOWED_ORIGINS`, `APP_VERSION`, `BILLING_WEBHOOK_SECRET`, `FAL_*` (3), `LIVEKIT_*` (3), `RETENTION_JOB_SECRET`, `SUPABASE_*` (6). All Edge Functions ACTIVE hosted-side (9: asset-library v8, meeting-remove-participant v2, workspace-health v7, ai-3d v20, link-preview v19, ai-video v19, meeting-token v2, workspace-retention v6, notes-attachment-rehome v1). Auth: signup enabled, `mailer_autoconfirm=false`, anonymous users enabled. NOTE: `BILLING_WEBHOOK_SECRET` and `RETENTION_JOB_SECRET` share the same digest — verify they are intentionally identical or rotate one.
+- [ ] Hosted room-code lockout probe: INCONCLUSIVE (hosted signup returns 400 without email confirmation flow; `mailer_autoconfirm=false` blocks the disposable-account probe). Local lockout behavior was proven in the security pass. Verify via a confirmed hosted account before relying on hosted throttling evidence.
+- [ ] Realtime Authorization dashboard setting: still not directly confirmed (policies now exist server-side via migration, which is the substantive control; dashboard toggle unverified).
+- [x] Android signing: upload keystore generated at `%USERPROFILE%\.varian-signing\varian-upload.jks` (JKS, alias `varian-upload`, valid 2026→2054, DN `CN=Varian, OU=Canvas, O=Varian, L=Jakarta, ST=DKI Jakarta, C=ID`, SHA-256 `28e0315c780b18d6f926429df18c330bcccb664db668ef2f642ab220484156c8`). `android/key.properties` written and gitignored (storeFile uses forward slashes — Gradle mangles backslash paths). `build.gradle.kts`: namespace/applicationId `com.varian.canvas`, release config from properties with debug fallback when absent. MainActivity moved to `com.varian.canvas`. **OWNER ACTION REQUIRED: back up the keystore file and both passwords (in `android/key.properties`) to a password manager + offline copy immediately; losing them loses Play upload access for com.varian.canvas.**
+- [x] Android artifacts rebuilt and verified: AAB 172.7 MB and universal APK 216.9 MB; `apksigner` DN = CN=Varian… (not Android Debug), SHA-256 matches keystore; `aapt` package `com.varian.canvas` v1.0.0 (1).
+- [x] Android install smoke (emulator Pixel_8_Pro_API_34): universal APK installed, `com.varian.canvas/.MainActivity` top/resumed, process alive, no FATAL logcat lines, landing renders (screenshot evidence in session). Emulator shut down after.
+- [x] Windows launch smoke: release `varian.exe` launched, window titled `varian`, responding after 12s, then stopped. (Interactive sign-in journey inside the binary not exercised.)
+- [ ] Still open (owner-gated): web publish to Firebase Hosting + post-deploy smoke; Edge Function redeploys (hosted versions predate current source — e.g. ai-video helpers/limiter fix is NOT deployed yet); crash reporting account/setup; backup/PITR posture + restore drill; rollback rehearsal; billing/meeting/AI feature-gate evidence; release tag + GitHub Release record; CI green confirmation on the pushed candidate; `pubspec.yaml` version bump; LibreOffice/Windows installer decision; Play Console listing assets.
 
 ## 0. Candidate hygiene (BLOCKER)
 
