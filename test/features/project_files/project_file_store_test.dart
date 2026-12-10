@@ -14,7 +14,13 @@ void main() {
       expect(await store.exists('.varian/project.json'), isFalse);
       await store.write('.varian/project.json', '{"a":1}');
       await store.write('.varian/roles.json', '{"b":2}');
-      await store.write('.varian/.undo/j.json', '{}');
+      // Journal files under `.varian/.undo/` are addressed ONLY through
+      // writeUndo (items 8/20/30) — a raw write there is an untracked
+      // path and is refused by name.
+      expect(
+        () => store.write('.varian/.undo/j.json', '{}'),
+        throwsA(isA<ProjectFileStoreFailure>()),
+      );
       expect(await store.read('.varian/project.json'), '{"a":1}');
       expect(await store.exists('.varian/project.json'), isTrue);
       final listed = await store.list('.varian');
@@ -42,7 +48,22 @@ void main() {
         (await store.latestUndo('.varian/project.json'))?.journalId,
         'journal-001',
       );
-      expect(await store.latestUndo('.varian/other.json'), isNull);
+      expect(await store.latestUndo('.varian/roles.json'), isNull);
+    });
+
+    test('untracked path is refused by name (item 20)', () async {
+      final store = MemoryProjectFileStore();
+      Object? error;
+      try {
+        await store.read('../escape.json');
+      } catch (e) {
+        error = e;
+      }
+      expect(error, isA<ProjectFileStoreFailure>());
+      expect(
+        (error as ProjectFileStoreFailure).kind,
+        ProjectFileStoreFailureKind.invalidPath,
+      );
     });
 
     test('undo record encodes and decodes losslessly', () {
@@ -110,7 +131,7 @@ void main() {
       await store.write('.varian/project.json', '{"revision":1}');
       expect(await store.read('.varian/project.json'), '{"revision":1}');
       final listed = await store.list(p.join(tempDir.path, '.varian'));
-      expect(listed.length, 1);
+      expect(listed, ['.varian/project.json']);
 
       const record = ProjectFileUndoRecord(
         journalId: 'journal-001',
@@ -140,6 +161,10 @@ void main() {
         error = e;
       }
       expect(error, isA<ProjectFileStoreFailure>());
+      expect(
+        (error as ProjectFileStoreFailure).kind,
+        ProjectFileStoreFailureKind.invalidPath,
+      );
       expect(
         File(p.join(tempDir.path, '..', 'escape.json')).existsSync(),
         isFalse,

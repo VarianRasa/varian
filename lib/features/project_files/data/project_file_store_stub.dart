@@ -34,4 +34,6 @@ final class UnsupportedProjectFileStore implements ProjectFileStore {
 
   @override
   Future<void> deleteUndo(String journalId) async => throw _failure(journalId);
+  // Journal ids are validated by the service before a delete is ever
+  // requested (item 30); the stub simply refuses every operation by name.
 }

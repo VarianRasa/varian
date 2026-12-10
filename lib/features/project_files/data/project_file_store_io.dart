@@ -1,83 +1,333 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
-import '../domain/canonical_json.dart';
+import '../domain/strict_project_file_parser.dart';
 import 'project_file_store.dart';
 
-/// Desktop/CLI store over `dart:io` (spec §6.1). Paths are resolved
-/// under [rootDirectory]; `..` segments are rejected with a named
-/// failure so a hostile path can never escape the project root.
+/// Desktop/CLI store over `dart:io` (spec §6.1).
+///
+/// Confinement (items 8/20/28/30): every path is validated lexically
+/// (tracked `.varian/<kind>.json`, or a `.varian/.undo/journal-*.json`
+/// journal file), resolved against the canonical root, symlink-resolved
+/// where the target exists, and verified contained before any
+/// read/write/delete. Journal ids are validated against the generated
+/// format at every sink and taken from the file name, never the JSON
+/// body, when scanning.
+///
+/// Resource bound (item 35): reads stat/stream-count the file and
+/// refuse anything over [StrictProjectFileLimits.maxFileBytes] by
+/// name before the parser ever sees it; the same bound applies to
+/// journal reads in [latestUndo].
+///
+/// Writes are atomic (item 21): contents go to a temp file in the same
+/// directory and are renamed over the target, so a reader never sees a
+/// partial file and a crashed write leaves the previous file intact.
 final class IoProjectFileStore implements ProjectFileStore {
   static const undoDirectoryName = '.undo';
 
+  /// Tracked kinds a caller may address (identical to the service's).
+  static const Set<String> trackedKinds = {'project.json', 'roles.json'};
+
   final String rootDirectory;
+
+  /// Serializes store-level file mutations so fingerprints re-verified
+  /// by the service cannot race another store write on this instance.
+  Future<void> _writeTail = Future<void>.value();
 
   IoProjectFileStore(this.rootDirectory);
 
-  String _resolve(String path) {
-    final parts = p.split(path).where((part) => part.isNotEmpty).toList();
-    if (parts.any((part) => part == '..')) {
+  /// Canonical (realpath) root; falls back to the lexical absolute form
+  /// when the root does not exist yet (write paths create it).
+  Future<String> _canonicalRoot() async {
+    final root = Directory(rootDirectory);
+    try {
+      if (await root.exists()) return await root.resolveSymbolicLinks();
+    } on FileSystemException {
+      return p.absolute(rootDirectory);
+    }
+    return p.absolute(rootDirectory);
+  }
+
+  /// Validates [path] lexically as a tracked file and returns its
+  /// resolved absolute path under the canonical root. Throws a named
+  /// [ProjectFileStoreFailure] on any escape attempt.
+  Future<String> _resolveTracked(String path) async {
+    if (!_isTrackedLexical(path)) {
       throw ProjectFileStoreFailure(
-        ProjectFileStoreFailureKind.notFound,
+        ProjectFileStoreFailureKind.invalidPath,
         path: path,
       );
     }
-    return p.joinAll([rootDirectory, ...parts]);
+    final root = await _canonicalRoot();
+    final segments = path.split('/');
+    var resolved = p.joinAll([root, ...segments]);
+    // Resolve symlinks/junctions on the existing prefix so a linked
+    // `.varian` directory cannot smuggle the target outside the root.
+    resolved = await _resolveExistingPrefix(resolved);
+    if (!_isWithin(root, resolved)) {
+      throw ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.invalidPath,
+        path: path,
+      );
+    }
+    return resolved;
   }
 
-  String get _undoDirectory =>
+  Future<String> _resolveExistingPrefix(String absolutePath) async {
+    var current = absolutePath;
+    // Walk up to the deepest existing ancestor, resolve it, re-append.
+    while (true) {
+      final type = await FileSystemEntity.type(current, followLinks: false);
+      if (type != FileSystemEntityType.notFound) break;
+      final parent = p.dirname(current);
+      if (parent == current) break;
+      current = parent;
+    }
+    final type = await FileSystemEntity.type(current, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return absolutePath;
+    final entity = type == FileSystemEntityType.directory
+        ? Directory(current)
+        : File(current);
+    final resolved = await entity.resolveSymbolicLinks();
+    if (resolved == absolutePath) return absolutePath;
+    final suffix = absolutePath.substring(current.length);
+    return p.normalize(
+      p.join(
+        resolved,
+        suffix.startsWith(p.separator)
+            ? suffix.substring(p.separator.length)
+            : suffix,
+      ),
+    );
+  }
+
+  static bool _isTrackedLexical(String path) {
+    if (path.contains('\\') || path.contains(':')) return false;
+    if (p.isAbsolute(path)) return false;
+    if (path.startsWith('/')) return false;
+    final segments = path.split('/');
+    if (segments.length != 2 || segments[0] != '.varian') return false;
+    if (!trackedKinds.contains(segments[1])) return false;
+    if (segments.any((s) => s.isEmpty || s == '.' || s == '..')) return false;
+    return true;
+  }
+
+  static bool _isWithin(String root, String candidate) {
+    final normalizedRoot = p.normalize(root);
+    final normalizedCandidate = p.normalize(candidate);
+    return p.equals(normalizedCandidate, normalizedRoot) ||
+        normalizedCandidate.startsWith('$normalizedRoot${p.separator}');
+  }
+
+  /// Journal file path for [journalId], validated + contained (items
+  /// 8/30). The id must match the generated format — this is the single
+  /// funnel every journal sink (write/delete) goes through.
+  Future<String> _resolveJournal(String journalId) async {
+    if (!isValidJournalId(journalId)) {
+      throw ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.invalidPath,
+        path: journalId,
+      );
+    }
+    final root = await _canonicalRoot();
+    final undoDir = p.join(root, '.varian', undoDirectoryName);
+    final file = p.join(undoDir, '$journalId.json');
+    if (!_isWithin(undoDir, file) ||
+        p.dirname(p.normalize(file)) != p.normalize(undoDir)) {
+      throw ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.invalidPath,
+        path: journalId,
+      );
+    }
+    return file;
+  }
+
+  String get _undoDirectoryPath =>
       p.join(rootDirectory, '.varian', undoDirectoryName);
+
+  /// Reads [file] with the byte bound (item 35): stats first, then
+  /// streams with a counter and aborts past the cap. Returns null when
+  /// the file does not exist.
 
   @override
   Future<String?> read(String path) async {
-    final file = File(_resolve(path));
+    final resolved = await _resolveTracked(path);
+    final file = File(resolved);
+    try {
+      return await _readBoundedBytes(file, path);
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  /// Byte-reading variant of [_readBounded] returning the decoded text;
+  /// malformed UTF-8 surfaces as a named [ProjectFileStoreFailure]
+  /// (item 36) instead of a raw [FormatException].
+  Future<String?> _readBoundedBytes(File file, String displayPath) async {
     if (!await file.exists()) return null;
-    return file.readAsString();
+    final stat = await file.stat();
+    if (stat.size > StrictProjectFileLimits.maxFileBytes) {
+      throw ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.tooLarge,
+        path: displayPath,
+      );
+    }
+    final buffer = BytesBuilder(copy: false);
+    var total = 0;
+    await for (final chunk in file.openRead()) {
+      total += chunk.length;
+      if (total > StrictProjectFileLimits.maxFileBytes) {
+        throw ProjectFileStoreFailure(
+          ProjectFileStoreFailureKind.tooLarge,
+          path: displayPath,
+        );
+      }
+      buffer.add(chunk);
+    }
+    try {
+      return utf8.decode(buffer.takeBytes());
+    } on FormatException {
+      // Invalid UTF-8 is malformed input, not a crash (item 36): the
+      // service maps this to the general-failure exit code.
+      throw ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.malformedJournal,
+        path: displayPath,
+      );
+    }
   }
 
   @override
-  Future<void> write(String path, String contents) async {
-    final file = File(_resolve(path));
-    await file.parent.create(recursive: true);
-    await file.writeAsString(contents, flush: true);
+  Future<void> write(String path, String contents) {
+    return _serializedWrite(() async {
+      final resolved = await _resolveTracked(path);
+      final file = File(resolved);
+      await _atomicWrite(file, contents);
+    });
+  }
+
+  /// Atomic write (item 21): temp file in the same directory, flush,
+  /// then rename over the target. The fingerprint re-verification the
+  /// service performs happens under its lock immediately before this
+  /// call; the rename here makes the swap itself atomic.
+  Future<void> _atomicWrite(File target, String contents) async {
+    await target.parent.create(recursive: true);
+    final temp = File(
+      p.join(
+        target.parent.path,
+        '.${p.basename(target.path)}.tmp-${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    await temp.writeAsString(contents, flush: true);
+    try {
+      await temp.rename(target.path);
+    } on FileSystemException {
+      // Windows cannot rename over an existing file in some states;
+      // fall back to copy+delete within the same directory.
+      await temp.copy(target.path);
+      await temp.delete();
+    }
+  }
+
+  Future<void> _serializedWrite(Future<void> Function() operation) {
+    final previous = _writeTail;
+    final completer = Completer<void>();
+    _writeTail = previous.then((_) async {
+      try {
+        await operation();
+        if (!completer.isCompleted) completer.complete();
+      } catch (error, stackTrace) {
+        if (!completer.isCompleted) completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
   }
 
   @override
   Future<List<String>> list(String directory) async {
-    final dir = Directory(_resolve(directory));
+    // Listing is confined to the tracked `.varian` directory itself.
+    if (directory != '.varian' && !directory.endsWith('/.varian')) {
+      // Accept the legacy absolute-root form used by older callers by
+      // reducing it to its relative tail; anything else is refused.
+      final normalized = p.normalize(directory);
+      if (!normalized.endsWith(p.join('.varian'))) {
+        throw ProjectFileStoreFailure(
+          ProjectFileStoreFailureKind.invalidPath,
+          path: directory,
+        );
+      }
+    }
+    final root = await _canonicalRoot();
+    final dir = Directory(p.join(root, '.varian'));
     if (!await dir.exists()) return const [];
     final entries = await dir
         .list(followLinks: false)
         .where((entity) => entity is File)
-        .map((entity) => entity.path)
+        .map((entity) => '.varian/${p.basename(entity.path)}')
         .toList();
     entries.sort();
     return entries;
   }
 
   @override
-  Future<bool> exists(String path) async => File(_resolve(path)).exists();
+  Future<bool> exists(String path) async =>
+      File(await _resolveTracked(path)).exists();
 
   @override
-  Future<void> writeUndo(ProjectFileUndoRecord record) async {
-    final dir = Directory(_undoDirectory);
-    await dir.create(recursive: true);
-    final file = File(p.join(_undoDirectory, '${record.journalId}.json'));
-    await file.writeAsString(encodeUndoRecord(record), flush: true);
+  Future<void> writeUndo(ProjectFileUndoRecord record) {
+    return _serializedWrite(() async {
+      final filePath = await _resolveJournal(record.journalId);
+      final file = File(filePath);
+      await _atomicWrite(file, encodeUndoRecord(record));
+    });
   }
 
   @override
   Future<ProjectFileUndoRecord?> latestUndo(String path) async {
-    final dir = Directory(_undoDirectory);
-    if (!await dir.exists()) return null;
+    // Untrusted journal scan (items 9/10/30/35): the id comes from the
+    // file name (never the body), malformed/oversized entries are
+    // skipped, and selection is by filename order among well-formed
+    // names — an attacker-controlled *body* id can never win.
+    final undoDir = Directory(_undoDirectoryPath);
+    final root = await _canonicalRoot();
+    final canonicalUndo = p.join(root, '.varian', undoDirectoryName);
+    if (!await undoDir.exists()) return null;
     ProjectFileUndoRecord? latest;
-    await for (final entity in dir.list(followLinks: false)) {
-      if (entity is! File || !entity.path.endsWith('.json')) continue;
-      final record = decodeUndoRecord(await entity.readAsString());
-      if (record.path != path) continue;
-      if (latest == null || record.journalId.compareTo(latest.journalId) > 0) {
-        latest = record;
+    String? latestName;
+    await for (final entity in undoDir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      final name = p.basename(entity.path);
+      if (!name.endsWith('.json')) continue;
+      final idFromName = name.substring(0, name.length - '.json'.length);
+      if (!isValidJournalId(idFromName)) continue;
+      final resolved = await _resolveExistingPrefix(entity.path);
+      if (!_isWithin(canonicalUndo, resolved)) continue;
+      try {
+        final source = await _readBoundedBytes(entity, idFromName);
+        if (source == null) continue;
+        final decoded = decodeUndoRecord(source);
+        if (decoded.path != path) continue;
+        // Item 30: filename id wins over any body claim.
+        final normalized = ProjectFileUndoRecord(
+          journalId: idFromName,
+          path: decoded.path,
+          beforeJson: decoded.beforeJson,
+          revisionBefore: decoded.revisionBefore,
+          revisionAfter: decoded.revisionAfter,
+          fingerprintAfter: decoded.fingerprintAfter,
+          fingerprintBefore: decoded.fingerprintBefore,
+        );
+        if (latest == null || idFromName.compareTo(latestName!) > 0) {
+          latest = normalized;
+          latestName = idFromName;
+        }
+      } on ProjectFileStoreFailure {
+        continue; // corrupt/oversized entry: skip, never throw (item 10)
+      } on FileSystemException {
+        continue;
       }
     }
     return latest;
@@ -85,12 +335,7 @@ final class IoProjectFileStore implements ProjectFileStore {
 
   @override
   Future<void> deleteUndo(String journalId) async {
-    final file = File(p.join(_undoDirectory, '$journalId.json'));
+    final file = File(await _resolveJournal(journalId));
     if (await file.exists()) await file.delete();
   }
 }
-
-/// Canonical fingerprint of a stored document's parsed value; used by
-/// the journal guard. Raw bytes are never fingerprinted (spec §3.2).
-String fingerprintOfSource(String source) =>
-    canonicalFingerprint(canonicalJsonDecode(source));

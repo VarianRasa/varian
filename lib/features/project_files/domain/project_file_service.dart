@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../mutation_review/domain/mutation_plan.dart';
 import '../../settings/domain/settings_models.dart';
 import '../data/project_file_store.dart';
@@ -85,10 +87,25 @@ class ProjectFileShowOutcome {
 /// [MutationPlan] carries entries + the mandatory basis guard, and
 /// apply re-checks revision + canonical fingerprint before writing —
 /// a changed file is a named conflict (exit 3), never an overwrite.
+///
+/// Security hardening (Fase 3 audit items 17-21, 29): plan input is
+/// strictly validated before planning; apply re-derives the reviewed
+/// diff from the binding before/after snapshots and refuses any
+/// mismatch before writing; undo strictly re-parses the journaled
+/// before-image and verifies its stored fingerprint; every path is
+/// confined to a tracked `.varian/<kind>.json`; and the mutating
+/// sections of plan/apply/undo are serialized by an async lock so a
+/// fingerprint check and its write cannot interleave on this instance.
 final class ProjectFileService {
   final ProjectFileStore _store;
   final DateTime Function() _now;
   int _journalCounter;
+
+  /// Tail of the async mutex serializing mutating sections (item 21).
+  Future<void> _lockTail = Future<void>.value();
+
+  /// Tracked file kinds the service will read or write (items 20/28).
+  static const Set<String> _trackedKinds = {'project.json', 'roles.json'};
 
   ProjectFileService({
     required this._store,
@@ -110,10 +127,31 @@ final class ProjectFileService {
   Future<MutationPlanResult<ProjectFilePlanBinding>> buildPlan(
     String path,
     ProjectFileValue nextValue,
+  ) => _serialized(() => _buildPlan(path, nextValue));
+
+  Future<MutationPlanResult<ProjectFilePlanBinding>> _buildPlan(
+    String path,
+    ProjectFileValue nextValue,
   ) async {
+    if (!isValidTrackedPath(path)) {
+      return const MutationPlanRejected<ProjectFilePlanBinding>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail: 'path is not a tracked .varian file',
+      );
+    }
+    // Item 17: the write payload is validated *before* planning — a
+    // value that cannot strict-parse (secret-motif key, control-char
+    // name, unregistered settings key, non-finite number) must never
+    // form a plan that a later apply could write.
+    if (validateProjectValue(nextValue) != null) {
+      return const MutationPlanRejected<ProjectFilePlanBinding>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail: 'next value fails strict validation',
+      );
+    }
     final parsed = await _readParsed(path);
     if (parsed.envelope == null) {
-      return MutationPlanRejected<ProjectFilePlanBinding>(
+      return const MutationPlanRejected<ProjectFilePlanBinding>(
         MutationPlanRejectionReason.invalidPlanInput,
         detail: 'stored file missing or invalid',
       );
@@ -133,7 +171,7 @@ final class ProjectFileService {
       after.value.toJson(),
     );
     if (entries.isEmpty) {
-      return MutationPlanRejected<ProjectFilePlanBinding>(
+      return const MutationPlanRejected<ProjectFilePlanBinding>(
         MutationPlanRejectionReason.noChanges,
       );
     }
@@ -156,13 +194,38 @@ final class ProjectFileService {
     return MutationPlanReady<ProjectFilePlanBinding>(plan);
   }
 
+  /// Validates a caller-supplied [ProjectFileValue] exactly as the
+  /// strict parser would (item 17). Returns the named rejection —
+  /// secret-motif keys and unknown settings keys (item 1) included —
+  /// or null when the value is writable.
+  ///
+  /// The strict parser is the single authority: the probe envelope is
+  /// serialized and re-parsed, so anything the file on disk would
+  /// reject is refused here, before it can be planned or written.
+  static ProjectFileRejection? validateProjectValue(ProjectFileValue value) =>
+      StrictProjectFileValidation.validateValue(value);
+
   /// Applies [plan]. Without [confirmed] this is a pure dry-run: it
   /// reports pending changes (exit 5) and writes nothing. A null plan
   /// means "nothing to apply" (exit 0). Stale basis → conflict (3).
+  ///
+  /// Plan integrity (item 18): before any write, apply requires
+  /// exactly one binding, re-derives the diff from the binding's
+  /// before/after value snapshots and requires it to deep-equal
+  /// [plan.entries], requires the after-revision to be exactly
+  /// expected+1 with subject/scope/schema unchanged, and strict-parses
+  /// the serialized after-envelope. Any mismatch is an
+  /// `invalidPlanInput` rejection with no write (status rejected,
+  /// exit [invalidInputExitCode]).
   Future<ProjectFileApplyOutcome> apply({
     required MutationPlan<ProjectFilePlanBinding>? plan,
     bool confirmed = false,
-  }) async {
+  }) => _serialized(() => _apply(plan, confirmed));
+
+  Future<ProjectFileApplyOutcome> _apply(
+    MutationPlan<ProjectFilePlanBinding>? plan,
+    bool confirmed,
+  ) async {
     if (plan == null || plan.isEmpty) {
       return const ProjectFileApplyOutcome(
         status: ProjectFileApplyStatus.dryRun,
@@ -170,7 +233,35 @@ final class ProjectFileService {
         message: 'No changes to apply.',
       );
     }
+    if (plan.bindings.length != 1) {
+      return const ProjectFileApplyOutcome(
+        status: ProjectFileApplyStatus.rejected,
+        exitCode: invalidInputExitCode,
+        message: 'Plan must carry exactly one binding.',
+      );
+    }
     final binding = plan.bindings.single;
+    if (!isValidTrackedPath(binding.path)) {
+      return const ProjectFileApplyOutcome(
+        status: ProjectFileApplyStatus.rejected,
+        exitCode: invalidInputExitCode,
+        message: 'Path is not a tracked .varian file.',
+      );
+    }
+    final guard = plan.basisGuard;
+    final expectedRevision = guard is SettingsRevisionBasis
+        ? guard.revision
+        : -1;
+
+    // Item 18: plan-integrity re-verification before any write.
+    final integrity = _verifyPlanIntegrity(plan, binding, expectedRevision);
+    if (integrity != null) {
+      return ProjectFileApplyOutcome(
+        status: ProjectFileApplyStatus.rejected,
+        exitCode: invalidInputExitCode,
+        message: integrity,
+      );
+    }
 
     if (!confirmed) {
       return ProjectFileApplyOutcome(
@@ -183,13 +274,10 @@ final class ProjectFileService {
     }
 
     final current = await _readParsed(binding.path, raw: true);
-    final guard = plan.basisGuard;
-    final expectedRevision = guard is SettingsRevisionBasis
-        ? guard.revision
-        : -1;
     if (current.raw == null ||
         current.envelope == null ||
         current.envelope!.revision != expectedRevision ||
+        current.envelope!.subjectId != binding.before.subjectId ||
         canonicalFingerprint(current.envelopeJson) !=
             binding.basisFingerprint) {
       return const ProjectFileApplyOutcome(
@@ -202,6 +290,18 @@ final class ProjectFileService {
     }
 
     final afterJson = _envelopeJson(binding.after);
+    // Item 17: the serialized after-envelope must round-trip the
+    // strict parser for this file kind before anything is written.
+    if (!isValidSerializedEnvelope(
+      binding.path,
+      canonicalJsonEncode(afterJson),
+    )) {
+      return const ProjectFileApplyOutcome(
+        status: ProjectFileApplyStatus.rejected,
+        exitCode: invalidInputExitCode,
+        message: 'Planned content fails strict validation.',
+      );
+    }
     final record = ProjectFileUndoRecord(
       journalId: _nextJournalId(),
       path: binding.path,
@@ -209,6 +309,7 @@ final class ProjectFileService {
       revisionBefore: current.envelope!.revision,
       revisionAfter: binding.after.revision,
       fingerprintAfter: canonicalFingerprint(afterJson),
+      fingerprintBefore: canonicalFingerprint(current.envelopeJson),
     );
     await _store.writeUndo(record);
     await _store.write(binding.path, canonicalJsonEncode(afterJson));
@@ -219,16 +320,134 @@ final class ProjectFileService {
     );
   }
 
+  /// Item 18 integrity check. Returns a static refusal message, or
+  /// null when the binding faithfully carries the reviewed plan.
+  String? _verifyPlanIntegrity(
+    MutationPlan<ProjectFilePlanBinding> plan,
+    ProjectFilePlanBinding binding,
+    int expectedRevision,
+  ) {
+    if (expectedRevision < 0) {
+      return 'Plan basis guard is not a settings revision.';
+    }
+    if (binding.before.revision != expectedRevision ||
+        binding.basisFingerprint !=
+            canonicalFingerprint(_envelopeJson(binding.before))) {
+      return 'Plan binding basis does not match its guard.';
+    }
+    if (binding.after.revision != expectedRevision + 1) {
+      return 'Plan after-revision must be expected revision + 1.';
+    }
+    if (binding.after.subjectId != binding.before.subjectId ||
+        binding.after.scope != binding.before.scope ||
+        binding.after.schemaVersion != binding.before.schemaVersion) {
+      return 'Plan after-envelope changed identity fields.';
+    }
+    if (plan.subjectIds.length != 1 ||
+        plan.subjectIds.single != binding.before.subjectId) {
+      return 'Plan subject does not match its binding.';
+    }
+    final reDerived = MutationDiff.derive(
+      binding.before.value.toJson(),
+      binding.after.value.toJson(),
+    );
+    if (!_entriesEqual(reDerived, plan.entries)) {
+      return 'Plan entries do not match the re-derived diff.';
+    }
+    // The after-value itself must pass buildPlan's payload gate
+    // (item 17) — a hand-forged binding cannot smuggle secret-motif or
+    // unregistered settings past apply.
+    if (validateProjectValue(binding.after.value) != null) {
+      return 'Plan after-value fails strict validation.';
+    }
+    return null;
+  }
+
+  static bool _entriesEqual(
+    List<MutationDiffEntry> a,
+    List<MutationDiffEntry> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   /// Restores the latest journaled apply in one step, guarded by the
   /// post-apply fingerprint: a file changed again since the apply
   /// yields a named conflict instead of an overwrite (spec §3.3).
-  Future<ProjectFileUndoOutcome> undo(String path) async {
+  ///
+  /// Items 9/19/29: the journal is untrusted input. Before any write,
+  /// undo validates the journal id format, requires the record path to
+  /// be the tracked path being undone, strict-parses [beforeJson] for
+  /// that file kind, requires its envelope revision to equal
+  /// `revisionBefore`, requires the canonical encoding of the parsed
+  /// before-image to match `beforeJson` verbatim, and verifies the
+  /// stored `fingerprintBefore` (when present) against it.
+  Future<ProjectFileUndoOutcome> undo(String path) =>
+      _serialized(() => _undo(path));
+
+  Future<ProjectFileUndoOutcome> _undo(String path) async {
+    if (!isValidTrackedPath(path)) {
+      return const ProjectFileUndoOutcome(
+        status: ProjectFileUndoStatus.failure,
+        exitCode: invalidInputExitCode,
+        message: 'Path is not a tracked .varian file.',
+      );
+    }
     final record = await _store.latestUndo(path);
     if (record == null) {
       return const ProjectFileUndoOutcome(
         status: ProjectFileUndoStatus.none,
         exitCode: successExitCode,
         message: 'No undo journal entry for this file.',
+      );
+    }
+    if (!isValidJournalId(record.journalId) || record.path != path) {
+      return const ProjectFileUndoOutcome(
+        status: ProjectFileUndoStatus.failure,
+        exitCode: generalFailureExitCode,
+        message: 'Undo journal entry is not trusted.',
+      );
+    }
+    // Item 29: strict-parse the before-image for the target file kind
+    // and bind it to the record's revision + fingerprints. The parser
+    // for `path` decides the kind, so a roles.json journal image can
+    // never be restored over project.json (or vice versa).
+    final beforeParsed = StrictProjectFileParser.parseForPath(
+      path,
+      record.beforeJson,
+    );
+    if (!beforeParsed.isValid) {
+      return const ProjectFileUndoOutcome(
+        status: ProjectFileUndoStatus.failure,
+        exitCode: generalFailureExitCode,
+        message: 'Undo journal content fails strict validation.',
+      );
+    }
+    final beforeEnvelope = beforeParsed.envelope!;
+    if (beforeEnvelope.revision != record.revisionBefore) {
+      return const ProjectFileUndoOutcome(
+        status: ProjectFileUndoStatus.failure,
+        exitCode: generalFailureExitCode,
+        message: 'Undo journal revision does not match its record.',
+      );
+    }
+    final beforeJsonMap = _envelopeJsonLoose(beforeEnvelope);
+    if (canonicalJsonEncode(beforeJsonMap) != record.beforeJson) {
+      return const ProjectFileUndoOutcome(
+        status: ProjectFileUndoStatus.failure,
+        exitCode: generalFailureExitCode,
+        message: 'Undo journal content is not in canonical form.',
+      );
+    }
+    if (record.fingerprintBefore.isNotEmpty &&
+        record.fingerprintBefore != canonicalFingerprint(beforeJsonMap)) {
+      return const ProjectFileUndoOutcome(
+        status: ProjectFileUndoStatus.failure,
+        exitCode: generalFailureExitCode,
+        message: 'Undo journal fingerprint does not match its content.',
       );
     }
     final current = await _readParsed(path, raw: true);
@@ -255,6 +474,13 @@ final class ProjectFileService {
   /// Parses and reports the stored file without building a write plan
   /// (CLI `validate`/`show`, spec §6.3).
   Future<ProjectFileShowOutcome> show(String path) async {
+    if (!isValidTrackedPath(path)) {
+      return const ProjectFileShowOutcome(
+        status: ProjectFileShowStatus.invalid,
+        exitCode: invalidInputExitCode,
+        message: 'Path is not a tracked .varian file.',
+      );
+    }
     final read = await _readParsed(path, raw: true);
     if (read.raw == null) {
       return ProjectFileShowOutcome(
@@ -291,9 +517,24 @@ final class ProjectFileService {
     SettingsEnvelope<ProjectFileValue> envelope,
   ) => envelope.toJson((value) => value.toJson());
 
+  Map<String, dynamic> _envelopeJsonLoose(SettingsEnvelope<dynamic> envelope) =>
+      envelope.toJson((value) {
+        if (value is ProjectFileValue) return value.toJson();
+        if (value is RolesFileValue) return value.toJson();
+        return value;
+      });
+
+  /// True when [source] strict-parses with the parser for the file
+  /// kind [path] names (item 17 round-trip gate).
+  static bool isValidSerializedEnvelope(String path, String source) =>
+      StrictProjectFileParser.parseForPath(path, source).isValid;
+
   Future<_ReadParsed> _readParsed(String path, {bool raw = false}) async {
     final source = await _store.read(path);
     if (source == null) return const _ReadParsed(raw: null);
+    // The service's public surface is project.json-typed; the roles
+    // kind is only ever *validated* by path (undo/apply gates), never
+    // planned here — so this read always uses the project parser.
     final parsed = StrictProjectFileParser.parseProject(source);
     if (!parsed.isValid) {
       return _ReadParsed(raw: source, rejection: parsed.rejection);
@@ -308,6 +549,47 @@ final class ProjectFileService {
       envelopeJson: envelopeJson,
     );
   }
+
+  /// Runs [operation] holding the service mutation lock (item 21), so
+  /// a plan→apply or apply→undo sequence on this instance cannot
+  /// interleave its fingerprint check with another mutation's write.
+  /// Cross-process exclusion is the store's atomic write (temp+rename
+  /// with fingerprint re-verification under the IO lock).
+  Future<T> _serialized<T>(Future<T> Function() operation) {
+    final previous = _lockTail;
+    final completer = Completer<T>();
+    _lockTail = previous.then((_) async {
+      try {
+        final result = await operation();
+        if (!completer.isCompleted) completer.complete(result);
+      } catch (error, stackTrace) {
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
+      }
+    });
+    return completer.future;
+  }
+
+  /// Item 20: a path the service will touch must be a tracked
+  /// `.varian/<kind>.json` directly under the project root — relative,
+  /// forward-slash, no `..`, no absolute/rooted/drive/UNC/backslash
+  /// tricks, no nested directories.
+  static bool isValidTrackedPath(String path) {
+    if (path.contains('\\') || path.contains(':')) return false;
+    if (path.startsWith('/')) return false;
+    final segments = path.split('/');
+    if (segments.length != 2) return false;
+    if (segments[0] != '.varian') return false;
+    if (!_trackedKinds.contains(segments[1])) return false;
+    if (segments.any((s) => s.isEmpty || s == '.' || s == '..')) return false;
+    return true;
+  }
+
+  /// Item 8/30: journal ids generated by this service
+  /// (`journal-<msEpoch>-<ordinal>`); any other shape is untrusted.
+  static bool isValidJournalId(String journalId) =>
+      RegExp(r'^journal-[A-Za-z0-9][A-Za-z0-9_-]*$').hasMatch(journalId);
 }
 
 class _ReadParsed {

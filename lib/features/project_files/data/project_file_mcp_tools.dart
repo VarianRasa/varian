@@ -46,6 +46,8 @@ const List<Map<String, dynamic>> projectFileMcpTools = [
         'path': {'type': 'string', 'maxLength': 256},
         'name': {'type': 'string', 'maxLength': 200},
         'confirmed': {'type': 'boolean'},
+        'expectedRevision': {'type': 'integer'},
+        'basisFingerprint': {'type': 'string', 'maxLength': 64},
       },
       'required': ['name'],
       'additionalProperties': false,
@@ -56,6 +58,9 @@ const List<Map<String, dynamic>> projectFileMcpTools = [
 /// Executes one project-file MCP tool against [service]. Returns the
 /// structured result map the bridge wraps (`{ok, ...}`); exit codes
 /// (§3.3) ride along as `exitCode` for parity with the CLI.
+///
+/// Rename semantics (item 33/CLI parity): a `--name`/tool rename
+/// preserves the stored settings — only the name changes.
 Future<Map<String, dynamic>> handleProjectFileMcpTool(
   ProjectFileService service,
   String toolName,
@@ -77,7 +82,16 @@ Future<Map<String, dynamic>> handleProjectFileMcpTool(
       };
     case 'varian_project_diff':
       final name = arguments['name']?.toString() ?? '';
-      final built = await service.buildPlan(path, ProjectFileValue(name: name));
+      final next = await _renamedValue(service, path, name);
+      if (next == null) {
+        return {
+          'ok': false,
+          'exitCode': invalidInputExitCode,
+          'reason': 'invalidPlanInput',
+          'entries': <dynamic>[],
+        };
+      }
+      final built = await service.buildPlan(path, next);
       final plan = built.planOrNull;
       if (plan == null) {
         return {
@@ -95,15 +109,49 @@ Future<Map<String, dynamic>> handleProjectFileMcpTool(
             {'path': entry.path, 'before': entry.before, 'after': entry.after},
         ],
         'basisRevision': (plan.basisGuard as SettingsRevisionBasis).revision,
+        'basisFingerprint': plan.bindings.single.basisFingerprint,
       };
     case 'varian_project_apply':
       final name = arguments['name']?.toString() ?? '';
-      final built = await service.buildPlan(path, ProjectFileValue(name: name));
+      // Item 32 parity: when the caller supplies a basis, it must match
+      // the freshly built plan or the apply is a named conflict (3).
+      final expectedRevision = arguments['expectedRevision'];
+      final basisFingerprint = arguments['basisFingerprint']?.toString();
+      final next = await _renamedValue(service, path, name);
+      if (next == null) {
+        return {
+          'ok': false,
+          'exitCode': invalidInputExitCode,
+          'status': ProjectFileApplyStatus.rejected.name,
+          'message': 'Stored file is missing or invalid.',
+        };
+      }
+      final built = await service.buildPlan(path, next);
+      final plan = built.planOrNull;
+      if (plan == null) {
+        return {
+          'ok': false,
+          'exitCode': built.reasonOrNull?.name == 'noChanges'
+              ? successExitCode
+              : invalidInputExitCode,
+          'status': ProjectFileApplyStatus.rejected.name,
+          'message': 'No plan: ${built.reasonOrNull?.name}.',
+        };
+      }
+      final basisRevision = (plan.basisGuard as SettingsRevisionBasis).revision;
+      if (expectedRevision != null &&
+          (expectedRevision != basisRevision ||
+              (basisFingerprint != null &&
+                  basisFingerprint != plan.bindings.single.basisFingerprint))) {
+        return {
+          'ok': false,
+          'exitCode': conflictExitCode,
+          'status': ProjectFileApplyStatus.conflict.name,
+          'message': 'Stale basis: file changed since diff.',
+        };
+      }
       final confirmed = arguments['confirmed'] == true;
-      final outcome = await service.apply(
-        plan: built.planOrNull,
-        confirmed: confirmed,
-      );
+      final outcome = await service.apply(plan: plan, confirmed: confirmed);
       return {
         'ok': outcome.exitCode == 0,
         'exitCode': outcome.exitCode,
@@ -113,4 +161,22 @@ Future<Map<String, dynamic>> handleProjectFileMcpTool(
     default:
       return {'ok': false, 'exitCode': 1, 'error': 'Unknown project tool.'};
   }
+}
+
+/// Builds the rename value for [name] preserving the stored settings
+/// (item 33). Returns null when the stored file cannot be shown
+/// (missing/invalid) so callers refuse by name instead of planning a
+/// settings-wiping write against a file they never read.
+Future<ProjectFileValue?> _renamedValue(
+  ProjectFileService service,
+  String path,
+  String name,
+) async {
+  final shown = await service.show(path);
+  final envelope = shown.envelope;
+  if (envelope == null) return null;
+  return ProjectFileValue(
+    name: name,
+    settings: Map<String, dynamic>.from(envelope.value.settings),
+  );
 }
