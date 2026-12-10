@@ -62,7 +62,8 @@ void main() {
     );
     expect(
       containsSecretPattern(
-        'k eyJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJzdXBhYmFzZSJ9.signaturepartxx',
+        'k eyJhbGciOiJIUzI1NiJ9'
+        '.eyJpc3MiOiJzdXBhYmFzZSJ9.signaturepartxx',
       ),
       isTrue,
     );

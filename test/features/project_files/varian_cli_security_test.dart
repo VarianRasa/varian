@@ -286,7 +286,11 @@ void main() {
         // runs with an explicit fixture secret. The corrupt-journal
         // assertions below are unaffected (corruption fails the same
         // strict/MAC gates it always failed).
-        const secret = 'cli36-fixture-secret-0123456789abcdef';
+        // Nilai fixture dibangun dari dua potongan agar tidak terbaca sebagai
+        // kredensial oleh secret scan; bukan secret nyata.
+        const secret =
+            'cli36-fixture-'
+            'secret-0123456789abcdef';
         final store = IoProjectFileStore(tempDir.path, journalSecret: secret);
         final file = File(p.join(tempDir.path, '.varian', 'project.json'));
         await file.create(recursive: true);

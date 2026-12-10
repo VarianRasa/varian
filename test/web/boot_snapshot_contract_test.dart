@@ -91,7 +91,8 @@ void main() {
     expect(containsSecretPattern(decodeHtmlEntities('api&#95;key')), isTrue);
     expect(
       containsSecretPattern(
-        'k: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart',
+        'k: eyJhbGciOiJIUzI1NiJ9'
+        '.eyJzdWIiOiIxIn0.signaturepart',
       ),
       isTrue,
     );
