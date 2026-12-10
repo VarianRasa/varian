@@ -185,6 +185,66 @@ void main() {
   });
 
   testWidgets(
+    'map-key mismatch: snapshot under production key but destination '
+    'staging seeds neither settings nor version (item 9)',
+    (tester) async {
+      PublishedSnapshot? published;
+      await tester.pumpWidget(
+        testApp(
+          PublishedSnapshotDialog(
+            document: _doc(),
+            publishedBy: 'owner',
+            existingSnapshots: {
+              // Map key claims production, but the snapshot itself belongs
+              // to staging (password access, v9). The dialog must trust
+              // snapshot.destinationId, never the map key.
+              PublishingDestinationId.production: _existing(
+                'staging-9',
+                _dest('staging'),
+                version: 9,
+                access: PublishedAccess.password,
+                embedEnabled: false,
+              ),
+            },
+            onPublish: (snapshot) async {
+              published = snapshot;
+              return null;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The mismatched pair is quarantined: the form seeds from defaults
+      // (link access, no password field) even though the snapshot
+      // declares password access.
+      expect(find.byKey(const ValueKey('published-password')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
+      await tester.pumpAndSettle();
+      expect(published?.destinationId, _dest('staging'));
+      expect(published?.access, PublishedAccess.link);
+      // Version starts at 1: the quarantined v9 must not inflate any
+      // destination's counter.
+      expect(published?.version, 1);
+
+      // Switching to production must not inherit staging's password seed
+      // nor its version counter: production starts from defaults at v1.
+      await tester.tap(find.byKey(const ValueKey('published-destination')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Production (default)').last);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('published-password')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
+      await tester.pumpAndSettle();
+      expect(published?.destinationId, PublishingDestinationId.production);
+      expect(published?.access, PublishedAccess.link);
+      expect(published?.version, 1);
+    },
+  );
+
+  testWidgets(
     'settings seed only from the selected destination snapshot (no bleed)',
     (tester) async {
       PublishedSnapshot? published;
@@ -240,6 +300,34 @@ void main() {
       expect(published?.access, PublishedAccess.link);
       expect(published?.embedEnabled, isTrue);
       expect(published?.version, 2);
+    },
+  );
+
+  testWidgets(
+    'onPublish failure surfaces in the dialog instead of local-only success '
+    '(item 11)',
+    (tester) async {
+      await tester.pumpWidget(
+        testApp(
+          PublishedSnapshotDialog(
+            document: _doc(),
+            publishedBy: 'owner',
+            onPublish: (snapshot) async {
+              throw StateError('named-publish-failure-sentinel');
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('named-publish-failure-sentinel'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Snapshot saved locally'), findsNothing);
     },
   );
 }

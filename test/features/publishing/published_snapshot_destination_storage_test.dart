@@ -170,6 +170,48 @@ void main() {
     },
   );
 
+  test(
+    'stored snapshot with mismatched destinationId is corrupt (item 9)',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final staging = _snapshot(
+        'proj-g',
+        'staging-1',
+        destinationId: PublishingDestinationId.validated('staging'),
+      );
+      // Simulate a tampered/mis-keyed slot: staging payload under the
+      // per-destination production key.
+      await prefs.setString(
+        'ccs_published_snapshot_proj-g_production',
+        jsonEncode(staging.toJson()),
+      );
+
+      final storage = LocalStorageService();
+      await expectLater(
+        storage.loadPublishedSnapshot('proj-g'),
+        throwsA(isA<LocalStorageException>()),
+      );
+    },
+  );
+
+  test(
+    'stored snapshot with mismatched projectId is corrupt (item 9)',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final other = _snapshot('proj-other', 'prod-1');
+      await prefs.setString(
+        'ccs_published_snapshot_proj-h_production',
+        jsonEncode(other.toJson()),
+      );
+
+      final storage = LocalStorageService();
+      await expectLater(
+        storage.loadPublishedSnapshot('proj-h'),
+        throwsA(isA<LocalStorageException>()),
+      );
+    },
+  );
+
   test('purgeProject removes every destination slot of the project', () async {
     final storage = LocalStorageService();
     await storage.savePublishedSnapshot(_snapshot('proj-f', 'prod-1'));

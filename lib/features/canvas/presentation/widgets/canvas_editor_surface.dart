@@ -234,6 +234,7 @@ import 'package:varian/features/link_card/presentation/link_card_widget.dart';
 import 'package:varian/features/link_card/state/link_preview_controller.dart';
 import 'package:varian/features/presentation/presentation_screen.dart';
 import 'package:varian/features/presentation/presentation_remote_dialogs.dart';
+import 'package:varian/features/publishing/domain/publish_failure.dart';
 import 'package:varian/features/publishing/domain/published_snapshot.dart';
 import 'package:varian/features/publishing/domain/publishing_destination.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16473,9 +16474,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final prefix = 'ccs_published_snapshot_${widget.projectId}_';
       for (final key in prefs.getKeys()) {
         if (!key.startsWith(prefix)) continue;
-        final destination = PublishingDestinationId.validated(
+        // Per-key parsing: a malformed suffix (stale or foreign key)
+        // skips that slot instead of aborting the whole enumeration
+        // into a wrong production-only seed. Only the getInstance()
+        // failure above is an outer-catch concern.
+        final parsed = PublishingDestinationId.tryParse(
           key.substring(prefix.length),
         );
+        if (parsed is! PublishingDestinationParseSuccess) continue;
+        final destination = parsed.id;
         if (existingByDestination.containsKey(destination) ||
             destination == existing?.destinationId) {
           continue;
@@ -16506,6 +16513,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           await storage.savePublishedSnapshot(snapshot);
           final sync = ref.read(supabaseSyncServiceProvider);
           if (!sync.isConfigured || !sync.isAuthenticated) {
+            // Genuine local-only: nothing was attempted remotely, so a
+            // null (no link) result is honest here.
             return null;
           }
           try {
@@ -16517,9 +16526,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   queryParameters: {'token': link.token},
                 )
                 .toString();
+          } on PublishFailure {
+            // Fail-closed rejections (e.g. unsupported destination,
+            // owner check, version conflict) must reach the dialog as
+            // named failures — never a fake local-only success.
+            rethrow;
+          } on SyncException {
+            // Transport/config failures are named too; swallowing them
+            // would tell the user the snapshot published when it did not.
+            rethrow;
           } catch (error) {
             debugPrint('[CanvasEditorSurface] Share link unavailable: $error');
-            return null;
+            rethrow;
           }
         },
       ),

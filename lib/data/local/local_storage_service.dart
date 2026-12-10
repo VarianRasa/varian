@@ -1497,9 +1497,22 @@ class LocalStorageService {
     }
     if (raw == null) return null;
     try {
-      return PublishedSnapshot.fromJson(
+      final parsed = PublishedSnapshot.fromJson(
         Map<String, dynamic>.from(jsonDecode(raw) as Map),
       );
+      // Cross-check the parsed snapshot against the slot it was read
+      // from: a payload claiming another project or destination is
+      // corrupt storage, never a valid seed for this request. The
+      // legacy bare slot is only read when asking for production, so
+      // its payload must claim production as well.
+      if (parsed.projectId != projectId ||
+          parsed.destinationId != destinationId) {
+        throw StateError(
+          'Stored published snapshot does not match the requested '
+          'project/destination.',
+        );
+      }
+      return parsed;
     } catch (error) {
       throw LocalStorageException(
         'Published snapshot is corrupt and could not be recovered.',

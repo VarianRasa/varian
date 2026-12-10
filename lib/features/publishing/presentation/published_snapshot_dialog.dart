@@ -72,9 +72,14 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
   /// snapshot belonging to that destination may seed the form — another
   /// destination's access/expiry/embed settings must never bleed across.
   PublishedSnapshot? _seedFor(PublishingDestinationId destination) {
-    if (widget.existingSnapshots.isNotEmpty) {
-      final snapshot = widget.existingSnapshots[destination];
-      if (snapshot != null) return snapshot;
+    // The snapshot's own destinationId is authoritative — never the map
+    // key it arrived under caller-side. A snapshot stored under a key
+    // that disagrees with its destinationId is quarantined (treated as
+    // absent): it must not seed any destination's settings, and (via
+    // _latestByDestination below) must not seed any version counter.
+    final snapshot = widget.existingSnapshots[destination];
+    if (snapshot != null && snapshot.destinationId == destination) {
+      return snapshot;
     }
     final legacy = widget.existingSnapshot;
     if (legacy != null && legacy.destinationId == destination) {
@@ -99,16 +104,28 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
       PublishingDestinationId.production,
     };
     final latest = <PublishingDestinationId, PublishedSnapshot>{};
-    if (widget.existingSnapshots.isNotEmpty) {
-      for (final entry in widget.existingSnapshots.entries) {
-        destinations.add(entry.key);
-        final snapshot = entry.value;
-        if (snapshot != null) latest[entry.key] = snapshot;
+    // Latest-by-destination is keyed by snapshot.destinationId — the one
+    // consistent source — never by the caller-supplied map key. A map
+    // entry whose key disagrees with its snapshot's destinationId is
+    // quarantined: the key stays offered (registry-known destination),
+    // the snapshot still says which destination it truly belongs to,
+    // but the mismatched pair contributes no latest snapshot, so it
+    // can neither seed settings nor inflate a version counter.
+    for (final entry in widget.existingSnapshots.entries) {
+      destinations.add(entry.key);
+      final snapshot = entry.value;
+      if (snapshot != null) {
+        destinations.add(snapshot.destinationId);
+        if (snapshot.destinationId == entry.key &&
+            !latest.containsKey(snapshot.destinationId)) {
+          latest[snapshot.destinationId] = snapshot;
+        }
       }
-    } else if (widget.existingSnapshot != null) {
-      final snapshot = widget.existingSnapshot!;
-      destinations.add(snapshot.destinationId);
-      latest[snapshot.destinationId] = snapshot;
+    }
+    final legacy = widget.existingSnapshot;
+    if (legacy != null) {
+      destinations.add(legacy.destinationId);
+      latest.putIfAbsent(legacy.destinationId, () => legacy);
     }
     _destinations = destinations.toList();
     _latestByDestination = latest;
