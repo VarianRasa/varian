@@ -42,6 +42,13 @@ enum WorkspaceStudioMode {
     shortLabel: 'Decks',
     description: 'Presentation slides, banners & social/print canvas',
     icon: LucideIcons.layers,
+  ),
+  stacki(
+    id: 'stacki',
+    title: 'Stacki',
+    shortLabel: 'Stacki',
+    description: 'Visual style & layout editing, ala Stacki',
+    icon: LucideIcons.component,
   );
 
   final String id;

@@ -952,6 +952,13 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         CanvasTool.chart,
         CanvasTool.fileCard,
       ],
+      WorkspaceStudioMode.stacki => <CanvasTool>[
+        CanvasTool.frame,
+        CanvasTool.component,
+        CanvasTool.rectangle,
+        CanvasTool.text,
+        CanvasTool.stickyNote,
+      ],
       WorkspaceStudioMode.canvas => const <CanvasTool>[],
     };
 

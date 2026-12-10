@@ -249,6 +249,7 @@ import 'package:varian/features/templates/presentation/project_template_wizard_d
 import 'package:varian/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:varian/features/templates/presentation/project_template_save_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/stacki_style_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/auth/presentation/auth_screen.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
@@ -7796,6 +7797,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   studioMode == WorkspaceStudioMode.dev &&
                   !focusMode &&
                   editorConstraints.maxWidth >= 720;
+              final showStackiRightRail =
+                  studioMode == WorkspaceStudioMode.stacki &&
+                  !focusMode &&
+                  editorConstraints.maxWidth >= 720;
+              // Same single-selection read as InspectorPanel: the first id of
+              // selectionProvider resolved against the document nodes.
+              final stackiSelectedNode = selectedIds.isEmpty
+                  ? null
+                  : nodes
+                        .where((node) => node.id == selectedIds.first)
+                        .firstOrNull;
               final layersVisible =
                   !focusMode &&
                   _showLayers &&
@@ -9764,6 +9776,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                       onExportCode: (fw, code) => unawaited(
                                         _exportDevCodeFile(fw, code),
                                       ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              _AnimatedEditorPanelRail(
+                                visible: showStackiRightRail,
+                                collapseImmediately: compactPanels,
+                                width: 280,
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    top: leftPanelContentTopInset,
+                                  ),
+                                  child: Theme(
+                                    data: blueprintChromeTheme,
+                                    child: StackiStylePanel(
+                                      selectedNode: stackiSelectedNode,
+                                      readOnly: _collaborationReadOnly,
                                     ),
                                   ),
                                 ),
