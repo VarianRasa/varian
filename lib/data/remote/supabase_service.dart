@@ -37,6 +37,7 @@ import '../../features/governance/domain/usage_billing.dart';
 import '../../features/templates/domain/project_template.dart';
 import '../../features/presentation/domain/remote_presenter_control.dart';
 import '../../features/publishing/domain/published_snapshot.dart';
+import '../../features/publishing/domain/publish_failure.dart';
 import 'supabase_storage_path_resolver.dart';
 
 bool isSupabaseInitialized() {
@@ -2384,6 +2385,10 @@ class SupabaseSyncService {
           'p_token_hash': token == null
               ? null
               : CanvasShareLink.hashToken(token),
+          // Always explicit so the server never has to guess: production
+          // snapshots keep the production share-link behavior, others
+          // insert the snapshot row only.
+          'p_destination_id': snapshot.destinationId.value,
         },
       );
       _authenticatedUserId(expectedUserId: userId);
@@ -2406,9 +2411,20 @@ class SupabaseSyncService {
         token: token,
         expiresAt: snapshot.expiresAt,
       );
+    } on PublishFailure {
+      rethrow;
     } catch (error) {
       debugPrint('[SupabaseSync] publishCanvasSnapshot failed: $error');
       if (error is SyncException) rethrow;
+      // Server errors (owner check, destination validation/limit,
+      // version conflict) become named failures instead of a generic
+      // wrapper, so the dialog can show the actual reason.
+      if (error is PostgrestException) {
+        throw PublishFailure(
+          PublishFailureKind.fromServerError(error),
+          cause: error,
+        );
+      }
       throw SyncException('Failed to publish canvas snapshot', error);
     }
   }

@@ -2134,6 +2134,9 @@ void main() {
                   .convert(utf8.encode(jsonEncode(data)))
                   .toString();
               expect(params['p_content_hash'], expectedHash);
+              // Stacki Fase 5: the destination is always sent explicitly;
+              // this private snapshot defaults to production.
+              expect(params['p_destination_id'], 'production');
               return http.Response('{}', 200, request: request);
             }
             fail('Unexpected snapshot publication request: ${request.url}');
