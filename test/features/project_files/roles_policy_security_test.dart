@@ -138,9 +138,18 @@ void main() {
       });
       final client = VerifiedPolicyClient(defaultRoleFeatureGrants());
       final service = RolesMirrorService(store: store, policyClient: client);
-      final outcome = await service.applyPolicy(path, confirmed: true);
+      // Supply the genuine reviewed basis so the refusal proven here is
+      // the partial-map gate, not the (also fail-closed) basis gate.
+      final comparison = await service.compare(path);
+      final outcome = await service.applyPolicy(
+        path,
+        confirmed: true,
+        basisRevision: comparison.basisRevision,
+        basisFingerprint: comparison.basisFingerprint,
+      );
       expect(client.applyCalls, 0);
       expect(outcome.status, isNot(ProjectPolicyApplyStatus.applied));
+      expect(outcome.reason, contains('partial role map'));
     });
 
     test('item26: confirmed full-map apply reaches RPC exactly once', () async {
@@ -151,7 +160,15 @@ void main() {
       });
       final client = VerifiedPolicyClient(defaultRoleFeatureGrants());
       final service = RolesMirrorService(store: store, policyClient: client);
-      final outcome = await service.applyPolicy(path, confirmed: true);
+      // Fail-closed basis: the caller must hand back the exact basis
+      // captured from a prior compare() (no single-shot fallback).
+      final comparison = await service.compare(path);
+      final outcome = await service.applyPolicy(
+        path,
+        confirmed: true,
+        basisRevision: comparison.basisRevision,
+        basisFingerprint: comparison.basisFingerprint,
+      );
       expect(client.applyCalls, 1);
       expect(outcome.status, ProjectPolicyApplyStatus.applied);
     });

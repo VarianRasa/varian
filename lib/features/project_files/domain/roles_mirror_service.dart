@@ -17,6 +17,11 @@ const int notAuthorizedExitCodeLocal = 4;
 /// the stub attestation is refused as a named failure, never inSync.
 const int unverifiedProjectionExitCode = 1;
 
+/// Well-formed reviewed-basis fingerprint: a SHA-256 hex digest
+/// (64 lowercase hex chars), the only shape [canonicalFingerprint]
+/// ever produces.
+final RegExp _basisFingerprintPattern = RegExp(r'^[0-9a-f]{64}$');
+
 enum RolesMirrorStatus { inSync, drifted, invalid, failure, unverified }
 
 class RolesMirrorComparison {
@@ -150,15 +155,17 @@ final class RolesMirrorService {
 
   /// Policy write gate (item 26). Without `confirmed: true` this is a
   /// pure dry-run: it returns the plan (as a named refusal carrying
-  /// the pending-diff detail) and makes ZERO RPC calls. With
-  /// confirmation, the plan is verified against the basis the caller
-  /// reviewed: when [basisRevision]/[basisFingerprint] are supplied
-  /// (captured from an earlier [compare]), they must still match the
-  /// current file or the apply is a stale refusal with no RPC — a
-  /// one-invocation check would silently rebind to whatever the file
-  /// says now. When no basis is supplied a fresh compare binds this
-  /// invocation's own read (single-shot gate). Partial role maps are
-  /// refused before the client boundary is touched in all cases.
+  /// the pending-diff detail AND the reviewed basis to confirm
+  /// against) and makes ZERO write RPC calls. With confirmation, the
+  /// plan is verified against the basis the caller reviewed: BOTH
+  /// [basisRevision] and [basisFingerprint] are mandatory, well-formed
+  /// (`revision >= 0`, 64 lowercase hex), and must still match the
+  /// current file — a missing/malformed/stale basis is a fail-closed
+  /// refusal with no RPC. There is no single-shot mode: falling back
+  /// to this invocation's fresh [compare] basis would silently rebind
+  /// the apply to whatever the file says now instead of what a human
+  /// reviewed (CWE-367 TOCTOU). Partial role maps are refused before
+  /// the client boundary is touched in all cases.
   ///
   /// Throws nothing for expected refusals: every stop is a named
   /// [ProjectPolicyApplyOutcome].
@@ -191,8 +198,32 @@ final class RolesMirrorService {
     }
     final envelope = parsed.envelope!;
 
-    // Require a plan: compare() binds revision + fingerprint; without
-    // confirmation we stop here having made zero RPC calls.
+    // Fail-closed reviewed basis (TOCTOU gate): a confirmed apply MUST
+    // bind to the revision + fingerprint the caller actually reviewed
+    // via an earlier compare(). Both fields are required and must be
+    // well-formed (revision >= 0, 64-char lowercase-hex SHA-256);
+    // anything missing or malformed stops here with ZERO RPC calls.
+    // There is deliberately NO fallback to this invocation's own fresh
+    // compare() basis — that would rebind the apply to whatever the
+    // file says now, not to what a human reviewed (CWE-367).
+    if (confirmed &&
+        (basisRevision == null ||
+            basisRevision < 0 ||
+            basisFingerprint == null ||
+            !_basisFingerprintPattern.hasMatch(basisFingerprint))) {
+      return const ProjectPolicyApplyOutcome(
+        status: ProjectPolicyApplyStatus.notAuthorized,
+        reason:
+            'notAuthorized:missing/invalid reviewed basis — a confirmed '
+            'policy apply requires basisRevision (>= 0) and '
+            'basisFingerprint (64 lowercase hex) captured from compare(); '
+            'run the dry-run compare first and supply exactly that basis.',
+      );
+    }
+
+    // Require a plan: compare() binds revision + fingerprint and carries
+    // the pending-diff detail; without confirmation we stop here having
+    // made zero write RPC calls.
     final comparison = await compare(path);
     if (comparison.status == RolesMirrorStatus.unverified ||
         comparison.status == RolesMirrorStatus.failure ||
@@ -203,11 +234,17 @@ final class RolesMirrorService {
       );
     }
     if (!confirmed) {
+      // Dry-run surface (CLI/MCP parity): surface the compare() diff
+      // detail AND the reviewed basis the caller must hand back when
+      // confirming, so what is confirmed is exactly what was shown.
       return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason:
             'notAuthorized:confirmation required — policy apply needs '
-            'confirmed:true (CLI --apply / MCP confirmed).',
+            'confirmed:true (CLI --apply / MCP confirmed). '
+            'Pending diff: ${comparison.detail} '
+            'basisRevision=${comparison.basisRevision} '
+            'basisFingerprint=${comparison.basisFingerprint}',
       );
     }
 
@@ -236,10 +273,11 @@ final class RolesMirrorService {
     final currentFingerprint = canonicalFingerprint(
       _rolesEnvelopeJson(currentEnvelope),
     );
-    // The reviewed basis wins when supplied; otherwise this
-    // invocation's own compare basis binds the read above.
-    final expectedRevision = basisRevision ?? comparison.basisRevision;
-    final expectedFingerprint = basisFingerprint ?? comparison.basisFingerprint;
+    // The reviewed basis is mandatory on this path (fail-closed gate
+    // above proved both fields present and well-formed); there is no
+    // single-shot fallback to this invocation's fresh compare basis.
+    final expectedRevision = basisRevision!;
+    final expectedFingerprint = basisFingerprint!;
     if (currentEnvelope.revision != expectedRevision ||
         currentFingerprint != expectedFingerprint) {
       return const ProjectPolicyApplyOutcome(
