@@ -14,7 +14,16 @@ import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 class StackiStylePanel extends ConsumerWidget {
   final CanvasNode? selectedNode;
 
-  const StackiStylePanel({super.key, required this.selectedNode});
+  /// Collaboration read-only gate forwarded from the editor surface. When
+  /// true (or the node is locked) every write callback stays null and
+  /// [_updatePayload] re-checks provider state before writing.
+  final bool readOnly;
+
+  const StackiStylePanel({
+    super.key,
+    required this.selectedNode,
+    this.readOnly = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -39,6 +48,9 @@ class StackiStylePanel extends ConsumerWidget {
     }
 
     final payload = node.payload;
+    // Same gating the sibling inspector applies: collaboration read-only
+    // mode and locked nodes keep the read-only display phase.
+    final editable = !readOnly && !node.locked;
     final sections = <Widget>[
       _StackiBaseSection(node: node),
       if (payload case final TextPayload textPayload)
@@ -47,18 +59,29 @@ class StackiStylePanel extends ConsumerWidget {
           fontSize: textPayload.fontSize,
           color: textPayload.color,
           fontWeight: textPayload.fontWeight,
-          onFontSizeChanged: (fontSize) => _updatePayload(
-            ref,
-            node,
-            textPayload.copyWith(fontSize: fontSize),
-          ),
-          onColorChanged: (color) =>
-              _updatePayload(ref, node, textPayload.copyWith(color: color)),
-          onFontWeightChanged: (fontWeight) => _updatePayload(
-            ref,
-            node,
-            textPayload.copyWith(fontWeight: fontWeight),
-          ),
+          onFontSizeChanged: editable
+              ? (fontSize) => _updatePayload(
+                  ref,
+                  node.id,
+                  (current) =>
+                      (current as TextPayload).copyWith(fontSize: fontSize),
+                )
+              : null,
+          onColorChanged: editable
+              ? (color) => _updatePayload(
+                  ref,
+                  node.id,
+                  (current) => (current as TextPayload).copyWith(color: color),
+                )
+              : null,
+          onFontWeightChanged: editable
+              ? (fontWeight) => _updatePayload(
+                  ref,
+                  node.id,
+                  (current) =>
+                      (current as TextPayload).copyWith(fontWeight: fontWeight),
+                )
+              : null,
         )
       else if (payload case final StickyNotePayload stickyPayload)
         _StackiTypographySection(
@@ -66,16 +89,23 @@ class StackiStylePanel extends ConsumerWidget {
           fontSize: stickyPayload.fontSize,
           color: stickyPayload.textColor,
           fontWeight: FontWeight.normal,
-          onFontSizeChanged: (fontSize) => _updatePayload(
-            ref,
-            node,
-            stickyPayload.copyWith(fontSize: fontSize),
-          ),
-          onColorChanged: (color) => _updatePayload(
-            ref,
-            node,
-            stickyPayload.copyWith(textColor: color),
-          ),
+          onFontSizeChanged: editable
+              ? (fontSize) => _updatePayload(
+                  ref,
+                  node.id,
+                  (current) => (current as StickyNotePayload).copyWith(
+                    fontSize: fontSize,
+                  ),
+                )
+              : null,
+          onColorChanged: editable
+              ? (color) => _updatePayload(
+                  ref,
+                  node.id,
+                  (current) =>
+                      (current as StickyNotePayload).copyWith(textColor: color),
+                )
+              : null,
           onFontWeightChanged: null,
         )
       else if (payload case final ShapePayload shapePayload)
@@ -84,16 +114,23 @@ class StackiStylePanel extends ConsumerWidget {
           fontSize: shapePayload.labelFontSize,
           color: shapePayload.labelColor,
           fontWeight: FontWeight.normal,
-          onFontSizeChanged: (fontSize) => _updatePayload(
-            ref,
-            node,
-            shapePayload.copyWith(labelFontSize: fontSize),
-          ),
-          onColorChanged: (color) => _updatePayload(
-            ref,
-            node,
-            shapePayload.copyWith(labelColor: color),
-          ),
+          onFontSizeChanged: editable
+              ? (fontSize) => _updatePayload(
+                  ref,
+                  node.id,
+                  (current) => (current as ShapePayload).copyWith(
+                    labelFontSize: fontSize,
+                  ),
+                )
+              : null,
+          onColorChanged: editable
+              ? (color) => _updatePayload(
+                  ref,
+                  node.id,
+                  (current) =>
+                      (current as ShapePayload).copyWith(labelColor: color),
+                )
+              : null,
           onFontWeightChanged: null,
         ),
       if (payload is FramePayload)
@@ -127,14 +164,33 @@ class StackiStylePanel extends ConsumerWidget {
     );
   }
 
-  void _updatePayload(WidgetRef ref, CanvasNode node, NodePayload next) {
-    // The existing inspector text section writes through updateNode, which
-    // builds an UpdateNodeCommand and runs it via executeCommand
-    // (inspector_panel.dart:6792, document_nodes_provider.dart:411). Reuse
-    // that exact undoable path instead of mutating the payload directly.
+  /// Applies a one-field payload change to the *current* provider node.
+  ///
+  /// Callers pass only the node id (never a captured build-time snapshot):
+  /// this re-reads [documentNodesProvider], aborts when the node is gone,
+  /// locked, or the panel is read-only, then applies [apply] to the current
+  /// payload instance so concurrent external edits survive the write. The
+  /// undoable command path is the same one the inspector uses: updateNode
+  /// builds an UpdateNodeCommand via executeCommand.
+  void _updatePayload(
+    WidgetRef ref,
+    String nodeId,
+    NodePayload Function(NodePayload current) apply,
+  ) {
+    if (readOnly) return;
+    final nodes = ref.read(documentNodesProvider);
+    CanvasNode? currentNode;
+    for (final candidate in nodes) {
+      if (candidate.id == nodeId) {
+        currentNode = candidate;
+        break;
+      }
+    }
+    if (currentNode == null || currentNode.locked) return;
+    final nextPayload = apply(currentNode.payload);
     ref
         .read(documentNodesProvider.notifier)
-        .updateNode(node.copyWith(payload: next));
+        .updateNode(currentNode.copyWith(payload: nextPayload));
   }
 }
 
@@ -186,6 +242,8 @@ class _StackiFieldRow extends StatelessWidget {
         Flexible(
           child: Text(
             value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.end,
             style: TextStyle(
               color: tokens.text,
@@ -684,6 +742,7 @@ class _StackiSizeSection extends StatelessWidget {
 }
 
 String _formatNumber(double value) {
+  if (!value.isFinite) return '—';
   if (value == value.truncateToDouble()) {
     return value.toInt().toString();
   }

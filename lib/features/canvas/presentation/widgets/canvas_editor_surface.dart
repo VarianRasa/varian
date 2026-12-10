@@ -9793,6 +9793,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                     data: blueprintChromeTheme,
                                     child: StackiStylePanel(
                                       selectedNode: stackiSelectedNode,
+                                      readOnly: _collaborationReadOnly,
                                     ),
                                   ),
                                 ),
