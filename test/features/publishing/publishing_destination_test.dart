@@ -7,7 +7,10 @@ void main() {
   group('PublishingDestinationId', () {
     test('normalizes case and surrounding whitespace', () {
       expect(PublishingDestinationId.normalize('  Staging-1  '), 'staging-1');
-      expect(PublishingDestinationId('  Staging-1  ').value, 'staging-1');
+      expect(
+        PublishingDestinationId.validated('  Staging-1  ').value,
+        'staging-1',
+      );
     });
 
     test('accepts the production default and valid custom ids', () {
@@ -56,16 +59,16 @@ void main() {
 
     test('equality and hash code are by normalized value', () {
       expect(
-        PublishingDestinationId('Staging'),
-        PublishingDestinationId('staging'),
+        PublishingDestinationId.validated('Staging'),
+        PublishingDestinationId.validated('staging'),
       );
       expect(
-        PublishingDestinationId('staging').hashCode,
-        PublishingDestinationId('STAGING').hashCode,
+        PublishingDestinationId.validated('staging').hashCode,
+        PublishingDestinationId.validated('STAGING').hashCode,
       );
       expect(
-        PublishingDestinationId('staging'),
-        isNot(PublishingDestinationId('production')),
+        PublishingDestinationId.validated('staging'),
+        isNot(PublishingDestinationId.validated('production')),
       );
     });
 
@@ -75,7 +78,8 @@ void main() {
 
       final ten = [
         PublishingDestinationId.production,
-        for (var i = 1; i < 10; i++) PublishingDestinationId('custom-$i'),
+        for (var i = 1; i < 10; i++)
+          PublishingDestinationId.validated('custom-$i'),
       ];
       expect(ten.length, max);
       expect(
@@ -84,7 +88,7 @@ void main() {
         reason: 'exactly 10 destinations including production is accepted',
       );
 
-      final eleven = [...ten, PublishingDestinationId('custom-10')];
+      final eleven = [...ten, PublishingDestinationId.validated('custom-10')];
       expect(
         PublishingDestinationLimits.validateOffered(eleven),
         PublishingDestinationFailure.limitExceeded,
@@ -96,7 +100,7 @@ void main() {
       expect(
         PublishingDestinationLimits.validateOffered([
           PublishingDestinationId.production,
-          PublishingDestinationId('PRODUCTION'),
+          PublishingDestinationId.validated('PRODUCTION'),
         ]),
         PublishingDestinationFailure.duplicate,
       );
@@ -133,7 +137,7 @@ void main() {
     });
 
     test('destinationId round-trips through toJson/fromJson', () {
-      final staging = PublishingDestinationId('staging');
+      final staging = PublishingDestinationId.validated('staging');
       final snapshot = PublishedSnapshot.publish(
         document,
         id: 'staging-1',
@@ -148,7 +152,8 @@ void main() {
       );
     });
 
-    test('invalid destinationId in JSON falls back to production', () {
+    test('present-but-malformed destinationId in JSON is rejected, '
+        'never promoted to production', () {
       final snapshot = PublishedSnapshot.publish(
         document,
         publishedBy: 'owner',
@@ -157,8 +162,8 @@ void main() {
       final corrupted = Map<String, dynamic>.from(snapshot.toJson())
         ..['destinationId'] = 'Not A Valid Id!';
       expect(
-        PublishedSnapshot.fromJson(corrupted).destinationId,
-        PublishingDestinationId.production,
+        () => PublishedSnapshot.fromJson(corrupted),
+        throwsFormatException,
       );
     });
 
@@ -173,7 +178,7 @@ void main() {
         document,
         id: 'same-id',
         publishedBy: 'owner',
-        destinationId: PublishingDestinationId('staging'),
+        destinationId: PublishingDestinationId.validated('staging'),
         publishedAt: DateTime.utc(2026, 9, 11),
       );
       expect(staging.contentHash, production.contentHash);
@@ -183,7 +188,7 @@ void main() {
       final staging = PublishedSnapshot.publish(
         document,
         publishedBy: 'owner',
-        destinationId: PublishingDestinationId('staging'),
+        destinationId: PublishingDestinationId.validated('staging'),
         publishedAt: DateTime.utc(2026, 9, 11),
       );
       expect(staging.destinationId.isProduction, isFalse);

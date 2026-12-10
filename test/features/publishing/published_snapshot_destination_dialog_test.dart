@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/features/publishing/domain/published_snapshot.dart';
 import 'package:varian/features/publishing/domain/publishing_destination.dart';
@@ -16,6 +17,8 @@ PublishedSnapshot _existing(
   String id,
   PublishingDestinationId destination, {
   int version = 1,
+  PublishedAccess access = PublishedAccess.link,
+  bool embedEnabled = false,
 }) {
   return PublishedSnapshot.publish(
     _doc(),
@@ -23,9 +26,14 @@ PublishedSnapshot _existing(
     version: version,
     publishedBy: 'owner',
     destinationId: destination,
+    access: access,
+    embedEnabled: embedEnabled,
     publishedAt: DateTime.utc(2026, 9, 11),
   );
 }
+
+PublishingDestinationId _dest(String raw) =>
+    PublishingDestinationId.validated(raw);
 
 void main() {
   testWidgets('destination picker offers production as the default', (
@@ -66,7 +74,7 @@ void main() {
           publishedBy: 'owner',
           existingSnapshot: _existing(
             'staging-4',
-            PublishingDestinationId('staging'),
+            _dest('staging'),
             version: 4,
           ),
           onPublish: (snapshot) async {
@@ -82,7 +90,7 @@ void main() {
     expect(find.text('Staging (staging)'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
     await tester.pumpAndSettle();
-    expect(published?.destinationId, PublishingDestinationId('staging'));
+    expect(published?.destinationId, _dest('staging'));
     expect(published?.version, 5);
   });
 
@@ -101,9 +109,9 @@ void main() {
               PublishingDestinationId.production,
               version: 7,
             ),
-            PublishingDestinationId('staging'): _existing(
+            _dest('staging'): _existing(
               'staging-2',
-              PublishingDestinationId('staging'),
+              _dest('staging'),
               version: 2,
             ),
           },
@@ -123,7 +131,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
     await tester.pumpAndSettle();
-    expect(published?.destinationId, PublishingDestinationId('staging'));
+    expect(published?.destinationId, _dest('staging'));
     expect(published?.version, 3);
   });
 
@@ -136,10 +144,7 @@ void main() {
 
     final eleven = <PublishingDestinationId, PublishedSnapshot>{
       for (var i = 0; i < 10; i++)
-        PublishingDestinationId('custom-$i'): _existing(
-          'snap-$i',
-          PublishingDestinationId('custom-$i'),
-        ),
+        _dest('custom-$i'): _existing('snap-$i', _dest('custom-$i')),
     };
     var publishCalled = false;
     await tester.pumpWidget(
@@ -178,4 +183,63 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'settings seed only from the selected destination snapshot (no bleed)',
+    (tester) async {
+      PublishedSnapshot? published;
+      await tester.pumpWidget(
+        testApp(
+          PublishedSnapshotDialog(
+            document: _doc(),
+            publishedBy: 'owner',
+            existingSnapshots: {
+              // Map iteration order deliberately puts staging first: the
+              // dialog must not seed production's settings from it.
+              _dest('staging'): _existing(
+                'staging-9',
+                _dest('staging'),
+                access: PublishedAccess.password,
+                embedEnabled: false,
+              ),
+              PublishingDestinationId.production: _existing(
+                'prod-1',
+                PublishingDestinationId.production,
+                access: PublishedAccess.link,
+                embedEnabled: true,
+              ),
+            },
+            onPublish: (snapshot) async {
+              published = snapshot;
+              return null;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initial destination is staging, so its own password settings seed.
+      expect(find.byKey(const ValueKey('published-password')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('published-destination')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Production (default)').last);
+      await tester.pumpAndSettle();
+
+      // Switching destinations re-seeds from production's snapshot:
+      // public link access, embed on, and no password field.
+      expect(find.byKey(const ValueKey('published-password')), findsNothing);
+      final embed = tester.widget<UiSwitch>(
+        find.byKey(const ValueKey('published-embed')),
+      );
+      expect(embed.value, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
+      await tester.pumpAndSettle();
+      expect(published?.destinationId, PublishingDestinationId.production);
+      expect(published?.access, PublishedAccess.link);
+      expect(published?.embedEnabled, isTrue);
+      expect(published?.version, 2);
+    },
+  );
 }

@@ -16473,7 +16473,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final prefix = 'ccs_published_snapshot_${widget.projectId}_';
       for (final key in prefs.getKeys()) {
         if (!key.startsWith(prefix)) continue;
-        final destination = PublishingDestinationId(
+        final destination = PublishingDestinationId.validated(
           key.substring(prefix.length),
         );
         if (existingByDestination.containsKey(destination) ||

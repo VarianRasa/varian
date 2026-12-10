@@ -37,7 +37,7 @@ void main() {
         _snapshot(
           'proj-a',
           'staging-1',
-          destinationId: PublishingDestinationId('staging'),
+          destinationId: PublishingDestinationId.validated('staging'),
           version: 1,
         ),
       );
@@ -48,7 +48,7 @@ void main() {
       );
       final staging = await storage.loadPublishedSnapshot(
         'proj-a',
-        destinationId: PublishingDestinationId('staging'),
+        destinationId: PublishingDestinationId.validated('staging'),
       );
       expect(production?.id, 'prod-1');
       expect(production?.version, 3);
@@ -74,7 +74,7 @@ void main() {
       _snapshot(
         'proj-b',
         'staging-1',
-        destinationId: PublishingDestinationId('staging'),
+        destinationId: PublishingDestinationId.validated('staging'),
       ),
     );
 
@@ -111,30 +111,34 @@ void main() {
       _snapshot(
         'proj-d',
         'staging-1',
-        destinationId: PublishingDestinationId('staging'),
+        destinationId: PublishingDestinationId.validated('staging'),
       ),
     );
     await storage.savePublishedSnapshot(
-      _snapshot('proj-d', 'qa-1', destinationId: PublishingDestinationId('qa')),
+      _snapshot(
+        'proj-d',
+        'qa-1',
+        destinationId: PublishingDestinationId.validated('qa'),
+      ),
     );
 
     await storage.clearPublishedSnapshot(
       'proj-d',
-      destinationId: PublishingDestinationId('staging'),
+      destinationId: PublishingDestinationId.validated('staging'),
     );
 
     expect(await storage.loadPublishedSnapshot('proj-d'), isNotNull);
     expect(
       await storage.loadPublishedSnapshot(
         'proj-d',
-        destinationId: PublishingDestinationId('staging'),
+        destinationId: PublishingDestinationId.validated('staging'),
       ),
       isNull,
     );
     expect(
       await storage.loadPublishedSnapshot(
         'proj-d',
-        destinationId: PublishingDestinationId('qa'),
+        destinationId: PublishingDestinationId.validated('qa'),
       ),
       isNotNull,
     );
@@ -149,7 +153,7 @@ void main() {
         _snapshot(
           'proj-e',
           'staging-1',
-          destinationId: PublishingDestinationId('staging'),
+          destinationId: PublishingDestinationId.validated('staging'),
         ),
       );
 
@@ -159,7 +163,7 @@ void main() {
       expect(
         await storage.loadPublishedSnapshot(
           'proj-e',
-          destinationId: PublishingDestinationId('staging'),
+          destinationId: PublishingDestinationId.validated('staging'),
         ),
         isNotNull,
       );
@@ -173,7 +177,7 @@ void main() {
       _snapshot(
         'proj-f',
         'staging-1',
-        destinationId: PublishingDestinationId('staging'),
+        destinationId: PublishingDestinationId.validated('staging'),
       ),
     );
     // A sibling project whose id shares the prefix must survive the purge.
@@ -185,7 +189,7 @@ void main() {
     expect(
       await storage.loadPublishedSnapshot(
         'proj-f',
-        destinationId: PublishingDestinationId('staging'),
+        destinationId: PublishingDestinationId.validated('staging'),
       ),
       isNull,
     );

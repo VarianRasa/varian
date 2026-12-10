@@ -14,6 +14,10 @@
 --   * published_snapshots.destination_id defaults to 'production', so
 --     every existing row keeps its meaning. Version uniqueness becomes
 --     per-destination: UNIQUE(project_id, destination_id, version).
+--   * share-link side effects are production-only on BOTH the write
+--     path (publish_canvas_snapshot) and the read path
+--     (read_canvas_share filters destination_id = 'production', with a
+--     trigger on share_links as defense in depth).
 --   * publish_canvas_snapshot gains p_destination_id. Share-link side
 --     effects (insert/revoke share_links, projects.is_shared) run ONLY
 --     for destination_id = 'production'. Publishing to any other
@@ -27,7 +31,11 @@ create table if not exists public.project_publishing_destinations (
   project_id text not null references public.projects(id) on delete cascade,
   destination_id text not null
     check (
-      destination_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'
+      -- Absolute anchors (\z, not $) and no control characters: Postgres
+      -- `$` accepts a trailing newline, trim() only strips spaces, so a
+      -- plain `$` pattern would let "staging\n" disagree with the client.
+      destination_id ~ '^[a-z0-9][a-z0-9_-]{0,63}\z'
+      and destination_id !~ '[\x00-\x1f\x7f]'
     ),
   display_name text not null default '',
   created_by uuid not null default auth.uid(),
@@ -59,7 +67,8 @@ select
   p.id,
   'production',
   'Production',
-  p.owner_id
+  -- created_by is NOT NULL; ownerless projects would violate it.
+  coalesce(p.owner_id, '00000000-0000-0000-0000-000000000000'::uuid)
 from public.projects p
 on conflict (project_id, destination_id) do nothing;
 
@@ -76,7 +85,10 @@ begin
   ) then
     alter table public.published_snapshots
       add constraint published_snapshots_destination_check
-      check (destination_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$');
+      check (
+        destination_id ~ '^[a-z0-9][a-z0-9_-]{0,63}\z'
+        and destination_id !~ '[\x00-\x1f\x7f]'
+      );
   end if;
 
   if not exists (
@@ -122,6 +134,12 @@ create trigger published_snapshot_destination_immutable
 
 -- Version numbering becomes per-destination. The old project-global
 -- unique constraint is dropped by its default Postgres name.
+-- VERIFY BEFORE APPLYING: 'published_snapshots_project_id_version_key'
+-- is the assumed default name for the existing
+-- UNIQUE(project_id, version) constraint. Confirm the real constraint
+-- name against the target database (pg_constraint / \d
+-- public.published_snapshots) and update this drop if it differs —
+-- do not guess-apply.
 alter table public.published_snapshots
   drop constraint if exists published_snapshots_project_id_version_key;
 
@@ -155,7 +173,9 @@ select distinct
   s.project_id,
   'production',
   'Production',
-  p.owner_id
+  -- created_by is NOT NULL; fall back to the zero uuid for ownerless
+  -- projects so the backfill cannot violate the constraint.
+  coalesce(p.owner_id, '00000000-0000-0000-0000-000000000000'::uuid)
 from public.published_snapshots s
 join public.projects p on p.id = s.project_id
 where s.destination_id = 'production'
@@ -260,15 +280,21 @@ begin
     end if;
   end if;
 
-  -- Destination handling. The value is normalized exactly like the
-  -- client-side PublishingDestinationId (trim + lowercase). A missing
-  -- or blank value means the built-in production destination, which
-  -- keeps pre-destination callers working.
-  v_destination_id := lower(coalesce(trim(p_destination_id), ''));
+  -- Destination handling. The value is normalized like the client-side
+  -- PublishingDestinationId, but whitespace-aware: trim() only strips
+  -- spaces, so strip the full whitespace/control set and lowercase.
+  -- A missing or blank value means the built-in production destination,
+  -- which keeps pre-destination callers working. The pattern uses the
+  -- absolute anchor \z (Postgres `$` accepts a trailing newline) and
+  -- rejects control characters explicitly, so server and client agree.
+  v_destination_id := lower(
+    coalesce(regexp_replace(p_destination_id, '^\s+|\s+$', '', 'g'), '')
+  );
   if v_destination_id = '' then
     v_destination_id := 'production';
   end if;
-  if v_destination_id !~ '^[a-z0-9][a-z0-9_-]{0,63}$' then
+  if v_destination_id !~ '^[a-z0-9][a-z0-9_-]{0,63}\z'
+      or v_destination_id ~ '[\x00-\x1f\x7f]' then
     raise exception using errcode = '22023', message =
       'Published snapshot destination is invalid';
   end if;
@@ -344,26 +370,31 @@ begin
   -- Share-link side effects belong to production only. Publishing to
   -- any other destination must never revoke, replace, or flag the
   -- production share link.
-  if v_destination_id = 'production' and p_access = 'private' then
-    update public.share_links
-    set revoked_at = now()
-    where project_id = p_project_id
-      and revoked_at is null;
-  elsif v_destination_id = 'production' then
-    insert into public.share_links (
-      project_id,
-      token_hash,
-      expires_at,
-      created_by,
-      published_snapshot_id
-    ) values (
-      p_project_id,
-      lower(trim(p_token_hash)),
-      p_expires_at,
-      auth.uid(),
-      trim(p_snapshot_id)
-    ) returning id into v_share_link_id;
+  if v_destination_id = 'production' then
+    if p_access = 'private' then
+      update public.share_links
+      set revoked_at = now()
+      where project_id = p_project_id
+        and revoked_at is null;
+    else
+      insert into public.share_links (
+        project_id,
+        token_hash,
+        expires_at,
+        created_by,
+        published_snapshot_id
+      ) values (
+        p_project_id,
+        lower(trim(p_token_hash)),
+        p_expires_at,
+        auth.uid(),
+        trim(p_snapshot_id)
+      ) returning id into v_share_link_id;
+    end if;
 
+    -- Revocation must be complete: a production+private publish clears
+    -- is_shared too, not only the share_links rows. Non-production
+    -- destinations never reach this branch and never touch projects.
     update public.projects
     set is_shared = p_access <> 'private',
         updated_at = now(),
@@ -417,10 +448,49 @@ grant execute on function public.publish_canvas_snapshot(
 
 -- read_canvas_share: body copied verbatim from the last definition
 -- (20261130145405_add_comment_pin_appearance.sql) except for the added
--- `destinationId` key in the snapshot response. read_canvas_share only
--- ever serves snapshots reached through a share link, and only the
--- production destination creates share links, so no behavior changes
--- for existing links.
+-- `destinationId` key in the snapshot response and the production-only
+-- filter on the snapshot lookup below. Enforcing the invariant on the
+-- read path (not only in the writer) means a share link tampered or
+-- inserted outside publish_canvas_snapshot can never serve a
+-- non-production snapshot.
+
+-- Defense in depth: a share link may only point at a snapshot of the
+-- same project in the production destination. This makes the
+-- read-path invariant hold even for rows written outside the RPC.
+create or replace function public.validate_share_link_snapshot_destination()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count integer;
+begin
+  if new.published_snapshot_id is null then
+    return new;
+  end if;
+  select count(*)
+  into v_count
+  from public.published_snapshots snapshot
+  where snapshot.id = new.published_snapshot_id
+    and snapshot.project_id = new.project_id
+    and snapshot.destination_id = 'production';
+  if v_count <> 1 then
+    raise exception using errcode = '42501', message =
+      'Share link must reference a production snapshot of the same project';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists share_links_snapshot_destination_check
+  on public.share_links;
+
+create trigger share_links_snapshot_destination_check
+  before insert or update of project_id, published_snapshot_id
+  on public.share_links
+  for each row
+  execute function public.validate_share_link_snapshot_destination();
 create or replace function public.read_canvas_share(
   p_project_id text,
   p_token_hash text,
@@ -478,7 +548,8 @@ begin
     into v_snapshot
     from public.published_snapshots snapshot
     where snapshot.id = v_link_snapshot_id
-      and snapshot.project_id = p_project_id;
+      and snapshot.project_id = p_project_id
+      and snapshot.destination_id = 'production';
 
     if not found then
       raise exception using errcode = '42501', message =

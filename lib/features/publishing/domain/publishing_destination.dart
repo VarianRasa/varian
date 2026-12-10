@@ -24,10 +24,19 @@ enum PublishingDestinationFailure {
 class PublishingDestinationId {
   final String value;
 
-  /// Creates an id from [rawInput], normalizing it (trim + lowercase) so
-  /// equality is always by normalized value. At trust boundaries prefer
-  /// [tryParse], which also validates the characters.
-  PublishingDestinationId(String rawInput) : value = normalize(rawInput);
+  /// Creates an id from [rawInput] after normalizing and validating it,
+  /// so no unvalidated value can ever exist. Prefer [tryParse] at trust
+  /// boundaries where a named failure is preferable to an exception.
+  factory PublishingDestinationId.validated(String rawInput) {
+    final parsed = tryParse(rawInput);
+    if (parsed is PublishingDestinationParseSuccess) return parsed.id;
+    final failure = (parsed as PublishingDestinationParseFailure).failure;
+    throw ArgumentError.value(
+      rawInput,
+      'rawInput',
+      'Invalid publishing destination id (${failure.name})',
+    );
+  }
 
   const PublishingDestinationId._valid(this.value);
 

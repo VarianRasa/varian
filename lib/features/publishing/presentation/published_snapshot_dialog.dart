@@ -68,21 +68,26 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
   /// Latest snapshot per destination, for the version counter.
   late Map<PublishingDestinationId, PublishedSnapshot> _latestByDestination;
 
-  PublishedSnapshot? get _seedSnapshot {
+  /// Settings seed for the destination the dialog opens on. Only a
+  /// snapshot belonging to that destination may seed the form — another
+  /// destination's access/expiry/embed settings must never bleed across.
+  PublishedSnapshot? _seedFor(PublishingDestinationId destination) {
     if (widget.existingSnapshots.isNotEmpty) {
-      for (final entry in widget.existingSnapshots.entries) {
-        final snapshot = entry.value;
-        if (snapshot != null) return snapshot;
-      }
-      return null;
+      final snapshot = widget.existingSnapshots[destination];
+      if (snapshot != null) return snapshot;
     }
-    return widget.existingSnapshot;
+    final legacy = widget.existingSnapshot;
+    if (legacy != null && legacy.destinationId == destination) {
+      return legacy;
+    }
+    return null;
   }
 
   @override
   void initState() {
     super.initState();
-    final existing = _seedSnapshot;
+    final initialDestination = _initialDestination();
+    final existing = _seedFor(initialDestination);
     _access = existing?.access ?? PublishedAccess.link;
     _downloadPolicy =
         existing?.downloadPolicy ?? PublishedDownloadPolicy.allowed;
@@ -107,16 +112,34 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
     }
     _destinations = destinations.toList();
     _latestByDestination = latest;
-    _destination =
-        existing?.destinationId ?? PublishingDestinationId.production;
+    _destination = initialDestination;
     _destinationSelection = _destination.value;
+  }
+
+  /// The destination the dialog opens on: the selected destination's own
+  /// snapshot when there is one, else the legacy snapshot's destination,
+  /// else production (including registry-known ids that have no snapshot
+  /// yet — their settings start from defaults, never from another
+  /// destination's snapshot).
+  PublishingDestinationId _initialDestination() {
+    for (final snapshot in widget.existingSnapshots.values) {
+      if (snapshot != null) return snapshot.destinationId;
+    }
+    return widget.existingSnapshot?.destinationId ??
+        PublishingDestinationId.production;
+  }
+
+  void _reseedForDestination(PublishingDestinationId destination) {
+    final seed = _seedFor(destination);
+    _access = seed?.access ?? PublishedAccess.link;
+    _downloadPolicy = seed?.downloadPolicy ?? PublishedDownloadPolicy.allowed;
+    _expiry = _expiryValue(seed?.expiresAt);
+    _embedEnabled = seed?.embedEnabled ?? false;
+    _watermarkEnabled = seed?.watermarkEnabled ?? false;
   }
 
   bool get _creatingNewDestination =>
       _destinationSelection == _newDestinationValue;
-
-  int get _nextVersion =>
-      (_latestByDestination[_destination]?.version ?? 0) + 1;
 
   String _destinationLabel(PublishingDestinationId destination) {
     if (destination.isProduction) return 'Production (default)';
@@ -237,10 +260,16 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
       _error = null;
     });
 
+    // Version counts from the resolved destination only: a brand-new
+    // destination always starts at v1, and a picker selection that has
+    // not been applied to _destination yet (creating-new flow) can never
+    // borrow another destination's counter.
+    final nextVersion = (_latestByDestination[destination]?.version ?? 0) + 1;
+
     final snapshot = PublishedSnapshot.publish(
       widget.document,
       publishedBy: widget.publishedBy,
-      version: _nextVersion,
+      version: nextVersion,
       expiresAt: _expiresAt(),
       access: _access,
       downloadPolicy: _downloadPolicy,
@@ -333,7 +362,10 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
                           setState(() {
                             _destinationSelection = value;
                             if (value != _newDestinationValue) {
-                              _destination = PublishingDestinationId(value);
+                              _destination = PublishingDestinationId.validated(
+                                value,
+                              );
+                              _reseedForDestination(_destination);
                             }
                           });
                         },

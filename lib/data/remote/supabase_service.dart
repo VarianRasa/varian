@@ -2342,6 +2342,13 @@ class SupabaseSyncService {
   Future<CanvasShareLink?> publishCanvasSnapshot(
     PublishedSnapshot snapshot,
   ) async {
+    // Fail closed until the destinations migration (which adds
+    // p_destination_id handling server-side) is applied: a non-production
+    // snapshot must never silently reach the production RPC path without
+    // its destination, and must never be published as production.
+    if (!snapshot.destinationId.isProduction) {
+      throw const PublishFailure(PublishFailureKind.unsupportedDestination);
+    }
     final client = _client;
     if (client == null) {
       throw const SyncException('Cloud backend is not configured.');

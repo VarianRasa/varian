@@ -13,6 +13,11 @@ enum PublishFailureKind {
   /// The destination id failed the server-side format check.
   invalidDestination,
 
+  /// The requested destination is not `production` and the server
+  /// migration for destinations has not landed yet, so the publish was
+  /// refused client-side instead of silently landing as production.
+  unsupportedDestination,
+
   /// The project already has the maximum number of destinations.
   destinationLimitExceeded,
 
@@ -66,6 +71,8 @@ enum PublishFailureKind {
       'Only the project owner can publish a snapshot to this destination.',
     PublishFailureKind.invalidDestination =>
       'That publishing destination name is not valid.',
+    PublishFailureKind.unsupportedDestination =>
+      'Publishing to a non-production destination is not available yet. Nothing was published.',
     PublishFailureKind.destinationLimitExceeded =>
       'This project already has the maximum of 10 publishing destinations.',
     PublishFailureKind.versionConflict =>

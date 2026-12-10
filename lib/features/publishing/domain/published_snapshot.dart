@@ -117,15 +117,26 @@ class PublishedSnapshot {
         destinationId: _destinationFromJson(json['destinationId']),
       );
 
-  /// Reads a stored destination id. Missing or malformed values fall back
-  /// to `production`, matching how the other tolerated fields above behave
-  /// and keeping legacy payloads readable.
+  /// Reads a stored destination id. Absent values (missing key or null)
+  /// are legacy payloads written before destinations existed and read as
+  /// `production`. A present-but-malformed value is corruption: it must
+  /// never be silently promoted to production, so it throws
+  /// [FormatException] and the storage layer quarantines the snapshot.
   static PublishingDestinationId _destinationFromJson(Object? raw) {
-    if (raw is! String) return PublishingDestinationId.production;
+    if (raw == null) return PublishingDestinationId.production;
+    if (raw is! String) {
+      throw FormatException(
+        'Stored publishing destinationId must be a string.',
+        raw,
+      );
+    }
     final parsed = PublishingDestinationId.tryParse(raw);
-    return parsed is PublishingDestinationParseSuccess
-        ? parsed.id
-        : PublishingDestinationId.production;
+    if (parsed is PublishingDestinationParseSuccess) return parsed.id;
+    final failure = (parsed as PublishingDestinationParseFailure).failure;
+    throw FormatException(
+      'Stored publishing destinationId is malformed (${failure.name}).',
+      raw,
+    );
   }
 
   static PublishedSnapshot publish(
