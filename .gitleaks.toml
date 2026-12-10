@@ -1,0 +1,17 @@
+# Gitleaks configuration for Varian.
+# Keep the full default rule set and add only the path allowlist below.
+# (Without [extend] useDefault, a custom .gitleaks.toml replaces ALL
+# default rules and the scan would silently match nothing.)
+title = "Varian gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Legacy harness state under .omc/ in commit ad1c0354 only (gitignored since a5410dfa; session-end-jobs JSON holding run nonces/IDs). New commits are scanned normally."
+commits = [
+    "ad1c03549770553085f5208647c79d11fa463e90",
+]
+paths = [
+    '''^\.omc/''',
+]

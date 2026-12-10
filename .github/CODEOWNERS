@@ -1,2 +1,7 @@
 # Repository-wide ownership defaults to the GitHub repository owner.
 * @VarianRasa
+
+# Secret-scan gate files: weakening the scanner config, allowlist, or
+# ignore list must always be an explicit owner-reviewed change.
+.gitleaks.toml @VarianRasa
+.gitleaksignore @VarianRasa

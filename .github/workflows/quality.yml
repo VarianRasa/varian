@@ -152,6 +152,231 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+      # Direct pinned Gitleaks binary instead of gitleaks-action: the action
+      # builds "--log-opts=... <first-commit>^..<last-commit>", which crashes
+      # (exit 1, scans 0 bytes) whenever the first commit is a root commit
+      # with no parent (PR #17: f4918fbe^ and 1cacc27c^). The range below is
+      # computed root-safely and fail-closed:
+      #   - "<empty-tree>..<head>" when base is a root commit (covers the root)
+      #   - "<base>^..<head>" otherwise; no --first-parent, so merged
+      #     side-branch commits are scanned too
+      #   - no trustworthy event base (workflow_call/dispatch, e.g. the manual
+      #     Deploy quality gate) -> full-history scan (never a tip-only scan;
+      #     the .omc/ harness allowlist in .gitleaks.toml keeps it clean)
+      # Scanner config + ignore list are taken from the base ref (or, with
+      # no event base, from the repository default branch resolved from
+      # repo metadata) and passed explicitly (--config /
+      # --gitleaks-ignore-path), so scanned code cannot weaken its own scan
+      # with a crafted .gitleaks.toml or .gitleaksignore (both bypasses
+      # verified locally). The trust ref must exist or the job fails
+      # closed, and fetched config/ignore are validated with a strict TOML
+      # structural comparison (exact expected profile; no grep heuristics)
+      # plus an exact-fingerprint ignore pin before use. The no-base branch
+      # never auto-loads config from the checkout. First-import exception:
+      # if the trusted ref predates .gitleaks.toml, a trusted inline
+      # config/ignore (below) is used; remove it once this PR has merged
+      # and the base always carries the file. The .omc/ allowlist is
+      # commit-scoped to the legacy harness commit, so new .omc/ commits
+      # are scanned normally. Scanner gate files are CODEOWNERS-guarded.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install Gitleaks 8.24.3
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gitleaks-bin"
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz"
+          echo "9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks-bin"
+          echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
+      - name: Scan git history for secrets
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_AFTER: ${{ github.event.after }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+          base=""
+          head="$HEAD_SHA"
+          config_args=()
+          if [ "$EVENT_NAME" = "push" ]; then
+            base="$EVENT_BEFORE"
+            head="$EVENT_AFTER"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$PR_BASE_SHA"
+            head="$PR_HEAD_SHA"
+          fi
+          validate_trusted_files() {
+            # Fail closed unless the fetched scanner gate files exactly
+            # match the intended profile. Structural TOML comparison with
+            # a real parser (no grep heuristics, immune to quote-style /
+            # key-form parser differentials); any extra key, missing key,
+            # wrong value, or parse error rejects the scan.
+            local toml_file="$1" ignore_file="$2"
+            python3 -I - "$toml_file" "$ignore_file" <<'PYEOF'
+          import sys
+          import tomllib
+
+          toml_path, ignore_path = sys.argv[1], sys.argv[2]
+          EXPECTED_IGNORE = {
+              "63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20",
+              "63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62",
+              "ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20",
+              "ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62",
+          }
+
+          def fail(msg):
+              print(f"::error::{msg}", file=sys.stderr)
+              sys.exit(1)
+
+          try:
+              with open(toml_path, "rb") as fh:
+                  cfg = tomllib.load(fh)
+          except Exception as exc:
+              fail(f"Trusted .gitleaks.toml is not valid TOML: {exc}")
+
+          if set(cfg) - {"title", "extend", "allowlist"} or "rules" in cfg:
+              fail("Trusted .gitleaks.toml has unexpected top-level keys or custom rules.")
+          if cfg.get("extend") != {"useDefault": True}:
+              fail("Trusted .gitleaks.toml [extend] must be exactly {useDefault = true}.")
+          allow = cfg.get("allowlist")
+          if not isinstance(allow, dict):
+              fail("Trusted .gitleaks.toml must define exactly one [allowlist].")
+          if set(allow) != {"description", "commits", "paths"}:
+              fail("Trusted .gitleaks.toml [allowlist] keys deviate from the pinned profile.")
+          if allow["commits"] != ["ad1c03549770553085f5208647c79d11fa463e90"]:
+              fail("Trusted .gitleaks.toml [allowlist].commits deviates from the pinned profile.")
+          if allow["paths"] != [r"^\.omc/"]:
+              fail("Trusted .gitleaks.toml [allowlist].paths deviates from the pinned profile.")
+          if not isinstance(allow["description"], str) or not allow["description"]:
+              fail("Trusted .gitleaks.toml [allowlist].description must be a non-empty string.")
+
+          entries = set()
+          with open(ignore_path, encoding="utf-8") as fh:
+              for raw in fh:
+                  line = raw.strip()
+                  if not line or line.startswith("#"):
+                      continue
+                  entries.add(line)
+          if entries - EXPECTED_IGNORE:
+              fail("Trusted .gitleaksignore contains entries outside the pinned fixture set.")
+          print("Trusted scanner gate files match the pinned profile.")
+          PYEOF
+          }
+          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            # Pin scanner config + ignore list to the base ref so scanned
+            # code cannot weaken its own scan.
+            if git show "$base:.gitleaks.toml" > "$RUNNER_TEMP/.gitleaks.toml" 2>/dev/null; then
+              if git show "$base:.gitleaksignore" > "$RUNNER_TEMP/.gitleaksignore" 2>/dev/null; then
+                :
+              else
+                : > "$RUNNER_TEMP/.gitleaksignore"
+              fi
+              validate_trusted_files "$RUNNER_TEMP/.gitleaks.toml" "$RUNNER_TEMP/.gitleaksignore"
+              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
+            else
+              # First-import bootstrap, scoped to the single known
+              # pre-import base SHA (2b248ec9, PR #28 base). Any other base
+              # without .gitleaks.toml fails closed. Remove this whole
+              # bootstrap once the import PR has merged.
+              if [ "$base" != "2b248ec9a0d1d5b1a245466b322bec7c5ef60d34" ]; then
+                echo "::error::Base ref $base has no .gitleaks.toml and is not the known first-import base; refusing to scan."
+                exit 1
+              fi
+              echo "::warning::Base ref $base has no .gitleaks.toml; using scoped first-import inline config (PR #28 bootstrap)."
+              cat > "$RUNNER_TEMP/.gitleaks.toml" <<'TRUSTED_TOML'
+          [extend]
+          useDefault = true
+
+          [allowlist]
+          description = "Inline first-import trusted config (mirrors checked-in .gitleaks.toml)"
+          commits = [
+              "ad1c03549770553085f5208647c79d11fa463e90",
+          ]
+          paths = [
+              '''^\.omc/''',
+          ]
+          TRUSTED_TOML
+              cat > "$RUNNER_TEMP/.gitleaksignore" <<'TRUSTED_IGNORE'
+          63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20
+          63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62
+          ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20
+          ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62
+          TRUSTED_IGNORE
+              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
+            fi
+            if git rev-parse -q --verify "$base^" >/dev/null 2>&1; then
+              range="$base^..$head"
+            else
+              range="$EMPTY_TREE..$head"
+            fi
+            echo "Scanning range: $range"
+            gitleaks detect --no-banner --no-color --redact=100 --exit-code=2 \
+              "${config_args[@]}" \
+              --report-format=sarif --report-path="$RUNNER_TEMP/results.sarif" \
+              --log-opts="--no-merges $range"
+          else
+            # No trustworthy event base (workflow_call/dispatch): pin config
+            # to the repository default branch (from repo metadata) so the
+            # checkout cannot weaken its own scan. Fail closed if absent.
+            echo "Scanning full history (no trustworthy event base)"
+            trust_ref="origin/$DEFAULT_BRANCH"
+            if ! git rev-parse -q --verify "$trust_ref" >/dev/null 2>&1; then
+              echo "::error::Trust ref $trust_ref (default branch $DEFAULT_BRANCH) does not exist; refusing to scan."
+              exit 1
+            fi
+            if git show "$trust_ref:.gitleaks.toml" > "$RUNNER_TEMP/.gitleaks.toml" 2>/dev/null; then
+              if git show "$trust_ref:.gitleaksignore" > "$RUNNER_TEMP/.gitleaksignore" 2>/dev/null; then
+                :
+              else
+                : > "$RUNNER_TEMP/.gitleaksignore"
+              fi
+              validate_trusted_files "$RUNNER_TEMP/.gitleaks.toml" "$RUNNER_TEMP/.gitleaksignore"
+              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
+            else
+              # Same scoped bootstrap: only the default branch still
+              # pointing at the known pre-import SHA may use inline config.
+              if [ "$(git rev-parse "$trust_ref")" != "2b248ec9a0d1d5b1a245466b322bec7c5ef60d34" ]; then
+                echo "::error::$trust_ref has no .gitleaks.toml and is not the known first-import base; refusing to scan."
+                exit 1
+              fi
+              echo "::warning::$trust_ref has no .gitleaks.toml (first-import); using scoped inline config (PR #28 bootstrap)."
+              cat > "$RUNNER_TEMP/.gitleaks.toml" <<'TRUSTED_TOML2'
+          [extend]
+          useDefault = true
+
+          [allowlist]
+          description = "Inline first-import trusted config (mirrors checked-in .gitleaks.toml)"
+          commits = [
+              "ad1c03549770553085f5208647c79d11fa463e90",
+          ]
+          paths = [
+              '''^\.omc/''',
+          ]
+          TRUSTED_TOML2
+              cat > "$RUNNER_TEMP/.gitleaksignore" <<'TRUSTED_IGNORE2'
+          63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20
+          63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62
+          ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20
+          ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62
+          TRUSTED_IGNORE2
+              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
+            fi
+            gitleaks detect --no-banner --no-color --redact=100 --exit-code=2 \
+              "${config_args[@]}" \
+              --report-format=sarif --report-path="$RUNNER_TEMP/results.sarif" \
+              --log-opts="--no-merges"
+          fi
+      - name: Upload Gitleaks results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gitleaks-results.sarif
+          path: ${{ runner.temp }}/results.sarif
+          if-no-files-found: ignore
