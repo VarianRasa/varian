@@ -239,7 +239,8 @@ class LandingVideoCoordinator {
     _liveStamps[id] = ++_liveSeq;
     while (_liveStamps.length > maxLiveControllers) {
       String? victim;
-      var victimStamp = 9223372036854775807;
+      // JS-safe sentinel (2^53-1): max int64 is rejected by dart2js.
+      var victimStamp = 9007199254740991;
       for (final entry in _liveStamps.entries) {
         if (entry.key == id || _active.containsKey(entry.key)) continue;
         if (entry.value < victimStamp) {
@@ -273,7 +274,7 @@ class LandingVideoCoordinator {
 
   String? _evictionVictim() {
     String? victim;
-    var best = 9223372036854775807;
+    var best = 9007199254740991;
     for (final entry in _active.entries) {
       if (entry.value.priority == LandingVideoSlotPriority.autoplay &&
           entry.value.token < best) {
