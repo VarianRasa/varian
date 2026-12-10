@@ -167,19 +167,10 @@ class WorkspacePolicyEngine {
     WorkspaceRole required,
     String deniedReason,
   ) {
-    final allowed = _roleRank(actual) >= _roleRank(required);
+    final allowed = workspaceRoleRank(actual) >= workspaceRoleRank(required);
     return WorkspacePolicyDecision(
       allowed: allowed,
       reason: allowed ? 'Workspace action is allowed.' : deniedReason,
     );
   }
 }
-
-int _roleRank(WorkspaceRole role) => switch (role) {
-  WorkspaceRole.guest => 0,
-  WorkspaceRole.viewer => 1,
-  WorkspaceRole.commenter => 2,
-  WorkspaceRole.editor => 3,
-  WorkspaceRole.admin => 4,
-  WorkspaceRole.owner => 5,
-};

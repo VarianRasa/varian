@@ -344,7 +344,10 @@ class AdminActivityDashboard {
   );
 }
 
-int _roleRank(WorkspaceRole role) => switch (role) {
+/// The single role-rank ladder for the whole governance domain
+/// (spec Fase 3 §3.4): `workspace_policy_engine.dart` imports this
+/// instead of carrying a second copy that could silently diverge.
+int workspaceRoleRank(WorkspaceRole role) => switch (role) {
   WorkspaceRole.guest => 0,
   WorkspaceRole.viewer => 1,
   WorkspaceRole.commenter => 2,
@@ -352,3 +355,5 @@ int _roleRank(WorkspaceRole role) => switch (role) {
   WorkspaceRole.admin => 4,
   WorkspaceRole.owner => 5,
 };
+
+int _roleRank(WorkspaceRole role) => workspaceRoleRank(role);
