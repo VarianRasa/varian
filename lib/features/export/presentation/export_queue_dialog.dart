@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 import '../../../app/responsive.dart';
@@ -31,37 +32,34 @@ class ExportQueueDialog extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('EXPORT QUEUE', style: style.titleTextStyle),
-                    ),
-                    UiIconButton(
-                      icon: Icons.close,
-                      tooltip: 'Close export queue',
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
+                AppDialogHeader(
+                  title: 'EXPORT QUEUE',
+                  subtitle: '${queue.jobs.length} job(s) tracked',
+                  icon: LucideIcons.list,
+                  closeTooltip: 'Close export queue',
+                  onClose: () => Navigator.pop(context),
                 ),
-                const SizedBox(height: AppSpacing.sm),
-                Text('${queue.jobs.length} job(s) tracked'),
-                const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
+                const SizedBox(height: AppSpacing.md),
                 Expanded(
                   child: queue.jobs.isEmpty
-                      ? const Center(child: Text('No export jobs yet.'))
+                      ? const UiEmptyState(
+                          icon: LucideIcons.inbox,
+                          title: 'No export jobs yet.',
+                          message:
+                              'Queued PNG, SVG, PDF, and archive exports appear here.',
+                        )
                       : ListView.separated(
                           itemCount: queue.jobs.length,
-                          separatorBuilder: (_, _) => Divider(
-                            height: AppBorder.thin,
-                            color: context.appTokens.panelBorder,
-                          ),
+                          separatorBuilder: (_, _) => const AppDivider(),
                           itemBuilder: (context, index) => _ExportQueueJobTile(
                             queue: queue,
                             job: queue.jobs[index],
                           ),
                         ),
                 ),
-                const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
+                const AppDivider(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                ),
                 Wrap(
                   alignment: WrapAlignment.end,
                   spacing: AppSpacing.sm,
@@ -99,23 +97,25 @@ class _ExportQueueJobTile extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
     child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                job.preset.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              Tooltip(
+                message: job.preset.label,
+                child: Text(
+                  job.preset.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               const SizedBox(height: AppSpacing.xs),
               Semantics(
                 liveRegion: true,
                 child: Text(
                   '${job.id} • ${_statusLabel(job.status)}${job.error == null ? '' : ' • ${job.error}'}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: context.appTokens.textMuted,
                   ),
@@ -127,7 +127,7 @@ class _ExportQueueJobTile extends StatelessWidget {
         if (job.status == ExportQueueJobStatus.queued ||
             job.status == ExportQueueJobStatus.running)
           UiIconButton(
-            icon: Icons.close,
+            icon: LucideIcons.x,
             tooltip: 'Cancel ${job.preset.label}',
             onPressed: () => queue.cancel(job.id),
           ),
@@ -137,7 +137,7 @@ class _ExportQueueJobTile extends StatelessWidget {
             onPressed: () => queue.retry(job.id),
             variant: UiButtonVariant.ghost,
             size: UiButtonSize.sm,
-            prefix: const Icon(Icons.refresh, size: 15),
+            prefix: const Icon(LucideIcons.refreshCw, size: 15),
             child: const Text('Retry'),
           ),
       ],

@@ -10,7 +10,10 @@ void main() {
         'supabase/migrations/20261009000000_revoke_public_canvas_access.sql',
       );
       expect(migration.existsSync(), isTrue);
-      final sql = migration.readAsStringSync().toLowerCase();
+      final sql = migration
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n')
+          .toLowerCase();
 
       expect(sql, contains('drop policy if exists projects_public_access'));
       expect(
@@ -31,7 +34,10 @@ void main() {
       final migration = File(
         'supabase/migrations/20260907000000_create_collaboration_crdt.sql',
       );
-      final sql = migration.readAsStringSync().toLowerCase();
+      final sql = migration
+          .readAsStringSync()
+          .replaceAll('\r\n', '\n')
+          .toLowerCase();
 
       expect(sql, contains('projects_member_read'));
       expect(sql, contains('using (public.can_read_project(id))'));
@@ -43,7 +49,7 @@ void main() {
   test('defines authenticated CRDT storage and scoped access policies', () {
     final sql = File(
       'supabase/migrations/20260907000000_create_collaboration_crdt.sql',
-    ).readAsStringSync().toLowerCase();
+    ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
 
     expect(
       sql,
@@ -134,7 +140,7 @@ void main() {
   test('creates or claims projects atomically for authenticated owners', () {
     final sql = File(
       'supabase/migrations/20260907000001_fix_project_ownership_claim.sql',
-    ).readAsStringSync().toLowerCase();
+    ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
 
     expect(sql, contains('insert into public.projects as project'));
     expect(sql, contains('on conflict (id) do update'));
@@ -151,7 +157,7 @@ void main() {
   test('defines collaboration room RPCs', () {
     final sql = File(
       'supabase/migrations/20260908000000_create_collaboration_rooms.sql',
-    ).readAsStringSync().toLowerCase();
+    ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
 
     expect(
       sql,
@@ -176,7 +182,7 @@ void main() {
   test('runs append and snapshot RPCs outside table RLS policies', () {
     final sql = File(
       'supabase/migrations/20260908000002_harden_collaboration_rpc_security.sql',
-    ).readAsStringSync().toLowerCase();
+    ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
 
     expect(
       sql,
@@ -196,7 +202,7 @@ void main() {
   test('keeps the idempotent append RPC outside table RLS policies', () {
     final sql = File(
       'supabase/migrations/20260909000006_restore_crdt_append_security.sql',
-    ).readAsStringSync().toLowerCase();
+    ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
 
     expect(
       sql,
@@ -212,7 +218,7 @@ void main() {
   test('hardens member authorization and room-specific removals', () {
     final sql = File(
       'supabase/migrations/20260910000002_harden_collaboration_membership.sql',
-    ).readAsStringSync().toLowerCase();
+    ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
 
     expect(
       sql,

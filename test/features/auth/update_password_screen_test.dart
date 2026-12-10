@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,7 +26,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<Icon>(find.byIcon(Icons.lock_reset_outlined)).size,
+      tester.widget<Icon>(find.byIcon(LucideIcons.lock)).size,
       AppControlSize.compact,
     );
     expect(tester.takeException(), isNull);
@@ -39,16 +40,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final password = tester.widget<TextField>(
+    final password = tester.widget<EditableText>(
       find.descendant(
         of: find.byKey(const ValueKey('update-password-field')),
-        matching: find.byType(TextField),
+        matching: find.byType(EditableText),
       ),
     );
-    final confirmation = tester.widget<TextField>(
+    final confirmation = tester.widget<EditableText>(
       find.descendant(
         of: find.byKey(const ValueKey('update-password-confirmation')),
-        matching: find.byType(TextField),
+        matching: find.byType(EditableText),
       ),
     );
 
@@ -95,6 +96,24 @@ void main() {
 
     expect(
       find.text('Password must be at least 8 characters.'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey('update-password-field')),
+      'abcdefgh',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('update-password-confirmation')),
+      'abcdefgh',
+    );
+    await tester.tap(find.byKey(const ValueKey('update-password-submit')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Use at least 8 characters including letters and numbers or symbols.',
+      ),
       findsOneWidget,
     );
   });

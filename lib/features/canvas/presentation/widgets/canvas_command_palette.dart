@@ -1,5 +1,7 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import '../../../../app/theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../app/responsive.dart';
@@ -10,12 +12,18 @@ class CanvasCommandPalette extends StatefulWidget {
   final List<CanvasCommandDescriptor> commands;
   final List<String> recentToolIds;
   final ValueChanged<String> onSelected;
+  final CanvasMultiStepPrompt? activeMultiStep;
+  final ValueChanged<String>? onMultiStepSelected;
+  final VoidCallback? onMultiStepBack;
 
   const CanvasCommandPalette({
     super.key,
     required this.commands,
     this.recentToolIds = const [],
     required this.onSelected,
+    this.activeMultiStep,
+    this.onMultiStepSelected,
+    this.onMultiStepBack,
   });
 
   @override
@@ -27,6 +35,14 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
   final _focusNode = FocusNode();
   String _query = '';
   int _selectedIndex = 0;
+
+  List<CanvasMultiStepOption> get _multiStepResults {
+    final prompt = widget.activeMultiStep;
+    if (prompt == null) return const [];
+    return prompt.options
+        .where((option) => option.matches(_query))
+        .toList(growable: false);
+  }
 
   List<CanvasCommandDescriptor> get _results {
     final matches = widget.commands
@@ -69,25 +85,73 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
   }
 
   @override
+  void didUpdateWidget(covariant CanvasCommandPalette oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeMultiStep?.commandId !=
+            widget.activeMultiStep?.commandId ||
+        oldWidget.activeMultiStep?.stepTitle !=
+            widget.activeMultiStep?.stepTitle) {
+      _queryController.clear();
+      _query = '';
+      _selectedIndex = 0;
+    }
+  }
+
+  @override
   void dispose() {
     _queryController.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
+  void _selectMultiStepOption(CanvasMultiStepOption option) {
+    final prompt = widget.activeMultiStep;
+    if (prompt == null) return;
+    if (widget.onMultiStepSelected != null) {
+      widget.onMultiStepSelected!(option.id);
+      return;
+    }
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    widget.onSelected('${prompt.commandId}:${option.id}');
+  }
+
+  void _handleEscape() {
+    if (widget.activeMultiStep != null && widget.onMultiStepBack != null) {
+      _queryController.clear();
+      widget.onMultiStepBack!();
+      return;
+    }
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
   void _selectCurrent() {
+    if (widget.activeMultiStep != null) {
+      final options = _multiStepResults;
+      if (options.isEmpty) return;
+      final index = _selectedIndex.clamp(0, options.length - 1);
+      _selectMultiStepOption(options[index]);
+      return;
+    }
     final results = _results;
     if (results.isEmpty) return;
     final index = _selectedIndex.clamp(0, results.length - 1);
-    Navigator.of(context).pop();
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
     widget.onSelected(results[index].id);
   }
 
   void _moveSelection(int delta) {
-    final results = _results;
-    if (results.isEmpty) return;
+    final count = widget.activeMultiStep != null
+        ? _multiStepResults.length
+        : _results.length;
+    if (count == 0) return;
     setState(() {
-      _selectedIndex = (_selectedIndex + delta).clamp(0, results.length - 1);
+      _selectedIndex = (_selectedIndex + delta).clamp(0, count - 1);
     });
   }
 
@@ -106,7 +170,7 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.escape) {
-      Navigator.of(context).pop();
+      _handleEscape();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -114,12 +178,14 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
 
   @override
   Widget build(BuildContext context) {
+    final multiStep = widget.activeMultiStep;
+    final multiStepResults = _multiStepResults;
     final results = _results;
     final theme = Theme.of(context);
     final maxWidth = AppResponsive.dialogWidth(context, preferred: 680);
     final maxHeight = AppResponsive.dialogHeight(context, preferred: 620);
     return UiDialog(
-      semanticsLabel: 'Command palette',
+      semanticsLabel: multiStep?.stepTitle ?? 'Command palette',
       constraints: AppResponsive.dialogConstraints(
         context,
         maxWidth: maxWidth,
@@ -135,94 +201,284 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('COMMAND PALETTE', style: style.titleTextStyle),
+                Row(
+                  children: [
+                    if (multiStep != null &&
+                        widget.onMultiStepBack != null) ...[
+                      UiPressable(
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        onTap: _handleEscape,
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: context.appTokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                            border: Border.all(
+                              color: context.appTokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            LucideIcons.chevronLeft,
+                            size: 15,
+                            color: context.appTokens.text,
+                          ),
+                        ),
+                      ),
+                    ] else ...[
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: context.appTokens.panel,
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.control,
+                          ),
+                          border: Border.all(
+                            color: context.appTokens.panelBorder,
+                            width: AppBorder.thin,
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          LucideIcons.code,
+                          size: 15,
+                          color: context.appTokens.text,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        multiStep?.stepTitle ?? 'COMMAND PALETTE',
+                        style: style.titleTextStyle.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    AppKeycap(multiStep != null ? 'Esc Back' : 'Esc'),
+                  ],
+                ),
                 const SizedBox(height: AppSpacing.md),
                 UiTextField(
                   controller: _queryController,
                   autofocus: true,
-                  label: 'Search commands',
-                  hint: 'Search commands, tools, or shortcuts',
-                  prefix: const Icon(Icons.search),
+                  label: multiStep != null
+                      ? 'Filter options'
+                      : 'Search commands',
+                  hint: multiStep != null
+                      ? 'Filter options...'
+                      : 'Search commands, tools, or shortcuts',
+                  prefix: const Icon(LucideIcons.search),
                 ),
-                const SizedBox(height: AppSpacing.md),
+                const AppDivider(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                ),
                 Expanded(
-                  child: results.isEmpty
-                      ? Center(
-                          child: Text(
-                            'No matching commands',
-                            style: theme.textTheme.bodyMedium,
-                          ),
+                  child: multiStep != null
+                      ? (multiStepResults.isEmpty
+                            ? const UiEmptyState(
+                                icon: LucideIcons.search,
+                                title: 'No matching options',
+                                message: 'Try a different filter term.',
+                              )
+                            : ListView.builder(
+                                itemCount: multiStepResults.length,
+                                itemBuilder: (context, index) {
+                                  final option = multiStepResults[index];
+                                  final selected = index == _selectedIndex;
+                                  final tokens = context.appTokens;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(
+                                      bottom: AppSpacing.xs,
+                                    ),
+                                    child: Semantics(
+                                      container: true,
+                                      button: true,
+                                      selected: selected,
+                                      enabled: true,
+                                      sortKey: OrdinalSortKey(index.toDouble()),
+                                      label: option.label,
+                                      hint: option.subtitle,
+                                      onTap: () =>
+                                          _selectMultiStepOption(option),
+                                      child: ExcludeSemantics(
+                                        child: AppInteractiveRow(
+                                          selected: selected,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: AppSpacing.md,
+                                            vertical: AppSpacing.sm,
+                                          ),
+                                          onTap: () =>
+                                              _selectMultiStepOption(option),
+                                          child: Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                LucideIcons.chevronRight,
+                                                size: 17,
+                                                color: selected
+                                                    ? tokens.text
+                                                    : tokens.textMuted,
+                                              ),
+                                              const SizedBox(
+                                                width: AppSpacing.md,
+                                              ),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      option.label,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: theme
+                                                          .textTheme
+                                                          .bodyMedium
+                                                          ?.copyWith(
+                                                            color: tokens.text,
+                                                            fontWeight: selected
+                                                                ? FontWeight
+                                                                      .w600
+                                                                : FontWeight
+                                                                      .w500,
+                                                          ),
+                                                    ),
+                                                    if (option.subtitle !=
+                                                        null) ...[
+                                                      Text(
+                                                        option.subtitle!,
+                                                        maxLines: 2,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: theme
+                                                            .textTheme
+                                                            .bodySmall
+                                                            ?.copyWith(
+                                                              color: tokens
+                                                                  .textMuted,
+                                                            ),
+                                                      ),
+                                                    ],
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ))
+                      : results.isEmpty
+                      ? const UiEmptyState(
+                          icon: LucideIcons.search,
+                          title: 'No matching commands',
+                          message: 'Try a tool name, action, or shortcut.',
                         )
                       : ListView.builder(
                           itemCount: results.length,
                           itemBuilder: (context, index) {
                             final command = results[index];
                             final selected = index == _selectedIndex;
+                            final tokens = context.appTokens;
                             return Padding(
                               padding: const EdgeInsets.only(
-                                bottom: AppSpacing.xs + AppSpacing.xxs,
+                                bottom: AppSpacing.xs,
                               ),
                               child: Semantics(
                                 container: true,
                                 button: true,
                                 selected: selected,
+                                enabled: command.enabled,
+                                sortKey: OrdinalSortKey(index.toDouble()),
                                 label: command.title,
-                                onTap: () {
-                                  Navigator.of(dialogContext).pop();
-                                  widget.onSelected(command.id);
-                                },
+                                hint: command.shortcut == null
+                                    ? command.description
+                                    : '${command.description} Shortcut ${command.shortcut}',
+                                onTap: command.enabled
+                                    ? () {
+                                        Navigator.of(dialogContext).pop();
+                                        widget.onSelected(command.id);
+                                      }
+                                    : null,
                                 child: ExcludeSemantics(
-                                  child: UiButton(
-                                    variant: selected
-                                        ? UiButtonVariant.primary
-                                        : UiButtonVariant.ghost,
-                                    size: UiButtonSize.md,
-                                    mainAxisSize: MainAxisSize.max,
-                                    prefix: Icon(_iconFor(command.category)),
-                                    onPressed: () {
+                                  child: AppInteractiveRow(
+                                    selected: selected,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.md,
+                                      vertical: AppSpacing.sm,
+                                    ),
+                                    onTap: () {
                                       Navigator.of(dialogContext).pop();
                                       widget.onSelected(command.id);
                                     },
-                                    child: Flexible(
-                                      child: Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.center,
-                                        children: [
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          _iconFor(command.category),
+                                          size: 17,
+                                          color: selected
+                                              ? tokens.text
+                                              : tokens.textMuted,
+                                        ),
+                                        const SizedBox(width: AppSpacing.md),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Tooltip(
+                                                message: command.title,
+                                                child: Text(
                                                   command.title,
                                                   maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
+                                                  style: theme
+                                                      .textTheme
+                                                      .bodyMedium
+                                                      ?.copyWith(
+                                                        color: tokens.text,
+                                                        fontWeight: selected
+                                                            ? FontWeight.w600
+                                                            : FontWeight.w500,
+                                                      ),
                                                 ),
-                                                Text(
+                                              ),
+                                              Tooltip(
+                                                message: command.description,
+                                                child: Text(
                                                   command.description,
                                                   maxLines: 2,
                                                   overflow:
                                                       TextOverflow.ellipsis,
-                                                  style:
-                                                      theme.textTheme.bodySmall,
+                                                  style: theme
+                                                      .textTheme
+                                                      .bodySmall
+                                                      ?.copyWith(
+                                                        color: tokens.textMuted,
+                                                      ),
                                                 ),
-                                              ],
-                                            ),
+                                              ),
+                                            ],
                                           ),
-                                          if (command.shortcut != null) ...[
-                                            const SizedBox(
-                                              width: AppSpacing.sm,
-                                            ),
-                                            Text(
-                                              command.shortcut!,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: theme.textTheme.labelSmall,
-                                            ),
-                                          ],
+                                        ),
+                                        if (command.shortcut != null) ...[
+                                          const SizedBox(width: AppSpacing.sm),
+                                          AppKeycap(command.shortcut!),
                                         ],
-                                      ),
+                                      ],
                                     ),
                                   ),
                                 ),
@@ -231,11 +487,21 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
                           },
                         ),
                 ),
-                const SizedBox(height: AppSpacing.sm),
+                const AppDivider(
+                  padding: EdgeInsets.only(
+                    top: AppSpacing.xs,
+                    bottom: AppSpacing.sm,
+                  ),
+                ),
                 Text(
-                  '↑ ↓ Navigate   Enter Select   Esc Close',
+                  multiStep != null
+                      ? '↑ ↓ Navigate   Enter Select   Esc Back'
+                      : '↑ ↓ Navigate   Enter Select   Esc Close',
                   textAlign: TextAlign.right,
-                  style: theme.textTheme.labelSmall,
+                  style: AppTypography.mono(
+                    context,
+                    color: context.appTokens.textMuted,
+                  ),
                 ),
               ],
             ),
@@ -247,14 +513,14 @@ class _CanvasCommandPaletteState extends State<CanvasCommandPalette> {
 
   IconData _iconFor(CanvasCommandCategory category) {
     return switch (category) {
-      CanvasCommandCategory.navigation => Icons.navigation_outlined,
-      CanvasCommandCategory.create => Icons.add_box_outlined,
-      CanvasCommandCategory.edit => Icons.edit_outlined,
-      CanvasCommandCategory.arrange => Icons.account_tree_outlined,
-      CanvasCommandCategory.view => Icons.visibility_outlined,
-      CanvasCommandCategory.history => Icons.history,
-      CanvasCommandCategory.review => Icons.rate_review_outlined,
-      CanvasCommandCategory.export => Icons.file_upload_outlined,
+      CanvasCommandCategory.navigation => LucideIcons.navigation,
+      CanvasCommandCategory.create => LucideIcons.squarePlus,
+      CanvasCommandCategory.edit => LucideIcons.pencil,
+      CanvasCommandCategory.arrange => LucideIcons.gitBranch,
+      CanvasCommandCategory.view => LucideIcons.eye,
+      CanvasCommandCategory.history => LucideIcons.clock,
+      CanvasCommandCategory.review => LucideIcons.messageSquareText,
+      CanvasCommandCategory.export => LucideIcons.arrowUpToLine,
     };
   }
 }

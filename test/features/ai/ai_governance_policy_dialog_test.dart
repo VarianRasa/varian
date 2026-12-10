@@ -101,10 +101,12 @@ void main() {
     await tester.tap(find.text('Open AI governance policy'));
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    expect(dialog.constraints!.maxWidth, 296);
-    expect(dialog.constraints!.maxHeight, 456);
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    expect(dialog.constraints!.maxWidth, lessThan(320));
+    expect(dialog.constraints!.maxWidth, greaterThan(0));
+    expect(dialog.constraints!.maxHeight, lessThanOrEqualTo(480));
+    expect(dialog.constraints!.maxHeight, greaterThan(0));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));

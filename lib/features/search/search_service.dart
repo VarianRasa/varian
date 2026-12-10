@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
@@ -196,45 +197,45 @@ class SearchService {
   static IconData _nodeIcon(NodeType type) {
     switch (type) {
       case NodeType.text:
-        return Icons.title;
+        return LucideIcons.type;
       case NodeType.stickyNote:
-        return Icons.sticky_note_2_outlined;
+        return LucideIcons.fileText;
       case NodeType.document:
-        return Icons.description_outlined;
+        return LucideIcons.fileText;
       case NodeType.linkCard:
-        return Icons.link_outlined;
+        return LucideIcons.link;
       case NodeType.fileCard:
-        return Icons.insert_drive_file_outlined;
+        return LucideIcons.file;
       case NodeType.model3d:
-        return Icons.view_in_ar_outlined;
+        return LucideIcons.package;
       case NodeType.todoList:
-        return Icons.checklist_outlined;
+        return LucideIcons.squareCheck;
       case NodeType.tableGrid:
-        return Icons.table_chart_outlined;
+        return LucideIcons.table;
       case NodeType.columnContainer:
-        return Icons.view_column_outlined;
+        return LucideIcons.columns3;
       case NodeType.colorSwatch:
-        return Icons.palette_outlined;
+        return LucideIcons.paintbrush;
       case NodeType.videoCard:
-        return Icons.videocam_outlined;
+        return LucideIcons.video;
       case NodeType.audioCard:
-        return Icons.audiotrack_outlined;
+        return LucideIcons.music;
       case NodeType.mapCard:
-        return Icons.map_outlined;
+        return LucideIcons.map;
       case NodeType.embed:
-        return Icons.smart_display_outlined;
+        return LucideIcons.play;
       case NodeType.sketchCard:
-        return Icons.gesture_outlined;
+        return LucideIcons.penTool;
       case NodeType.frame:
-        return Icons.crop_free;
+        return LucideIcons.scan;
       case NodeType.group:
-        return Icons.folder_outlined;
+        return LucideIcons.folder;
       case NodeType.component:
-        return Icons.widgets_outlined;
+        return LucideIcons.box;
       case NodeType.image:
-        return Icons.image_outlined;
+        return LucideIcons.image;
       default:
-        return Icons.crop_square;
+        return LucideIcons.square;
     }
   }
 

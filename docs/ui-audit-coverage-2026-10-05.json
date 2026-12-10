@@ -1,5 +1,7 @@
 {
   "date": "2026-10-05",
+  "status": "Historical snapshot; superseded by docs/ui-audit-coverage-2026-11-27.json",
+  "supersededBy": "docs/ui-audit-coverage-2026-11-27.json",
   "scope": "Inventory reconciliation snapshot for the Flutter UI/UX audit",
   "method": "Current source and fixture-path checks; not exhaustive component or visual coverage certification",
   "router": {

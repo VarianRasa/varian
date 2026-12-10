@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/data/notes_key_manager.dart';
 import 'package:varian/features/notes/presentation/notes_recovery_dialog.dart';
 
@@ -14,6 +16,7 @@ void main() {
     Uint8List? savedKey;
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () => showDialog<bool>(
@@ -33,11 +36,11 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'Recovery passphrase'),
+      find.widgetWithText(UiTextField, 'Recovery passphrase'),
       'correct horse battery',
     );
     await tester.enterText(
-      find.widgetWithText(TextField, 'Confirm passphrase'),
+      find.widgetWithText(UiTextField, 'Confirm passphrase'),
       'correct horse battery',
     );
     await tester.tap(find.text('Set up'));
@@ -54,6 +57,7 @@ void main() {
     var persistCalls = 0;
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () => showDialog<void>(
@@ -73,11 +77,11 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'Recovery passphrase'),
+      find.widgetWithText(UiTextField, 'Recovery passphrase'),
       'correct horse battery',
     );
     await tester.enterText(
-      find.widgetWithText(TextField, 'Confirm passphrase'),
+      find.widgetWithText(UiTextField, 'Confirm passphrase'),
       'different phrase',
     );
     await tester.tap(find.text('Set up'));
@@ -98,6 +102,7 @@ void main() {
     var persistedKeys = 0;
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () => showDialog<bool>(
@@ -118,7 +123,7 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.widgetWithText(TextField, 'Recovery passphrase'),
+      find.widgetWithText(UiTextField, 'Recovery passphrase'),
       'wrong passphrase',
     );
     await tester.tap(find.text('Unlock'));

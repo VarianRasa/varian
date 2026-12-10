@@ -87,7 +87,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final viewport = const Rect.fromLTWH(0, 0, 320, 420);
-    final dialog = tester.getRect(find.byType(Dialog).last);
+    final dialog = tester.getRect(find.byType(UiDialog).last.last);
     expect(dialog.left, greaterThanOrEqualTo(viewport.left));
     expect(dialog.right, lessThanOrEqualTo(viewport.right));
     expect(dialog.top, greaterThanOrEqualTo(viewport.top));
@@ -184,7 +184,7 @@ void main() {
     await tester.tap(find.text('Open inspect'));
     await tester.pumpAndSettle();
 
-    final dialog = tester.getRect(find.byType(Dialog).last);
+    final dialog = tester.getRect(find.byType(UiDialog).last.last);
     expect(dialog.left, greaterThanOrEqualTo(0));
     expect(dialog.right, lessThanOrEqualTo(1100));
     expect(dialog.top, greaterThanOrEqualTo(0));

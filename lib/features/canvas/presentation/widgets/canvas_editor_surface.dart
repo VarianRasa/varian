@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:crypto/crypto.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart';
@@ -12,12 +13,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'object_context_toolbar.dart';
+import 'canvas_empty_context_menu.dart';
+import 'canvas_node_context_menu.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/responsive.dart';
+import 'package:varian/app/runtime_bootstrap.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/theme_mode_provider.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/settings/presentation/settings_screen.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/data/remote/backend_config.dart';
 import 'package:varian/data/remote/supabase_service.dart';
@@ -35,10 +41,32 @@ import 'package:varian/domain/models/model3d_studio.dart';
 import 'package:varian/domain/models/media_timeline.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/pdf_annotation.dart';
 import 'package:varian/domain/models/rich_text.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
 import 'package:varian/domain/models/viewport.dart' as canvas_model;
 import 'package:varian/domain/models/workspace_governance.dart';
+import 'package:varian/features/ai/data/ai_service.dart';
+import 'package:varian/features/ai/data/ai_smart_clustering.dart';
+import 'package:varian/features/ai/domain/ai_flow_graph_runner.dart';
+import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
+import 'package:varian/features/canvas/domain/frame_projection.dart';
+import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
+import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
+import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
+import 'package:varian/features/canvas/domain/deck_template_composer.dart';
+import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
+import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
+import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
+import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
+import 'package:varian/features/canvas/presentation/widgets/ai_flow_node_dialog.dart';
+import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
+import 'package:varian/features/canvas/presentation/widgets/color_picker_dialog.dart';
+import 'package:varian/features/canvas/domain/tldraw_editor_api.dart';
+import 'package:varian/features/canvas/presentation/widgets/floating_appearance_popover.dart';
+import 'package:varian/features/canvas/presentation/widgets/math_card_widget.dart';
+import 'package:varian/features/canvas/presentation/widgets/sprint34_node_editors.dart';
+import 'package:varian/features/canvas/utils/color_swatch_utils.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
 import 'package:varian/features/ai/data/video_artifact_store.dart';
@@ -61,18 +89,33 @@ import 'package:varian/features/canvas/domain/document_asset_registry.dart';
 import 'package:varian/features/canvas/domain/canvas_selection.dart';
 import 'package:varian/features/canvas/domain/input_behavior_matrix.dart';
 import 'package:varian/features/canvas/domain/rich_text_editing.dart';
+import 'package:varian/features/canvas/domain/math_node_engine.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_rulers_overlay.dart';
+import 'package:varian/features/canvas/presentation/widgets/math_node_overlay.dart';
+import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
+import 'package:varian/features/canvas/presentation/widgets/deck_present_overlay.dart';
+import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/domain/vector_path_editing.dart';
 import 'package:varian/features/canvas/presentation/widgets/table_matrix_editor_modal.dart';
-import 'package:varian/features/canvas/presentation/widgets/todo_list_editor_modal.dart';
+import 'package:varian/features/canvas/presentation/widgets/todo_list_inline_editor.dart';
+import 'package:varian/features/canvas/presentation/widgets/nested_board_inline_editor.dart';
+export 'package:varian/features/canvas/presentation/widgets/nested_board_inline_editor.dart'
+    show NestedBoardMetadataInlineEditor;
 import 'package:varian/features/charts/data/chart_canvas_interaction.dart';
 import 'package:varian/features/charts/data/chart_database_adapter.dart';
-import 'package:varian/features/charts/presentation/chart_data_editor_dialog.dart';
+import 'package:varian/features/charts/presentation/chart_inline_editor.dart';
 import 'package:varian/features/charts/presentation/chart_node_widget.dart';
+import 'package:varian/features/charts/presentation/chart_theme_colors.dart';
+import 'package:varian/features/diagrams/domain/mind_map_layout_engine.dart'
+    as diagrams_mind_map;
 import 'package:varian/features/canvas/presentation/widgets/column_card_editor_modal.dart';
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/component_editor_modal.dart';
 import 'package:varian/features/canvas/presentation/widgets/design_token_manager_dialog.dart';
+import 'package:varian/features/canvas/presentation/widgets/inline_file_card_widget.dart';
+import 'package:varian/features/media/inline_embed_card_widget.dart';
 import 'package:varian/features/components/domain/component_library.dart';
 import 'package:varian/features/components/presentation/component_library_dialog.dart';
 import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
@@ -92,10 +135,16 @@ import 'package:varian/features/canvas/state/design_token_provider.dart';
 import 'package:varian/features/canvas/utils/canvas_spatial_index.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/features/canvas/utils/mind_map_layout_engine.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/utils/brush_eraser_engine.dart';
+import 'package:varian/features/canvas/utils/brush_path_smoother.dart';
 import 'package:varian/features/canvas/utils/align_engine.dart';
+import 'package:varian/features/canvas/utils/auto_layout_engine.dart';
+import 'package:varian/features/canvas/utils/connector_quick_create.dart';
 import 'package:varian/features/canvas/utils/connector_router.dart';
+import 'package:varian/features/canvas/domain/semantic_positioning.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_command_palette.dart';
 import 'package:varian/features/canvas/utils/hit_tester.dart';
 import 'package:varian/features/canvas/utils/snap_engine.dart';
 import 'package:varian/features/collaboration/presentation/widgets/collaborator_overlay.dart';
@@ -103,6 +152,9 @@ import 'package:varian/features/collaboration/presentation/widgets/collaborators
 import 'package:varian/features/collaboration/presentation/widgets/comment_ui.dart';
 import 'package:varian/features/collaboration/presentation/widgets/comment_notifications_ui.dart';
 import 'package:varian/features/collaboration/domain/comment_notifications.dart';
+import 'package:varian/features/collaboration/domain/facilitation_session.dart';
+import 'package:varian/features/collaboration/presentation/facilitation_bar.dart';
+import 'package:varian/features/collaboration/state/facilitation_provider.dart';
 import 'package:varian/features/collaboration/state/collaboration_provider.dart';
 import 'package:varian/features/collaboration/state/collaboration_session_provider.dart';
 import 'package:varian/features/capture/data/capture_canvas_materializer.dart';
@@ -113,11 +165,12 @@ import 'package:varian/features/meeting/domain/meeting_models.dart';
 import 'package:varian/features/meeting/state/meeting_controller.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
-import 'package:varian/features/drawing_paper/presentation/dialogs/paper_template_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/drawing_studio_screen.dart';
+import 'package:varian/features/drawing_paper/presentation/dialogs/paper_template_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/sketch_card_editor_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/annotation_pin_editor_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_router.dart';
+import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_type.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/transient_file_source_resolver.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_panel_controller.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
@@ -186,8 +239,9 @@ import 'package:varian/features/publishing/presentation/published_snapshot_dialo
 import 'package:varian/features/governance/presentation/workspace_governance_dialog.dart';
 import 'package:varian/features/review/presentation/review_workflow_dialog.dart';
 import 'package:varian/features/search/presentation/search_dialog.dart';
+import 'package:varian/features/canvas/domain/bulk_sticky_builder.dart';
 import 'package:varian/features/canvas/domain/command_palette.dart';
-import 'package:varian/features/canvas/presentation/widgets/canvas_command_palette.dart';
+import 'package:varian/features/canvas/presentation/widgets/bulk_sticky_dialog.dart';
 import 'package:varian/features/templates/data/diagram_templates.dart';
 import 'package:varian/features/templates/domain/project_template.dart';
 import 'package:varian/features/templates/presentation/template_picker_dialog.dart';
@@ -198,9 +252,11 @@ import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/auth/presentation/auth_screen.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 import 'package:varian/features/onboarding/state/onboarding_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/panel_visibility_toggle.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_toolbar_editor_dock.dart';
 import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
 import 'package:varian/features/canvas/presentation/widgets/viewport_bookmarks_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/vector_path_tools_dialog.dart';
@@ -226,6 +282,7 @@ class CanvasEditorSurface extends ConsumerStatefulWidget {
   final CanvasEditorPanelController? panelController;
   final Future<bool> Function(String newName)? onProjectNameChanged;
   final Future<void> Function(BuildContext context)? onCreateProject;
+  final Future<void> Function(BuildContext context)? onCreateBlankCanvas;
   final Future<void> Function(BuildContext context)? onOpenProjectLibrary;
   final Future<void> Function(BuildContext context, OpenDocumentTab tab)?
   onSelectDocument;
@@ -251,6 +308,7 @@ class CanvasEditorSurface extends ConsumerStatefulWidget {
     this.panelController,
     this.onProjectNameChanged,
     this.onCreateProject,
+    this.onCreateBlankCanvas,
     this.onOpenProjectLibrary,
     this.onSelectDocument,
     this.onCloseDocument,
@@ -261,13 +319,25 @@ class CanvasEditorSurface extends ConsumerStatefulWidget {
       _CanvasEditorSurfaceState();
 }
 
-class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
+class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
+    with TickerProviderStateMixin {
+  // Attached pins keep their existing 2px overlap; drag math uses the actual
+  // center of the 44px hit target and removes this offset when saving.
+  static const double _attachedCommentPinVisualOffsetX =
+      AppControlSize.minimumHitTarget / 2 - 2;
+
   final GlobalKey _canvasKey = GlobalKey();
+  final Map<String, AnimationController> _spinnerControllers = {};
+  Map<String, double> _spinnerAnimatedAngles = const {};
   final GlobalKey _repaintBoundaryKey = GlobalKey();
   CollaborationSessionController? _collaborationSession;
   final String _localUserId = const Uuid().v4();
   Offset? _dragStart;
+  String? _stickyStackDragNodeId;
+  Offset? _stickyStackDragStartWorld;
+  Offset? _stickyStackDragWorldPosition;
   Offset? _pointerDownLocalPosition;
+  Offset? _lastCanvasPointerLocalPosition;
   Offset _lastTapLocalPosition = Offset.zero;
   Offset? _lastSelectionWorldPosition;
   int _selectionCycleIndex = 0;
@@ -275,13 +345,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   Rect? _selectionMarquee;
   Rect? _dragOriginBounds;
   Offset _dragAccum = Offset.zero;
+  double _trackpadZoomScale = 1.0;
+  int? _mousePanPointer;
+  CanvasTool? _stylusPreviousTool;
+  int _mousePanButton = 0;
+  Offset? _mousePanStartPosition;
+  Offset? _mousePanLastPosition;
+  bool _isMousePanning = false;
+  bool _suppressNextSecondaryTapUp = false;
   bool _altPressed = false;
   List<SpacingMeasurement> _activeMeasurements = [];
   List<CanvasNode> _clipboardNodes = [];
   List<CanvasEdge> _clipboardEdges = [];
   int _pasteCount = 1;
   List<SnapGuide> _activeSnapGuides = [];
+  Offset? _lastEraserWorldPos;
   List<Offset> _activeBrushStroke = [];
+  final List<({Offset worldPos, DateTime time})> _laserTrail = [];
+  Timer? _laserPruneTimer;
+  Offset? _zoomDragStart;
+  Rect? _zoomMarqueeRect;
+  final Set<String> _eraserMarkedNodeIds = {};
+  final List<Offset> _eraserTrail = [];
   Offset? _shapeDragStart;
   Rect? _creationPreviewRect;
   (Offset, Offset)? _creationPreviewLine;
@@ -292,24 +377,55 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   CanvasEdge? _connectorEditPreview;
   String? _connectorSnapNodeId;
   Offset? _connectorSnapPoint;
+  ConnectorSnapTarget? _arrowCreationStartSnap;
+  ConnectorSnapTarget? _arrowCreationEndSnap;
   Offset? _connectorEditLastWorldPosition;
   Offset? _mouseWorldPos;
   String? _drawingOnSketchCardId;
   List<BezierPoint> _activePenPoints = [];
+  PaperPresetSpec _selectedDrawingPaperPreset = PaperPresetSpec.presets.first;
   bool _isDraggingPenHandle = false;
+  final CanvasToolbarEditorDockController _dockController =
+      CanvasToolbarEditorDockController();
+  CanvasDockedEditorEntry? _activeDockedEditor;
+  Completer<Object?>? _activeDockedEditorCompleter;
+  int _dockedEditorSequence = 0;
   bool _isDraggingNodes = false;
+  bool _isMotionExporting = false;
+  Map<String, CanvasNode>? _motionRecordDragOrigins;
+  AutoLayoutDropZone? _activeDropZone;
   String? _resizingNodeId;
+  int? _activeOrthogonalSegmentIndex;
+  List<Offset>? _orthogonalSegmentDragStartRoute;
+  Offset? _orthogonalSegmentDragStartPointer;
+  double? _textPathDragStartDistance;
+  double? _textPathDragStartNormalDistance;
+  double? _textPathDragStartOffset;
+  double? _textPathDragStartNormalOffset;
+  double? _lineLabelDragStartTangentOffset;
+  double? _lineLabelDragStartNormalOffset;
+  double? _connectorLabelDragStartTangentOffset;
+  double? _connectorLabelDragStartNormalOffset;
   ResizeHandle? _activeResizeHandle;
+  MouseCursor? _hoverHandleCursor;
   double? _rotationStartPointerAngle;
   double? _rotationStartNodeRotation;
   int? _activeDrawingPointIndex;
   int? _activeVectorPointIndex;
   Rect? _initialNodeBounds;
   Offset? _fixedLineAnchor;
+  Offset? _fixedCurveMidpointWorld;
   late CanvasEditorPanelController _panelController;
   bool _ownsPanelController = false;
+  final FocusNode _canvasKeyboardFocusNode = FocusNode(
+    debugLabel: 'Canvas editor shortcuts',
+  );
   final FocusNode _aiPromptFocusNode = FocusNode();
-  bool _showAiComposer = true;
+  bool _showAiComposer = false;
+  bool _showFacilitationBar = false;
+  StreamSubscription<Map<String, dynamic>>? _facilitationEventsSub;
+  FacilitationNotifier? _facilitationNotifier;
+  bool _clustering = false;
   String _documentTitle = '';
   bool _editingDocumentTitle = false;
   final TextEditingController _documentTitleController =
@@ -318,8 +434,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   String? _editingNodeId;
   CanvasNode? _inlineEditOriginalNode;
   bool _editingFrameLabel = false;
+  bool _editingTodoList = false;
+  bool _editingTableMatrix = false;
+  bool _editingColumn = false;
+  bool _editingNestedBoard = false;
+  bool _editingActionButton = false;
+  bool _editingComponent = false;
+  bool _editingMatrix2x2 = false;
+  bool _editingTimeline = false;
+  bool _editingChart = false;
+  bool _editingMath = false;
   final TextEditingController _editController = TextEditingController();
   final FocusNode _editFocusNode = FocusNode();
+  final ScrollController _inlineTextScrollController = ScrollController();
   Timer? _chartTapTimer;
   String? _chartPointerNodeId;
   Offset? _chartPointerDownPosition;
@@ -328,6 +455,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   CanvasSpatialIndex? _canvasSpatialIndex;
   List<CanvasNode>? _indexedNodes;
   String? _feedbackNodeId;
+  String? _hoveredCommentId;
+  Timer? _commentHoverDismissTimer;
+  final Map<String, Offset> _pinnedCommentPanelAnchors = {};
+  bool _commentSyncWarningShown = false;
+  String? _draggingCommentId;
+  Offset _commentDragPreviewDelta = Offset.zero;
+  Offset? _commentDragStartWorld;
+  String? _commentDropTargetNodeId;
   String? _focusedCommentId;
   bool _showUnresolvedCommentsOnly = false;
   bool _commentFilterPreferenceLoaded = false;
@@ -355,6 +490,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   String? _validatedImageStoragePath(String? rawPath) {
+    final value = rawPath?.trim();
+    if (value == null || value.isEmpty || value != rawPath) return null;
+    final resolver = ref.read(canvasStorageResolverProvider(widget.projectId));
+    return resolver
+        .parseReference(path: value, projectId: widget.projectId)
+        ?.path;
+  }
+
+  String? _validatedFileStoragePath(String? rawPath) {
     final value = rawPath?.trim();
     if (value == null || value.isEmpty || value != rawPath) return null;
     final resolver = ref.read(canvasStorageResolverProvider(widget.projectId));
@@ -435,6 +579,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   final Map<String, int> _drawingPaperPreviewLoads = {};
   CanvasNavigationState _navigationState = const CanvasNavigationState();
   bool _navigationLoaded = false;
+  bool _minimapPinned = false;
   Timer? _semanticIndexSyncTimer;
   bool _semanticIndexSyncInFlight = false;
   bool _semanticIndexSyncQueued = false;
@@ -448,7 +593,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   late final CanvasImageCache _imageCache;
 
   bool get _showLayers => _panelController.showLayers;
-  bool get _showInspector => _panelController.showInspector;
   bool get _showWorkspace => _panelController.showWorkspace;
 
   CollaborationSessionController? get _activeCollaborationSession =>
@@ -499,6 +643,156 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     );
   }
 
+  bool get _isControlPressed {
+    final pressedKeys = HardwareKeyboard.instance.logicalKeysPressed;
+    return pressedKeys.contains(LogicalKeyboardKey.controlLeft) ||
+        pressedKeys.contains(LogicalKeyboardKey.controlRight);
+  }
+
+  void _applyClickSelection(String id, {required bool extendSelection}) {
+    final selection = ref.read(selectionProvider.notifier);
+    if (extendSelection) {
+      selection.toggle(id);
+    } else {
+      selection.select(id);
+    }
+  }
+
+  Offset _rotateTextPathOffset(Offset offset, double angle) {
+    final cosine = math.cos(angle);
+    final sine = math.sin(angle);
+    return Offset(
+      offset.dx * cosine - offset.dy * sine,
+      offset.dx * sine + offset.dy * cosine,
+    );
+  }
+
+  Offset _textPathLocalPosition(
+    CanvasNode textNode,
+    CanvasNode pathNode,
+    Offset worldPosition,
+  ) {
+    final textLocal = CanvasNodeHitGeometry.toLocal(textNode, worldPosition);
+    final translatedPathPoint =
+        textLocal - Offset(pathNode.x - textNode.x, pathNode.y - textNode.y);
+    final rotation = pathNode.rotation;
+    if (!rotation.isFinite || rotation == 0.0) return translatedPathPoint;
+
+    final center = Offset(pathNode.width / 2, pathNode.height / 2);
+    return center +
+        _rotateTextPathOffset(translatedPathPoint - center, -rotation);
+  }
+
+  bool _hitTestTextPathLabel(
+    CanvasNode node,
+    Offset worldPosition,
+    Map<String, CanvasNode> nodesById,
+  ) {
+    if (node.type != NodeType.text || node.payload is! TextPayload) {
+      return false;
+    }
+    final payload = node.payload as TextPayload;
+    final pathNodeId = payload.textPathNodeId;
+    final pathNode = pathNodeId == null ? null : nodesById[pathNodeId];
+    if (pathNode == null || pathNode.payload is! VectorPathPayload) {
+      return false;
+    }
+
+    final pathPosition = _textPathLocalPosition(node, pathNode, worldPosition);
+    final zoom = ref.read(viewportProvider).zoom;
+    final handleGeometry = NodePainter.textPathLabelHandleGeometry(
+      node,
+      pathNode,
+    );
+    if (handleGeometry != null &&
+        (pathPosition - handleGeometry.handlePoint).distance <= 10.0 / zoom) {
+      return true;
+    }
+
+    final hitRadius = 8.0 / zoom;
+    for (final placement in NodePainter.textPathGlyphPlacements(
+      node,
+      pathNode,
+    )) {
+      final glyphLocal = _rotateTextPathOffset(
+        pathPosition - placement.position,
+        -placement.angle,
+      );
+      final glyphBounds = Rect.fromCenter(
+        center: Offset.zero,
+        width: placement.width,
+        height: placement.height,
+      ).inflate(hitRadius);
+      if (glyphBounds.contains(glyphLocal)) return true;
+    }
+    return false;
+  }
+
+  ({double distanceAlong, double pathLength, double signedNormalDistance})?
+  _projectTextPathPosition(
+    CanvasNode textNode,
+    CanvasNode pathNode,
+    Offset worldPosition,
+  ) {
+    final payload = pathNode.payload;
+    if (payload is! VectorPathPayload) return null;
+    final path = payload.toPath();
+    ui.PathMetric? metric;
+    for (final candidate in path.computeMetrics()) {
+      if (metric == null || candidate.length > metric.length) {
+        metric = candidate;
+      }
+    }
+    if (metric == null || !metric.length.isFinite || metric.length <= 0) {
+      return null;
+    }
+
+    final point = _textPathLocalPosition(textNode, pathNode, worldPosition);
+    final sampleCount = math.max(1, math.min(8192, (metric.length / 3).ceil()));
+    final sampleStep = metric.length / sampleCount;
+    final first = metric.getTangentForOffset(0)?.position;
+    if (first == null) return null;
+
+    var previous = first;
+    var closest = first;
+    var closestDistanceSquared = (point - first).distanceSquared;
+    var closestDistanceAlong = 0.0;
+    for (var index = 1; index <= sampleCount; index++) {
+      final currentDistance = sampleStep * index;
+      final current = metric.getTangentForOffset(currentDistance)?.position;
+      if (current == null) continue;
+      final segment = current - previous;
+      final lengthSquared = segment.distanceSquared;
+      final ratio = lengthSquared <= 0
+          ? 0.0
+          : (((point - previous).dx * segment.dx +
+                        (point - previous).dy * segment.dy) /
+                    lengthSquared)
+                .clamp(0.0, 1.0)
+                .toDouble();
+      final projected = previous + segment * ratio;
+      final distanceSquared = (point - projected).distanceSquared;
+      if (distanceSquared < closestDistanceSquared) {
+        closestDistanceSquared = distanceSquared;
+        closest = projected;
+        closestDistanceAlong =
+            currentDistance - sampleStep + sampleStep * ratio;
+      }
+      previous = current;
+    }
+    final tangent = metric.getTangentForOffset(closestDistanceAlong);
+    final normal = tangent == null
+        ? Offset.zero
+        : Offset(-math.sin(tangent.angle), math.cos(tangent.angle));
+    final signedNormalDistance =
+        (point - closest).dx * normal.dx + (point - closest).dy * normal.dy;
+    return (
+      distanceAlong: closestDistanceAlong,
+      pathLength: metric.length,
+      signedNormalDistance: signedNormalDistance,
+    );
+  }
+
   CanvasNode? _hitTestForSelection(Offset worldPosition) {
     final nodes = ref.read(documentNodesProvider);
     final preferences = ref.read(
@@ -524,6 +818,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       includeLocked: preferences.showLocked,
       includeHidden: preferences.showHidden,
       isolateNodeId: isolateNodeId,
+      additionalHitTest: _hitTestTextPathLabel,
+      zoom: ref.read(viewportProvider).zoom,
     );
     _lastSelectionWorldPosition = worldPosition;
     _selectionCycleIndex = preferences.mode == CanvasSelectionMode.selectThrough
@@ -537,8 +833,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (controller == null) {
       _panelController = CanvasEditorPanelController(
         initialShowLayers: widget.services.showLayersByDefault,
-        initialShowInspector: !widget.services.showProjectHeader,
-        initialShowWorkspace: widget.services.showProjectHeader,
+        initialShowInspector: false,
+        initialShowWorkspace: false,
       );
       _ownsPanelController = true;
     } else {
@@ -547,6 +843,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
     _panelController.addListener(_onPanelControllerChanged);
   }
+
+  CanvasObjectDefaults get _canvasObjectDefaults =>
+      CanvasObjectDefaults.forTokens(context.appTokens);
 
   void _onPanelControllerChanged() {
     if (mounted) setState(() {});
@@ -558,6 +857,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (widget.services.enableCollaboration) {
       _collaborationSession = ref.read(
         collaborationSessionProvider(widget.projectId).notifier,
+      );
+      _facilitationNotifier = ref.read(
+        facilitationProvider(widget.projectId).notifier,
+      );
+      _facilitationNotifier?.setSyncBroadcaster((nextState) {
+        final session = _collaborationSession;
+        if (session == null) return;
+        unawaited(session.broadcastFacilitationEvent(nextState.toJson()));
+      });
+      _facilitationEventsSub = _collaborationSession?.facilitationEvents.listen(
+        (payload) {
+          if (!mounted) return;
+          _facilitationNotifier?.applyRemoteState(payload);
+        },
       );
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -606,9 +919,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     ref.listenManual(authUserProvider, (_, next) {
       final activeTab = ref.read(activeDocumentTabProvider);
       final user = next.asData?.value;
-      final accountId = user == null || user.isAnonymous ? null : user.id;
+      final accountId = isSignedInUser(user) ? user!.id : null;
       if (activeTab?.isNote == true && activeTab?.ownerAccountId != accountId) {
         ref.read(activeDocumentTabProvider.notifier).state = null;
+      }
+      if (accountId == null &&
+          ref.read(activeToolProvider) == CanvasTool.comment) {
+        ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
       }
     }, fireImmediately: true);
     ref.listenManual<CanvasPanelPreferences>(
@@ -687,7 +1004,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         ? 'Untitled Project'
         : widget.projectName.trim();
     _documentTitleController.text = _documentTitle;
-    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     _imageCache.addListener(_onImageCacheUpdate);
     final storageResolver = ref.read(
       canvasStorageResolverProvider(widget.projectId),
@@ -968,6 +1284,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       final activePageId = pages.any((page) => page.id == loaded.activePageId)
           ? loaded.activePageId
           : pages.first.id;
+      final wasLoaded = _navigationLoaded;
       if (!mounted) return;
       ref.read(documentNodesProvider.notifier).setActivePageId(activePageId);
       final next = loaded.copyWith(pages: pages, activePageId: activePageId);
@@ -976,6 +1293,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         _navigationState = next;
         _navigationLoaded = true;
       });
+      if (!wasLoaded && next.startViewBookmark != null) {
+        _applyViewportBookmark(next.startViewBookmark!);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _navigationLoaded = true);
@@ -1057,7 +1377,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         .map(
           (page) => UiMenuAction<String>(
             value: page.id,
-            icon: Icons.description_outlined,
+            icon: LucideIcons.fileText,
             label: _canvasPageBreadcrumb(page),
             selected: page.id == _navigationState.activePageId,
           ),
@@ -1262,12 +1582,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     final items = <UiMenuAction<String>>[
       const UiMenuAction<String>(
         value: 'zoom_content',
-        icon: Icons.fit_screen_outlined,
+        icon: LucideIcons.focus,
         label: 'Zoom to content',
       ),
       UiMenuAction<String>(
         value: 'bookmarks',
-        icon: Icons.bookmarks_outlined,
+        icon: LucideIcons.bookmark,
         label: 'Viewport bookmarks',
         suffix: _navigationState.bookmarks.isEmpty
             ? null
@@ -1276,8 +1596,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       UiMenuAction<String>(
         value: 'focus',
         icon: _navigationState.focusMode
-            ? Icons.fullscreen_exit_outlined
-            : Icons.fullscreen_outlined,
+            ? LucideIcons.minimize
+            : LucideIcons.maximize,
         label: _navigationState.focusMode
             ? 'Exit focus mode'
             : 'Enter focus mode',
@@ -1288,22 +1608,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       items.addAll([
         const UiMenuAction<String>(
           value: 'new_page',
-          icon: Icons.note_add_outlined,
+          icon: LucideIcons.files,
           label: 'New page',
         ),
         const UiMenuAction<String>(
           value: 'rename_page',
-          icon: Icons.edit_outlined,
+          icon: LucideIcons.pencil,
           label: 'Rename current page',
         ),
         const UiMenuAction<String>(
           value: 'archive_page',
-          icon: Icons.archive_outlined,
+          icon: LucideIcons.archive,
           label: 'Archive current page',
         ),
         const UiMenuAction<String>(
           value: 'new_section',
-          icon: Icons.folder_outlined,
+          icon: LucideIcons.folder,
           label: 'New section',
         ),
       ]);
@@ -1311,14 +1631,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         items.add(
           UiMenuAction<String>(
             value: 'rename_section:${section.id}',
-            icon: Icons.drive_file_rename_outline,
+            icon: LucideIcons.pencil,
             label: 'Rename section: ${section.name}',
           ),
         );
         items.add(
           UiMenuAction<String>(
             value: 'move_section:${section.id}',
-            icon: Icons.drive_file_move_outlined,
+            icon: LucideIcons.folder,
             label: 'Move current page to ${section.name}',
           ),
         );
@@ -1327,7 +1647,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         items.add(
           const UiMenuAction<String>(
             value: 'move_section:none',
-            icon: Icons.folder_off_outlined,
+            icon: LucideIcons.folder,
             label: 'Remove page from section',
           ),
         );
@@ -1361,6 +1681,252 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     final zoom = ref.read(viewportProvider).zoom;
     if (zoom <= 0 || !zoom.isFinite) return;
     _adjustCanvasZoom(1 / zoom);
+  }
+
+  double _wheelZoomFactor(double scrollDeltaY) {
+    if (!scrollDeltaY.isFinite || scrollDeltaY == 0) return 1.0;
+    return math.exp(-scrollDeltaY * 0.002).clamp(0.65, 1.55).toDouble();
+  }
+
+  void _handleCanvasPointerDown(PointerDownEvent event) {
+    _pointerDownLocalPosition = event.localPosition;
+    _lastCanvasPointerLocalPosition = null;
+    _suppressNextSecondaryTapUp = false;
+    final precision = ref.read(canvasPrecisionProvider(widget.projectId));
+    if (precision.switchToolByInputType && !_collaborationReadOnly) {
+      final isPrimaryButton =
+          event.buttons == 0 || (event.buttons & kPrimaryButton) != 0;
+      if (isPrimaryButton) {
+        final currentTool = ref.read(activeToolProvider);
+        if (event.kind == PointerDeviceKind.stylus) {
+          if (currentTool == CanvasTool.select ||
+              currentTool == CanvasTool.hand) {
+            _stylusPreviousTool = currentTool;
+            ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
+          }
+        } else if (_stylusPreviousTool != null) {
+          final previous = _stylusPreviousTool!;
+          _stylusPreviousTool = null;
+          if (currentTool == CanvasTool.brush) {
+            ref.read(activeToolProvider.notifier).setTool(previous);
+          }
+        }
+      }
+    }
+    final previousFocus = FocusManager.instance.primaryFocus;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hasEditableFocus()) return;
+      final currentFocus = FocusManager.instance.primaryFocus;
+      if (currentFocus != null &&
+          currentFocus != previousFocus &&
+          currentFocus != _canvasKeyboardFocusNode) {
+        return;
+      }
+      _canvasKeyboardFocusNode.requestFocus();
+    });
+    final isMiddleButton = (event.buttons & kMiddleMouseButton) != 0;
+    final isSecondaryButton = (event.buttons & kSecondaryMouseButton) != 0;
+    if ((isMiddleButton || isSecondaryButton) &&
+        !_isPointerOverSelectedModel(event.position)) {
+      _mousePanPointer = event.pointer;
+      _mousePanButton = isMiddleButton
+          ? kMiddleMouseButton
+          : kSecondaryMouseButton;
+      _mousePanStartPosition = event.localPosition;
+      _mousePanLastPosition = event.localPosition;
+      if (isMiddleButton && !_isMousePanning) {
+        setState(() => _isMousePanning = true);
+      }
+    }
+  }
+
+  void _handleCanvasPointerMove(PointerMoveEvent event) {
+    _lastCanvasPointerLocalPosition = event.localPosition;
+    if (_stickyStackDragNodeId != null) {
+      _stickyStackDragWorldPosition = ref
+          .read(viewportProvider.notifier)
+          .toWorld(event.localPosition);
+    }
+    if (_mousePanPointer != event.pointer) return;
+    if ((event.buttons & _mousePanButton) == 0) {
+      _endMousePan();
+      return;
+    }
+    final last = _mousePanLastPosition;
+    final start = _mousePanStartPosition;
+    if (last == null || start == null) return;
+    if (!_isMousePanning) {
+      if ((event.localPosition - start).distance < 4.0) return;
+      setState(() => _isMousePanning = true);
+      if (_mousePanButton == kSecondaryMouseButton) {
+        _suppressNextSecondaryTapUp = true;
+      }
+      final initialDelta = event.localPosition - start;
+      _mousePanLastPosition = event.localPosition;
+      ref.read(viewportProvider.notifier).pan(initialDelta.dx, initialDelta.dy);
+      return;
+    }
+    final delta = event.localPosition - last;
+    _mousePanLastPosition = event.localPosition;
+    if (delta != Offset.zero) {
+      ref.read(viewportProvider.notifier).pan(delta.dx, delta.dy);
+    }
+  }
+
+  void _handleCanvasPointerUp(PointerUpEvent event) {
+    _lastCanvasPointerLocalPosition = event.localPosition;
+    if (event.pointer == _mousePanPointer) {
+      _endMousePan();
+    }
+  }
+
+  void _endMousePan() {
+    final wasPanning = _isMousePanning;
+    _mousePanPointer = null;
+    _mousePanButton = 0;
+    _mousePanStartPosition = null;
+    _mousePanLastPosition = null;
+    if (wasPanning && mounted) {
+      setState(() => _isMousePanning = false);
+    }
+  }
+
+  MouseCursor _resolveCanvasMouseCursor(
+    CanvasTool activeTool,
+    List<CanvasNode> nodes,
+  ) {
+    if (_isMousePanning) return SystemMouseCursors.grabbing;
+    if (activeTool == CanvasTool.hand) return SystemMouseCursors.grab;
+    if (activeTool == CanvasTool.brush ||
+        activeTool == CanvasTool.highlight ||
+        activeTool == CanvasTool.eraser) {
+      return SystemMouseCursors.none;
+    }
+    if (activeTool == CanvasTool.laser || activeTool == CanvasTool.zoom) {
+      return SystemMouseCursors.precise;
+    }
+    if (activeTool == CanvasTool.colorSwatch) return SystemMouseCursors.precise;
+    final activeHandle = _activeResizeHandle;
+    if (activeHandle != null) {
+      final resizingId = _resizingNodeId;
+      final resizingNode = resizingId == null
+          ? null
+          : nodes.where((candidate) => candidate.id == resizingId).firstOrNull;
+      return CanvasHitTester.cursorForResizeHandle(
+        activeHandle,
+        rotationRadians: resizingNode?.rotation ?? 0.0,
+        dragging: true,
+      );
+    }
+    if (activeTool == CanvasTool.select && _hoverHandleCursor != null) {
+      return _hoverHandleCursor!;
+    }
+    return MouseCursor.defer;
+  }
+
+  MouseCursor? _computeHoverHandleCursor(
+    Offset worldPos,
+    CanvasTool activeTool,
+  ) {
+    if (activeTool != CanvasTool.select ||
+        _isMousePanning ||
+        _collaborationReadOnly) {
+      return null;
+    }
+    final selectedIds = ref.read(selectionProvider);
+    if (selectedIds.isEmpty) return null;
+    final nodes = ref.read(documentNodesProvider);
+    final zoom = ref.read(viewportProvider).zoom;
+    final handleHit = CanvasHitTester.hitTestHandle(
+      nodes,
+      selectedIds,
+      worldPos,
+      zoom,
+      additionalHitTest: _hitTestTextPathLabel,
+    );
+    if (handleHit == null) return null;
+    final targetNode = nodes
+        .where((candidate) => candidate.id == handleHit.$1)
+        .firstOrNull;
+    return CanvasHitTester.cursorForResizeHandle(
+      handleHit.$2,
+      rotationRadians: targetNode?.rotation ?? 0.0,
+    );
+  }
+
+  void _handleCanvasPointerSignal(PointerSignalEvent pointerSignal) {
+    if (_isPointerOverSelectedModel(pointerSignal.position)) return;
+    if (pointerSignal is PointerScaleEvent) {
+      GestureBinding.instance.pointerSignalResolver.register(pointerSignal, (
+        event,
+      ) {
+        final scaleEvent = event as PointerScaleEvent;
+        if (!scaleEvent.scale.isFinite ||
+            scaleEvent.scale <= 0 ||
+            scaleEvent.scale == 1.0) {
+          return;
+        }
+        ref
+            .read(viewportProvider.notifier)
+            .zoomBy(scaleEvent.scale, scaleEvent.localPosition);
+      });
+      return;
+    }
+    if (pointerSignal is PointerScrollEvent) {
+      GestureBinding.instance.pointerSignalResolver.register(pointerSignal, (
+        event,
+      ) {
+        final scrollEvent = event as PointerScrollEvent;
+        final precision = ref.read(canvasPrecisionProvider(widget.projectId));
+        final isZoomModifierPressed =
+            HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed;
+        final isTrackpadGesture =
+            scrollEvent.kind == PointerDeviceKind.trackpad ||
+            scrollEvent.scrollDelta.dx != 0;
+        if (CanvasErgonomicsMath.shouldWheelZoom(
+          mode: precision.navigationMode,
+          ctrlOrMetaPressed: isZoomModifierPressed,
+          isTrackpadGesture: isTrackpadGesture,
+        )) {
+          final factor = _wheelZoomFactor(scrollEvent.scrollDelta.dy);
+          if (factor != 1.0) {
+            ref
+                .read(viewportProvider.notifier)
+                .zoomBy(factor, scrollEvent.localPosition);
+          }
+          return;
+        }
+        final isShiftPressed = HardwareKeyboard.instance.isShiftPressed;
+        final dx = isShiftPressed && scrollEvent.scrollDelta.dx == 0
+            ? -scrollEvent.scrollDelta.dy
+            : -scrollEvent.scrollDelta.dx;
+        final dy = isShiftPressed && scrollEvent.scrollDelta.dx == 0
+            ? 0.0
+            : -scrollEvent.scrollDelta.dy;
+        if (dx != 0 || dy != 0) {
+          ref.read(viewportProvider.notifier).pan(dx, dy);
+        }
+      });
+    }
+  }
+
+  void _handleCanvasPointerPanZoomUpdate(PointerPanZoomUpdateEvent event) {
+    if (_isPointerOverSelectedModel(event.position)) return;
+    if (event.scale.isFinite &&
+        event.scale > 0 &&
+        event.scale != _trackpadZoomScale) {
+      final scaleDelta = event.scale / _trackpadZoomScale;
+      _trackpadZoomScale = event.scale;
+      ref
+          .read(viewportProvider.notifier)
+          .zoomBy(scaleDelta, event.localPosition);
+    }
+    if (event.panDelta != Offset.zero) {
+      ref
+          .read(viewportProvider.notifier)
+          .pan(event.panDelta.dx, event.panDelta.dy);
+    }
   }
 
   void _toggleCanvasFocusMode() {
@@ -1410,14 +1976,60 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
   Future<bool> _deleteViewportBookmark(ViewportBookmark bookmark) async {
     if (_collaborationReadOnly) return false;
+    final remaining = _navigationState.bookmarks
+        .where((item) => item.id != bookmark.id)
+        .toList(growable: false);
+    final nextStartViewId = _navigationState.startViewBookmarkId == bookmark.id
+        ? null
+        : _navigationState.startViewBookmarkId;
     _commitCanvasNavigation(
       _navigationState.copyWith(
-        bookmarks: _navigationState.bookmarks
-            .where((item) => item.id != bookmark.id)
-            .toList(growable: false),
+        bookmarks: remaining,
+        startViewBookmarkId: nextStartViewId,
       ),
     );
     return true;
+  }
+
+  void _applyViewportBookmark(ViewportBookmark bookmark) {
+    ref.read(viewportProvider.notifier).setViewport(bookmark.viewport);
+    final nodes = ref.read(documentNodesProvider);
+    final selectedIds = bookmark.selectedNodeIds
+        .where((id) => nodes.any((node) => node.id == id))
+        .toList(growable: false);
+    if (selectedIds.isEmpty) {
+      ref.read(selectionProvider.notifier).clear();
+    } else {
+      ref.read(selectionProvider.notifier).selectAll(selectedIds);
+    }
+    if (bookmark.pageId != null &&
+        _navigationState.pages.any((page) => page.id == bookmark.pageId)) {
+      _commitCanvasNavigation(
+        _navigationState.copyWith(activePageId: bookmark.pageId),
+      );
+    }
+  }
+
+  Future<void> _setStartViewBookmark(String? bookmarkId) async {
+    if (_collaborationReadOnly) return;
+    _commitCanvasNavigation(_navigationState.withStartView(bookmarkId));
+  }
+
+  void _jumpToStartView() {
+    final bookmark = _navigationState.startViewBookmark;
+    if (bookmark == null) return;
+    _applyViewportBookmark(bookmark);
+  }
+
+  void _setCurrentViewportAsStartView() {
+    if (!_navigationLoaded || _collaborationReadOnly) return;
+    unawaited(_createStartViewBookmark());
+  }
+
+  Future<void> _createStartViewBookmark() async {
+    final bookmark = await _createViewportBookmark('Start view');
+    if (bookmark == null) return;
+    _commitCanvasNavigation(_navigationState.withStartView(bookmark.id));
   }
 
   Future<void> _openViewportBookmarks() async {
@@ -1426,38 +2038,38 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       context: context,
       builder: (_) => ViewportBookmarksDialog(
         bookmarks: _navigationState.bookmarks,
+        startViewBookmarkId: _navigationState.startViewBookmarkId,
         readOnly: _collaborationReadOnly,
         onCreate: _collaborationReadOnly ? null : _createViewportBookmark,
         onRename: _collaborationReadOnly ? null : _renameViewportBookmark,
         onDelete: _collaborationReadOnly ? null : _deleteViewportBookmark,
-        onSelect: (bookmark) {
-          ref.read(viewportProvider.notifier).setViewport(bookmark.viewport);
-          final nodes = ref.read(documentNodesProvider);
-          final selectedIds = bookmark.selectedNodeIds
-              .where((id) => nodes.any((node) => node.id == id))
-              .toList(growable: false);
-          if (selectedIds.isEmpty) {
-            ref.read(selectionProvider.notifier).clear();
-          } else {
-            ref.read(selectionProvider.notifier).selectAll(selectedIds);
-          }
-          if (bookmark.pageId != null &&
-              _navigationState.pages.any(
-                (page) => page.id == bookmark.pageId,
-              )) {
-            _commitCanvasNavigation(
-              _navigationState.copyWith(activePageId: bookmark.pageId),
-            );
-          }
-        },
+        onSetStartView: _collaborationReadOnly ? null : _setStartViewBookmark,
+        onSelect: _applyViewportBookmark,
       ),
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final defaultBrushColor = CanvasObjectDefaults.forTokens(
+      context.appTokens,
+    ).ink;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref
+          .read(activeBrushConfigProvider.notifier)
+          .setThemeDefaultColor(defaultBrushColor);
+    });
   }
 
   @override
   void didUpdateWidget(covariant CanvasEditorSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.projectId != widget.projectId) {
+      _stylusPreviousTool = null;
+      _minimapPinned = false;
+      _documentTitleFocusNode.unfocus();
       _documentTitle = widget.projectName.trim().isEmpty
           ? 'Untitled Project'
           : widget.projectName.trim();
@@ -1491,12 +2103,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
   void _closeDisabledPanels(CanvasPanelPreferences preferences) {
     final closeLayers = !preferences.showLayersButton && _showLayers;
-    final closeInspector = !preferences.showInspectorButton && _showInspector;
     final closeWorkspace = !preferences.showWorkspaceButton && _showWorkspace;
-    if (!closeLayers && !closeInspector && !closeWorkspace) return;
+    if (!closeLayers && !closeWorkspace) return;
 
     if (closeLayers) _panelController.setLayers(false);
-    if (closeInspector) _panelController.setInspector(false);
     if (closeWorkspace) _panelController.setWorkspace(false);
   }
 
@@ -1519,15 +2129,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         .setLayersButtonEnabled,
   );
 
-  void _setInspectorButtonEnabled(bool enabled) => _setPanelButtonEnabled(
-    enabled: enabled,
-    isOpen: _showInspector,
-    closePanel: () => _panelController.setInspector(false),
-    persist: ref
-        .read(canvasPanelPreferencesProvider.notifier)
-        .setInspectorButtonEnabled,
-  );
-
   void _setWorkspaceButtonEnabled(bool enabled) => _setPanelButtonEnabled(
     enabled: enabled,
     isOpen: _showWorkspace,
@@ -1540,32 +2141,35 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   bool _usesCompactEditorLayout(BuildContext context) =>
       MediaQuery.sizeOf(context).width < AppBreakpoints.expanded;
 
-  void _toggleLayersPanel(BuildContext context) {
+  bool _aiPanelWouldCollapseVisiblePanels(BuildContext context) {
+    final preferences = ref.read(canvasPanelPreferencesProvider);
+    final visiblePanelWidth =
+        (_showLayers && preferences.showLayersButton ? 250.0 : 0.0) +
+        (_showWorkspace &&
+                preferences.showWorkspaceButton &&
+                widget.services.showProjectHeader
+            ? 280.0
+            : 0.0);
+    return MediaQuery.sizeOf(context).width < visiblePanelWidth + 340 + 420;
+  }
+
+  void _toggleLayersPanel(BuildContext context, {required bool isVisible}) {
     if (!_usesCompactEditorLayout(context)) {
       _panelController.toggleLayers();
       return;
     }
-    final next = !_showLayers;
-    _panelController.setLayers(next);
+    final next = !isVisible;
     if (next) {
-      _panelController.setInspector(false);
-    }
-  }
-
-  void _toggleInspectorPanel(BuildContext context) {
-    if (!_usesCompactEditorLayout(context)) {
-      _panelController.toggleInspector();
-      return;
-    }
-    final next = !_showInspector;
-    _panelController.setInspector(next);
-    if (next) {
-      _panelController.setLayers(false);
+      _closeAiComposerForCompactPanelSwitch();
       _panelController.setWorkspace(false);
     }
+    _panelController.setLayers(next);
   }
 
   void _openWorkspacePanel(BuildContext context) {
+    if (_usesCompactEditorLayout(context)) {
+      _closeAiComposerForCompactPanelSwitch();
+    }
     _panelController.setWorkspace(true);
     if (_usesCompactEditorLayout(context)) {
       _panelController.setLayers(false);
@@ -1578,6 +2182,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (_usesCompactEditorLayout(context)) {
       _panelController.setLayers(true);
     }
+  }
+
+  void _closeAiComposerForCompactPanelSwitch() {
+    if (!_showAiComposer) return;
+    _aiPromptFocusNode.unfocus();
+    setState(() => _showAiComposer = false);
   }
 
   Future<void> _createCanvasFromWorkspace(BuildContext context) async {
@@ -1627,10 +2237,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
     final user = ref.read(authUserProvider).asData?.value;
-    if (note.ownerUserId != accountId ||
-        ref.read(workspaceNotesProvider).accountId != accountId ||
-        user?.id != accountId ||
-        user?.isAnonymous != false) {
+    final localOnly = ref.read(notesLocalOnlyModeProvider);
+    final validLocalOwner =
+        localOnly && accountId == localNotesAccountIdForUser(user);
+    final validCloudOwner = user?.id == accountId && user?.isAnonymous == false;
+    if ((!validLocalOwner && !validCloudOwner) ||
+        note.ownerUserId != accountId ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
       showUiToast(
         context,
         'Sign in to create private Notes.',
@@ -1652,7 +2265,114 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     GoRouter.maybeOf(context)?.push('/notes');
   }
 
+  bool get _isSignedIn =>
+      isSignedInUser(ref.read(authUserProvider).asData?.value);
+
+  bool _requireSignedInForFeature(BuildContext context, String featureName) {
+    if (_isSignedIn) return true;
+    _panelController.setWorkspace(true);
+    showUiToast(
+      context,
+      'Sign in to use $featureName.',
+      variant: UiToastVariant.warning,
+    );
+    return false;
+  }
+
+  Future<void> _handleCreateBlankCanvasFromSwitcher(
+    BuildContext context,
+  ) async {
+    if (_isSignedIn) {
+      final create = widget.onCreateBlankCanvas ?? widget.onCreateProject;
+      if (create != null) await create(context);
+      return;
+    }
+
+    final isIndonesian = Localizations.localeOf(
+      context,
+    ).languageCode.toLowerCase().startsWith('id');
+    final title = isIndonesian ? 'Login Diperlukan' : 'Sign in Required';
+    final body = isIndonesian
+        ? 'Login untuk membuat Canvas baru.'
+        : 'Sign in to create new Canvas documents.';
+    final cancelLabel = isIndonesian ? 'Tutup' : 'Close';
+    final signInLabel = isIndonesian ? 'Login' : 'Sign In';
+
+    final openSignIn = await showUiDialog<bool>(
+      context: context,
+      builder: (dialogContext) => UiDialog(
+        key: const ValueKey('sign-in-required-new-canvas-dialog'),
+        constraints: AppResponsive.dialogConstraints(context, maxWidth: 272),
+        semanticsLabel: title,
+        builder: (context, style) {
+          final tokens = context.appTokens;
+          return Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(LucideIcons.lock, size: 15, color: tokens.accent),
+                    const SizedBox(width: AppSpacing.xs + 2),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: style.titleTextStyle.copyWith(
+                          fontSize: AppTypography.bodySize,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  body,
+                  style: style.bodyTextStyle.copyWith(
+                    fontSize: AppTypography.labelSize,
+                    color: tokens.textMuted,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    UiButton(
+                      key: const ValueKey('sign-in-required-dialog-close'),
+                      variant: UiButtonVariant.ghost,
+                      size: UiButtonSize.xs,
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                      child: Text(cancelLabel),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    UiButton(
+                      key: const ValueKey('sign-in-required-dialog-confirm'),
+                      variant: UiButtonVariant.primary,
+                      size: UiButtonSize.xs,
+                      prefix: const Icon(LucideIcons.arrowRight, size: 14),
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                      child: Text(signInLabel),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+
+    if (openSignIn == true && mounted) {
+      _panelController.setWorkspace(true);
+    }
+  }
+
   Future<void> _openSavedCanvas(BuildContext context) async {
+    if (!_requireSignedInForFeature(context, 'saved Workspace Canvas')) {
+      return;
+    }
     final projects = await ref.read(localStorageServiceProvider).getProjects();
     if (!context.mounted) return;
     final available = projects
@@ -1662,18 +2382,33 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       showUiToast(context, 'No saved Canvas documents yet.');
       return;
     }
-    final selected = await showDialog<LocalProjectMetadata>(
+    final selected = await showUiDialog<LocalProjectMetadata>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('Open saved Canvas'),
-        children: [
-          for (final project in available)
-            SimpleDialogOption(
-              key: ValueKey('saved-canvas-${project.id}'),
-              onPressed: () => Navigator.of(dialogContext).pop(project),
-              child: Text(project.name),
-            ),
-        ],
+      builder: (dialogContext) => UiDialog(
+        semanticsLabel: 'Open saved Canvas',
+        constraints: const BoxConstraints(maxWidth: 440, maxHeight: 560),
+        builder: (dialogContext, style) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Open saved Canvas', style: style.titleTextStyle),
+              const SizedBox(height: AppSpacing.md),
+              for (final project in available)
+                UiButton(
+                  key: ValueKey('saved-canvas-${project.id}'),
+                  variant: UiButtonVariant.ghost,
+                  mainAxisSize: MainAxisSize.max,
+                  onPressed: () => Navigator.of(dialogContext).pop(project),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(project.name),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
     if (!context.mounted || selected == null) return;
@@ -1745,6 +2480,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   Widget _buildWorkspacePanel(BuildContext context, {required double width}) {
     final auth = ref.watch(authUserProvider);
     final notes = ref.watch(workspaceNotesProvider);
+    final notesLocalOnly = ref.watch(notesLocalOnlyModeProvider);
     final notesCloudReady = ref.watch(supabaseClientProvider) != null;
     final tokens = context.appTokens;
     final user = auth.asData?.value;
@@ -1762,7 +2498,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       key: const ValueKey('canvas-workspace-panel'),
       width: width,
       decoration: BoxDecoration(
-        color: tokens.panel,
+        color: tokens.canvas,
         border: Border(
           right: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
@@ -1781,26 +2517,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                       'Workspace',
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
-                        letterSpacing: -0.2,
                       ),
                     ),
                   ),
                   if (signedIn) const WorkspaceHelpButton(),
                   if (signedIn)
-                    IconButton(
+                    UiIconButton(
                       key: const ValueKey('workspace-sign-out'),
                       tooltip: 'Sign out',
-                      visualDensity: VisualDensity.compact,
                       onPressed: () =>
                           unawaited(_signOutFromWorkspace(context)),
-                      icon: const Icon(Icons.logout, size: 18),
+                      icon: LucideIcons.logOut,
+                      iconSize: 18,
                     ),
-                  IconButton(
+                  UiIconButton(
                     key: const ValueKey('workspace-panel-close'),
                     tooltip: 'Hide Workspace',
-                    visualDensity: VisualDensity.compact,
                     onPressed: () => _closeWorkspacePanel(context),
-                    icon: const Icon(Icons.close, size: 18),
+                    icon: LucideIcons.x,
+                    iconSize: 18,
                   ),
                 ],
               ),
@@ -1830,27 +2565,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.start,
                   children: [
-                    IconButton(
+                    UiIconButton(
                       key: const ValueKey('workspace-refresh-projects'),
                       tooltip: 'Refresh Canvas',
-                      visualDensity: VisualDensity.compact,
                       onPressed: () => unawaited(
                         ref.read(homeProjectsProvider.notifier).loadProjects(),
                       ),
-                      icon: const Icon(Icons.refresh, size: 18),
+                      icon: LucideIcons.refreshCw,
+                      iconSize: 18,
                     ),
-                    IconButton(
+                    UiIconButton(
                       key: const ValueKey('workspace-capture-inbox'),
                       tooltip: 'Capture Inbox',
-                      visualDensity: VisualDensity.compact,
                       onPressed: () =>
                           unawaited(_openWorkspaceCaptureInbox(context)),
-                      icon: const Icon(Icons.inbox_outlined, size: 18),
+                      icon: LucideIcons.inbox,
+                      iconSize: 18,
                     ),
-                    PopupMenuButton<String>(
-                      key: const ValueKey('workspace-global-menu'),
+                    UiMenuButton<String>(
+                      buttonKey: const ValueKey('workspace-global-menu'),
                       tooltip: 'Workspace options',
-                      icon: const Icon(Icons.more_vert, size: 18),
+                      icon: LucideIcons.ellipsisVertical,
                       onSelected: (action) {
                         switch (action) {
                           case 'join':
@@ -1873,27 +2608,36 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                             unawaited(_signOutFromWorkspace(context));
                         }
                       },
-                      itemBuilder: (context) {
-                        final copy = CreativeStudioLocalizations.of(context);
-                        return [
-                          PopupMenuItem(
-                            value: 'join',
-                            child: Text(copy.homeJoinCollaborationRoom),
-                          ),
-                          PopupMenuItem(
-                            value: 'backend',
-                            child: Text(copy.homeBackendIntegrations),
-                          ),
-                          PopupMenuItem(
-                            value: 'profile',
-                            child: Text(copy.homeEditCollaborationProfile),
-                          ),
-                          PopupMenuItem(
-                            value: 'sign_out',
-                            child: Text(copy.homeSignOut),
-                          ),
-                        ];
-                      },
+                      items: [
+                        UiMenuAction(
+                          value: 'join',
+                          label: CreativeStudioLocalizations.of(
+                            context,
+                          ).homeJoinCollaborationRoom,
+                          icon: LucideIcons.users,
+                        ),
+                        UiMenuAction(
+                          value: 'backend',
+                          label: CreativeStudioLocalizations.of(
+                            context,
+                          ).homeBackendIntegrations,
+                          icon: LucideIcons.settings,
+                        ),
+                        UiMenuAction(
+                          value: 'profile',
+                          label: CreativeStudioLocalizations.of(
+                            context,
+                          ).homeEditCollaborationProfile,
+                          icon: LucideIcons.user,
+                        ),
+                        UiMenuAction(
+                          value: 'sign_out',
+                          label: CreativeStudioLocalizations.of(
+                            context,
+                          ).homeSignOut,
+                          icon: LucideIcons.logOut,
+                        ),
+                      ],
                     ),
                     const UiThemeModeButton(),
                   ],
@@ -1919,20 +2663,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                       ),
-                      PopupMenuButton<ProjectStatus>(
-                        key: const ValueKey('workspace-canvas-status-menu'),
+                      UiMenuButton<ProjectStatus>(
+                        buttonKey: const ValueKey(
+                          'workspace-canvas-status-menu',
+                        ),
                         tooltip: 'Canvas status',
-                        initialValue: _workspaceProjectStatus,
-                        onSelected: (status) =>
-                            setState(() => _workspaceProjectStatus = status),
-                        itemBuilder: (context) => [
-                          for (final status in ProjectStatus.values)
-                            PopupMenuItem(
-                              value: status,
-                              child: Text(statusLabel(status)),
-                            ),
-                        ],
-                        child: Padding(
+                        trigger: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: AppSpacing.sm,
                             vertical: AppSpacing.xs,
@@ -1946,85 +2682,95 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                     ?.copyWith(color: tokens.textMuted),
                               ),
                               const SizedBox(width: AppSpacing.xxs),
-                              const Icon(Icons.expand_more, size: 16),
+                              const Icon(LucideIcons.chevronDown, size: 16),
                             ],
                           ),
                         ),
+                        onSelected: (status) =>
+                            setState(() => _workspaceProjectStatus = status),
+                        items: [
+                          for (final status in ProjectStatus.values)
+                            UiMenuAction(
+                              value: status,
+                              label: statusLabel(status),
+                              icon: LucideIcons.circle,
+                              selected: status == _workspaceProjectStatus,
+                            ),
+                        ],
                       ),
                     ],
                   ),
                   const SizedBox(height: AppSpacing.xxs),
                   Row(
                     children: [
-                      IconButton(
+                      UiIconButton(
                         key: const ValueKey('workspace-canvas-create'),
                         tooltip: 'Create Canvas',
-                        visualDensity: VisualDensity.compact,
                         onPressed: () =>
                             unawaited(_createCanvasFromWorkspace(context)),
-                        icon: const Icon(Icons.add, size: 19),
+                        icon: LucideIcons.plus,
+                        iconSize: 19,
                       ),
-                      IconButton(
+                      UiIconButton(
                         key: const ValueKey('workspace-canvas-template'),
                         tooltip: 'Create from template',
-                        visualDensity: VisualDensity.compact,
                         onPressed: () =>
                             unawaited(_showWorkspaceTemplatePicker(context)),
-                        icon: const Icon(Icons.account_tree_outlined, size: 18),
+                        icon: LucideIcons.gitBranch,
+                        iconSize: 18,
                       ),
-                      PopupMenuButton<ProjectSort>(
-                        key: const ValueKey('workspace-canvas-sort'),
+                      UiMenuButton<ProjectSort>(
+                        buttonKey: const ValueKey('workspace-canvas-sort'),
                         tooltip: CreativeStudioLocalizations.of(
                           context,
                         ).homeSortLabel,
-                        initialValue: _workspaceProjectSort,
+                        icon: LucideIcons.arrowUpDown,
                         onSelected: (sort) =>
                             setState(() => _workspaceProjectSort = sort),
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
+                        items: [
+                          UiMenuAction(
                             value: ProjectSort.lastModified,
-                            child: Text(
-                              CreativeStudioLocalizations.of(
-                                context,
-                              ).homeSortLastModified,
-                            ),
+                            label: CreativeStudioLocalizations.of(
+                              context,
+                            ).homeSortLastModified,
+                            icon: LucideIcons.clock,
+                            selected:
+                                _workspaceProjectSort ==
+                                ProjectSort.lastModified,
                           ),
-                          PopupMenuItem(
+                          UiMenuAction(
                             value: ProjectSort.name,
-                            child: Text(
-                              CreativeStudioLocalizations.of(
-                                context,
-                              ).homeSortName,
-                            ),
+                            label: CreativeStudioLocalizations.of(
+                              context,
+                            ).homeSortName,
+                            icon: LucideIcons.arrowUpNarrowWide,
+                            selected: _workspaceProjectSort == ProjectSort.name,
                           ),
-                          PopupMenuItem(
+                          UiMenuAction(
                             value: ProjectSort.created,
-                            child: Text(
-                              CreativeStudioLocalizations.of(
-                                context,
-                              ).homeSortCreated,
-                            ),
+                            label: CreativeStudioLocalizations.of(
+                              context,
+                            ).homeSortCreated,
+                            icon: LucideIcons.pencil,
+                            selected:
+                                _workspaceProjectSort == ProjectSort.created,
                           ),
                         ],
-                        icon: const Icon(Icons.sort, size: 18),
                       ),
                       const Spacer(),
-                      IconButton(
+                      UiIconButton(
                         key: const ValueKey('workspace-canvas-bulk-trash'),
                         tooltip:
                             _workspaceProjectStatus == ProjectStatus.trashed
                             ? 'Empty Canvas trash'
                             : 'Move all Canvas to trash',
-                        visualDensity: VisualDensity.compact,
                         onPressed: () => unawaited(
                           _confirmWorkspaceCanvasBulkAction(context),
                         ),
-                        icon: Icon(
-                          _workspaceProjectStatus == ProjectStatus.trashed
-                              ? Icons.delete_forever_outlined
-                              : Icons.delete_outline,
-                          size: 18,
-                        ),
+                        icon: _workspaceProjectStatus == ProjectStatus.trashed
+                            ? LucideIcons.trash2
+                            : LucideIcons.trash2,
+                        iconSize: 18,
                       ),
                     ],
                   ),
@@ -2037,7 +2783,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 key: const ValueKey('workspace-canvas-search'),
                 controller: _workspaceProjectSearchController,
                 hint: 'Search Canvas',
-                prefix: const Icon(Icons.search, size: 18),
+                prefix: const Icon(LucideIcons.search, size: 18),
                 clearable: true,
                 onChanged: (value) =>
                     setState(() => _workspaceProjectQuery = value),
@@ -2062,10 +2808,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                       ),
                     ),
                   ),
-                  if (notes.accountId == null)
+                  if (notesLocalOnly)
+                    Tooltip(
+                      message: notes.accountId == localNotesGuestAccountId
+                          ? 'Local Notes Vault · Saved on this device (Guest)'
+                          : 'Local Notes Vault · Saved on this device for this account',
+                      child: const Icon(LucideIcons.hardDrive, size: 16),
+                    )
+                  else if (notes.accountId == null)
                     const Tooltip(
                       message: 'Private Notes require a signed-in account.',
-                      child: Icon(Icons.cloud_off_outlined, size: 16),
+                      child: Icon(LucideIcons.cloud, size: 16),
                     )
                   else if (notes.error != null)
                     Tooltip(
@@ -2074,31 +2827,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                         accountId: notes.accountId,
                         cloudReady: notesCloudReady,
                       ),
-                      child: const Icon(Icons.cloud_off_outlined, size: 16),
+                      child: const Icon(LucideIcons.cloud, size: 16),
                     )
                   else if (notes.loading)
                     const Tooltip(
                       message: 'Loading private Notes from cloud.',
-                      child: Icon(Icons.cloud_sync_outlined, size: 16),
+                      child: Icon(LucideIcons.cloud, size: 16),
                     )
                   else
                     const Tooltip(
                       message: 'Private Notes are stored in cloud.',
-                      child: Icon(Icons.cloud_done_outlined, size: 16),
+                      child: Icon(LucideIcons.cloud, size: 16),
                     ),
-                  IconButton(
+                  UiIconButton(
+                    key: const ValueKey('workspace-notes-open-vault'),
+                    tooltip: 'Open Notes Vault',
+                    onPressed: () => GoRouter.maybeOf(context)?.push('/notes'),
+                    icon: LucideIcons.bookOpen,
+                    iconSize: 18,
+                  ),
+                  UiIconButton(
                     key: const ValueKey('workspace-notes-create'),
                     tooltip: 'Create Note',
                     onPressed: () => unawaited(_createBlankNote(context)),
-                    icon: const Icon(Icons.add, size: 18),
+                    icon: LucideIcons.plus,
+                    iconSize: 18,
                   ),
-                  IconButton(
+                  UiIconButton(
                     key: const ValueKey('workspace-notes-refresh'),
                     tooltip: 'Refresh Notes',
                     onPressed: () => unawaited(
                       ref.read(workspaceNotesProvider.notifier).load(),
                     ),
-                    icon: const Icon(Icons.refresh, size: 18),
+                    icon: LucideIcons.refreshCw,
+                    iconSize: 18,
                   ),
                 ],
               ),
@@ -2129,7 +2891,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.cloud_off_outlined,
+                              LucideIcons.cloud,
                               size: 20,
                               color: tokens.textMuted,
                             ),
@@ -2152,15 +2914,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                   ?.copyWith(color: tokens.textMuted),
                             ),
                             const SizedBox(height: AppSpacing.xs),
-                            TextButton.icon(
+                            UiButton(
                               key: const ValueKey('workspace-notes-retry'),
                               onPressed: () => unawaited(
                                 ref
                                     .read(workspaceNotesProvider.notifier)
                                     .load(),
                               ),
-                              icon: const Icon(Icons.refresh, size: 16),
-                              label: const Text('Retry Notes'),
+                              variant: UiButtonVariant.ghost,
+                              prefix: const Icon(
+                                LucideIcons.refreshCw,
+                                size: 16,
+                              ),
+                              child: const Text('Retry Notes'),
                             ),
                           ],
                         ),
@@ -2179,26 +2945,33 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                       itemCount: notes.notes.length,
                       itemBuilder: (context, index) {
                         final note = notes.notes[index];
-                        return Material(
-                          color: Colors.transparent,
-                          child: ListTile(
-                            key: ValueKey('workspace-note-${note.id}'),
-                            dense: true,
-                            leading: const Icon(
-                              Icons.sticky_note_2_outlined,
-                              size: 18,
+                        return AppInteractiveRow(
+                          key: ValueKey('workspace-note-${note.id}'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: AppSpacing.xs,
+                          ),
+                          onTap: () => unawaited(
+                            _selectTypedTab(
+                              context,
+                              OpenDocumentTab.note(note),
                             ),
-                            title: Text(
-                              note.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            onTap: () => unawaited(
-                              _selectTypedTab(
-                                context,
-                                OpenDocumentTab.note(note),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(LucideIcons.fileText, size: 18),
+                              const SizedBox(width: AppSpacing.sm),
+                              Expanded(
+                                child: Tooltip(
+                                  message: note.title,
+                                  child: Text(
+                                    note.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         );
                       },
@@ -2223,6 +2996,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             .where((project) => project.name.toLowerCase().contains(query))
             .toList()
           ..sort((a, b) {
+            final aIsCurrent = a.id == widget.projectId;
+            final bIsCurrent = b.id == widget.projectId;
+            if (aIsCurrent != bIsCurrent) return aIsCurrent ? -1 : 1;
             if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
             return switch (_workspaceProjectSort) {
               ProjectSort.lastModified => b.updatedAt.compareTo(a.updatedAt),
@@ -2239,11 +3015,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
     if (projects.hasError) {
       return Center(
-        child: TextButton.icon(
+        child: UiButton(
           onPressed: () =>
               unawaited(ref.read(homeProjectsProvider.notifier).loadProjects()),
-          icon: const Icon(Icons.refresh),
-          label: const Text('Retry Canvas'),
+          variant: UiButtonVariant.ghost,
+          prefix: const Icon(LucideIcons.refreshCw, size: 16),
+          child: const Text('Retry Canvas'),
         ),
       );
     }
@@ -2267,10 +3044,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       );
     }
     final user = ref.watch(authUserProvider).asData?.value;
+    final tokens = context.appTokens;
     return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
       itemCount: visibleProjects.length,
       itemBuilder: (context, index) {
         final project = visibleProjects[index];
+        final isCurrentProject = project.id == widget.projectId;
         final notifier = ref.read(homeProjectsProvider.notifier);
         final canAdopt =
             user != null &&
@@ -2284,175 +3064,273 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                     .asData
                     ?.value ==
                 true;
-        return Material(
-          type: MaterialType.transparency,
-          child: ListTile(
-            key: ValueKey('workspace-canvas-${project.id}'),
-            dense: true,
-            leading: Icon(
-              _workspaceProjectStatus == ProjectStatus.trashed
-                  ? Icons.delete_outline
-                  : _workspaceProjectStatus == ProjectStatus.archived
-                  ? Icons.archive_outlined
-                  : Icons.dashboard_outlined,
-              size: 18,
+        final leadingIcon = _workspaceProjectStatus == ProjectStatus.trashed
+            ? LucideIcons.trash2
+            : _workspaceProjectStatus == ProjectStatus.archived
+            ? LucideIcons.archive
+            : isCurrentProject
+            ? LucideIcons.layoutGrid
+            : LucideIcons.layoutGrid;
+        return Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: 2,
+          ),
+          child: AnimatedContainer(
+            duration: AppMotion.durationFor(context, AppMotion.standard),
+            curve: AppMotion.smoothCurve,
+            decoration: BoxDecoration(
+              color: isCurrentProject ? tokens.accentSoft : Colors.transparent,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(
+                color: isCurrentProject
+                    ? tokens.accent.withValues(alpha: 0.45)
+                    : Colors.transparent,
+                width: AppBorder.thin,
+              ),
             ),
-            title: Text(
-              project.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: PopupMenuButton<String>(
-              key: ValueKey('workspace-canvas-actions-${project.id}'),
-              tooltip: 'Canvas actions',
-              onSelected: (action) {
-                switch (action) {
-                  case 'adopt':
-                    if (canAdopt) {
-                      unawaited(
-                        _confirmWorkspaceCanvasAdoption(context, project),
+            child: AppInteractiveRow(
+              key: ValueKey('workspace-canvas-${project.id}'),
+              padding: const EdgeInsets.only(
+                left: AppSpacing.md,
+                right: AppSpacing.xxs,
+                top: AppSpacing.xs,
+                bottom: AppSpacing.xs,
+              ),
+              onTap: project.status == ProjectStatus.trashed
+                  ? null
+                  : () {
+                      final tab = OpenDocumentTab(
+                        projectId: project.id,
+                        name: project.name,
                       );
-                    }
-                  case 'rename':
-                    unawaited(_renameWorkspaceCanvas(context, project));
-                  case 'pin':
-                    unawaited(
-                      _runWorkspaceProjectAction(
-                        context,
-                        () => notifier.togglePinned(project.id),
-                        '${project.isPinned ? 'Unpinned' : 'Pinned'} Canvas',
-                      ),
-                    );
-                  case 'duplicate':
-                    unawaited(
-                      _runWorkspaceProjectAction(
-                        context,
-                        () => notifier.duplicateProject(project.id),
-                        'Canvas duplicated',
-                      ),
-                    );
-                  case 'archive':
-                    unawaited(
-                      _runWorkspaceProjectAction(
-                        context,
-                        () => notifier.archiveProject(project.id),
-                        'Canvas archived',
-                      ),
-                    );
-                  case 'restore':
-                    unawaited(
-                      _runWorkspaceProjectAction(
-                        context,
-                        () => notifier.restoreProject(project.id),
-                        'Canvas restored',
-                      ),
-                    );
-                  case 'trash':
-                    unawaited(_confirmWorkspaceCanvasDelete(context, project));
-                  case 'purge':
-                    unawaited(
-                      _confirmWorkspaceCanvasDelete(
-                        context,
-                        project,
-                        permanent: true,
-                      ),
-                    );
-                }
-              },
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: 'rename',
-                  child: Text(
-                    CreativeStudioLocalizations.of(
-                      context,
-                    ).homeProjectRenameAction,
-                  ),
-                ),
-                if (project.status == ProjectStatus.trashed) ...[
-                  PopupMenuItem(
-                    value: 'purge',
-                    child: Text(
-                      CreativeStudioLocalizations.of(
-                        context,
-                      ).homeProjectDeletePermanentlyAction,
-                    ),
-                  ),
-                ] else ...[
-                  if (project.cloudOwnerId == null &&
-                      !project.isCollaborationRoom)
-                    PopupMenuItem(
-                      value: 'adopt',
-                      child: Text(
-                        CreativeStudioLocalizations.of(
+                      if (widget.onSelectDocument case final onSelect?) {
+                        unawaited(onSelect(context, tab));
+                      } else {
+                        GoRouter.maybeOf(
                           context,
-                        ).homeProjectAdoptAction,
-                      ),
+                        )?.go('/project/${Uri.encodeComponent(project.id)}');
+                      }
+                    },
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 32,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedContainer(
+                          key: isCurrentProject
+                              ? ValueKey(
+                                  'workspace-canvas-active-indicator-${project.id}',
+                                )
+                              : null,
+                          duration: AppMotion.durationFor(
+                            context,
+                            AppMotion.standard,
+                          ),
+                          curve: AppMotion.smoothCurve,
+                          width: 3,
+                          height: isCurrentProject ? 18 : 0,
+                          margin: const EdgeInsets.only(right: AppSpacing.sm),
+                          decoration: BoxDecoration(
+                            color: isCurrentProject
+                                ? tokens.accent
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                          ),
+                        ),
+                        Icon(
+                          leadingIcon,
+                          size: 18,
+                          color: isCurrentProject
+                              ? tokens.accent
+                              : tokens.textMuted,
+                        ),
+                      ],
                     ),
-                  PopupMenuItem(
-                    value: 'pin',
-                    child: Text(
-                      project.isPinned
-                          ? CreativeStudioLocalizations.of(
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Tooltip(
+                            message: project.name,
+                            child: Text(
+                              project.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    fontWeight: isCurrentProject
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: isCurrentProject
+                                        ? tokens.text
+                                        : tokens.text.withValues(alpha: 0.82),
+                                  ),
+                            ),
+                          ),
+                        ),
+                        if (isCurrentProject) ...[
+                          const SizedBox(width: AppSpacing.sm),
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: tokens.blueprintHighlight,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  UiMenuButton<String>(
+                    buttonKey: ValueKey(
+                      'workspace-canvas-actions-${project.id}',
+                    ),
+                    tooltip: 'Canvas actions',
+                    icon: LucideIcons.ellipsis,
+                    items: [
+                      UiMenuAction(
+                        value: 'rename',
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeProjectRenameAction,
+                        icon: LucideIcons.pencil,
+                      ),
+                      if (project.status == ProjectStatus.trashed)
+                        UiMenuAction(
+                          value: 'purge',
+                          label: CreativeStudioLocalizations.of(
+                            context,
+                          ).homeProjectDeletePermanentlyAction,
+                          icon: LucideIcons.trash2,
+                          destructive: true,
+                        )
+                      else ...[
+                        if (project.cloudOwnerId == null &&
+                            !project.isCollaborationRoom)
+                          UiMenuAction(
+                            value: 'adopt',
+                            label: CreativeStudioLocalizations.of(
                               context,
-                            ).homeProjectUnpinAction
-                          : CreativeStudioLocalizations.of(
+                            ).homeProjectAdoptAction,
+                            icon: LucideIcons.cloudUpload,
+                          ),
+                        UiMenuAction(
+                          value: 'pin',
+                          label: project.isPinned
+                              ? CreativeStudioLocalizations.of(
+                                  context,
+                                ).homeProjectUnpinAction
+                              : CreativeStudioLocalizations.of(
+                                  context,
+                                ).homeProjectPinAction,
+                          icon: project.isPinned
+                              ? LucideIcons.pin
+                              : LucideIcons.pin,
+                        ),
+                        if (project.status == ProjectStatus.active)
+                          UiMenuAction(
+                            value: 'archive',
+                            label: CreativeStudioLocalizations.of(
                               context,
-                            ).homeProjectPinAction,
-                    ),
-                  ),
-                  if (project.status == ProjectStatus.active)
-                    PopupMenuItem(
-                      value: 'archive',
-                      child: Text(
-                        CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectArchiveAction,
-                      ),
-                    ),
-                  if (project.status == ProjectStatus.archived)
-                    PopupMenuItem(
-                      key: ValueKey('workspace-canvas-restore-${project.id}'),
-                      value: 'restore',
-                      child: Text(
-                        CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectRestoreAction,
-                      ),
-                    ),
-                  PopupMenuItem(
-                    value: 'duplicate',
-                    child: Text(
-                      CreativeStudioLocalizations.of(
-                        context,
-                      ).homeProjectDuplicateAction,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'trash',
-                    child: Text(
-                      CreativeStudioLocalizations.of(
-                        context,
-                      ).homeProjectDeleteAction,
-                    ),
+                            ).homeProjectArchiveAction,
+                            icon: LucideIcons.archive,
+                          ),
+                        if (project.status == ProjectStatus.archived)
+                          UiMenuAction(
+                            key: ValueKey(
+                              'workspace-canvas-restore-${project.id}',
+                            ),
+                            value: 'restore',
+                            label: CreativeStudioLocalizations.of(
+                              context,
+                            ).homeProjectRestoreAction,
+                            icon: LucideIcons.archive,
+                          ),
+                        UiMenuAction(
+                          value: 'duplicate',
+                          label: CreativeStudioLocalizations.of(
+                            context,
+                          ).homeProjectDuplicateAction,
+                          icon: LucideIcons.copy,
+                        ),
+                        UiMenuAction(
+                          value: 'trash',
+                          label: CreativeStudioLocalizations.of(
+                            context,
+                          ).homeProjectDeleteAction,
+                          icon: LucideIcons.trash2,
+                          destructive: true,
+                          separatorBefore: true,
+                        ),
+                      ],
+                    ],
+                    onSelected: (action) {
+                      switch (action) {
+                        case 'adopt':
+                          if (canAdopt) {
+                            unawaited(
+                              _confirmWorkspaceCanvasAdoption(context, project),
+                            );
+                          }
+                        case 'rename':
+                          unawaited(_renameWorkspaceCanvas(context, project));
+                        case 'pin':
+                          unawaited(
+                            _runWorkspaceProjectAction(
+                              context,
+                              () => notifier.togglePinned(project.id),
+                              '${project.isPinned ? 'Unpinned' : 'Pinned'} Canvas',
+                            ),
+                          );
+                        case 'duplicate':
+                          unawaited(
+                            _runWorkspaceProjectAction(
+                              context,
+                              () => notifier.duplicateProject(project.id),
+                              'Canvas duplicated',
+                            ),
+                          );
+                        case 'archive':
+                          unawaited(
+                            _runWorkspaceProjectAction(
+                              context,
+                              () => notifier.archiveProject(project.id),
+                              'Canvas archived',
+                            ),
+                          );
+                        case 'restore':
+                          unawaited(
+                            _runWorkspaceProjectAction(
+                              context,
+                              () => notifier.restoreProject(project.id),
+                              'Canvas restored',
+                            ),
+                          );
+                        case 'trash':
+                          unawaited(
+                            _confirmWorkspaceCanvasDelete(context, project),
+                          );
+                        case 'purge':
+                          unawaited(
+                            _confirmWorkspaceCanvasDelete(
+                              context,
+                              project,
+                              permanent: true,
+                            ),
+                          );
+                      }
+                    },
                   ),
                 ],
-              ],
+              ),
             ),
-            onTap: project.status == ProjectStatus.trashed
-                ? null
-                : () {
-                    final tab = OpenDocumentTab(
-                      projectId: project.id,
-                      name: project.name,
-                    );
-                    if (widget.onSelectDocument case final onSelect?) {
-                      unawaited(onSelect(context, tab));
-                    } else {
-                      GoRouter.maybeOf(
-                        context,
-                      )?.go('/project/${Uri.encodeComponent(project.id)}');
-                    }
-                  },
           ),
         );
       },
@@ -2499,7 +3377,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                   ),
                   UiButton(
                     onPressed: () => Navigator.of(dialogContext).pop(true),
-                    prefix: const Icon(Icons.cloud_upload_outlined),
+                    prefix: const Icon(LucideIcons.cloudUpload),
                     child: Text(copy.homeProjectAdoptConfirm),
                   ),
                 ],
@@ -2718,6 +3596,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   Future<void> _openWorkspaceCaptureInbox(BuildContext context) async {
+    if (!_requireSignedInForFeature(context, 'Capture Inbox')) return;
     GoRouter.maybeOf(context)?.push('/capture');
   }
 
@@ -2779,6 +3658,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   void _focusAiComposer() {
     if (_collaborationReadOnly || !widget.services.enableAiStudio) return;
     if (!_showAiComposer) {
+      if (_activeDockedEditor != null) {
+        _closeDockedEditorPanel();
+      }
+      if (_usesCompactEditorLayout(context) ||
+          _aiPanelWouldCollapseVisiblePanels(context)) {
+        _panelController.setLayers(false);
+        _panelController.setInspector(false);
+        _panelController.setWorkspace(false);
+      }
       setState(() => _showAiComposer = true);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _showAiComposer) _aiPromptFocusNode.requestFocus();
@@ -2802,25 +3690,33 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     _panelController.setLayers(false);
     _panelController.setInspector(false);
     _panelController.setWorkspace(false);
+    if (_showAiComposer) {
+      _aiPromptFocusNode.unfocus();
+      setState(() => _showAiComposer = false);
+    }
   }
 
-  bool _handleKeyEvent(KeyEvent event) {
-    final focusedCanvas = FocusManager.instance.primaryFocus?.context
-        ?.findAncestorStateOfType<_CanvasEditorSurfaceState>();
-    if (focusedCanvas != this) return false;
+  KeyEventResult _handleFocusedCanvasKeyEvent(FocusNode node, KeyEvent event) =>
+      _handleKeyEvent(event) ? KeyEventResult.handled : KeyEventResult.ignored;
 
+  bool _handleKeyEvent(KeyEvent event) {
     final isDown = event is KeyDownEvent;
+    final isPressed = isDown || event is KeyRepeatEvent;
     if (event.logicalKey == LogicalKeyboardKey.altLeft ||
         event.logicalKey == LogicalKeyboardKey.altRight) {
-      if (_altPressed != isDown) {
-        setState(() => _altPressed = isDown);
+      if (_altPressed != isPressed) {
+        setState(() => _altPressed = isPressed);
       }
       return false;
     }
 
-    if (!isDown) return false;
-    if (_hasEditableFocus()) return false;
-
+    final isArrowRepeat =
+        event is KeyRepeatEvent &&
+        (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+            event.logicalKey == LogicalKeyboardKey.arrowRight ||
+            event.logicalKey == LogicalKeyboardKey.arrowUp ||
+            event.logicalKey == LogicalKeyboardKey.arrowDown);
+    if (!isDown && !isArrowRepeat) return false;
     final ctrl = HardwareKeyboard.instance.isControlPressed;
     final meta = HardwareKeyboard.instance.isMetaPressed;
     final primaryModifier = ctrl || meta;
@@ -2828,11 +3724,74 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     final alt = HardwareKeyboard.instance.isAltPressed;
     final key = event.logicalKey;
 
-    if (!primaryModifier && !shift) {
-      final tool = _toolForShortcut(key);
-      if (tool != null) {
-        ref.read(activeToolProvider.notifier).setTool(tool);
-        return true;
+    if (key == LogicalKeyboardKey.escape && _activeDockedEditor != null) {
+      unawaited(_dockController.maybeClose());
+      return true;
+    }
+    if (primaryModifier &&
+        !alt &&
+        _hasEditableFocus() &&
+        _handleInlineTextFormatShortcut(key)) {
+      return true;
+    }
+    if (_hasEditableFocus()) return false;
+
+    if (!primaryModifier &&
+        !alt &&
+        !shift &&
+        (key == LogicalKeyboardKey.tab || key == LogicalKeyboardKey.enter) &&
+        _handleMindMapKey(key)) {
+      return true;
+    }
+
+    if (!primaryModifier && !alt && !shift && key == LogicalKeyboardKey.f2) {
+      _openCanvasCommandPalette();
+      return true;
+    }
+    if (!primaryModifier && !alt && !shift && key == LogicalKeyboardKey.slash) {
+      _openSearchDialog();
+      return true;
+    }
+    if (!primaryModifier &&
+        !alt &&
+        shift &&
+        (key == LogicalKeyboardKey.slash ||
+            key == LogicalKeyboardKey.question)) {
+      _openShortcutHelp();
+      return true;
+    }
+    if (primaryModifier && shift && key == LogicalKeyboardKey.backslash) {
+      _toggleCanvasFocusMode();
+      return true;
+    }
+    if (!primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyR) {
+      ref
+          .read(canvasPrecisionProvider(widget.projectId).notifier)
+          .toggleRulers();
+      return true;
+    }
+    if (!primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyD) {
+      ref.read(activeToolProvider.notifier).setTool(CanvasTool.highlight);
+      return true;
+    }
+    if (!primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyK) {
+      ref.read(activeToolProvider.notifier).setTool(CanvasTool.laser);
+      return true;
+    }
+
+    if (!primaryModifier && !shift && !alt) {
+      final precision = ref.read(canvasPrecisionProvider(widget.projectId));
+      if (precision.singleCharacterShortcutsEnabled) {
+        if (key == LogicalKeyboardKey.keyQ) {
+          final current = ref.read(isToolLockedProvider);
+          ref.read(isToolLockedProvider.notifier).state = !current;
+          return true;
+        }
+        final tool = _toolForShortcut(key);
+        if (tool != null) {
+          ref.read(activeToolProvider.notifier).setTool(tool);
+          return true;
+        }
       }
     }
 
@@ -2858,6 +3817,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
     if (primaryModifier && key == LogicalKeyboardKey.keyY) {
       ref.read(documentNodesProvider.notifier).redo();
+      return true;
+    }
+    if (primaryModifier && !shift && !alt && key == LogicalKeyboardKey.keyA) {
+      _selectAllOnActivePage();
       return true;
     }
     if (primaryModifier && !alt && !shift && key == LogicalKeyboardKey.keyK) {
@@ -2923,7 +3886,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       _openSearchDialog();
       return true;
     }
-    if (!ctrl &&
+    if (primaryModifier &&
+        (key == LogicalKeyboardKey.equal ||
+            key == LogicalKeyboardKey.add ||
+            key == LogicalKeyboardKey.numpadAdd)) {
+      _adjustCanvasZoom(1.1);
+      return true;
+    }
+    if (primaryModifier &&
+        (key == LogicalKeyboardKey.minus ||
+            key == LogicalKeyboardKey.numpadSubtract)) {
+      _adjustCanvasZoom(0.9);
+      return true;
+    }
+    if (primaryModifier &&
+        (key == LogicalKeyboardKey.digit0 ||
+            key == LogicalKeyboardKey.numpad0)) {
+      _resetCanvasZoom();
+      return true;
+    }
+    if (!primaryModifier &&
+        !alt &&
         (key == LogicalKeyboardKey.delete ||
             key == LogicalKeyboardKey.backspace)) {
       final ids = ref.read(selectionProvider).toList();
@@ -2944,25 +3927,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         if (edgeIds.isNotEmpty) {
           ref.read(documentNodesProvider.notifier).deleteEdges(edgeIds);
         }
+        if (nodeIds.isNotEmpty) _reflowMindMap();
         ref.read(selectionProvider.notifier).clear();
       }
       return true;
     }
-    if (ctrl && key == LogicalKeyboardKey.bracketRight) {
+    if (primaryModifier && !alt && key == LogicalKeyboardKey.bracketRight) {
       final ids = ref.read(selectionProvider).toList();
       if (ids.length == 1) {
         ref.read(documentNodesProvider.notifier).bringForward(ids.first);
       }
       return true;
     }
-    if (ctrl && key == LogicalKeyboardKey.bracketLeft) {
+    if (primaryModifier && !alt && key == LogicalKeyboardKey.bracketLeft) {
       final ids = ref.read(selectionProvider).toList();
       if (ids.length == 1) {
         ref.read(documentNodesProvider.notifier).sendBackward(ids.first);
       }
       return true;
     }
-    if (ctrl && shift && key == LogicalKeyboardKey.keyG) {
+    if (primaryModifier && !alt && shift && key == LogicalKeyboardKey.keyG) {
       final ids = ref.read(selectionProvider).toList();
       final nodes = ref.read(documentNodesProvider);
       for (final id in ids) {
@@ -2978,7 +3962,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       }
       return true;
     }
-    if (ctrl && !shift && key == LogicalKeyboardKey.keyG) {
+    if (primaryModifier && !alt && !shift && key == LogicalKeyboardKey.keyG) {
       final ids = ref.read(selectionProvider).toList();
       if (ids.length > 1) {
         final groupId = ref
@@ -2991,6 +3975,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return true;
     }
     if (key == LogicalKeyboardKey.escape) {
+      if (_activeDockedEditor != null) {
+        unawaited(_dockController.maybeClose());
+        return true;
+      }
       if (_connectorEditEdgeId != null) {
         _cancelConnectorEdit();
       } else if (_activePenPoints.isNotEmpty) {
@@ -2998,6 +3986,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       } else if (_connectorSourceNodeId != null) {
         setState(() => _connectorSourceNodeId = null);
       } else {
+        if (UiDockedPanelScope.isDockedOf(context) &&
+            ref.read(activeToolProvider) == CanvasTool.select &&
+            ref.read(selectionProvider).isEmpty) {
+          return false;
+        }
         ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
         ref.read(selectionProvider.notifier).clear();
       }
@@ -3006,6 +3999,222 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (key == LogicalKeyboardKey.enter && _activePenPoints.isNotEmpty) {
       _finalizePenPath(isClosed: false);
       return true;
+    }
+    return false;
+  }
+
+  bool _handleMindMapKey(LogicalKeyboardKey key) {
+    if (_collaborationReadOnly) return false;
+    final action = mindMapKeyAction(key);
+    if (action == null) return false;
+    final selected = ref.read(selectionProvider);
+    if (selected.length != 1) return false;
+    final nodes = ref.read(documentNodesProvider);
+    final current = nodes
+        .where((node) => node.id == selected.single)
+        .firstOrNull;
+    if (current == null || current.locked) {
+      return false;
+    }
+    if (current.type == NodeType.mindMapNode &&
+        current.payload is MindMapNodePayload) {
+      final isChild = action == MindMapKeyAction.addChild;
+      final nextZIndex =
+          nodes.fold<int>(0, (maxZ, node) => math.max(maxZ, node.zIndex)) + 1;
+      final created = isChild
+          ? diagrams_mind_map.MindMapLayoutEngine.createChildNode(
+              parent: current,
+              existingNodes: nodes,
+              nextZIndex: nextZIndex,
+            )
+          : diagrams_mind_map.MindMapLayoutEngine.createSiblingNode(
+              selected: current,
+              existingNodes: nodes,
+              nextZIndex: nextZIndex,
+            );
+      if (created == null) return false;
+
+      final payload = current.payload as MindMapNodePayload;
+      final rootId = payload.rootMindMapNodeId ?? current.id;
+      final nodesNotifier = ref.read(documentNodesProvider.notifier);
+      nodesNotifier.beginTransaction(
+        name: isChild ? 'Add mind map child' : 'Add mind map sibling',
+      );
+      nodesNotifier.executeCommand(
+        CreateNodesCommand(nodes: [created.node], edges: [created.edge]),
+      );
+      final latestNodes = ref.read(documentNodesProvider);
+      final layout = diagrams_mind_map.MindMapLayoutEngine.computeTreeLayout(
+        rootId: rootId,
+        allNodes: latestNodes,
+      );
+      if (layout.isNotEmpty) {
+        nodesNotifier.updateNodes(
+          latestNodes.where((node) => layout.containsKey(node.id)).map((node) {
+            final position = layout[node.id]!;
+            return node.copyWith(x: position.dx, y: position.dy);
+          }),
+          historyName: 'Reflow mind map',
+        );
+      }
+      nodesNotifier.commitTransaction();
+      ref.read(selectionProvider.notifier).select(created.node.id);
+      _canvasKeyboardFocusNode.requestFocus();
+      return true;
+    }
+    if (current.type != NodeType.mindMap ||
+        current.payload is! MindMapPayload) {
+      return false;
+    }
+    final currentPayload = current.payload as MindMapPayload;
+    final isChild = action == MindMapKeyAction.addChild;
+    final parentId = isChild ? current.id : currentPayload.parentNodeId;
+    final isRootSibling = !isChild && parentId == null;
+    final siblings = nodes.where(
+      (node) =>
+          node.type == NodeType.mindMap &&
+          node.payload is MindMapPayload &&
+          (node.payload as MindMapPayload).parentNodeId == parentId,
+    );
+    final order = siblings.fold<int>(
+      -1,
+      (maxOrder, node) =>
+          math.max(maxOrder, (node.payload as MindMapPayload).order),
+    );
+    final id = const Uuid().v4();
+    final created = CanvasNode(
+      id: id,
+      type: NodeType.mindMap,
+      x: current.x,
+      y: isRootSibling
+          ? current.y + current.height + const MindMapLayoutEngine().verticalGap
+          : current.y,
+      width: current.width,
+      height: current.height,
+      payload: MindMapPayload(
+        text: '',
+        parentNodeId: parentId,
+        order: order + 1,
+      ),
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(
+      name: isChild ? 'Add mind map child' : 'Add mind map sibling',
+    );
+    nodesNotifier.addNode(created);
+    final addedEdges = _reflowMindMap();
+    if (addedEdges.isNotEmpty) {
+      nodesNotifier.executeCommand(CreateNodesCommand(edges: addedEdges));
+    }
+    nodesNotifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(id);
+    _canvasKeyboardFocusNode.requestFocus();
+    return true;
+  }
+
+  List<CanvasEdge> _reflowMindMap() {
+    final allNodes = ref.read(documentNodesProvider);
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(allNodes, pageId);
+    final layout = const MindMapLayoutEngine().layout(pageNodes);
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(
+          allNodes.where((node) => layout.containsKey(node.id)).map((node) {
+            final position = layout[node.id]!;
+            return node.copyWith(x: position.dx, y: position.dy);
+          }),
+          historyName: 'Reflow mind map',
+        );
+    final latestNodes = ref.read(documentNodesProvider);
+    final latestPageNodes = CanvasNavigationMath.nodesForPage(
+      latestNodes,
+      pageId,
+    );
+    final edges = ref.read(documentEdgesProvider);
+    final mindMapEdges = const MindMapLayoutEngine().connectors(
+      latestPageNodes,
+    );
+    final nodesById = {for (final node in latestNodes) node.id: node};
+    bool belongsToActivePage(CanvasEdge edge) {
+      if (pageId == null) return true;
+      final endpointIds = [
+        edge.sourceNodeId,
+        edge.targetNodeId,
+      ].whereType<String>().toList(growable: false);
+      final endpointNodes = endpointIds
+          .map((id) => nodesById[id])
+          .whereType<CanvasNode>()
+          .toList(growable: false);
+      if (endpointNodes.isEmpty) return false;
+      final scopedPageIds = endpointNodes
+          .map((node) => node.pageId)
+          .whereType<String>()
+          .toSet();
+      return scopedPageIds.isEmpty || scopedPageIds.every((id) => id == pageId);
+    }
+
+    final replacedPageEdges = edges
+        .where(
+          (edge) => edge.id.startsWith('mindmap:') && belongsToActivePage(edge),
+        )
+        .map((edge) => edge.id)
+        .toSet();
+    final previousEdgeIds = edges.map((edge) => edge.id).toSet();
+    final addedEdges = mindMapEdges
+        .where((edge) => !previousEdgeIds.contains(edge.id))
+        .toList(growable: false);
+    ref.read(documentEdgesProvider.notifier).setEdges([
+      ...edges.where((edge) => !replacedPageEdges.contains(edge.id)),
+      ...mindMapEdges,
+    ]);
+    return addedEdges;
+  }
+
+  bool _handleInlineTextFormatShortcut(LogicalKeyboardKey key) {
+    final nodeId = _editingNodeId;
+    if (_collaborationReadOnly || nodeId == null || _editingFrameLabel) {
+      return false;
+    }
+    final node = ref
+        .read(documentNodesProvider)
+        .where((candidate) => candidate.id == nodeId)
+        .firstOrNull;
+    if (node == null || node.payload is! TextPayload) return false;
+
+    switch (key) {
+      case LogicalKeyboardKey.keyB:
+        _applyFormattingToRichTextOrNode(
+          node,
+          formatType: 'bold',
+          nodeFallback: (payload) => payload.copyWith(
+            fontWeight:
+                payload.fontWeight == FontWeight.bold ||
+                    payload.fontWeight == FontWeight.w900
+                ? FontWeight.normal
+                : FontWeight.bold,
+          ),
+        );
+        return true;
+      case LogicalKeyboardKey.keyI:
+        _applyFormattingToRichTextOrNode(
+          node,
+          formatType: 'italic',
+          nodeFallback: (payload) => payload.copyWith(
+            fontStyle: payload.fontStyle == FontStyle.italic
+                ? FontStyle.normal
+                : FontStyle.italic,
+          ),
+        );
+        return true;
+      case LogicalKeyboardKey.keyU:
+        _applyFormattingToRichTextOrNode(
+          node,
+          formatType: 'underline',
+          nodeFallback: (payload) =>
+              payload.copyWith(underline: !payload.underline),
+        );
+        return true;
     }
     return false;
   }
@@ -3024,7 +4233,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (key == LogicalKeyboardKey.keyL) return CanvasTool.line;
     if (key == LogicalKeyboardKey.keyA) return CanvasTool.arrow;
     if (key == LogicalKeyboardKey.keyC) return CanvasTool.connector;
-    if (key == LogicalKeyboardKey.keyB) return CanvasTool.brush;
+    if (key == LogicalKeyboardKey.keyB || key == LogicalKeyboardKey.keyD) {
+      return CanvasTool.brush;
+    }
+    if (key == LogicalKeyboardKey.keyE) return CanvasTool.eraser;
+    if (key == LogicalKeyboardKey.keyZ) return CanvasTool.zoom;
     if (key == LogicalKeyboardKey.keyP) return CanvasTool.pen;
     if (key == LogicalKeyboardKey.keyT) return CanvasTool.text;
     if (key == LogicalKeyboardKey.keyN) return CanvasTool.stickyNote;
@@ -3033,136 +4246,112 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (key == LogicalKeyboardKey.keyU) return CanvasTool.columnContainer;
     if (key == LogicalKeyboardKey.keyK) return CanvasTool.component;
     if (key == LogicalKeyboardKey.keyI) return CanvasTool.image;
-    if (key == LogicalKeyboardKey.keyM) return CanvasTool.comment;
+    if (key == LogicalKeyboardKey.keyM && _isSignedIn) {
+      return CanvasTool.comment;
+    }
     return null;
   }
 
   List<UiMenuAction<String>> _buildSettingsMenuItems({
-    required ThemeMode themeMode,
+    required AppColorTheme colorTheme,
     required CanvasPanelPreferences panelPreferences,
+    required bool isSignedIn,
   }) => [
     if (!_collaborationReadOnly)
       const UiMenuAction(
         value: 'import',
-        icon: Icons.input_outlined,
+        icon: LucideIcons.arrowRight,
         label: 'Import Diagram / JSON',
+        sectionTitleBefore: 'PROJECT & PRESENTATION',
       ),
     if (!_collaborationReadOnly)
       const UiMenuAction(
         value: 'board_history',
-        icon: Icons.history,
+        icon: LucideIcons.clock,
         label: 'Board History',
       ),
-    const UiMenuAction(
+    UiMenuAction(
       value: 'presentation',
-      icon: Icons.play_circle_outline,
+      icon: LucideIcons.circlePlay,
       label: 'Play Presentation Mode',
+      sectionTitleBefore: _collaborationReadOnly
+          ? 'PROJECT & PRESENTATION'
+          : null,
     ),
-    const UiMenuAction(
-      value: 'presentation_remote_host',
-      icon: Icons.slideshow_outlined,
-      label: 'Join Presenter Remote',
-    ),
-    const UiMenuAction(
-      value: 'presentation_remote_controller',
-      icon: Icons.settings_remote_outlined,
-      label: 'Remote Presenter Controller',
-    ),
-    if (!_collaborationReadOnly)
+    if (isSignedIn)
+      const UiMenuAction(
+        value: 'presentation_remote_host',
+        icon: LucideIcons.squarePlay,
+        label: 'Join Presenter Remote',
+      ),
+    if (isSignedIn)
+      const UiMenuAction(
+        value: 'presentation_remote_controller',
+        icon: LucideIcons.settings,
+        label: 'Remote Presenter Controller',
+      ),
+    if (isSignedIn && !_collaborationReadOnly)
       const UiMenuAction(
         value: 'publish_snapshot',
-        icon: Icons.publish_outlined,
+        icon: LucideIcons.circleArrowUp,
         label: 'Publish Snapshot',
       ),
-    const UiMenuAction(
-      value: 'review_workflow',
-      icon: Icons.rate_review_outlined,
-      label: 'Review & Handoff',
-    ),
+    if (isSignedIn)
+      const UiMenuAction(
+        value: 'review_workflow',
+        icon: LucideIcons.messageSquareText,
+        label: 'Review & Handoff',
+      ),
     const UiMenuAction(
       value: 'quick_capture',
-      icon: Icons.bolt_outlined,
+      icon: LucideIcons.zap,
       label: 'Quick Capture (Ctrl/Cmd+K)',
+      separatorBefore: true,
+      sectionTitleBefore: 'TOOLS & ASSETS',
     ),
     const UiMenuAction(
       value: 'asset_library',
-      icon: Icons.perm_media_outlined,
+      icon: LucideIcons.images,
       label: 'Asset Library',
     ),
     const UiMenuAction(
       value: 'design_tokens',
-      icon: Icons.toll_outlined,
+      icon: LucideIcons.grip,
       label: 'Design Tokens',
     ),
     const UiMenuAction(
       value: 'component_library',
-      icon: Icons.widgets_outlined,
+      icon: LucideIcons.box,
       label: 'Component Library',
     ),
     const UiMenuAction(
       value: 'flowchart',
-      icon: Icons.account_tree_outlined,
+      icon: LucideIcons.gitBranch,
       label: 'Insert Flowchart Template',
     ),
     if (!_collaborationReadOnly)
       const UiMenuAction(
         value: 'save_selection_template',
-        icon: Icons.bookmark_add_outlined,
+        icon: LucideIcons.bookmark,
         label: 'Save Selection as Template',
       ),
-    if (!_collaborationReadOnly) ...[
-      UiMenuAction(
-        value: 'workspace',
-        icon: Icons.folder_open_outlined,
+    UiMenuAction(
+      value: 'workspace',
+      icon: LucideIcons.folderOpen,
+      label: 'Workspace',
+      separatorBefore: true,
+      sectionTitleBefore: 'PANELS',
+      suffix: PanelVisibilityToggle(
+        id: 'workspace',
         label: 'Workspace',
-        suffix: PanelVisibilityToggle(
-          id: 'workspace',
-          label: 'Workspace',
-          enabled: panelPreferences.showWorkspaceButton,
-          onChanged: _setWorkspaceButtonEnabled,
-        ),
-        rowInteractive: false,
+        enabled: panelPreferences.showWorkspaceButton,
+        onChanged: _setWorkspaceButtonEnabled,
       ),
-      UiMenuAction(
-        value: 'layers',
-        icon: Icons.layers_outlined,
-        label: 'Layers',
-        suffix: PanelVisibilityToggle(
-          id: 'layers',
-          label: 'Layers',
-          enabled: panelPreferences.showLayersButton,
-          onChanged: _setLayersButtonEnabled,
-        ),
-        rowInteractive: false,
-      ),
-      UiMenuAction(
-        value: 'inspector',
-        icon: Icons.tune_outlined,
-        label: 'Inspector',
-        suffix: PanelVisibilityToggle(
-          id: 'inspector',
-          label: 'Inspector',
-          enabled: panelPreferences.showInspectorButton,
-          onChanged: _setInspectorButtonEnabled,
-        ),
-        rowInteractive: false,
-      ),
-    ] else
-      UiMenuAction(
-        value: 'workspace',
-        icon: Icons.folder_open_outlined,
-        label: 'Workspace',
-        suffix: PanelVisibilityToggle(
-          id: 'workspace',
-          label: 'Workspace',
-          enabled: panelPreferences.showWorkspaceButton,
-          onChanged: _setWorkspaceButtonEnabled,
-        ),
-        rowInteractive: false,
-      ),
+      rowInteractive: false,
+    ),
     UiMenuAction(
       value: 'layers',
-      icon: Icons.layers_outlined,
+      icon: LucideIcons.layers,
       label: 'Layers',
       suffix: PanelVisibilityToggle(
         id: 'layers',
@@ -3173,39 +4362,57 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       rowInteractive: false,
     ),
     UiMenuAction(
-      value: 'theme',
-      icon: switch (themeMode) {
-        ThemeMode.system => Icons.brightness_auto_outlined,
-        ThemeMode.light => Icons.light_mode_outlined,
-        ThemeMode.dark => Icons.dark_mode_outlined,
-      },
-      label: 'Theme: ${themeModeLabel(themeMode)}',
+      value: 'toggle_rulers',
+      icon: LucideIcons.slidersHorizontal,
+      label: ref.read(canvasPrecisionProvider(widget.projectId)).rulersVisible
+          ? 'Hide Rulers (Shift+R)'
+          : 'Show Rulers (Shift+R)',
+      separatorBefore: true,
     ),
     const UiMenuAction(
-      value: 'capture_inbox',
-      icon: Icons.inbox_outlined,
-      label: 'Capture Inbox',
+      value: 'rulers_settings',
+      icon: LucideIcons.grid3x3,
+      label: 'Rulers, Grid & Guides...',
     ),
+    const UiMenuAction(
+      value: 'theme',
+      sectionTitleBefore: 'PREFERENCES & HELP',
+      rowInteractive: false,
+      child: AppColorThemeHoverRow(),
+    ),
+    UiMenuAction(
+      value: 'app_settings',
+      icon: LucideIcons.settings,
+      label: CreativeStudioLocalizations.of(context).settingsTitle,
+    ),
+    if (isSignedIn)
+      const UiMenuAction(
+        value: 'capture_inbox',
+        icon: LucideIcons.inbox,
+        label: 'Capture Inbox',
+      ),
     const UiMenuAction(
       value: 'onboarding',
-      icon: Icons.school_outlined,
+      icon: LucideIcons.book,
       label: 'Resume quick start',
     ),
     const UiMenuAction(
       value: 'backend',
-      icon: Icons.settings_ethernet,
+      icon: LucideIcons.settings,
       label: 'Backend & Live Integrations',
     ),
-    const UiMenuAction(
-      value: 'collaboration_profile',
-      icon: Icons.account_circle_outlined,
-      label: 'Edit Collaboration Profile',
-    ),
-    const UiMenuAction(
-      value: 'governance',
-      icon: Icons.accessibility_new_outlined,
-      label: 'Workspace Governance',
-    ),
+    if (isSignedIn)
+      const UiMenuAction(
+        value: 'collaboration_profile',
+        icon: LucideIcons.circleUser,
+        label: 'Edit Collaboration Profile',
+      ),
+    if (isSignedIn)
+      const UiMenuAction(
+        value: 'governance',
+        icon: LucideIcons.circleUser,
+        label: 'Workspace Governance',
+      ),
   ];
 
   Future<void> _applyOwnedImport(ImportResult result) async {
@@ -3267,64 +4474,49 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
   }
 
-  void _returnToDashboard() {
-    if (!mounted) return;
-    final openLibrary = widget.onOpenProjectLibrary;
-    if (openLibrary != null) {
-      unawaited(openLibrary(context));
-      return;
-    }
-    GoRouter.maybeOf(context)?.go('/');
-  }
-
   Widget _buildDocumentTitle(BuildContext context, AppTokens tokens) {
-    if (_editingDocumentTitle) {
-      return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 320),
-        child: TapRegion(
-          groupId: 'document_title_editor',
-          onTapOutside: (_) => _commitDocumentTitle(),
-          child: Shortcuts(
-            shortcuts: const <ShortcutActivator, Intent>{
-              SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
-            },
-            child: Actions(
-              actions: <Type, Action<Intent>>{
-                DismissIntent: CallbackAction<DismissIntent>(
-                  onInvoke: (_) {
-                    _cancelDocumentTitleEdit();
-                    return null;
-                  },
-                ),
-              },
-              child: UiTextField(
-                key: const ValueKey('canvas-document-title-editor'),
-                controller: _documentTitleController,
-                focusNode: _documentTitleFocusNode,
-                autofocus: true,
-                maxLines: 1,
-                textInputAction: TextInputAction.done,
-                hint: 'Document title',
-                onSubmitted: (_) => _commitDocumentTitle(),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
+    final overlay = UiOverlayHeaderScope.maybeOf(context);
+    final defaultTextStyle = DefaultTextStyle.of(context);
+    final titleStyle = defaultTextStyle.style.merge(
+      Theme.of(context).textTheme.bodySmall!.copyWith(
+        color: overlay?.foreground ?? tokens.text,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+    final textScaler = MediaQuery.textScalerOf(context);
     final canRename =
         !_collaborationReadOnly && widget.onProjectNameChanged != null;
+    final titlePainter = TextPainter(
+      text: TextSpan(text: _documentTitle, style: titleStyle),
+      textAlign: defaultTextStyle.textAlign ?? TextAlign.start,
+      textDirection: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+      textScaler: textScaler,
+      maxLines: 1,
+      ellipsis: '\u2026',
+      textWidthBasis: TextWidthBasis.longestLine,
+      textHeightBehavior: defaultTextStyle.textHeightBehavior,
+    )..layout(maxWidth: 260);
+    final titleWidth = titlePainter.width.clamp(1.0, 260.0).toDouble();
+    final titleHeight = titlePainter.height
+        .clamp(1.0, double.infinity)
+        .toDouble();
+    titlePainter.dispose();
+
     return Semantics(
-      button: canRename,
+      key: const ValueKey('canvas-document-title-target'),
+      button: canRename && !_editingDocumentTitle,
       label: canRename
           ? 'Rename document title: $_documentTitle'
           : _documentTitle,
-      hint: canRename ? 'Double tap to edit document title' : null,
+      hint: canRename && !_editingDocumentTitle
+          ? 'Double tap to edit document title'
+          : null,
       child: GestureDetector(
-        key: const ValueKey('canvas-document-title-target'),
         behavior: HitTestBehavior.opaque,
-        onTap: canRename ? _startDocumentTitleEdit : null,
+        onTap: canRename && !_editingDocumentTitle
+            ? _startDocumentTitleEdit
+            : null,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             minHeight: AppControlSize.minimumHitTarget,
@@ -3333,13 +4525,89 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           child: Align(
             alignment: Alignment.centerLeft,
             widthFactor: 1,
-            child: Text(
-              _documentTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                color: tokens.text,
-                fontWeight: FontWeight.w700,
+            child: SizedBox(
+              width: titleWidth,
+              height: titleHeight,
+              child: Stack(
+                fit: StackFit.expand,
+                alignment: Alignment.centerLeft,
+                children: [
+                  TapRegion(
+                    groupId: 'document_title_editor',
+                    onTapOutside: _editingDocumentTitle
+                        ? (_) => _commitDocumentTitle()
+                        : null,
+                    child: Shortcuts(
+                      shortcuts: const <ShortcutActivator, Intent>{
+                        SingleActivator(LogicalKeyboardKey.escape):
+                            DismissIntent(),
+                      },
+                      child: Actions(
+                        actions: <Type, Action<Intent>>{
+                          DismissIntent: CallbackAction<DismissIntent>(
+                            onInvoke: (_) {
+                              _cancelDocumentTitleEdit();
+                              return null;
+                            },
+                          ),
+                        },
+                        child: TextField(
+                          key: const ValueKey('canvas-document-title-editor'),
+                          controller: _documentTitleController,
+                          focusNode: _documentTitleFocusNode,
+                          readOnly: !canRename || !_editingDocumentTitle,
+                          enableInteractiveSelection: _editingDocumentTitle,
+                          showCursor: _editingDocumentTitle,
+                          autofocus: _editingDocumentTitle,
+                          maxLines: 1,
+                          textInputAction: TextInputAction.done,
+                          textAlignVertical: TextAlignVertical.center,
+                          style: titleStyle.copyWith(color: Colors.transparent),
+                          cursorColor: overlay?.foreground ?? tokens.text,
+                          cursorHeight: textScaler.scale(
+                            titleStyle.fontSize ?? titleHeight,
+                          ),
+                          decoration: InputDecoration.collapsed(
+                            hintText: 'Document title',
+                            hintStyle: titleStyle.copyWith(
+                              color: Colors.transparent,
+                            ),
+                          ),
+                          onTap: canRename && !_editingDocumentTitle
+                              ? _startDocumentTitleEdit
+                              : null,
+                          onSubmitted: _editingDocumentTitle
+                              ? (_) => _commitDocumentTitle()
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
+                  ExcludeSemantics(
+                    child: IgnorePointer(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _documentTitleController,
+                          builder: (context, value, _) => RichText(
+                            text: TextSpan(text: value.text, style: titleStyle),
+                            textAlign:
+                                defaultTextStyle.textAlign ?? TextAlign.start,
+                            textDirection: Directionality.of(context),
+                            locale: Localizations.maybeLocaleOf(context),
+                            textScaler: textScaler,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            softWrap: defaultTextStyle.softWrap,
+                            textWidthBasis: defaultTextStyle.textWidthBasis,
+                            textHeightBehavior:
+                                defaultTextStyle.textHeightBehavior,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -3373,6 +4641,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   void _cancelDocumentTitleEdit() {
     if (!_editingDocumentTitle) return;
     _documentTitleController.text = _documentTitle;
+    _documentTitleFocusNode.unfocus();
     setState(() => _editingDocumentTitle = false);
   }
 
@@ -3399,6 +4668,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       final saved = await callback(nextTitle);
       if (!mounted) return;
       if (!saved) {
+        _documentTitleFocusNode.unfocus();
         setState(() {
           _documentTitleController.text = previousTitle;
           _editingDocumentTitle = false;
@@ -3410,6 +4680,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           .read(openDocumentTabsProvider.notifier)
           .rename(widget.projectId, nextTitle);
       if (!mounted) return;
+      _documentTitleFocusNode.unfocus();
       setState(() {
         _documentTitle = nextTitle;
         _documentTitleController.text = nextTitle;
@@ -3418,6 +4689,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       });
     } catch (error) {
       if (!mounted) return;
+      _documentTitleFocusNode.unfocus();
       setState(() {
         _documentTitleController.text = previousTitle;
         _editingDocumentTitle = false;
@@ -3443,12 +4715,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         initialDocument: _currentCanvasDocument(),
         userId: _localUserId,
         userName: displayName,
-        userColor: AppTheme.braunOrange,
+        userColor: AppTokens.light.selection,
         initialComments: ref.read(
           collaborationCommentsProvider(_projectionScope),
         ),
         role: widget.collaborationRole ?? CollaborationRole.viewer,
         readOnly: widget.readOnly,
+        requireExistingRoom:
+            widget.collaborationRole == null && !widget.readOnly,
       ),
     );
   }
@@ -3517,20 +4791,52 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   void _persistComment(CanvasComment comment) {
     if (!_collaborationCanComment) return;
     final session = _collaborationSession;
-    if (session != null) {
+    if (session != null && session.isStarted) {
       session.upsertComment(comment);
       return;
     }
     final sync = ref.read(supabaseSyncServiceProvider);
     if (sync.isConfigured) {
-      unawaited(sync.syncComment(comment, widget.projectId));
+      unawaited(_syncCommentSafely(comment, sync));
+    }
+  }
+
+  Future<void> _syncCommentSafely(
+    CanvasComment comment,
+    SupabaseSyncService sync,
+  ) async {
+    try {
+      await sync.syncComment(comment, widget.projectId);
+      _commentSyncWarningShown = false;
+    } catch (error) {
+      if (!mounted || _commentSyncWarningShown) return;
+      _commentSyncWarningShown = true;
+      final errorText = error.toString();
+      final schemaIsOutdated =
+          errorText.contains('PGRST204') || errorText.contains('card_offset_x');
+      final accessDenied =
+          errorText.contains('42501') ||
+          errorText.contains('row-level security policy');
+      showUiToast(
+        context,
+        schemaIsOutdated
+            ? 'Skema comment Supabase belum diperbarui. Terapkan migration 20261130120000_add_comment_pin_appearance.sql.'
+            : accessDenied
+            ? 'Comment belum tersinkron. Pastikan proyek sudah diadopsi ke cloud dan akun memiliki izin berkomentar.'
+            : 'Comment belum tersinkron ke Supabase. Periksa koneksi lalu coba lagi.',
+        variant: UiToastVariant.error,
+        duration: const Duration(seconds: 7),
+      );
     }
   }
 
   void _updateCommentMetadata(CanvasComment previous, CanvasComment updated) {
+    if (previous.isPinned != updated.isPinned) {
+      _pinnedCommentPanelAnchors.remove(previous.id);
+    }
     if (!_collaborationCanComment || previous.id != updated.id) return;
     final session = _collaborationSession;
-    if (session != null) {
+    if (session != null && session.isStarted) {
       session.upsertComment(updated);
       return;
     }
@@ -3538,6 +4844,176 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         .read(collaborationCommentsProvider(_projectionScope).notifier)
         .upsertComment(updated);
     _persistComment(updated);
+  }
+
+  void _showCommentPreview(String commentId) {
+    _commentHoverDismissTimer?.cancel();
+    if (!mounted || _hoveredCommentId == commentId) return;
+    setState(() => _hoveredCommentId = commentId);
+  }
+
+  void _scheduleCommentPreviewDismiss(String commentId) {
+    _commentHoverDismissTimer?.cancel();
+    _commentHoverDismissTimer = Timer(const Duration(milliseconds: 320), () {
+      if (!mounted || _hoveredCommentId != commentId) return;
+      setState(() => _hoveredCommentId = null);
+    });
+  }
+
+  void _openCommentThread(CanvasComment comment) {
+    _commentHoverDismissTimer?.cancel();
+    setState(() {
+      _focusedCommentId = comment.id;
+    });
+  }
+
+  void _dismissCommentThread(CanvasComment anchor) {
+    final thread = ref
+        .read(collaborationCommentsProvider(_projectionScope))
+        .where(
+          (comment) => comment.feedbackThreadKey == anchor.feedbackThreadKey,
+        )
+        .toList(growable: false);
+    final clearFocus = thread.any((comment) => comment.id == _focusedCommentId);
+    final clearDraft = thread.any((comment) => comment.id == _feedbackNodeId);
+    final clearHover = _hoveredCommentId == anchor.id;
+    if (!clearFocus && !clearDraft && !clearHover) return;
+
+    _commentHoverDismissTimer?.cancel();
+    setState(() {
+      if (clearFocus) _focusedCommentId = null;
+      if (clearDraft) _feedbackNodeId = null;
+      if (clearHover) _hoveredCommentId = null;
+    });
+  }
+
+  Offset _commentAnchorWorld(CanvasComment comment, List<CanvasNode> nodes) {
+    final nodeId = comment.nodeId;
+    final node = nodeId == null
+        ? null
+        : nodes.where((candidate) => candidate.id == nodeId).firstOrNull;
+    if (node == null) return Offset(comment.x, comment.y);
+
+    final localOffset =
+        comment.nodeOffsetX != null && comment.nodeOffsetY != null
+        ? Offset(comment.nodeOffsetX!, comment.nodeOffsetY!)
+        : Offset(node.width, node.height / 2);
+    return CanvasNodeHitGeometry.toWorld(node, localOffset);
+  }
+
+  Offset _commentPinWorldCenter(
+    CanvasComment comment,
+    List<CanvasNode> nodes,
+    double zoom,
+  ) {
+    final isAttachedToNode =
+        comment.nodeId != null &&
+        nodes.any((candidate) => candidate.id == comment.nodeId);
+    if (!isAttachedToNode) return _commentAnchorWorld(comment, nodes);
+
+    final safeZoom = zoom.isFinite && zoom > 0 ? zoom : 1.0;
+    return _commentAnchorWorld(comment, nodes) +
+        Offset(_attachedCommentPinVisualOffsetX / safeZoom, 0);
+  }
+
+  void _beginCommentDrag(CanvasComment comment) {
+    if (widget.readOnly || !_collaborationCanComment) return;
+    final nodes = ref.read(documentNodesProvider);
+    final zoom = ref.read(viewportProvider).zoom;
+    final startWorld = _commentPinWorldCenter(comment, nodes, zoom);
+    final targetNode = CanvasHitTester.hitTest(nodes, startWorld, zoom: zoom);
+    setState(() {
+      _draggingCommentId = comment.id;
+      _commentDragPreviewDelta = Offset.zero;
+      _commentDragStartWorld = startWorld;
+      _commentDropTargetNodeId = targetNode?.id;
+    });
+  }
+
+  void _updateCommentDrag(Offset delta) {
+    if (_draggingCommentId == null || delta == Offset.zero) return;
+    final nextDelta = _commentDragPreviewDelta + delta;
+    final zoom = ref.read(viewportProvider).zoom;
+    final startWorld = _commentDragStartWorld;
+    final dropWorld = startWorld == null
+        ? null
+        : startWorld + Offset(nextDelta.dx / zoom, nextDelta.dy / zoom);
+    final targetNode = dropWorld == null
+        ? null
+        : CanvasHitTester.hitTest(
+            ref.read(documentNodesProvider),
+            dropWorld,
+            zoom: zoom,
+          );
+    setState(() {
+      _commentDragPreviewDelta = nextDelta;
+      _commentDropTargetNodeId = targetNode?.id;
+    });
+  }
+
+  void _finishCommentDrag() {
+    final commentId = _draggingCommentId;
+    final dragDelta = _commentDragPreviewDelta;
+    final startWorld = _commentDragStartWorld;
+    if (commentId == null) return;
+
+    CanvasComment? comment;
+    for (final candidate in ref.read(
+      collaborationCommentsProvider(_projectionScope),
+    )) {
+      if (candidate.id == commentId) {
+        comment = candidate;
+        break;
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _draggingCommentId = null;
+        _commentDragPreviewDelta = Offset.zero;
+        _commentDragStartWorld = null;
+        _commentDropTargetNodeId = null;
+      });
+    }
+    final draggedComment = comment;
+    if (draggedComment == null || dragDelta == Offset.zero) return;
+
+    final zoom = ref.read(viewportProvider).zoom;
+    final nodes = ref.read(documentNodesProvider);
+    final worldDelta = Offset(dragDelta.dx / zoom, dragDelta.dy / zoom);
+    final dropWorld =
+        (startWorld ?? _commentPinWorldCenter(draggedComment, nodes, zoom)) +
+        worldDelta;
+    final targetNode = CanvasHitTester.hitTest(nodes, dropWorld, zoom: zoom);
+    final attachmentWorld = targetNode == null
+        ? dropWorld
+        : dropWorld - Offset(_attachedCommentPinVisualOffsetX / zoom, 0);
+    final localOffset = targetNode == null
+        ? null
+        : CanvasNodeHitGeometry.toLocal(targetNode, attachmentWorld);
+    final updated = draggedComment.copyWith(
+      nodeId: targetNode?.id,
+      clearNodeId: targetNode == null,
+      nodeOffsetX: localOffset?.dx,
+      nodeOffsetY: localOffset?.dy,
+      clearNodeOffsets: targetNode == null,
+      x: attachmentWorld.dx,
+      y: attachmentWorld.dy,
+    );
+    if (targetNode != null && mounted) {
+      setState(() => _focusedCommentId = draggedComment.id);
+    }
+    _updateCommentMetadata(draggedComment, updated);
+  }
+
+  void _cancelCommentDrag() {
+    if (_draggingCommentId == null || !mounted) return;
+    setState(() {
+      _draggingCommentId = null;
+      _commentDragPreviewDelta = Offset.zero;
+      _commentDragStartWorld = null;
+      _commentDropTargetNodeId = null;
+    });
   }
 
   Future<CommentAttachment?> _pickCommentAttachment(
@@ -3549,13 +5025,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       sync,
     ).pickAnyFile(projectId: widget.projectId);
     if (result == null) return null;
+    final mimeType = inferAssetMimeType(result.name);
+    String? resolvedUri = result.remoteUrl ?? result.path;
+    if ((resolvedUri == null || resolvedUri.trim().isEmpty) &&
+        result.bytes != null &&
+        result.bytes!.isNotEmpty &&
+        result.bytes!.lengthInBytes <= 4 * 1024 * 1024) {
+      resolvedUri = 'data:$mimeType;base64,${base64Encode(result.bytes!)}';
+    }
     return CommentAttachment(
       id: const Uuid().v4(),
       name: result.name,
-      mimeType: inferAssetMimeType(result.name),
+      mimeType: mimeType,
       sizeBytes: result.size ?? result.bytes?.lengthInBytes ?? 0,
       assetId: result.remoteUrl,
-      uri: result.remoteUrl ?? result.path,
+      uri: resolvedUri,
       createdAt: DateTime.now(),
     );
   }
@@ -3776,8 +5260,75 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     _ownedVideoObjectUrls.clear();
   }
 
+  Curve _spinnerCurveFor(String easing) => switch (easing) {
+    'dramatic' => const Cubic(0.08, 0.90, 0.14, 1.0),
+    'bounce' => Curves.easeOutBack,
+    'smooth' => Curves.easeOutCubic,
+    _ => Curves.easeOutQuart,
+  };
+
+  void _startSpinnerAnimation(
+    String nodeId,
+    double fromAngle,
+    double toAngle, {
+    double durationSeconds = 3.0,
+    String easing = 'decelerate',
+  }) {
+    final existing = _spinnerControllers.remove(nodeId);
+    final startAngle = _spinnerAnimatedAngles[nodeId] ?? fromAngle;
+    existing?.dispose();
+
+    final durationMs = (durationSeconds.clamp(0.5, 10.0) * 1000).round();
+    final controller = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: durationMs),
+    );
+
+    final curved = CurvedAnimation(
+      parent: controller,
+      curve: _spinnerCurveFor(easing),
+    );
+    _spinnerControllers[nodeId] = controller;
+    controller.addListener(() {
+      if (!mounted) return;
+      final angle = startAngle + (toAngle - startAngle) * curved.value;
+      setState(() {
+        _spinnerAnimatedAngles = {..._spinnerAnimatedAngles, nodeId: angle};
+      });
+    });
+    controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed ||
+          status == AnimationStatus.dismissed) {
+        if (_spinnerControllers[nodeId] == controller) {
+          _spinnerControllers.remove(nodeId);
+        }
+        controller.dispose();
+        if (!mounted) return;
+        if (_spinnerAnimatedAngles.containsKey(nodeId)) {
+          final next = Map<String, double>.from(_spinnerAnimatedAngles)
+            ..remove(nodeId);
+          setState(() {
+            _spinnerAnimatedAngles = next;
+          });
+        }
+      }
+    });
+    unawaited(controller.forward());
+  }
+
   @override
   void dispose() {
+    _laserPruneTimer?.cancel();
+    if (_activeDockedEditorCompleter != null &&
+        !_activeDockedEditorCompleter!.isCompleted) {
+      _activeDockedEditorCompleter!.complete(null);
+    }
+    _activeDockedEditor = null;
+    _activeDockedEditorCompleter = null;
+    for (final controller in _spinnerControllers.values) {
+      controller.dispose();
+    }
+    _spinnerControllers.clear();
     _artifactOperationGeneration++;
     if (!_collaborationReadOnly && widget.services.enableAutosave) {
       final autosaveController = _autosaveController;
@@ -3790,18 +5341,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       }
     }
     if (widget.services.trackVideoObjectUrls) _disposeVideoObjectUrls();
+    _facilitationEventsSub?.cancel();
+    _facilitationEventsSub = null;
+    _facilitationNotifier?.setSyncBroadcaster(null);
+    _commentHoverDismissTimer?.cancel();
     _chartTapTimer?.cancel();
     _semanticIndexSyncTimer?.cancel();
     _imageCache.removeListener(_onImageCacheUpdate);
     _imageCache.dispose();
-    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _panelController.removeListener(_onPanelControllerChanged);
     if (_ownsPanelController) _panelController.dispose();
     _documentTitleController.dispose();
     _workspaceProjectSearchController.dispose();
+    _canvasKeyboardFocusNode.dispose();
     _documentTitleFocusNode.dispose();
     _editController.dispose();
     _editFocusNode.dispose();
+    _inlineTextScrollController.dispose();
     _aiPromptFocusNode.dispose();
     _exportQueue.dispose();
     super.dispose();
@@ -3843,10 +5399,716 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         .updateDerivedNode(current.copyWith(payload: rendered));
   }
 
+  Future<T?> _openDockedEditorPanel<T>({
+    required String title,
+    required IconData icon,
+    required WidgetBuilder builder,
+    double preferredWidth = 680.0,
+    double preferredHeight = 460.0,
+    VoidCallback? onExpandFullScreen,
+  }) {
+    if (!mounted) return Future<T?>.value(null);
+    final previousCompleter = _activeDockedEditorCompleter;
+    if (previousCompleter != null && !previousCompleter.isCompleted) {
+      previousCompleter.complete(null);
+    }
+    final completer = Completer<Object?>();
+    final entryId = 'dock-editor-${++_dockedEditorSequence}';
+    final entry = CanvasDockedEditorEntry(
+      id: entryId,
+      title: title,
+      icon: icon,
+      builder: builder,
+      preferredWidth: preferredWidth,
+      preferredHeight: preferredHeight,
+      onExpandFullScreen: onExpandFullScreen,
+      onDismissed: (result) {
+        if (!completer.isCompleted) {
+          completer.complete(result);
+        }
+        if (!mounted) return;
+        if (_activeDockedEditor?.id == entryId) {
+          setState(() {
+            _activeDockedEditor = null;
+            if (identical(_activeDockedEditorCompleter, completer)) {
+              _activeDockedEditorCompleter = null;
+            }
+          });
+        }
+      },
+    );
+    setState(() {
+      _activeDockedEditor = entry;
+      _activeDockedEditorCompleter = completer;
+    });
+    return completer.future.then((value) => value is T ? value : null);
+  }
+
+  void _closeDockedEditorPanel([Object? result]) {
+    final completer = _activeDockedEditorCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(result);
+    }
+    if (!mounted) {
+      _activeDockedEditor = null;
+      _activeDockedEditorCompleter = null;
+      return;
+    }
+    if (_activeDockedEditor != null || _activeDockedEditorCompleter != null) {
+      setState(() {
+        _activeDockedEditor = null;
+        _activeDockedEditorCompleter = null;
+      });
+    }
+  }
+
+  void _expandDockedEditorPanel() {
+    final expand = _activeDockedEditor?.onExpandFullScreen;
+    _closeDockedEditorPanel();
+    if (!mounted) return;
+    expand?.call();
+  }
+
+  void _startMatrix2x2InlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! Matrix2x2Payload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingMatrix2x2 = true;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _startTimelineInlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! TimelinePayload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingTimeline = true;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingChart = false;
+      _editingMath = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _startComponentInlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! ComponentPayload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingComponent = true;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _startActionButtonInlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! ActionButtonPayload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingActionButton = true;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _startTodoListInlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! TodoListPayload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingTodoList = true;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = false;
+      _editingFrameLabel = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _startTableMatrixInlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! TablePayload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingTodoList = false;
+      _editingTableMatrix = true;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = false;
+      _editingFrameLabel = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _startColumnInlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! ColumnPayload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = true;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = false;
+      _editingFrameLabel = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _startNestedBoardInlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! NestedBoardPayload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = true;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = false;
+      _editingFrameLabel = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _startChartInlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! ChartPayload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = true;
+      _editingMath = false;
+      _editingFrameLabel = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _startMathInlineEdit(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! MathNodePayload) {
+      return;
+    }
+    setState(() {
+      _editingNodeId = node.id;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = true;
+      _editingFrameLabel = false;
+      _inlineEditOriginalNode = node;
+    });
+  }
+
+  void _finishCardEditOverlay() {
+    final original = _inlineEditOriginalNode;
+    if (original != null) {
+      final current = ref
+          .read(documentNodesProvider)
+          .where((node) => node.id == original.id)
+          .firstOrNull;
+      if (current != null &&
+          current.toJson().toString() != original.toJson().toString()) {
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(original, historyFrom: original);
+      }
+    }
+    setState(() {
+      _editingNodeId = null;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = false;
+      _inlineEditOriginalNode = null;
+    });
+  }
+
+  void _finishCardInlineEdit(CanvasNode originalNode, NodePayload payload) {
+    final latest =
+        ref
+            .read(documentNodesProvider)
+            .where((node) => node.id == originalNode.id)
+            .firstOrNull ??
+        originalNode;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(
+          latest.copyWith(payload: payload),
+          historyFrom: originalNode,
+        );
+    setState(() {
+      _editingNodeId = null;
+      _editingTodoList = false;
+      _editingTableMatrix = false;
+      _editingColumn = false;
+      _editingNestedBoard = false;
+      _editingActionButton = false;
+      _editingComponent = false;
+      _editingMatrix2x2 = false;
+      _editingTimeline = false;
+      _editingChart = false;
+      _editingMath = false;
+      _inlineEditOriginalNode = null;
+    });
+  }
+
+  Future<void> _openSketchCardEditor(CanvasNode node) async {
+    if (_collaborationReadOnly || node.locked) return;
+    await _openDockedEditorPanel<void>(
+      title: 'Sketch Card',
+      icon: LucideIcons.penTool,
+      preferredWidth: 680,
+      preferredHeight: 480,
+      builder: (_) => SketchCardEditorDialog(
+        node: node,
+        onSave: (updatedPayload) {
+          ref
+              .read(documentNodesProvider.notifier)
+              .updateNode(node.copyWith(payload: updatedPayload));
+        },
+      ),
+    );
+  }
+
+  void _openOrCreateDrawingPaperStudio() {
+    if (_collaborationReadOnly) return;
+    final visibleNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      _navigationLoaded ? _navigationState.activePageId : null,
+    );
+    final selectedIds = ref.read(selectionProvider);
+    CanvasNode? existingPaper;
+    for (final candidate in visibleNodes) {
+      if (candidate.type == NodeType.drawingPaper &&
+          candidate.payload is DrawingPaperPayload &&
+          !candidate.locked) {
+        if (selectedIds.contains(candidate.id)) {
+          existingPaper = candidate;
+          break;
+        }
+        existingPaper ??= candidate;
+      }
+    }
+    if (existingPaper != null) {
+      ref.read(selectionProvider.notifier).select(existingPaper.id);
+      _openDrawingPaperStudio(existingPaper);
+      return;
+    }
+
+    final preset = _selectedDrawingPaperPreset;
+    final payload = DrawingPaperPayload(
+      presetName: preset.name,
+      dpi: preset.defaultDpi,
+      pixelWidth: preset.pixelWidth.toDouble(),
+      pixelHeight: preset.pixelHeight.toDouble(),
+      paperColor: Colors.white,
+    );
+    const targetWidth = 400.0;
+    final targetHeight = targetWidth * payload.pixelHeight / payload.pixelWidth;
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final paperNode = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.drawingPaper,
+      x: centerWorld.dx - targetWidth / 2,
+      y: centerWorld.dy - targetHeight / 2,
+      width: targetWidth,
+      height: targetHeight,
+      pageId: _navigationLoaded ? _navigationState.activePageId : null,
+      payload: payload,
+    );
+    ref.read(documentNodesProvider.notifier).addNode(paperNode);
+    ref.read(selectionProvider.notifier).select(paperNode.id);
+    _openDrawingPaperStudio(paperNode);
+  }
+
+  void _openDrawingPaperStudio(CanvasNode node) {
+    if (_collaborationReadOnly || node.locked) return;
+    final payload = node.payload as DrawingPaperPayload;
+    VoidCallback? flushDraft;
+    Widget buildStudio(
+      CanvasNode targetNode,
+      DrawingPaperPayload targetPayload, {
+      ValueChanged<VoidCallback?>? onRegisterDraftFlush,
+    }) => DrawingStudioScreen(
+      initialPayload: targetPayload,
+      onRegisterDraftFlush: onRegisterDraftFlush,
+      onSaveAndExit: (updated) {
+        _saveDrawingStudioWorkspace(targetNode, targetPayload, updated);
+      },
+    );
+    unawaited(
+      _openDockedEditorPanel<void>(
+        title: 'Drawing Paper Studio',
+        icon: LucideIcons.penLine,
+        preferredWidth: 820,
+        preferredHeight: 540,
+        builder: (_) => buildStudio(
+          node,
+          payload,
+          onRegisterDraftFlush: (cb) => flushDraft = cb,
+        ),
+        onExpandFullScreen: () {
+          flushDraft?.call();
+          final latestNode = ref
+              .read(documentNodesProvider)
+              .firstWhere((n) => n.id == node.id, orElse: () => node);
+          final latestPayload = latestNode.payload is DrawingPaperPayload
+              ? latestNode.payload as DrawingPaperPayload
+              : payload;
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => buildStudio(latestNode, latestPayload),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  List<CanvasNode> _sortedDeckFrames(List<CanvasNode> pageNodes) {
+    final frames =
+        pageNodes
+            .where(
+              (node) =>
+                  node.type == NodeType.frame && node.payload is FramePayload,
+            )
+            .toList(growable: false)
+          ..sort((a, b) {
+            final cmpX = a.x.compareTo(b.x);
+            return cmpX != 0 ? cmpX : a.y.compareTo(b.y);
+          });
+    return frames;
+  }
+
+  void _addDeckPresetFrame(WorkspaceDeckFormat format) {
+    if (_collaborationReadOnly) return;
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final existingFrames = _sortedDeckFrames(pageNodes);
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final template = ref.read(workspaceDeckTemplateProvider);
+    final theme = ref.read(workspaceDeckThemeProvider);
+    final composedNodes = DeckTemplateComposer.compose(
+      format: format,
+      template: template,
+      theme: theme,
+      existingFrames: existingFrames,
+      fallbackCenterWorld: centerWorld,
+      pageId: pageId,
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Insert ${format.label}');
+    for (final node in composedNodes) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+
+    final frameNode = composedNodes.first;
+    ref.read(selectionProvider.notifier).select(frameNode.id);
+    _focusCreatedAiNode(frameNode);
+  }
+
+  void _duplicateSelectedDeckSlide(List<CanvasNode> pageNodes) {
+    if (_collaborationReadOnly) return;
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) return;
+    final selectedIds = ref.read(selectionProvider);
+    final target = frames.firstWhere(
+      (f) => selectedIds.contains(f.id),
+      orElse: () => frames.last,
+    );
+    final clones = DeckTemplateComposer.buildDuplicateSlide(target, pageNodes);
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Duplicate Slide');
+    for (final node in clones) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(clones.first.id);
+    _focusCreatedAiNode(clones.first);
+  }
+
+  void _tidyDeckFrames(List<CanvasNode> pageNodes) {
+    if (_collaborationReadOnly) return;
+    final moves = DeckTemplateComposer.computeTidyMoves(pageNodes);
+    if (moves.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(moves, historyName: 'Tidy deck slides');
+    final frames = _sortedDeckFrames(
+      CanvasNavigationMath.nodesForPage(
+        ref.read(documentNodesProvider),
+        _navigationLoaded ? _navigationState.activePageId : null,
+      ),
+    );
+    if (frames.isNotEmpty) {
+      _focusCreatedAiNode(frames.first);
+    }
+  }
+
+  void _startDeckPresentation(
+    List<CanvasNode> pageNodes, {
+    CanvasNode? focusFrame,
+  }) {
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) return;
+    final selectedIds = ref.read(selectionProvider);
+    var idx = focusFrame != null
+        ? frames.indexWhere((f) => f.id == focusFrame.id)
+        : frames.indexWhere((f) => selectedIds.contains(f.id));
+    if (idx < 0) idx = 0;
+    ref.read(activeDeckPresentationIndexProvider.notifier).state = idx;
+  }
+
+  void _insertDevBlueprintToCanvas(
+    WorkspaceDevFramework framework,
+    DevUiBlueprint blueprint,
+  ) {
+    if (_collaborationReadOnly) return;
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final generated = DevFrameworkCodegen.materializeBlueprint(
+      framework: framework,
+      blueprint: blueprint,
+      centerWorld: centerWorld,
+      pageId: pageId,
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(
+      name: 'Insert ${framework.label} ${blueprint.label}',
+    );
+    for (final node in generated) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(generated.first.id);
+    _focusCreatedAiNode(generated.first);
+  }
+
+  void _renderDevCodeToCanvas(WorkspaceDevFramework framework, String code) {
+    if (_collaborationReadOnly) return;
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final generated = DevFrameworkCodegen.parseCodeToCanvasNodes(
+      framework: framework,
+      sourceCode: code,
+      centerWorld: centerWorld,
+      pageId: pageId,
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Render ${framework.label} component');
+    for (final node in generated) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(generated.first.id);
+    _focusCreatedAiNode(generated.first);
+  }
+
+  Future<void> _exportDevCodeFile(
+    WorkspaceDevFramework framework,
+    String code,
+  ) async {
+    final fileName = framework.sampleFileName.split('/').last;
+    final outcome = await ExportFileSaver().save(
+      fileName: fileName,
+      bytes: Uint8List.fromList(utf8.encode(code)),
+      mimeType: 'text/plain',
+      dialogTitle: 'Export ${framework.label} Component',
+    );
+    if (!mounted) return;
+    if (outcome == ExportSaveOutcome.saved) {
+      showUiToast(context, 'Exported $fileName');
+    }
+  }
+
+  Future<void> _exportMotionGifClip(
+    List<CanvasNode> pageNodes,
+    List<CanvasEdge> edges,
+    CanvasRenderTokens renderTokens,
+    DesignTokenSet? designTokens,
+  ) async {
+    if (_isMotionExporting) return;
+    setState(() => _isMotionExporting = true);
+    try {
+      final motionNotifier = ref.read(motionTimelineProvider.notifier);
+      final timeline = ref.read(motionTimelineProvider);
+      if (timeline.isPlaying) {
+        motionNotifier.pause();
+      }
+      final result = await MotionClipExporter.exportAnimatedGif(
+        baseNodes: pageNodes,
+        edges: edges,
+        timeline: timeline,
+        renderTokens: renderTokens,
+        designTokens: designTokens,
+        imageCache: _imageCache,
+      );
+      if (!mounted) return;
+      if (result.outcome == ExportSaveOutcome.saved) {
+        showUiToast(
+          context,
+          'Exported ${result.frameCount}-frame Motion GIF (${(result.byteLength / 1024).round()} KB)',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        showUiToast(
+          context,
+          'Motion GIF export failed: $error',
+          variant: UiToastVariant.error,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isMotionExporting = false);
+      }
+    }
+  }
+
+  void _openNestedBoardEditor(CanvasNode node) {
+    if (_collaborationReadOnly || node.locked) return;
+    void onUpdate(CanvasNode updatedNode) {
+      ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
+    }
+
+    final latestNode = ref
+        .read(documentNodesProvider)
+        .firstWhere((n) => n.id == node.id, orElse: () => node);
+    unawaited(
+      NestedBoardScreen.show(context, node: latestNode, onUpdate: onUpdate),
+    );
+  }
+
   Future<void> _openMermaidEditor(CanvasNode node) async {
-    if (_collaborationReadOnly || node.payload is! MermaidPayload) return;
-    await showUiDialog<void>(
-      context: context,
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! MermaidPayload) {
+      return;
+    }
+    await _openDockedEditorPanel<void>(
+      title: 'Mermaid Diagram',
+      icon: LucideIcons.gitBranch,
+      preferredWidth: 760,
+      preferredHeight: 500,
       builder: (_) => MermaidEditorDialog(
         node: node,
         readOnly: _collaborationReadOnly,
@@ -3865,8 +6127,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     );
   }
 
-  Future<void> _openChartDataEditor(CanvasNode node) async {
-    if (_collaborationReadOnly || node.payload is! ChartPayload) return;
+  void _openChartDataEditor(CanvasNode node) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        node.payload is! ChartPayload) {
+      return;
+    }
     final payload = node.payload as ChartPayload;
     final sourceId = payload.tableSourceNodeId;
     if (sourceId != null) {
@@ -3874,36 +6140,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           .read(documentNodesProvider)
           .where((candidate) => candidate.id == sourceId)
           .firstOrNull;
-      if (source?.payload is TablePayload) {
-        await TableMatrixEditorModal.show(
-          context,
-          node: source!,
-          onUpdate: (updatedNode) {
-            if (_collaborationReadOnly) return;
-            ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
-          },
-        );
+      if (source != null && source.payload is TablePayload) {
+        if (!source.locked) {
+          _startTableMatrixInlineEdit(source);
+        }
         return;
       }
     }
-    await showUiDialog<void>(
-      context: context,
-      builder: (_) => ChartDataEditorDialog(
-        payload: node.payload as ChartPayload,
-        readOnly: _collaborationReadOnly,
-        onSave: (updatedPayload) {
-          if (_collaborationReadOnly) return;
-          final current = ref
-              .read(documentNodesProvider)
-              .where((candidate) => candidate.id == node.id)
-              .firstOrNull;
-          if (current == null || current.payload is! ChartPayload) return;
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateNode(current.copyWith(payload: updatedPayload));
-        },
-      ),
-    );
+    _startChartInlineEdit(node);
   }
 
   CanvasNode? _mermaidSourceForNode(CanvasNode node) {
@@ -3958,25 +6202,47 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       _canvasSpatialIndex = CanvasSpatialIndex.build(nodes);
       _indexedNodes = nodes;
     }
-    final worldWidth = viewportSize.width / viewport.zoom;
-    final worldHeight = viewportSize.height / viewport.zoom;
-    const cullingMargin = 640.0;
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+    final worldLeft = -viewport.x / safeZoom;
+    final worldTop = -viewport.y / safeZoom;
+    final worldWidth = viewportSize.width / safeZoom;
+    final worldHeight = viewportSize.height / safeZoom;
+    final cullingMargin = math.max(640.0, 320.0 / safeZoom);
     final visibleWorldRect = Rect.fromLTWH(
-      viewport.x - cullingMargin,
-      viewport.y - cullingMargin,
+      worldLeft - cullingMargin,
+      worldTop - cullingMargin,
       worldWidth + cullingMargin * 2,
       worldHeight + cullingMargin * 2,
     );
+    final nodeMap = {for (final node in nodes) node.id: node};
+    final parentIds = CanvasSelectionMath.effectiveParentIds(nodes);
     final candidateNodes =
         _canvasSpatialIndex?.query(visibleWorldRect) ?? nodes;
     final candidateIds = candidateNodes.map((node) => node.id).toSet()
       ..addAll(selectedIds);
+    for (final nodeId in candidateIds.toList(growable: false)) {
+      final visited = <String>{nodeId};
+      var parentId = parentIds[nodeId];
+      while (parentId != null && visited.add(parentId)) {
+        candidateIds.add(parentId);
+        parentId = parentIds[parentId];
+      }
+    }
     final renderedNodes = nodes
         .where((node) => candidateIds.contains(node.id))
         .toList(growable: false);
-    final nodeMap = {for (final node in nodes) node.id: node};
-    final orderedNodes = renderedNodes.where((node) => node.visible).toList()
-      ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
+    final orderedNodes = CanvasSelectionMath.paintOrder(nodes)
+        .where((node) {
+          return candidateIds.contains(node.id) &&
+              CanvasSelectionMath.isVisibleInTree(
+                node,
+                nodeMap,
+                parentIds: parentIds,
+              );
+        })
+        .toList(growable: false);
 
     String? liveAudioId;
     for (final node in renderedNodes) {
@@ -3998,27 +6264,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
     return [
       for (final node in orderedNodes)
-        _buildCanvasNodeLayer(
-          node: node,
-          selected: selectedIds.contains(node.id),
-          viewport: viewport,
-          renderTokens: renderTokens,
-          designTokens: designTokens,
-          clipParent: _clipParentFor(node, nodeMap),
-          useLiveAudio: node.id == liveAudioId,
-          useLiveVideo: node.id == liveVideoId,
-        ),
+        if (!((_editingTodoList ||
+                _editingTableMatrix ||
+                _editingColumn ||
+                _editingNestedBoard ||
+                _editingActionButton ||
+                _editingComponent ||
+                _editingMatrix2x2 ||
+                _editingTimeline ||
+                _editingChart ||
+                _editingMath) &&
+            node.id == _editingNodeId))
+          _buildCanvasNodeLayer(
+            node: node,
+            selected: selectedIds.contains(node.id),
+            viewport: viewport,
+            renderTokens: renderTokens,
+            designTokens: designTokens,
+            clipFrames: CanvasSelectionMath.clippingFrameAncestors(
+              node,
+              nodeMap,
+              parentIds: parentIds,
+            ),
+            useLiveAudio: node.id == liveAudioId,
+            useLiveVideo: node.id == liveVideoId,
+          ),
     ];
-  }
-
-  CanvasNode? _clipParentFor(CanvasNode node, Map<String, CanvasNode> nodeMap) {
-    final parent = node.parentId == null ? null : nodeMap[node.parentId];
-    if (parent == null ||
-        parent.type != NodeType.frame ||
-        parent.payload is! FramePayload) {
-      return null;
-    }
-    return (parent.payload as FramePayload).clipContent ? parent : null;
   }
 
   ChartPayload _resolvedChartPayload(ChartPayload payload) {
@@ -4093,7 +6364,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     required canvas_model.Viewport viewport,
     required CanvasRenderTokens renderTokens,
     required DesignTokenSet designTokens,
-    required CanvasNode? clipParent,
+    required List<CanvasNode> clipFrames,
     required bool useLiveAudio,
     required bool useLiveVideo,
   }) {
@@ -4104,12 +6375,66 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     final renderNode = node.type == NodeType.chart && payload is ChartPayload
         ? node.copyWith(payload: _resolvedChartPayload(payload))
         : node;
-    final nodeToPaint =
-        renderNode.id == _editingNodeId && renderNode.payload is ShapePayload
-        ? renderNode.copyWith(
-            payload: (renderNode.payload as ShapePayload).copyWith(label: ''),
-          )
-        : renderNode;
+    final CanvasNode nodeToPaint;
+    if (renderNode.id == _editingNodeId &&
+        renderNode.type == NodeType.text &&
+        renderNode.payload is TextPayload) {
+      nodeToPaint = renderNode.copyWith(visible: false);
+    } else if (renderNode.id == _editingNodeId &&
+        renderNode.payload is ShapePayload) {
+      nodeToPaint = renderNode.copyWith(
+        payload: (renderNode.payload as ShapePayload).copyWith(label: ''),
+      );
+    } else if (renderNode.id == _editingNodeId &&
+        renderNode.payload is StickyNotePayload) {
+      nodeToPaint = renderNode.copyWith(
+        payload: (renderNode.payload as StickyNotePayload).copyWith(
+          text: '',
+          blocks: const [],
+        ),
+      );
+    } else if (renderNode.id == _editingNodeId &&
+        renderNode.payload is FlipCardPayload) {
+      final fp = renderNode.payload as FlipCardPayload;
+      nodeToPaint = renderNode.copyWith(
+        payload: fp.isFlipped
+            ? fp.copyWith(backText: '')
+            : fp.copyWith(frontText: ''),
+      );
+    } else if (renderNode.id == _editingNodeId &&
+        renderNode.payload is MindMapPayload) {
+      nodeToPaint = renderNode.copyWith(
+        payload: (renderNode.payload as MindMapPayload).copyWith(text: ''),
+      );
+    } else if (renderNode.id == _editingNodeId &&
+        renderNode.payload is MindMapNodePayload) {
+      nodeToPaint = renderNode.copyWith(
+        payload: (renderNode.payload as MindMapNodePayload).copyWith(text: ''),
+      );
+    } else if (renderNode.id == _editingNodeId &&
+        (_editingTodoList ||
+            _editingTableMatrix ||
+            _editingColumn ||
+            _editingNestedBoard ||
+            _editingActionButton ||
+            _editingComponent ||
+            _editingMatrix2x2 ||
+            _editingTimeline ||
+            _editingChart ||
+            _editingMath)) {
+      nodeToPaint = renderNode.copyWith(visible: false);
+    } else if (renderNode.payload is SpinnerWheelPayload &&
+        _spinnerAnimatedAngles.containsKey(renderNode.id)) {
+      final sp = renderNode.payload as SpinnerWheelPayload;
+      nodeToPaint = renderNode.copyWith(
+        payload: sp.copyWith(
+          spinAngleRadians: _spinnerAnimatedAngles[renderNode.id]!,
+          clearSelectedIndex: true,
+        ),
+      );
+    } else {
+      nodeToPaint = renderNode;
+    }
     late final Widget child;
 
     if (node.type == NodeType.linkCard && payload is LinkPayload) {
@@ -4188,9 +6513,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                   payload.description,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFF9CA3AF),
-                    fontSize: 11,
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                    color: context.appTokens.textMuted,
                   ),
                 ),
               ),
@@ -4261,86 +6585,89 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           ),
         ),
       );
+    } else if (node.type == NodeType.fileCard && payload is FilePayload) {
+      child = IgnorePointer(
+        ignoring: _collaborationReadOnly,
+        child: Transform.rotate(
+          angle: node.rotation,
+          child: Opacity(
+            opacity: node.opacity,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanUpdate: _collaborationReadOnly
+                  ? null
+                  : (details) =>
+                        _moveNodeByDelta(node, details.delta, viewport.zoom),
+              onSecondaryTapUp: _collaborationReadOnly
+                  ? null
+                  : (details) {
+                      ref.read(selectionProvider.notifier).select(node.id);
+                      _showNodeContextMenu(
+                        details.globalPosition,
+                        node,
+                        Offset(node.x, node.y),
+                      );
+                    },
+              child: InlineFileCardWidget(
+                payload: payload,
+                nodeHeight: node.height,
+                sourceResolver: TransientFileSourceResolver(
+                  fileArtifactStore: _fileArtifactStore,
+                ),
+                readOnly: _collaborationReadOnly || node.locked,
+                onSelect: () =>
+                    ref.read(selectionProvider.notifier).select(node.id),
+                onOpenFullPreview: () =>
+                    unawaited(_openFilePayload(node, payload)),
+                onPickFile: () => unawaited(_pickFileForExistingNode(node)),
+                onSubmitUrl: (url) => _applyFileUrl(node, url),
+                onToggleInlinePreview: (expand) {
+                  if (_collaborationReadOnly || node.locked) return;
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .updateNode(
+                        node.copyWith(
+                          width: expand ? math.max(node.width, 360.0) : 240.0,
+                          height: expand ? math.max(node.height, 440.0) : 70.0,
+                        ),
+                      );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
     } else if (node.type == NodeType.embed && payload is EmbedPayload) {
-      child = Transform.rotate(
-        angle: node.rotation,
-        child: Opacity(
-          opacity: node.opacity,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _collaborationReadOnly
-                ? null
-                : () {
-                    ref.read(selectionProvider.notifier).select(node.id);
-                    if (payload.url.trim().isNotEmpty) {
-                      _openEmbed(node);
-                    }
-                  },
-            onPanUpdate: _collaborationReadOnly
-                ? null
-                : (details) =>
-                      _moveNodeByDelta(node, details.delta, viewport.zoom),
-            onSecondaryTapUp: _collaborationReadOnly
-                ? null
-                : (details) {
-                    ref.read(selectionProvider.notifier).select(node.id);
-                    _showNodeContextMenu(
-                      details.globalPosition,
-                      node,
-                      Offset(node.x, node.y),
-                    );
-                  },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (payload.thumbnailUrl?.trim().isNotEmpty == true)
-                  Image.network(
-                    payload.thumbnailUrl!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                  ),
-                Container(color: renderTokens.canvas),
-                Center(
-                  child: Icon(
-                    payload.url.trim().isEmpty
-                        ? Icons.link_off
-                        : Icons.play_circle_fill,
-                    color: renderTokens.accent,
-                    size: 42,
-                  ),
-                ),
-                Positioned(
-                  left: 12,
-                  top: 10,
-                  right: 12,
-                  child: Text(
-                    '${payload.provider} Embed',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: renderTokens.warning,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: 10,
-                  child: Text(
-                    payload.title?.trim().isNotEmpty == true
-                        ? payload.title!
-                        : (payload.url.isEmpty ? 'Set embed URL' : payload.url),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: renderTokens.textMuted,
-                      fontSize: 10,
-                    ),
-                  ),
-                ),
-              ],
+      child = IgnorePointer(
+        ignoring: _collaborationReadOnly,
+        child: Transform.rotate(
+          angle: node.rotation,
+          child: Opacity(
+            opacity: node.opacity,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanUpdate: _collaborationReadOnly
+                  ? null
+                  : (details) =>
+                        _moveNodeByDelta(node, details.delta, viewport.zoom),
+              onSecondaryTapUp: _collaborationReadOnly
+                  ? null
+                  : (details) {
+                      ref.read(selectionProvider.notifier).select(node.id);
+                      _showNodeContextMenu(
+                        details.globalPosition,
+                        node,
+                        Offset(node.x, node.y),
+                      );
+                    },
+              child: InlineEmbedCardWidget(
+                payload: payload,
+                readOnly: _collaborationReadOnly || node.locked,
+                onSelect: () =>
+                    ref.read(selectionProvider.notifier).select(node.id),
+                onSubmitUrl: (url) => _applyEmbedUrl(node, url),
+                onOpenViewer: () => _openEmbed(node),
+              ),
             ),
           ),
         ),
@@ -4376,7 +6703,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             angle: node.rotation,
             child: Opacity(
               opacity: node.opacity,
-              child: MapLocationPreview(payload: payload),
+              child: MapLocationPreview(
+                payload: payload,
+                onOpenMap: (_collaborationReadOnly || node.locked)
+                    ? null
+                    : () => _openMapViewer(node),
+                onUpdatePayload: (_collaborationReadOnly || node.locked)
+                    ? null
+                    : (updated) {
+                        ref
+                            .read(documentNodesProvider.notifier)
+                            .updateNode(node.copyWith(payload: updated));
+                      },
+              ),
             ),
           ),
         ),
@@ -4422,15 +6761,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
               top: node.height * viewport.zoom,
               width: node.width * viewport.zoom,
               child: Padding(
-                padding: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.only(top: AppSpacing.xs),
                 child: IgnorePointer(
                   child: Text(
                     payload.caption!.trim(),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFFE2E8F0),
-                      fontSize: 11,
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                      color: context.appTokens.textMuted,
                     ),
                   ),
                 ),
@@ -4491,19 +6829,58 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           ),
         ),
       );
+    } else if (node.type == NodeType.mathNode &&
+        payload is MathNodePayload &&
+        payload.mode == MathNodeMode.formula) {
+      child = IgnorePointer(
+        child: Transform.rotate(
+          angle: node.rotation,
+          child: Opacity(
+            opacity: node.opacity,
+            child: FittedBox(
+              fit: BoxFit.fill,
+              child: SizedBox(
+                width: node.width,
+                height: node.height,
+                child: MathCardWidget(
+                  key: ValueKey('math-formula-card-${node.id}'),
+                  payload: payload,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
     } else {
       child = IgnorePointer(
         child: CustomPaint(
           size: Size(node.width, node.height),
           painter: _CanvasNodeLayerPainter(
             node: nodeToPaint,
-            clipParent: clipParent,
             renderTokens: renderTokens,
             designTokens: designTokens,
             zoom: viewport.zoom,
             imageCache: _imageCache,
           ),
         ),
+      );
+    }
+    var clippedChild = child;
+    for (final frame in clipFrames) {
+      final framePayload = frame.payload as FramePayload;
+      clippedChild = ClipPath(
+        clipBehavior: Clip.antiAlias,
+        clipper: _CanvasNodeFrameClipper(
+          frameRect: Rect.fromLTWH(
+            (frame.x - node.x) * viewport.zoom,
+            (frame.y - node.y) * viewport.zoom,
+            frame.width * viewport.zoom,
+            frame.height * viewport.zoom,
+          ),
+          rotation: frame.rotation,
+          cornerRadius: framePayload.cornerRadius * viewport.zoom,
+        ),
+        child: clippedChild,
       );
     }
 
@@ -4513,12 +6890,78 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       top: screenPos.dy,
       width: node.width * viewport.zoom,
       height: node.height * viewport.zoom,
-      child: child,
+      child: clippedChild,
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<CanvasTool>(activeToolProvider, (previous, next) {
+      if (next != CanvasTool.select && _activeDockedEditor != null) {
+        _closeDockedEditorPanel();
+      }
+    });
+    ref.listen<List<CanvasNode>>(documentNodesProvider, (previous, next) {
+      if (previous == null || previous.isEmpty) return;
+      final prevAngles = <String, double>{
+        for (final n in previous)
+          if (n.type == NodeType.spinnerWheel &&
+              n.payload is SpinnerWheelPayload)
+            n.id: (n.payload as SpinnerWheelPayload).spinAngleRadians,
+      };
+      for (final node in next) {
+        if (node.type != NodeType.spinnerWheel ||
+            node.payload is! SpinnerWheelPayload) {
+          continue;
+        }
+        final oldAngle = prevAngles[node.id];
+        if (oldAngle == null) continue;
+        final sp = node.payload as SpinnerWheelPayload;
+        final newAngle = sp.spinAngleRadians;
+        if ((newAngle - oldAngle).abs() > 0.01) {
+          _startSpinnerAnimation(
+            node.id,
+            oldAngle,
+            newAngle,
+            durationSeconds: sp.spinDurationSeconds,
+            easing: sp.spinEasing,
+          );
+        }
+      }
+    });
+    ref.listen<WorkspaceStudioMode>(workspaceStudioModeProvider, (prev, next) {
+      if (prev == next) return;
+      if (prev == WorkspaceStudioMode.motion &&
+          next != WorkspaceStudioMode.motion) {
+        ref.read(motionTimelineProvider.notifier).pause();
+      }
+      if (prev == WorkspaceStudioMode.decks &&
+          next != WorkspaceStudioMode.decks) {
+        ref.read(activeDeckPresentationIndexProvider.notifier).state = null;
+      }
+      if (next == WorkspaceStudioMode.motion &&
+          ref.read(activeToolProvider) != CanvasTool.select &&
+          ref.read(activeToolProvider) != CanvasTool.hand) {
+        ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+      }
+      if (next == WorkspaceStudioMode.drawing) {
+        final currentTool = ref.read(activeToolProvider);
+        if (currentTool != CanvasTool.brush &&
+            currentTool != CanvasTool.highlight &&
+            currentTool != CanvasTool.pen &&
+            currentTool != CanvasTool.eraser) {
+          ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
+        }
+      } else if (prev == WorkspaceStudioMode.drawing &&
+          next == WorkspaceStudioMode.canvas) {
+        final currentTool = ref.read(activeToolProvider);
+        if (currentTool == CanvasTool.pen ||
+            currentTool == CanvasTool.highlight ||
+            currentTool == CanvasTool.eraser) {
+          ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+        }
+      }
+    });
     if (widget.services.enableCollaboration) {
       ref.watch(collaborationSessionProvider(widget.projectId));
     }
@@ -4553,15 +6996,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         : allComments;
     final selectedIds = ref.watch(selectionProvider);
     final activeTool = ref.watch(activeToolProvider);
+    final studioMode = ref.watch(workspaceStudioModeProvider);
+    final presentSlideIndex = ref.watch(activeDeckPresentationIndexProvider);
+    final motionTimelineState = studioMode == WorkspaceStudioMode.motion
+        ? ref.watch(motionTimelineProvider)
+        : const MotionTimelineState();
     final activeDiagramShape = ref.watch(activeDiagramShapeProvider);
     final brushConfig = ref.watch(activeBrushConfigProvider);
     final history = ref.watch(historyProvider);
     final precision = ref.watch(canvasPrecisionProvider(widget.projectId));
-    final themeMode = ref.watch(themeModeProvider);
+    final colorTheme = ref.watch(appColorThemeProvider);
     final panelPreferences = ref.watch(canvasPanelPreferencesProvider);
+    final isSignedIn = ref.watch(isSignedInProvider);
     final tokens = context.appTokens;
     final designTokens = ref.watch(designTokenSetProvider);
     final focusMode = _navigationState.focusMode;
+    final showAiPromptPanelToggle =
+        widget.services.showProjectHeader &&
+        !focusMode &&
+        widget.services.enableAiStudio &&
+        !_collaborationReadOnly;
+    final showWorkspacePanelToggle =
+        widget.services.showProjectHeader &&
+        !focusMode &&
+        panelPreferences.showWorkspaceButton;
+    final headerLeadingActionCount =
+        (showAiPromptPanelToggle ? 1 : 0) + (showWorkspacePanelToggle ? 1 : 0);
     final compactHeader = AppResponsive.isNarrow(context);
     final expandedHeader =
         MediaQuery.sizeOf(context).width >= AppBreakpoints.expanded;
@@ -4569,31 +7029,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         MediaQuery.sizeOf(context).width >= AppBreakpoints.ultraWide;
     final condensedHeader = MediaQuery.sizeOf(context).height < 480;
     final headerWidth = MediaQuery.sizeOf(context).width;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final settingsMenuMaxHeight = math.max(
+      0.0,
+      math.min(
+        AppOverlaySize.menuMaxHeight,
+        math.min(
+          viewportHeight * 0.7,
+          viewportHeight -
+              (Theme.of(context).appBarTheme.toolbarHeight ?? kToolbarHeight) -
+              AppSpacing.md,
+        ),
+      ),
+    );
     final compactActionKeys = <Key>{
-      if (headerWidth >= AppBreakpoints.compact)
-        const ValueKey('canvas-return-to-dashboard'),
+      if (headerWidth >= AppBreakpoints.compactPanelActions) ...[
+        if (showAiPromptPanelToggle)
+          const ValueKey('canvas-panel-toggle-ai-prompt'),
+        if (showWorkspacePanelToggle)
+          const ValueKey('canvas-panel-toggle-workspace'),
+      ],
       const ValueKey('canvas-search'),
       if (!_collaborationReadOnly &&
           headerWidth >= AppBreakpoints.compactStatusTabs) ...[
         const ValueKey('canvas-undo'),
         const ValueKey('canvas-redo'),
       ],
-      if (headerWidth >= AppBreakpoints.medium) ...[
-        const ValueKey('canvas-zoom-out'),
-        const ValueKey('canvas-zoom-level'),
-        const ValueKey('canvas-zoom-in'),
-      ] else
-        const ValueKey('canvas-zoom-menu'),
-      if (headerWidth >= AppBreakpoints.compact &&
-          panelPreferences.showWorkspaceButton)
-        const ValueKey('canvas-panel-toggle-workspace'),
-      if (headerWidth >= AppBreakpoints.compact &&
-          panelPreferences.showLayersButton)
-        const ValueKey('canvas-panel-toggle-layers'),
-      if (headerWidth >= AppBreakpoints.compact &&
-          !_collaborationReadOnly &&
-          panelPreferences.showInspectorButton)
-        const ValueKey('canvas-panel-toggle-inspector'),
       if (headerWidth >= AppBreakpoints.expanded)
         const ValueKey('canvas-settings-menu'),
     };
@@ -4614,45 +7075,71 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
 
     return Focus(
+      focusNode: _canvasKeyboardFocusNode,
       autofocus: true,
+      onKeyEvent: _handleFocusedCanvasKeyEvent,
       child: DropTarget(
         onDragDone: (detail) => _handleFileDrop(detail),
         child: UiPageScaffold(
           showHeader: widget.services.showProjectHeader && !focusMode,
           useCompactActionsMenu: true,
           compactActionsMenuAlways: true,
+          compactActionsMenuTooltip: 'More canvas actions',
+          compactActionsMenuCollapseTooltip: 'Collapse canvas actions',
           overlayHeader: widget.services.showProjectHeader && !focusMode,
+          scaffoldBackgroundColor:
+              widget.services.showProjectHeader && !focusMode
+              ? tokens.blueprintCanvas
+              : null,
           compactActionKeys: compactActionKeys,
-          leadingWidth: headerWidth >= AppBreakpoints.compact
-              ? AppControlSize.minimumHitTarget *
-                        ((widget.onOpenProjectLibrary == null ? 1 : 0) +
-                            (panelPreferences.showLayersButton ? 1 : 0) +
-                            (panelPreferences.showWorkspaceButton ? 1 : 0)) +
-                    AppSpacing.xxs *
-                        ((widget.onOpenProjectLibrary == null ? 1 : 0) +
-                            (panelPreferences.showLayersButton ? 1 : 0) +
-                            (panelPreferences.showWorkspaceButton ? 1 : 0)) +
-                    AppSpacing.xs
+          leadingPadding: EdgeInsets.zero,
+          leadingWidth:
+              headerWidth >= AppBreakpoints.compactPanelActions &&
+                  headerLeadingActionCount > 0
+              ? (headerLeadingActionCount * AppControlSize.minimumHitTarget) +
+                    ((headerLeadingActionCount - 1) * AppSpacing.xxs)
               : null,
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (widget.onOpenProjectLibrary == null)
+              if (showAiPromptPanelToggle)
                 UiIconButton(
-                  key: const ValueKey('canvas-return-to-dashboard'),
-                  icon: Icons.arrow_back,
-                  tooltip: 'Back to Dashboard',
-                  size: UiButtonSize.sm,
-                  onPressed: _returnToDashboard,
+                  key: const ValueKey('canvas-panel-toggle-ai-prompt'),
+                  icon: LucideIcons.messageCircle,
+                  iconWidget: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: Stack(
+                      children: [
+                        const Center(
+                          child: Icon(LucideIcons.messageCircle, size: 16),
+                        ),
+                        const Positioned(
+                          top: 0,
+                          right: 0,
+                          child: ExcludeSemantics(
+                            child: Icon(LucideIcons.sparkles, size: 8),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  tooltip: _showAiComposer
+                      ? 'Hide AI prompt'
+                      : 'Show AI prompt',
+                  selected: _showAiComposer,
+                  onPressed: _toggleAiComposer,
                 ),
-              if (panelPreferences.showWorkspaceButton)
+              if (showAiPromptPanelToggle && showWorkspacePanelToggle)
+                const SizedBox(width: AppSpacing.xxs),
+              if (showWorkspacePanelToggle)
                 UiIconButton(
                   key: const ValueKey('canvas-panel-toggle-workspace'),
-                  icon: Icons.folder_open_outlined,
+                  icon: LucideIcons.folderOpen,
                   iconWidget: SidebarPanelToggleIcon(
                     side: SidebarPanelSide.left,
                     expanded: _showWorkspace,
-                    cue: Icons.workspaces_outlined,
+                    cue: LucideIcons.grip,
                   ),
                   tooltip: _showWorkspace
                       ? 'Hide Workspace panel'
@@ -4662,358 +7149,324 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                       ? _closeWorkspacePanel(context)
                       : _openWorkspacePanel(context),
                 ),
-              if (panelPreferences.showLayersButton)
-                UiIconButton(
-                  key: const ValueKey('canvas-panel-toggle-layers'),
-                  icon: Icons.layers_outlined,
-                  iconWidget: SidebarPanelToggleIcon(
-                    side: SidebarPanelSide.left,
-                    expanded: _showLayers,
-                  ),
-                  tooltip: _showLayers
-                      ? 'Hide Layers panel'
-                      : 'Show Layers panel',
-                  selected: _showLayers,
-                  onPressed: () => _toggleLayersPanel(context),
-                ),
             ],
           ),
-          title: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: compactHeader ? 160 : 260,
-                  ),
-                  child: _buildDocumentTitle(context, tokens),
-                ),
-              ),
-              if (detailedHeader) ...[
-                const SizedBox(width: AppSpacing.xs),
-                Icon(Icons.chevron_right, size: 16, color: tokens.textMuted),
-                const SizedBox(width: AppSpacing.xxs),
-              ],
-              if (MediaQuery.sizeOf(context).width >= AppBreakpoints.wide &&
-                  !condensedHeader)
-                DocumentBreadcrumbSwitcher(
-                  activeProjectId: widget.projectId,
-                  onCreateProject: widget.onCreateProject,
-                  onCreateCanvas: widget.onCreateProject,
-                  onCreateNote: _createBlankNote,
-                  onOpenSavedCanvas: _openSavedCanvas,
-                  onOpenSavedNote: _openSavedNote,
-                  onSelectDocument: widget.onSelectDocument,
-                  onCloseDocument: widget.onCloseDocument,
-                  onSelectTypedTab: _selectTypedTab,
-                  onCloseTypedTab: _closeTypedTab,
-                ),
-              if (_collaborationReadOnly && expandedHeader) ...[
-                const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: AppSpacing.xxs,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.danger.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(AppRadius.control),
-                    border: Border.all(
-                      color: tokens.danger.withValues(alpha: 0.4),
+          title: Builder(
+            builder: (headerContext) {
+              final overlay = UiOverlayHeaderScope.maybeOf(headerContext);
+              final headerSuccess = tokens.success;
+              final headerWarning = tokens.warning;
+              final headerDanger = tokens.danger;
+              final headerMuted = overlay?.foregroundMuted ?? tokens.textMuted;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: compactHeader ? 160 : 260,
+                      ),
+                      child: _buildDocumentTitle(headerContext, tokens),
                     ),
                   ),
-                  child: Text(
-                    'READ-ONLY SHARED PREVIEW',
-                    style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                      color: tokens.danger,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.0,
+                  if (detailedHeader) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    Icon(
+                      LucideIcons.chevronRight,
+                      size: 16,
+                      color: headerMuted,
                     ),
-                  ),
-                ),
-              ] else if (expandedHeader) ...[
-                const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
-                Consumer(
-                  builder: (context, ref, _) {
-                    final syncState = ref.watch(syncStatusProvider);
-                    final isSynced = syncState.status == SyncStatus.synced;
-                    final isSyncing = syncState.status == SyncStatus.syncing;
-                    final isError = syncState.status == SyncStatus.error;
-                    final isCloudPending =
-                        syncState.status == SyncStatus.cloudPending;
-                    final isLocalSaved =
-                        syncState.status == SyncStatus.localSaved;
-                    final isLocalDegraded =
-                        syncState.status == SyncStatus.localDegraded;
-
-                    final color = isSynced || isLocalSaved
-                        ? tokens.success
-                        : isLocalDegraded || isSyncing
-                        ? tokens.warning
-                        : isError || isCloudPending
-                        ? tokens.danger
-                        : tokens.textMuted;
-
-                    final label = isSynced
-                        ? 'CLOUD SYNCED'
-                        : isSyncing
-                        ? 'SYNCING...'
-                        : isCloudPending
-                        ? 'CLOUD PENDING'
-                        : isError
-                        ? 'LOCAL SAVE FAILED'
-                        : isLocalDegraded
-                        ? 'LOCAL DEGRADED'
-                        : isLocalSaved
-                        ? 'LOCAL SAVED'
-                        : 'LOCAL ONLY';
-
-                    return Tooltip(
-                      message: isError
-                          ? (syncState.errorMessage ?? 'Sync error')
-                          : 'Status: $label',
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xs + AppSpacing.xxs,
-                          vertical: AppSpacing.xxs,
-                        ),
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(
-                            AppRadius.control,
-                          ),
-                          border: Border.all(
-                            color: color.withValues(alpha: 0.3),
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              isSynced
-                                  ? Icons.cloud_done_outlined
-                                  : isSyncing
-                                  ? Icons.cloud_sync_outlined
-                                  : isError
-                                  ? Icons.cloud_off_outlined
-                                  : Icons.cloud_queue_outlined,
-                              size: 12,
-                              color: color,
-                            ),
-                            const SizedBox(width: AppSpacing.xs),
-                            Text(
-                              label,
-                              style: Theme.of(context).textTheme.labelSmall!
-                                  .copyWith(
-                                    color: color,
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 0.8,
-                                  ),
-                            ),
-                          ],
+                    const SizedBox(width: AppSpacing.xxs),
+                  ],
+                  if (MediaQuery.sizeOf(context).width >= AppBreakpoints.wide &&
+                      !condensedHeader)
+                    DocumentBreadcrumbSwitcher(
+                      activeProjectId: widget.projectId,
+                      allowOtherDocuments: isSignedIn,
+                      onCreateProject:
+                          (widget.onCreateBlankCanvas ??
+                                  widget.onCreateProject) ==
+                              null
+                          ? null
+                          : _handleCreateBlankCanvasFromSwitcher,
+                      onCreateCanvas:
+                          (widget.onCreateBlankCanvas ??
+                                  widget.onCreateProject) ==
+                              null
+                          ? null
+                          : _handleCreateBlankCanvasFromSwitcher,
+                      onCreateNote: isSignedIn ? _createBlankNote : null,
+                      onOpenSavedCanvas: isSignedIn ? _openSavedCanvas : null,
+                      onOpenSavedNote: isSignedIn ? _openSavedNote : null,
+                      onSelectDocument: isSignedIn
+                          ? widget.onSelectDocument
+                          : null,
+                      onCloseDocument: isSignedIn
+                          ? widget.onCloseDocument
+                          : null,
+                      onSelectTypedTab: isSignedIn ? _selectTypedTab : null,
+                      onCloseTypedTab: isSignedIn ? _closeTypedTab : null,
+                    ),
+                  if (_collaborationReadOnly && expandedHeader) ...[
+                    const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm + 2,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: headerDanger.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        border: Border.all(
+                          color: headerDanger.withValues(alpha: 0.35),
                         ),
                       ),
-                    );
-                  },
-                ),
-                if (widget.services.enableCollaboration)
-                  Consumer(
-                    builder: (context, ref, _) {
-                      final collaboration = ref.watch(
-                        collaborationSessionProvider(widget.projectId),
-                      );
-                      final (
-                        label,
-                        color,
-                        icon,
-                      ) = switch (collaboration.connection) {
-                        CollaborationConnectionState.live => (
-                          'COLLAB LIVE',
-                          tokens.success,
-                          Icons.people_alt,
+                      child: Text(
+                        'READ-ONLY SHARED PREVIEW',
+                        style: AppTypography.overline(
+                          headerContext,
+                          fontSize: AppTypography.metadataSize,
+                          color: headerDanger,
                         ),
-                        CollaborationConnectionState.catchingUp => (
-                          'CATCHING UP',
-                          tokens.warning,
-                          Icons.sync,
-                        ),
-                        CollaborationConnectionState.connecting => (
-                          'CONNECTING',
-                          tokens.warning,
-                          Icons.sync,
-                        ),
-                        CollaborationConnectionState.offline => (
-                          'OFFLINE QUEUED',
-                          tokens.warning,
-                          Icons.cloud_off,
-                        ),
-                        CollaborationConnectionState.error => (
-                          'COLLAB ERROR',
-                          tokens.danger,
-                          Icons.error_outline,
-                        ),
-                        CollaborationConnectionState.disconnected => (
-                          'COLLAB OFF',
-                          tokens.textMuted,
-                          Icons.people_outline,
-                        ),
-                      };
-                      return Tooltip(
-                        message: collaboration.errorMessage ?? label,
-                        child: Container(
-                          margin: const EdgeInsets.only(
-                            left: AppSpacing.xs + AppSpacing.xxs,
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.xs + AppSpacing.xxs,
-                            vertical: AppSpacing.xxs,
-                          ),
-                          decoration: BoxDecoration(
-                            color: color.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(
-                              color: color.withValues(alpha: 0.3),
+                      ),
+                    ),
+                  ] else if (expandedHeader) ...[
+                    const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
+                    Consumer(
+                      builder: (context, ref, _) {
+                        final syncState = ref.watch(syncStatusProvider);
+                        final isSynced = syncState.status == SyncStatus.synced;
+                        final isSyncing =
+                            syncState.status == SyncStatus.syncing;
+                        final isError = syncState.status == SyncStatus.error;
+                        final isCloudPending =
+                            syncState.status == SyncStatus.cloudPending;
+                        final isLocalSaved =
+                            syncState.status == SyncStatus.localSaved;
+                        final isLocalDegraded =
+                            syncState.status == SyncStatus.localDegraded;
+
+                        final color = isSynced || isLocalSaved
+                            ? headerSuccess
+                            : isLocalDegraded || isSyncing
+                            ? headerWarning
+                            : isError || isCloudPending
+                            ? headerDanger
+                            : headerMuted;
+
+                        final label = isSynced
+                            ? 'CLOUD SYNCED'
+                            : isSyncing
+                            ? 'SYNCING...'
+                            : isCloudPending
+                            ? 'CLOUD PENDING'
+                            : isError
+                            ? 'LOCAL SAVE FAILED'
+                            : isLocalDegraded
+                            ? 'LOCAL DEGRADED'
+                            : isLocalSaved
+                            ? 'LOCAL SAVED'
+                            : 'LOCAL ONLY';
+
+                        return Tooltip(
+                          excludeFromSemantics: true,
+                          message: isError
+                              ? (syncState.errorMessage ?? 'Sync error')
+                              : 'Status: $label',
+                          child: Semantics(
+                            container: true,
+                            label: 'Canvas sync status',
+                            value: isError
+                                ? (syncState.errorMessage ?? label)
+                                : label,
+                            liveRegion: true,
+                            child: ExcludeSemantics(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.sm,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: color.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.pill,
+                                  ),
+                                  border: Border.all(
+                                    color: color.withValues(alpha: 0.32),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      isSynced
+                                          ? LucideIcons.cloud
+                                          : isSyncing
+                                          ? LucideIcons.cloud
+                                          : isError
+                                          ? LucideIcons.cloud
+                                          : LucideIcons.cloud,
+                                      size: 12,
+                                      color: color,
+                                    ),
+                                    const SizedBox(width: AppSpacing.xs),
+                                    Text(
+                                      label,
+                                      style: AppTypography.overline(
+                                        context,
+                                        fontSize: AppTypography.metadataSize,
+                                        color: color,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(icon, size: 12, color: color),
-                              const SizedBox(width: AppSpacing.xs),
-                              Text(
-                                '$label · ${collaboration.participantCount}',
-                                style: Theme.of(context).textTheme.labelSmall!
-                                    .copyWith(
-                                      color: color,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.bold,
-                                      letterSpacing: 0.8,
-                                    ),
+                        );
+                      },
+                    ),
+                    if (isSignedIn && widget.services.enableCollaboration)
+                      Consumer(
+                        builder: (context, ref, _) {
+                          final collaboration = ref.watch(
+                            collaborationSessionProvider(widget.projectId),
+                          );
+                          final (
+                            label,
+                            color,
+                            icon,
+                          ) = switch (collaboration.connection) {
+                            CollaborationConnectionState.live => (
+                              'COLLAB LIVE',
+                              headerSuccess,
+                              LucideIcons.users,
+                            ),
+                            CollaborationConnectionState.catchingUp => (
+                              'CATCHING UP',
+                              headerWarning,
+                              LucideIcons.refreshCw,
+                            ),
+                            CollaborationConnectionState.connecting => (
+                              'CONNECTING',
+                              headerWarning,
+                              LucideIcons.refreshCw,
+                            ),
+                            CollaborationConnectionState.offline => (
+                              'OFFLINE QUEUED',
+                              headerWarning,
+                              LucideIcons.cloud,
+                            ),
+                            CollaborationConnectionState.error => (
+                              'COLLAB ERROR',
+                              headerDanger,
+                              LucideIcons.circleAlert,
+                            ),
+                            CollaborationConnectionState.disconnected => (
+                              'COLLAB OFF',
+                              headerMuted,
+                              LucideIcons.users,
+                            ),
+                          };
+                          return Tooltip(
+                            message: collaboration.errorMessage ?? label,
+                            child: Container(
+                              margin: const EdgeInsets.only(
+                                left: AppSpacing.xs + AppSpacing.xxs,
                               ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-              ],
-            ],
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.sm,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: color.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.pill,
+                                ),
+                                border: Border.all(
+                                  color: color.withValues(alpha: 0.32),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(icon, size: 12, color: color),
+                                  const SizedBox(width: AppSpacing.xs),
+                                  Text(
+                                    '$label · ${collaboration.participantCount}',
+                                    style: AppTypography.overline(
+                                      context,
+                                      fontSize: AppTypography.metadataSize,
+                                      color: color,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ],
+              );
+            },
           ),
           actions: [
             if (widget.onCreateProject != null)
               UiIconButton(
                 key: const ValueKey('canvas-save-workspace'),
-                icon: Icons.save_outlined,
+                icon: LucideIcons.save,
                 tooltip: 'Save as workspace',
                 onPressed: () => unawaited(widget.onCreateProject!(context)),
               ),
             if (!_collaborationReadOnly) ...[
               UiIconButton(
                 key: const ValueKey('canvas-undo'),
-                tooltip: 'Undo (Ctrl+Z)',
-                icon: Icons.undo,
+                tooltip: 'Undo (Ctrl/Cmd+Z)',
+                icon: LucideIcons.undo2,
                 onPressed: history.canUndo
                     ? () => ref.read(documentNodesProvider.notifier).undo()
                     : null,
               ),
               UiIconButton(
                 key: const ValueKey('canvas-redo'),
-                tooltip: 'Redo (Ctrl+Y)',
-                icon: Icons.redo,
+                tooltip: 'Redo (Ctrl/Cmd+Y)',
+                icon: LucideIcons.redo2,
                 onPressed: history.canRedo
                     ? () => ref.read(documentNodesProvider.notifier).redo()
                     : null,
               ),
             ],
             const SizedBox(width: AppSpacing.sm),
-            if (headerWidth < AppBreakpoints.medium)
-              UiMenuButton<String>(
-                key: const ValueKey('canvas-zoom-menu'),
-                tooltip: 'Zoom controls',
-                icon: Icons.zoom_in_outlined,
-                items: const [
-                  UiMenuAction(
-                    value: 'zoom_out',
-                    icon: Icons.zoom_out,
-                    label: 'Zoom out',
-                  ),
-                  UiMenuAction(
-                    value: 'zoom_reset',
-                    icon: Icons.center_focus_weak_outlined,
-                    label: 'Reset zoom to 100%',
-                  ),
-                  UiMenuAction(
-                    value: 'zoom_in',
-                    icon: Icons.zoom_in,
-                    label: 'Zoom in',
-                  ),
-                ],
-                onSelected: (choice) {
-                  switch (choice) {
-                    case 'zoom_out':
-                      _adjustCanvasZoom(0.9);
-                    case 'zoom_reset':
-                      _resetCanvasZoom();
-                    case 'zoom_in':
-                      _adjustCanvasZoom(1.1);
-                  }
-                },
-              )
-            else ...[
-              UiIconButton(
-                key: const ValueKey('canvas-zoom-out'),
-                tooltip: 'Zoom out',
-                icon: Icons.remove,
-                onPressed: () => _adjustCanvasZoom(0.9),
-              ),
-              GestureDetector(
-                key: const ValueKey('canvas-zoom-level'),
-                onDoubleTap: _resetCanvasZoom,
-                child: Tooltip(
-                  message: 'Zoom level. Double-click to reset to 100%',
-                  child: UiBadge(
-                    '${(viewport.zoom * 100).toInt()}%',
-                    variant: UiBadgeVariant.secondary,
-                  ),
-                ),
-              ),
-              UiIconButton(
-                key: const ValueKey('canvas-zoom-in'),
-                tooltip: 'Zoom in',
-                icon: Icons.add,
-                onPressed: () => _adjustCanvasZoom(1.1),
-              ),
-            ],
             UiIconButton(
               key: const ValueKey('canvas-search'),
-              tooltip: 'Search (Ctrl+F)',
-              icon: Icons.search,
+              tooltip: 'Search (Ctrl/Cmd+F or /)',
+              icon: LucideIcons.search,
               onPressed: _openSearchDialog,
             ),
-            CommentNotificationInboxButton(
-              projectId: widget.projectId,
-              userId: _commentNotificationUserId,
-              onSelected: _focusCommentFromNotification,
-            ),
-            if (allComments.isNotEmpty)
+            if (isSignedIn)
+              CommentNotificationInboxButton(
+                projectId: widget.projectId,
+                userId: _commentNotificationUserId,
+                onSelected: _focusCommentFromNotification,
+              ),
+            if (isSignedIn && allComments.isNotEmpty)
               UiMenuButton<String>(
                 buttonKey: const ValueKey('canvas-comment-filter'),
                 tooltip: 'Filter komentar',
                 icon: _showUnresolvedCommentsOnly
-                    ? Icons.filter_alt
-                    : Icons.filter_alt_outlined,
+                    ? LucideIcons.listFilter
+                    : LucideIcons.listFilter,
                 items: [
                   UiMenuAction(
                     value: 'all',
-                    icon: Icons.forum_outlined,
+                    icon: LucideIcons.messagesSquare,
                     label: 'Semua komentar',
                     selected: !_showUnresolvedCommentsOnly,
                   ),
                   UiMenuAction(
                     value: 'unresolved',
-                    icon: Icons.filter_alt_outlined,
+                    icon: LucideIcons.listFilter,
                     label: 'Belum selesai',
                     selected: _showUnresolvedCommentsOnly,
                   ),
@@ -5021,14 +7474,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 onSelected: (value) =>
                     _setUnresolvedCommentsOnly(value == 'unresolved'),
               ),
-            UiIconButton(
-              tooltip: 'Collaboration members',
-              icon: Icons.people_alt_outlined,
-              onPressed: () => unawaited(
-                showCollaboratorsPanel(context, projectId: widget.projectId),
+            if (isSignedIn)
+              UiIconButton(
+                tooltip: 'Collaboration members',
+                icon: LucideIcons.option,
+                onPressed: () => unawaited(
+                  showCollaboratorsPanel(context, projectId: widget.projectId),
+                ),
               ),
-            ),
-            if (!_collaborationReadOnly) ...[
+            if (isSignedIn && !_collaborationReadOnly) ...[
               Consumer(
                 builder: (context, ref, _) {
                   final configuration = ref.watch(meetingConfigurationProvider);
@@ -5047,16 +7501,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                     tooltip: active
                         ? 'Open video meeting'
                         : 'Start video meeting',
-                    icon: active
-                        ? Icons.video_camera_front_outlined
-                        : Icons.video_call_outlined,
+                    icon: active ? LucideIcons.video : LucideIcons.video,
                     onPressed: () => unawaited(_openMeetingEntry()),
                   );
                 },
               ),
               UiIconButton(
                 tooltip: 'Collaboration Room',
-                icon: Icons.meeting_room_outlined,
+                icon: LucideIcons.users,
                 onPressed: () => unawaited(_openRoomDialog()),
               ),
             ],
@@ -5064,25 +7516,33 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
               const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 150),
-                child: Tooltip(
-                  message: _canvasPageBreadcrumb(_activeCanvasPage!),
-                  child: Text(
-                    _canvasPageBreadcrumb(_activeCanvasPage!),
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: tokens.textMuted, fontSize: 11),
-                  ),
+                child: Builder(
+                  builder: (crumbContext) {
+                    final overlay = UiOverlayHeaderScope.maybeOf(crumbContext);
+                    return Tooltip(
+                      message: _canvasPageBreadcrumb(_activeCanvasPage!),
+                      child: Text(
+                        _canvasPageBreadcrumb(_activeCanvasPage!),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: overlay?.foregroundMuted ?? tokens.textMuted,
+                          fontSize: AppTypography.metadataSize,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
               UiMenuButton<String>(
                 tooltip: 'Pages and sections',
-                icon: Icons.layers_clear_outlined,
+                icon: LucideIcons.layers,
                 items: _canvasPageMenuItems(),
                 onSelected: _selectCanvasPage,
               ),
             ],
             UiMenuButton<String>(
               tooltip: 'Canvas navigation',
-              icon: Icons.explore_outlined,
+              icon: LucideIcons.compass,
               items: _canvasNavigationMenuItems(),
               onSelected: (choice) {
                 if (choice.startsWith('rename_section:')) {
@@ -5117,66 +7577,66 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             if (widget.services.enableExport)
               UiMenuButton<String>(
                 tooltip: 'Export Options',
-                icon: Icons.download_outlined,
+                icon: LucideIcons.arrowDownToLine,
                 items: const [
                   UiMenuAction(
                     value: 'export_center',
-                    icon: Icons.tune_outlined,
+                    icon: LucideIcons.slidersHorizontal,
                     label: 'Open Export Center',
                   ),
                   UiMenuAction(
                     value: 'export_queue',
-                    icon: Icons.pending_actions_outlined,
+                    icon: LucideIcons.pencil,
                     label: 'Open Export Queue',
                   ),
                   UiMenuAction(
                     value: 'inspect_handoff',
-                    icon: Icons.radar_outlined,
+                    icon: LucideIcons.crosshair,
                     label: 'Inspect & Handoff',
                   ),
                   UiMenuAction(
                     value: 'svg',
-                    icon: Icons.polyline,
+                    icon: LucideIcons.penTool,
                     label: 'Export SVG Vector',
                   ),
                   UiMenuAction(
                     value: 'png',
-                    icon: Icons.image,
+                    icon: LucideIcons.image,
                     label: 'Export PNG Image',
                   ),
                   UiMenuAction(
                     value: 'jpeg',
-                    icon: Icons.photo_outlined,
+                    icon: LucideIcons.image,
                     label: 'Export JPEG Image',
                   ),
                   UiMenuAction(
                     value: 'webp',
-                    icon: Icons.photo_library_outlined,
+                    icon: LucideIcons.images,
                     label: 'Export WebP Image',
                   ),
                   UiMenuAction(
                     value: 'markdown',
-                    icon: Icons.notes,
+                    icon: LucideIcons.alignLeft,
                     label: 'Export Markdown',
                   ),
                   UiMenuAction(
                     value: 'text',
-                    icon: Icons.text_fields,
+                    icon: LucideIcons.type,
                     label: 'Export Plain Text',
                   ),
                   UiMenuAction(
                     value: 'mermaid',
-                    icon: Icons.account_tree_outlined,
+                    icon: LucideIcons.gitBranch,
                     label: 'Export Mermaid',
                   ),
                   UiMenuAction(
                     value: 'drawio',
-                    icon: Icons.account_tree_outlined,
+                    icon: LucideIcons.gitBranch,
                     label: 'Export Draw.io XML',
                   ),
                   UiMenuAction(
                     value: 'json',
-                    icon: Icons.code,
+                    icon: LucideIcons.code,
                     label: 'Export JSON',
                   ),
                 ],
@@ -5222,10 +7682,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             UiMenuButton<String>(
               key: const Key('canvas-settings-menu'),
               tooltip: 'Settings',
-              icon: Icons.settings_outlined,
+              icon: LucideIcons.settings,
+              menuMaxHeight: settingsMenuMaxHeight,
               items: _buildSettingsMenuItems(
-                themeMode: themeMode,
+                colorTheme: colorTheme,
                 panelPreferences: panelPreferences,
+                isSignedIn: isSignedIn,
               ),
               onSelected: (choice) {
                 switch (choice) {
@@ -5273,10 +7735,45 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                     _insertFlowchartTemplate();
                   case 'save_selection_template':
                     unawaited(_saveSelectionAsTemplate());
-                  case 'theme':
+                  case 'toggle_rulers':
                     ref
-                        .read(themeModeProvider.notifier)
-                        .setMode(nextThemeMode(themeMode));
+                        .read(
+                          canvasPrecisionProvider(widget.projectId).notifier,
+                        )
+                        .toggleRulers();
+                  case 'rulers_settings':
+                    unawaited(_openCanvasPrecisionSettings());
+                  case 'theme':
+                    unawaited(showAppColorThemeDialog(context, ref));
+                  case 'app_settings':
+                    unawaited(
+                      showUiDialog<void>(
+                        context: context,
+                        builder: (dialogContext) => UiDialog(
+                          semanticsLabel: CreativeStudioLocalizations.of(
+                            dialogContext,
+                          ).settingsTitle,
+                          constraints: AppResponsive.dialogConstraints(
+                            dialogContext,
+                            maxWidth: 880,
+                            maxHeight: 620,
+                          ),
+                          builder: (ctx, _) => SizedBox(
+                            width: AppResponsive.dialogWidth(
+                              ctx,
+                              preferred: 860,
+                            ),
+                            height: AppResponsive.dialogHeight(
+                              ctx,
+                              preferred: 600,
+                            ),
+                            child: SettingsScreen(
+                              onClose: () => Navigator.of(dialogContext).pop(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
                   case 'backend':
                     showUiDialog(
                       context: context,
@@ -5292,23 +7789,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 }
               },
             ),
-            if (!_collaborationReadOnly && panelPreferences.showInspectorButton)
-              UiIconButton(
-                key: const ValueKey('canvas-panel-toggle-inspector'),
-                icon: Icons.tune_outlined,
-                iconWidget: SidebarPanelToggleIcon(
-                  side: SidebarPanelSide.right,
-                  expanded: _showInspector,
-                ),
-                tooltip: _showInspector
-                    ? 'Hide Inspector panel'
-                    : 'Show Inspector panel',
-                selected: _showInspector,
-                onPressed: () => _toggleInspectorPanel(context),
-              ),
           ],
           child: LayoutBuilder(
             builder: (context, editorConstraints) {
+              final showDevRightRail =
+                  studioMode == WorkspaceStudioMode.dev &&
+                  !focusMode &&
+                  editorConstraints.maxWidth >= 720;
               final layersVisible =
                   !focusMode &&
                   _showLayers &&
@@ -5318,37 +7805,90 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                   _showWorkspace &&
                   panelPreferences.showWorkspaceButton &&
                   widget.services.showProjectHeader;
-              final inspectorVisible =
-                  !focusMode &&
-                  _showInspector &&
-                  panelPreferences.showInspectorButton &&
-                  !_collaborationReadOnly;
-              final workspaceInCompactDialog =
-                  workspaceVisible &&
+              final isNarrowViewport =
                   editorConstraints.maxWidth < AppBreakpoints.compact;
+              final canUseAiComposer =
+                  widget.services.enableAiStudio && !_collaborationReadOnly;
+              final aiPanelVisible =
+                  !focusMode && canUseAiComposer && _showAiComposer;
+              const aiPanelWidth = 340.0;
+              final workspaceInCompactDialog =
+                  workspaceVisible && isNarrowViewport;
               final workspaceInRail =
                   workspaceVisible && !workspaceInCompactDialog;
               final panelColumnsWidth =
                   (layersVisible ? 250.0 : 0) +
                   (workspaceInRail ? 280.0 : 0) +
-                  (inspectorVisible ? 280.0 : 0);
+                  (aiPanelVisible && !isNarrowViewport ? aiPanelWidth : 0);
               final compactPanels =
                   editorConstraints.maxWidth < panelColumnsWidth + 420 &&
-                  (layersVisible || inspectorVisible || workspaceVisible);
-              final isNarrowViewport =
+                  (layersVisible || workspaceVisible || aiPanelVisible);
+              final aiInCompactPanel =
+                  aiPanelVisible && (isNarrowViewport || compactPanels);
+              final aiInLeftRail = aiPanelVisible && !aiInCompactPanel;
+              final narrowStack =
+                  widget.services.stackPanelsOnCompact &&
                   editorConstraints.maxWidth < AppBreakpoints.compact;
+              final layersPanelHasHeader =
+                  _showLayers &&
+                  layersVisible &&
+                  !aiInCompactPanel &&
+                  !workspaceInCompactDialog;
               final panelInset =
                   editorConstraints.maxWidth < AppBreakpoints.compact
                   ? AppSpacing.sm
                   : AppSpacing.md;
+              final safePadding = MediaQuery.paddingOf(context);
+              final safeBottomInset = safePadding.bottom;
               final panelHeaderInset =
                   widget.services.showProjectHeader && !focusMode
-                  ? Theme.of(context).appBarTheme.toolbarHeight ??
-                        kToolbarHeight
+                  ? safePadding.top +
+                        AppControlSize.minimumHitTarget +
+                        AppSpacing.sm +
+                        ((MediaQuery.textScalerOf(context).scale(1) - 1.0)
+                                .clamp(0.0, 2.0) *
+                            4.0)
                   : 0.0;
-              final narrowStack =
-                  widget.services.stackPanelsOnCompact &&
-                  editorConstraints.maxWidth < AppBreakpoints.compact;
+              final compactBootstrapNoticeReserve =
+                  RuntimeBootstrapNoticeScope.maybeOf(context) != null &&
+                      editorConstraints.maxWidth < AppBreakpoints.expanded
+                  ? AppControlSize.minimumHitTarget *
+                            2 *
+                            MediaQuery.textScalerOf(context).scale(1) +
+                        AppSpacing.sm
+                  : 0.0;
+              final compactPanelBottomInset =
+                  panelInset +
+                  safeBottomInset +
+                  (aiInCompactPanel
+                      ? AppControlSize.minimumHitTarget +
+                            AppSpacing.md +
+                            AppSpacing.md +
+                            AppSpacing.sm
+                      : 0.0);
+              final showLayersPanelToggle =
+                  widget.services.showProjectHeader &&
+                  !focusMode &&
+                  panelPreferences.showLayersButton;
+              final leftPanelContentTopInset = panelHeaderInset;
+              final layersPanelToggle = showLayersPanelToggle
+                  ? UiIconButton(
+                      key: const ValueKey('canvas-panel-toggle-layers'),
+                      icon: LucideIcons.layers,
+                      iconWidget: SidebarPanelToggleIcon(
+                        side: SidebarPanelSide.left,
+                        expanded: _showLayers,
+                      ),
+                      tooltip: layersPanelHasHeader
+                          ? 'Hide Layers panel'
+                          : 'Show Layers panel',
+                      selected: layersPanelHasHeader,
+                      onPressed: () => _toggleLayersPanel(
+                        context,
+                        isVisible: layersPanelHasHeader,
+                      ),
+                    )
+                  : null;
               final narrowPanelWidth = narrowStack
                   ? math.max(0.0, editorConstraints.maxWidth)
                   : 250.0;
@@ -5358,7 +7898,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
               );
               final availablePanelHeight = math.max(
                 0.0,
-                editorConstraints.maxHeight - panelHeaderInset - 24,
+                editorConstraints.maxHeight -
+                    panelHeaderInset -
+                    compactPanelBottomInset -
+                    panelInset,
               );
               final preferredPanelHeight =
                   editorConstraints.maxWidth < AppBreakpoints.compact
@@ -5368,1103 +7911,2079 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 availablePanelHeight,
                 math.min(420.0, math.max(220.0, preferredPanelHeight)),
               );
-              final canUseAiComposer =
-                  widget.services.enableAiStudio && !_collaborationReadOnly;
-              final canvasToolbar = CanvasToolbar(
-                aiActive: canUseAiComposer && _showAiComposer,
-                onAiPressed: canUseAiComposer ? _toggleAiComposer : null,
-                onModel3dPressed: _importModel3DFromToolbar,
-              );
-              final Widget? compactPanel = workspaceInCompactDialog
-                  ? _buildWorkspacePanel(context, width: compactPanelWidth)
-                  : widget.services.stackPanelsOnCompact &&
-                        editorConstraints.maxWidth < AppBreakpoints.compact
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (layersVisible)
-                          Expanded(
-                            child: LayersPanel(
-                              readOnly: _collaborationReadOnly,
-                              projectId: widget.projectId,
-                              width: compactPanelWidth,
-                            ),
-                          ),
-                        if (inspectorVisible)
-                          Expanded(
-                            child: InspectorPanel(
-                              projectId: widget.projectId,
-                              imageArtifactStore: _imageArtifactStore,
-                              fileArtifactStore: _fileArtifactStore,
-                              mediaArtifactStore: _mediaArtifactStore,
-                              videoArtifactStore: _videoArtifactStore,
-                              beginArtifactOperation: () =>
-                                  ++_artifactOperationGeneration,
-                              artifactOperationCurrent:
-                                  _isArtifactOperationCurrent,
-                              imageCache: _imageCache,
-                              width: compactPanelWidth,
-                              onResetModel3d: _resetModel3DView,
-                              onRetryModel3d: _retryModel3DPreview,
-                              onReplaceModel3d: _replaceModel3D,
-                              onEditMermaid: _openMermaidEditor,
-                              onEditChartData: _collaborationReadOnly
-                                  ? null
-                                  : _openChartDataEditor,
-                            ),
-                          ),
-                      ],
+              final compactAiShortViewportLift = aiInCompactPanel
+                  ? math.min(
+                      AppSpacing.xl * 3,
+                      math.min(
+                        math.max(
+                          0.0,
+                          (AppBreakpoints.compactViewportHeight -
+                                  editorConstraints.maxHeight) *
+                              0.75,
+                        ),
+                        math.max(
+                          0.0,
+                          editorConstraints.maxHeight -
+                              panelHeaderInset -
+                              compactPanelHeight -
+                              compactPanelBottomInset -
+                              panelInset,
+                        ),
+                      ),
                     )
-                  : inspectorVisible
-                  ? InspectorPanel(
+                  : 0.0;
+              final blueprintChromeTheme = Theme.of(context);
+              final canvasToolbar = Theme(
+                data: blueprintChromeTheme,
+                child: CanvasToolbar(
+                  aiActive: canUseAiComposer && _showAiComposer,
+                  showCollaborationTools: isSignedIn,
+                  coveredByCompactPanel:
+                      compactPanels || _activeDockedEditor != null,
+                  panelTopInset:
+                      leftPanelContentTopInset +
+                      AppSpacing.md +
+                      compactBootstrapNoticeReserve,
+                  onModel3dPressed: _importModel3DFromToolbar,
+                  onBulkStickyPressed: _collaborationReadOnly
+                      ? null
+                      : _openBulkStickyDialog,
+                  onDrawingPaperPresetChanged: (preset) {
+                    _selectedDrawingPaperPreset = preset;
+                  },
+                  onOpenDrawingStudioPressed: _collaborationReadOnly
+                      ? null
+                      : _openOrCreateDrawingPaperStudio,
+                ),
+              );
+              final Widget? compactPanelContent = aiInCompactPanel
+                  ? AIPanel(
+                      compact: true,
                       projectId: widget.projectId,
-                      imageArtifactStore: _imageArtifactStore,
-                      fileArtifactStore: _fileArtifactStore,
-                      mediaArtifactStore: _mediaArtifactStore,
-                      videoArtifactStore: _videoArtifactStore,
-                      beginArtifactOperation: () =>
-                          ++_artifactOperationGeneration,
-                      artifactOperationCurrent: _isArtifactOperationCurrent,
-                      imageCache: _imageCache,
-                      width: compactPanelWidth,
-                      onResetModel3d: _resetModel3DView,
-                      onRetryModel3d: _retryModel3DPreview,
-                      onReplaceModel3d: _replaceModel3D,
-                      onEditMermaid: _openMermaidEditor,
-                      onEditChartData: _collaborationReadOnly
-                          ? null
-                          : _openChartDataEditor,
+                      onNodeCreated: _focusCreatedAiNode,
+                      canEditCanvas: () => mounted && !_collaborationReadOnly,
+                      promptFocusNode: _aiPromptFocusNode,
+                      onClose: _toggleAiComposer,
+                    )
+                  : workspaceInCompactDialog
+                  ? Builder(
+                      builder: (panelContext) => _buildWorkspacePanel(
+                        panelContext,
+                        width: compactPanelWidth,
+                      ),
                     )
                   : layersVisible
                   ? LayersPanel(
                       readOnly: _collaborationReadOnly,
                       projectId: widget.projectId,
                       width: compactPanelWidth,
+                      headerAction: layersPanelHasHeader
+                          ? layersPanelToggle
+                          : null,
                     )
                   : null;
+              final Widget? compactPanel = compactPanelContent == null
+                  ? null
+                  : Theme(
+                      data: blueprintChromeTheme,
+                      child: compactPanelContent,
+                    );
+              final compactPanelIsVisible =
+                  (compactPanels || aiInCompactPanel) &&
+                  compactPanel != null &&
+                  _activeDockedEditor == null;
+              final Key? compactPanelTransitionKey = compactPanelContent == null
+                  ? null
+                  : ValueKey<Type>(compactPanelContent.runtimeType);
+              final leftPanelRailWidth = compactPanels
+                  ? 0.0
+                  : (aiInLeftRail ? aiPanelWidth : 0.0) +
+                        (workspaceInRail ? 280.0 : 0.0) +
+                        (layersVisible
+                            ? (narrowStack ? narrowPanelWidth : 250.0)
+                            : 0.0);
+              final leftPanelToggleCount =
+                  layersPanelToggle != null && !layersPanelHasHeader ? 1 : 0;
+              final leftPanelToggleWidth = leftPanelToggleCount == 0
+                  ? 0.0
+                  : leftPanelToggleCount * AppControlSize.minimumHitTarget;
+              final defaultLeftPanelToggleLeft = leftPanelRailWidth > 0
+                  ? math
+                        .max(
+                          panelInset,
+                          leftPanelRailWidth -
+                              leftPanelToggleWidth -
+                              panelInset,
+                        )
+                        .toDouble()
+                  : panelInset;
+              final layerToggleAfterLeftRail =
+                  (aiInLeftRail || workspaceInRail) &&
+                  !compactPanels &&
+                  layersPanelToggle != null &&
+                  !layersPanelHasHeader &&
+                  leftPanelToggleCount == 1;
+              final leftPanelToggleLeft = layerToggleAfterLeftRail
+                  ? leftPanelRailWidth + panelInset
+                  : defaultLeftPanelToggleLeft;
+              final leftPanelToggleButtons = <Widget>[
+                if (layersPanelToggle != null && !layersPanelHasHeader)
+                  layersPanelToggle,
+              ];
+              final canvasNoticeLeftInset = math
+                  .max(
+                    leftPanelRailWidth + panelInset,
+                    leftPanelToggleButtons.isNotEmpty
+                        ? leftPanelToggleLeft +
+                              leftPanelToggleWidth +
+                              AppSpacing.sm
+                        : 0.0,
+                  )
+                  .toDouble();
+              final canvasNoticeRightInset = panelInset.toDouble();
 
               return Stack(
                 fit: StackFit.expand,
                 children: [
                   Positioned.fill(
-                    child: Row(
+                    child: Column(
                       children: [
-                        if (workspaceInRail && !compactPanels)
-                          SizedBox(
-                            width: 280,
-                            child: Padding(
-                              padding: EdgeInsets.only(top: panelHeaderInset),
-                              child: _buildWorkspacePanel(context, width: 280),
-                            ),
-                          ),
-                        if (layersVisible && !compactPanels)
-                          SizedBox(
-                            width: narrowStack ? narrowPanelWidth : 250,
-                            child: Padding(
-                              padding: EdgeInsets.only(top: panelHeaderInset),
-                              child: LayersPanel(
-                                readOnly: _collaborationReadOnly,
-                                projectId: widget.projectId,
-                                width: narrowStack ? narrowPanelWidth : 250,
-                              ),
-                            ),
-                          ),
                         Expanded(
-                          child: DragTarget<Object>(
-                            key: const ValueKey('diagram-shape-drop-target'),
-                            onWillAcceptWithDetails: (details) =>
-                                !_collaborationReadOnly &&
-                                (details.data is DiagramShapeDefinition ||
-                                    details.data is ChartType),
-                            onAcceptWithDetails: _handleCanvasObjectDrop,
-                            builder: (context, candidates, _) => Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                LayoutBuilder(
-                                  builder: (context, canvasConstraints) {
-                                    final canvasSize = Size(
-                                      canvasConstraints.maxWidth,
-                                      canvasConstraints.maxHeight,
-                                    );
-                                    CanvasPainter buildCanvasPainter({
-                                      required bool renderEdges,
-                                      required bool renderNodes,
-                                      required bool renderForeground,
-                                    }) => CanvasPainter(
-                                      nodes: nodes,
-                                      edges: edges,
-                                      cursors: const [],
-                                      viewport: viewport,
-                                      selectedNodeIds: selectedIds,
-                                      designTokens: designTokens,
-                                      selectionMarquee: _selectionMarquee,
-                                      snapGuides: _activeSnapGuides,
-                                      measurements: _activeMeasurements,
-                                      activeBrushStroke: List<Offset>.from(
-                                        _activeBrushStroke,
-                                      ),
-                                      activeBrushType: brushConfig.brushType,
-                                      activeBrushColor: brushConfig.color,
-                                      activeBrushWidth: brushConfig.strokeWidth,
-                                      activeBrushOpacity: brushConfig.opacity,
-                                      activeBrushSmooth:
-                                          brushConfig.smoothCurves,
-                                      activeCreationTool: activeTool,
-                                      activeDiagramShapeId:
-                                          activeTool == CanvasTool.diagramShape
-                                          ? activeDiagramShape.id
-                                          : null,
-                                      creationPreviewRect: _creationPreviewRect,
-                                      creationPreviewLine: _creationPreviewLine,
-                                      connectorPreview: liveConnectorPreview,
-                                      connectorEditPreview:
-                                          _connectorEditPreview,
-                                      connectorSnapNodeId: _connectorSnapNodeId,
-                                      connectorSnapPoint: _connectorSnapPoint,
-                                      activePenPoints: List<BezierPoint>.from(
-                                        _activePenPoints,
-                                      ),
-                                      penHoverPosition:
-                                          _activePenPoints.isNotEmpty
-                                          ? _mouseWorldPos
-                                          : null,
-                                      brushCursorPosition:
-                                          activeTool == CanvasTool.brush
-                                          ? _mouseWorldPos
-                                          : null,
-                                      editingNodeId: _editingNodeId,
-                                      renderTokens:
-                                          CanvasRenderTokens.fromAppTokens(
-                                            tokens,
+                          child: Row(
+                            children: [
+                              _AnimatedEditorPanelRail(
+                                visible: aiInLeftRail,
+                                collapseImmediately: compactPanels,
+                                width: aiPanelWidth,
+                                alignment: AlignmentDirectional.centerStart,
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    top: leftPanelContentTopInset,
+                                  ),
+                                  child: Theme(
+                                    data: blueprintChromeTheme,
+                                    child: AIPanel(
+                                      projectId: widget.projectId,
+                                      onNodeCreated: _focusCreatedAiNode,
+                                      canEditCanvas: () =>
+                                          mounted && !_collaborationReadOnly,
+                                      borderOnRight: true,
+                                      promptFocusNode: _aiPromptFocusNode,
+                                      onClose: _toggleAiComposer,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              _AnimatedEditorPanelRail(
+                                visible: workspaceInRail && !compactPanels,
+                                collapseImmediately: compactPanels,
+                                width: 280,
+                                alignment: AlignmentDirectional.centerStart,
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    top: leftPanelContentTopInset,
+                                  ),
+                                  child: Theme(
+                                    data: blueprintChromeTheme,
+                                    child: Builder(
+                                      builder: (panelContext) =>
+                                          _buildWorkspacePanel(
+                                            panelContext,
+                                            width: 280,
                                           ),
-                                      renderEdges: renderEdges,
-                                      renderNodes: renderNodes,
-                                      renderForeground: renderForeground,
-                                      showRotationHandle: true,
-                                      imageCache: _imageCache,
-                                    );
-                                    return Stack(
-                                      clipBehavior: Clip.none,
-                                      children: [
-                                        MouseRegion(
-                                          cursor: activeTool == CanvasTool.brush
-                                              ? SystemMouseCursors.none
-                                              : MouseCursor.defer,
-                                          onHover: (event) {
-                                            final world = ref
-                                                .read(viewportProvider.notifier)
-                                                .toWorld(event.localPosition);
-                                            if (_connectorSourceNodeId !=
-                                                    null ||
-                                                _activePenPoints.isNotEmpty ||
-                                                activeTool ==
-                                                    CanvasTool.brush) {
-                                              setState(() {
-                                                _mouseWorldPos = world;
-                                              });
-                                            }
-                                          },
-                                          child: Listener(
-                                            key: const ValueKey(
-                                              'canvas-pointer-surface',
-                                            ),
-                                            onPointerDown: (event) {
-                                              _pointerDownLocalPosition =
-                                                  event.localPosition;
-                                            },
-                                            onPointerCancel: (_) {
-                                              _pointerDownLocalPosition = null;
-                                            },
-                                            onPointerSignal: (pointerSignal) {
-                                              if (pointerSignal
-                                                      is PointerScrollEvent &&
-                                                  !_isPointerOverSelectedModel(
-                                                    pointerSignal.position,
-                                                  )) {
-                                                final delta =
-                                                    pointerSignal
-                                                            .scrollDelta
-                                                            .dy >
-                                                        0
-                                                    ? 0.9
-                                                    : 1.1;
-                                                ref
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              _AnimatedEditorPanelRail(
+                                visible: layersVisible && !compactPanels,
+                                collapseImmediately: compactPanels,
+                                width: narrowStack ? narrowPanelWidth : 250,
+                                alignment: AlignmentDirectional.centerStart,
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    top: leftPanelContentTopInset,
+                                  ),
+                                  child: Theme(
+                                    data: blueprintChromeTheme,
+                                    child: LayersPanel(
+                                      readOnly: _collaborationReadOnly,
+                                      projectId: widget.projectId,
+                                      width: narrowStack
+                                          ? narrowPanelWidth
+                                          : 250,
+                                      headerAction: layersPanelHasHeader
+                                          ? layersPanelToggle
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: DragTarget<Object>(
+                                  key: const ValueKey(
+                                    'diagram-shape-drop-target',
+                                  ),
+                                  onWillAcceptWithDetails: (details) =>
+                                      !_collaborationReadOnly &&
+                                      (details.data is DiagramShapeDefinition ||
+                                          details.data is ChartType ||
+                                          details.data is CanvasTool),
+                                  onAcceptWithDetails: _handleCanvasObjectDrop,
+                                  builder: (context, candidates, _) => Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      LayoutBuilder(
+                                        builder: (context, canvasConstraints) {
+                                          final canvasSize = Size(
+                                            canvasConstraints.maxWidth,
+                                            canvasConstraints.maxHeight,
+                                          );
+                                          final commentDropTargetNode =
+                                              _commentDropTargetNodeId == null
+                                              ? null
+                                              : nodes
+                                                    .where(
+                                                      (node) =>
+                                                          node.id ==
+                                                          _commentDropTargetNodeId,
+                                                    )
+                                                    .firstOrNull;
+                                          final commentDropTargetRect =
+                                              commentDropTargetNode == null
+                                              ? null
+                                              : ref
                                                     .read(
                                                       viewportProvider.notifier,
                                                     )
-                                                    .zoomBy(
-                                                      delta,
-                                                      pointerSignal
-                                                          .localPosition,
-                                                    );
-                                              }
-                                            },
-                                            child: GestureDetector(
-                                              key: _canvasKey,
-                                              behavior: HitTestBehavior.opaque,
-                                              onSecondaryTapUp: (details) =>
-                                                  _handleSecondaryTapUp(
-                                                    details,
-                                                    activeTool,
-                                                  ),
-                                              onPanStart: (details) =>
-                                                  _handlePanStart(
-                                                    details,
-                                                    activeTool,
-                                                  ),
-                                              onPanUpdate: (details) =>
-                                                  _handlePanUpdate(
-                                                    details,
-                                                    activeTool,
-                                                  ),
-                                              onPanEnd: (details) {
-                                                _handlePanEnd(
-                                                  details,
-                                                  activeTool,
-                                                );
-                                                _pointerDownLocalPosition =
-                                                    null;
-                                              },
-                                              onPanCancel: () {
-                                                _pointerDownLocalPosition =
-                                                    null;
-                                                ref
-                                                    .read(
-                                                      documentNodesProvider
-                                                          .notifier,
+                                                    .toScreenRect(
+                                                      CanvasNodeHitGeometry.visualWorldBounds(
+                                                        commentDropTargetNode,
+                                                      ),
                                                     )
-                                                    .cancelTransaction();
-                                                if (_connectorEditEdgeId !=
-                                                    null) {
-                                                  _cancelConnectorEdit();
-                                                }
-                                              },
-                                              onTapUp: (details) {
-                                                _handleTapUp(
-                                                  details,
-                                                  activeTool,
-                                                );
-                                                _pointerDownLocalPosition =
-                                                    null;
-                                              },
-                                              onDoubleTapDown: (details) {
-                                                _lastTapLocalPosition =
-                                                    details.localPosition;
-                                              },
-                                              onDoubleTap: () =>
-                                                  _handleDoubleTap(activeTool),
-                                              child: RepaintBoundary(
-                                                key: _repaintBoundaryKey,
-                                                child: Stack(
-                                                  key: const ValueKey(
-                                                    'canvas-render-stack',
-                                                  ),
-                                                  clipBehavior: Clip.hardEdge,
-                                                  children: [
-                                                    CustomPaint(
-                                                      painter: GridPainter(
-                                                        panX: viewport.x,
-                                                        panY: viewport.y,
-                                                        zoom: viewport.zoom,
-                                                        gridVisible: precision
-                                                            .gridVisible,
-                                                        gridPreset: precision
-                                                            .gridPreset,
-                                                        gridSpacing: precision
-                                                            .gridSpacing,
-                                                        gridSubdivisions:
-                                                            precision
-                                                                .gridSubdivisions,
-                                                        tokens:
-                                                            CanvasRenderTokens.fromAppTokens(
-                                                              tokens,
-                                                            ),
-                                                      ),
-                                                      size: Size.infinite,
-                                                    ),
-                                                    CustomPaint(
-                                                      painter:
-                                                          buildCanvasPainter(
-                                                            renderEdges: true,
-                                                            renderNodes: false,
-                                                            renderForeground:
-                                                                false,
-                                                          ),
-                                                      size: Size.infinite,
-                                                    ),
-                                                    ..._buildCanvasNodeLayers(
-                                                      nodes: nodes,
-                                                      selectedIds: selectedIds,
-                                                      viewport: viewport,
-                                                      viewportSize:
-                                                          MediaQuery.sizeOf(
-                                                            context,
-                                                          ),
-                                                      renderTokens:
-                                                          CanvasRenderTokens.fromAppTokens(
-                                                            tokens,
-                                                          ),
-                                                      designTokens:
-                                                          designTokens,
-                                                    ),
-                                                    IgnorePointer(
-                                                      child: CustomPaint(
-                                                        painter:
-                                                            buildCanvasPainter(
-                                                              renderEdges:
-                                                                  false,
-                                                              renderNodes:
-                                                                  false,
-                                                              renderForeground:
-                                                                  true,
-                                                            ),
-                                                        size: Size.infinite,
-                                                      ),
-                                                    ),
-                                                    IgnorePointer(
-                                                      child: CustomPaint(
-                                                        painter:
-                                                            CanvasGuidesPainter(
-                                                              guides: precision
-                                                                  .guides,
-                                                              viewport:
-                                                                  viewport,
-                                                              visible: precision
-                                                                  .guidesVisible,
-                                                              color:
-                                                                  tokens.accent,
-                                                            ),
-                                                        size: Size.infinite,
-                                                      ),
-                                                    ),
-                                                    IgnorePointer(
-                                                      child: CustomPaint(
-                                                        painter: CanvasRulersPainter(
-                                                          viewport: viewport,
-                                                          visible: precision
-                                                              .rulersVisible,
-                                                          backgroundColor:
-                                                              tokens
-                                                                  .panelElevated
-                                                                  .withValues(
-                                                                    alpha: 0.92,
-                                                                  ),
-                                                          foregroundColor:
-                                                              tokens.textMuted,
-                                                        ),
-                                                        size: Size.infinite,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        if (widget.services.enableCollaboration)
-                                          Positioned.fill(
-                                            child: CollaboratorOverlay(
-                                              nodes: nodes,
-                                              viewport: viewport,
-                                              projectionScope: _projectionScope,
-                                            ),
-                                          ),
-                                        ...orderedCommentThreads.asMap().entries.map((
-                                          entry,
-                                        ) {
-                                          final threadIndex = entry.key;
-                                          final thread = entry.value;
-                                          final anchorComment = thread.first;
-                                          final sameAnchorCount =
-                                              anchorComment.nodeId == null
-                                              ? 0
-                                              : orderedCommentThreads
-                                                    .take(threadIndex)
-                                                    .where(
-                                                      (candidate) =>
-                                                          candidate
-                                                              .first
-                                                              .nodeId ==
-                                                          anchorComment.nodeId,
-                                                    )
-                                                    .length;
-                                          final anchorNode =
-                                              anchorComment.nodeId == null
-                                              ? null
-                                              : nodes
-                                                    .cast<CanvasNode?>()
-                                                    .firstWhere(
-                                                      (node) =>
-                                                          node?.id ==
-                                                          anchorComment.nodeId,
-                                                      orElse: () => null,
+                                                    .intersect(
+                                                      Offset.zero & canvasSize,
                                                     );
-                                          final anchorWorld = anchorNode == null
-                                              ? Offset(
-                                                  anchorComment.x,
-                                                  anchorComment.y,
-                                                )
-                                              : Offset(
-                                                  anchorNode.x +
-                                                      anchorNode.width,
-                                                  anchorNode.y +
-                                                      anchorNode.height / 2,
-                                                );
-                                          final screenPos = ref
-                                              .read(viewportProvider.notifier)
-                                              .toScreen(anchorWorld);
-                                          final itemSelected =
-                                              anchorComment.nodeId == null ||
-                                              selectedIds.contains(
-                                                anchorComment.nodeId,
+                                          final canvasEdgeInsets =
+                                              AppResponsive.pagePadding(
+                                                context,
                                               );
-                                          final editing =
-                                              _feedbackNodeId ==
-                                              anchorComment.id;
-                                          final focused = thread.any(
-                                            (comment) =>
-                                                comment.id == _focusedCommentId,
-                                          );
-                                          final visible =
-                                              itemSelected ||
-                                              editing ||
-                                              focused;
-                                          final overlayLeft =
-                                              (anchorNode == null
-                                                      ? screenPos.dx - 22
-                                                      : screenPos.dx - 2)
-                                                  .clamp(
-                                                    0.0,
-                                                    math.max(
-                                                      0.0,
-                                                      canvasSize.width -
-                                                          AppControlSize
-                                                              .minimumHitTarget,
-                                                    ),
-                                                  )
-                                                  .toDouble();
-                                          final anchor = Semantics(
-                                            key: ValueKey(
-                                              'canvas-comment-anchor-${anchorComment.id}',
+                                          final compactCanvas =
+                                              canvasSize.width < 760;
+                                          final facilitationState = ref.watch(
+                                            facilitationProvider(
+                                              widget.projectId,
                                             ),
-                                            button: true,
-                                            label:
-                                                'Comment by ${anchorComment.authorName}',
-                                            hint: anchorComment.text.isEmpty
-                                                ? 'Open comment editor'
-                                                : 'Show comment thread',
-                                            child: Tooltip(
-                                              message:
-                                                  anchorComment.text.isEmpty
-                                                  ? 'Add comment'
-                                                  : 'Show comment',
-                                              child: GestureDetector(
-                                                behavior:
-                                                    HitTestBehavior.opaque,
-                                                onTap: () {
-                                                  if (anchorComment
-                                                      .text
-                                                      .isEmpty) {
-                                                    setState(
-                                                      () => _feedbackNodeId =
-                                                          anchorComment.id,
-                                                    );
-                                                  } else {
+                                          );
+                                          final effectiveBrushConfig =
+                                              activeTool == CanvasTool.highlight
+                                              ? _effectiveHighlightConfig(
+                                                  brushConfig,
+                                                )
+                                              : brushConfig;
+                                          final displayNodes =
+                                              studioMode ==
+                                                      WorkspaceStudioMode
+                                                          .motion &&
+                                                  motionTimelineState
+                                                      .tracks
+                                                      .isNotEmpty &&
+                                                  !(motionTimelineState
+                                                          .isRecording &&
+                                                      _isDraggingNodes)
+                                              ? MotionTimelineEngine.evaluateNodes(
+                                                  nodes,
+                                                  motionTimelineState,
+                                                )
+                                              : nodes;
+                                          CanvasPainter buildCanvasPainter({
+                                            required bool renderEdges,
+                                            required bool renderNodes,
+                                            required bool renderForeground,
+                                          }) => CanvasPainter(
+                                            nodes: displayNodes,
+                                            edges: edges,
+                                            cursors: const [],
+                                            viewport: viewport,
+                                            selectedNodeIds: selectedIds,
+                                            designTokens: designTokens,
+                                            selectionMarquee: _selectionMarquee,
+                                            snapGuides: _activeSnapGuides,
+                                            measurements: _activeMeasurements,
+                                            activeBrushStroke:
+                                                List<Offset>.from(
+                                                  _activeBrushStroke,
+                                                ),
+                                            activeBrushType:
+                                                activeTool == CanvasTool.eraser
+                                                ? BrushType.eraser
+                                                : effectiveBrushConfig
+                                                      .brushType,
+                                            activeBrushColor:
+                                                effectiveBrushConfig.color,
+                                            activeBrushWidth:
+                                                activeTool == CanvasTool.eraser
+                                                ? 18.0
+                                                : effectiveBrushConfig
+                                                      .strokeWidth,
+                                            activeBrushOpacity:
+                                                effectiveBrushConfig.opacity,
+                                            activeBrushSmooth:
+                                                effectiveBrushConfig
+                                                    .smoothCurves,
+                                            activeCreationTool: activeTool,
+                                            activeDiagramShapeId:
+                                                activeTool ==
+                                                    CanvasTool.diagramShape
+                                                ? activeDiagramShape.id
+                                                : null,
+                                            creationPreviewRect:
+                                                _creationPreviewRect,
+                                            creationPreviewLine:
+                                                _creationPreviewLine,
+                                            connectorPreview:
+                                                liveConnectorPreview,
+                                            connectorEditPreview:
+                                                _connectorEditPreview,
+                                            connectorSnapNodeId:
+                                                _connectorSnapNodeId,
+                                            connectorSnapPoint:
+                                                _connectorSnapPoint,
+                                            activePenPoints:
+                                                List<BezierPoint>.from(
+                                                  _activePenPoints,
+                                                ),
+                                            penHoverPosition:
+                                                _activePenPoints.isNotEmpty
+                                                ? _mouseWorldPos
+                                                : null,
+                                            brushCursorPosition:
+                                                (activeTool ==
+                                                        CanvasTool.brush ||
+                                                    activeTool ==
+                                                        CanvasTool.highlight ||
+                                                    activeTool ==
+                                                        CanvasTool.eraser)
+                                                ? _mouseWorldPos
+                                                : null,
+                                            spinnerAngleOverrides:
+                                                _spinnerAnimatedAngles,
+                                            editingNodeId: _editingNodeId,
+                                            renderTokens:
+                                                CanvasRenderTokens.fromAppTokens(
+                                                  tokens,
+                                                ),
+                                            renderEdges: renderEdges,
+                                            renderNodes: renderNodes,
+                                            renderForeground: renderForeground,
+                                            showRotationHandle: true,
+                                            showObjectDimensions:
+                                                precision.showObjectDimensions,
+                                            activeDropZone: _activeDropZone,
+                                            showQuickCreateHandles:
+                                                !_collaborationReadOnly &&
+                                                activeTool == CanvasTool.select,
+                                            imageCache: _imageCache,
+                                            cursorChats:
+                                                facilitationState.cursorChats,
+                                            emojiReactions:
+                                                facilitationState.reactions,
+                                            privateModeMaskStickies:
+                                                facilitationState
+                                                    .privateMode
+                                                    .enabled &&
+                                                !facilitationState
+                                                    .privateMode
+                                                    .revealed,
+                                          );
+                                          return Stack(
+                                            clipBehavior: Clip.none,
+                                            children: [
+                                              MouseRegion(
+                                                key: const ValueKey(
+                                                  'canvas-mouse-region',
+                                                ),
+                                                cursor:
+                                                    _resolveCanvasMouseCursor(
+                                                      activeTool,
+                                                      nodes,
+                                                    ),
+                                                onExit: (_) {
+                                                  if (_hoverHandleCursor !=
+                                                      null) {
                                                     setState(() {
-                                                      _focusedCommentId =
-                                                          focused
-                                                          ? null
-                                                          : anchorComment.id;
+                                                      _hoverHandleCursor = null;
                                                     });
                                                   }
                                                 },
-                                                child: ConstrainedBox(
-                                                  constraints:
-                                                      BoxConstraints.tightFor(
-                                                        width: AppControlSize
-                                                            .minimumHitTarget,
-                                                        height: AppControlSize
-                                                            .minimumHitTarget,
-                                                      ),
-                                                  child: Center(
-                                                    child: Container(
-                                                      key: ValueKey(
-                                                        'canvas-comment-pin-visual-${anchorComment.id}',
-                                                      ),
-                                                      width: 24,
-                                                      height: 24,
-                                                      decoration: BoxDecoration(
-                                                        color: tokens.warning,
-                                                        shape: BoxShape.circle,
-                                                      ),
-                                                      child: Icon(
-                                                        Icons.chat_bubble,
-                                                        size: 14,
-                                                        color: tokens.text,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                          final Widget? threadOverlay;
-                                          if (editing &&
-                                              thread.length == 1 &&
-                                              anchorComment.text.isEmpty) {
-                                            threadOverlay = CommentDraftEditor(
-                                              comment: anchorComment,
-                                              readOnly:
-                                                  widget.readOnly ||
-                                                  !_collaborationCanComment,
-                                              onCancel: () =>
-                                                  _cancelCommentDraft(
-                                                    anchorComment,
-                                                  ),
-                                              onSave: (text) =>
-                                                  _saveCommentText(
-                                                    anchorComment,
-                                                    text,
-                                                  ),
-                                            );
-                                          } else if (visible) {
-                                            threadOverlay = CanvasCommentThreadCard(
-                                              comments: thread,
-                                              readOnly:
-                                                  widget.readOnly ||
-                                                  !_collaborationCanComment,
-                                              onReply: (comment, text) =>
-                                                  _addFeedbackReply(
-                                                    comment,
-                                                    text,
-                                                  ),
-                                              onEdit: (comment, text) =>
-                                                  _saveCommentText(
-                                                    comment,
-                                                    text,
-                                                  ),
-                                              onReaction: (comment, emoji) =>
-                                                  _toggleCommentReaction(
-                                                    comment,
-                                                    emoji,
-                                                  ),
-                                              onResolve: (comment, resolved) =>
-                                                  _setCommentResolved(
-                                                    comment,
-                                                    resolved,
-                                                  ),
-                                              onDelete: (comment) =>
-                                                  _confirmDeleteComment(
-                                                    comment,
-                                                  ),
-                                              onMetadataChanged:
-                                                  (comment, updated) =>
-                                                      _updateCommentMetadata(
-                                                        comment,
-                                                        updated,
-                                                      ),
-                                              onPickAttachment:
-                                                  _pickCommentAttachment,
-                                              onEditReply:
-                                                  (comment, reply, text) =>
-                                                      _editCommentReply(
-                                                        comment,
-                                                        reply,
-                                                        text,
-                                                      ),
-                                              onDeleteReply: (comment, reply) =>
-                                                  _confirmDeleteCommentReply(
-                                                    comment,
-                                                    reply,
-                                                  ),
-                                              onCreateNewComment: (text) =>
-                                                  _addNewCommentToThread(
-                                                    anchorComment,
-                                                    text,
-                                                  ),
-                                              onDismiss: itemSelected
-                                                  ? null
-                                                  : () => setState(
-                                                      () => _focusedCommentId =
-                                                          null,
-                                                    ),
-                                            );
-                                          } else {
-                                            threadOverlay = null;
-                                          }
-                                          final compactOverlay =
-                                              canvasSize.width < 760;
-                                          return Positioned(
-                                            left: compactOverlay
-                                                ? 0
-                                                : overlayLeft,
-                                            top:
-                                                (screenPos.dy - 22) +
-                                                sameAnchorCount * 340,
-                                            child: compactOverlay
-                                                ? Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      if (threadOverlay != null)
-                                                        SizedBox(
-                                                          width:
-                                                              canvasSize.width,
-                                                          child: threadOverlay,
-                                                        ),
-                                                      Row(
-                                                        children: [
-                                                          SizedBox(
-                                                            width: overlayLeft,
-                                                          ),
-                                                          anchor,
-                                                        ],
-                                                      ),
-                                                    ],
-                                                  )
-                                                : Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      anchor,
-                                                      if (threadOverlay != null)
-                                                        ConstrainedBox(
-                                                          constraints: BoxConstraints(
-                                                            maxWidth: math.max(
-                                                              0.0,
-                                                              canvasSize.width -
-                                                                  overlayLeft -
-                                                                  AppControlSize
-                                                                      .minimumHitTarget,
-                                                            ),
-                                                          ),
-                                                          child: threadOverlay,
-                                                        ),
-                                                    ],
-                                                  ),
-                                          );
-                                        }),
-                                        // Floating Focus Studio Button on Selected Drawing Paper Node
-                                        ...nodes
-                                            .where(
-                                              (n) =>
-                                                  n.type ==
-                                                      NodeType.drawingPaper &&
-                                                  selectedIds.contains(n.id),
-                                            )
-                                            .map((paperNode) {
-                                              final screenTopRight = ref
-                                                  .read(
-                                                    viewportProvider.notifier,
-                                                  )
-                                                  .toScreen(
-                                                    Offset(
-                                                      paperNode.x +
-                                                          paperNode.width,
-                                                      paperNode.y,
-                                                    ),
-                                                  );
-                                              return Positioned(
-                                                left: screenTopRight.dx - 130,
-                                                top: screenTopRight.dy - 36,
-                                                child: UiButton(
-                                                  onPressed: () {
-                                                    final payload =
-                                                        paperNode.payload
-                                                            as DrawingPaperPayload;
-                                                    Navigator.push(
-                                                      context,
-                                                      MaterialPageRoute(
-                                                        builder: (ctx) =>
-                                                            DrawingStudioScreen(
-                                                              initialPayload:
-                                                                  payload,
-                                                              onSaveAndExit:
-                                                                  (updated) {
-                                                                    _saveDrawingStudioWorkspace(
-                                                                      paperNode,
-                                                                      payload,
-                                                                      updated,
-                                                                    );
-                                                                  },
-                                                            ),
-                                                      ),
-                                                    );
-                                                  },
-                                                  prefix: const Icon(
-                                                    Icons.center_focus_strong,
-                                                  ),
-                                                  child: const Text(
-                                                    'Focus Studio',
-                                                  ),
-                                                ),
-                                              );
-                                            }),
-                                        ...nodes
-                                            .where(
-                                              (node) =>
-                                                  node.type ==
-                                                      NodeType.drawingPaper &&
-                                                  selectedIds.contains(node.id),
-                                            )
-                                            .expand((paperNode) {
-                                              const directions = <Offset>[
-                                                Offset(1, 0),
-                                                Offset(-1, 0),
-                                                Offset(0, -1),
-                                                Offset(0, 1),
-                                              ];
-                                              return directions.map((
-                                                direction,
-                                              ) {
-                                                final anchor = Offset(
-                                                  direction.dx > 0
-                                                      ? paperNode.x +
-                                                            paperNode.width +
-                                                            16
-                                                      : direction.dx < 0
-                                                      ? paperNode.x - 16
-                                                      : paperNode.x +
-                                                            paperNode.width / 2,
-                                                  direction.dy > 0
-                                                      ? paperNode.y +
-                                                            paperNode.height +
-                                                            16
-                                                      : direction.dy < 0
-                                                      ? paperNode.y - 16
-                                                      : paperNode.y +
-                                                            paperNode.height /
-                                                                2,
-                                                );
-                                                final screenAnchor = ref
-                                                    .read(
-                                                      viewportProvider.notifier,
-                                                    )
-                                                    .toScreen(anchor);
-                                                return Positioned(
-                                                  left: screenAnchor.dx - 16,
-                                                  top: screenAnchor.dy - 16,
-                                                  child: UiIconButton(
-                                                    icon: Icons.add,
-                                                    tooltip:
-                                                        'Add same-size paper',
-                                                    size: UiButtonSize.sm,
-                                                    onPressed: () =>
-                                                        _addAdjacentDrawingPaper(
-                                                          paperNode,
-                                                          direction,
-                                                        ),
-                                                  ),
-                                                );
-                                              });
-                                            }),
-                                        if (!_collaborationReadOnly)
-                                          Positioned(
-                                            left: AppSpacing.lg,
-                                            top: AppSpacing.lg + kToolbarHeight,
-                                            child: canvasSize.width < 760
-                                                ? SizedBox(
-                                                    width: math.max(
-                                                      0.0,
-                                                      canvasSize.width - 32,
-                                                    ),
-                                                    child:
-                                                        SingleChildScrollView(
-                                                          scrollDirection:
-                                                              Axis.horizontal,
-                                                          hitTestBehavior:
-                                                              HitTestBehavior
-                                                                  .deferToChild,
-                                                          child: canvasToolbar,
-                                                        ),
-                                                  )
-                                                : canvasToolbar,
-                                          ),
-                                        if (focusMode)
-                                          Positioned(
-                                            top: AppSpacing.md,
-                                            right: AppSpacing.md,
-                                            child: UiSurface(
-                                              padding: const EdgeInsets.all(
-                                                AppSpacing.xxs,
-                                              ),
-                                              color: tokens.panelElevated
-                                                  .withValues(alpha: 0.96),
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                    AppRadius.control,
-                                                  ),
-                                              child: UiIconButton(
-                                                icon: Icons
-                                                    .fullscreen_exit_outlined,
-                                                tooltip: 'Exit focus mode',
-                                                onPressed:
-                                                    _toggleCanvasFocusMode,
-                                              ),
-                                            ),
-                                          ),
-                                        if (!_collaborationReadOnly)
-                                          ..._buildInlineEditor(),
-                                        if (canvasSize.width >= 128 &&
-                                            canvasSize.height >=
-                                                AppControlSize
-                                                        .minimumHitTarget +
-                                                    (canvasSize.width < 760
-                                                        ? AppSpacing.md * 2
-                                                        : AppSpacing.lg * 2))
-                                          Positioned(
-                                            right: canvasSize.width < 760
-                                                ? 12
-                                                : 16,
-                                            bottom: canvasSize.width < 760
-                                                ? 12
-                                                : 16,
-                                            width: math.min(
-                                              canvasSize.width < 760
-                                                  ? 170.0
-                                                  : 230.0,
-                                              canvasSize.width -
-                                                  (canvasSize.width < 760
-                                                      ? 24
-                                                      : 32),
-                                            ),
-                                            height: math.min(
-                                              canvasSize.width < 760
-                                                  ? 128.0
-                                                  : 170.0,
-                                              canvasSize.height -
-                                                  (canvasSize.width < 760
-                                                      ? 24
-                                                      : 32),
-                                            ),
-                                            child: CanvasMinimap(
-                                              nodes: nodes,
-                                              edges: edges,
-                                              viewport: viewport,
-                                              selectedNodeIds: selectedIds,
-                                              canvasSize: canvasSize,
-                                              initiallyCollapsed:
-                                                  canvasSize.width < 760,
-                                              onViewportCenterChanged:
-                                                  (center) {
-                                                    final zoom =
-                                                        viewport
-                                                                .zoom
-                                                                .isFinite &&
-                                                            viewport.zoom > 0
-                                                        ? viewport.zoom
-                                                        : 1.0;
-                                                    final width =
-                                                        canvasSize
-                                                                .width
-                                                                .isFinite &&
-                                                            canvasSize.width > 0
-                                                        ? canvasSize.width
-                                                        : 1.0;
-                                                    final height =
-                                                        canvasSize
-                                                                .height
-                                                                .isFinite &&
-                                                            canvasSize.height >
-                                                                0
-                                                        ? canvasSize.height
-                                                        : 1.0;
-                                                    ref
-                                                        .read(
-                                                          viewportProvider
-                                                              .notifier,
-                                                        )
-                                                        .setPosition(
-                                                          width / 2 -
-                                                              center.dx * zoom,
-                                                          height / 2 -
-                                                              center.dy * zoom,
-                                                        );
-                                                  },
-                                              onFit: () {
-                                                final visibleNodes = nodes
-                                                    .where(
-                                                      (node) => node.visible,
-                                                    )
-                                                    .toList();
-                                                if (visibleNodes.isEmpty) {
-                                                  ref
+                                                onHover: (event) {
+                                                  final world = ref
                                                       .read(
                                                         viewportProvider
                                                             .notifier,
                                                       )
-                                                      .reset();
-                                                  return;
-                                                }
-                                                final bounds =
-                                                    MinimapTransform.worldBoundsFor(
-                                                      nodeBounds: visibleNodes
-                                                          .map(
-                                                            (node) =>
-                                                                node.bounds,
+                                                      .toWorld(
+                                                        event.localPosition,
+                                                      );
+                                                  final nextHoverCursor =
+                                                      _computeHoverHandleCursor(
+                                                        world,
+                                                        activeTool,
+                                                      );
+                                                  final needsArrowHoverSnap =
+                                                      activeTool ==
+                                                          CanvasTool.arrow &&
+                                                      _shapeDragStart == null;
+                                                  final hoverSnap =
+                                                      needsArrowHoverSnap
+                                                      ? ConnectorRouter.findSnapTarget(
+                                                          ref.read(
+                                                            documentNodesProvider,
                                                           ),
-                                                    );
-                                                ref
+                                                          world,
+                                                          zoom: ref
+                                                              .read(
+                                                                viewportProvider,
+                                                              )
+                                                              .zoom,
+                                                        )
+                                                      : null;
+                                                  final nextSnapNodeId =
+                                                      hoverSnap?.nodeId;
+                                                  final nextSnapPoint =
+                                                      hoverSnap?.snapPoint;
+                                                  final snapChanged =
+                                                      needsArrowHoverSnap &&
+                                                      (nextSnapNodeId !=
+                                                              _connectorSnapNodeId ||
+                                                          nextSnapPoint !=
+                                                              _connectorSnapPoint);
+                                                  final clearStaleArrowSnap =
+                                                      !needsArrowHoverSnap &&
+                                                      _connectorEditEdgeId ==
+                                                          null &&
+                                                      _shapeDragStart == null &&
+                                                      (_connectorSnapNodeId !=
+                                                              null ||
+                                                          _connectorSnapPoint !=
+                                                              null);
+                                                  final needsMouseWorldPos =
+                                                      _connectorSourceNodeId !=
+                                                          null ||
+                                                      _activePenPoints
+                                                          .isNotEmpty ||
+                                                      activeTool ==
+                                                          CanvasTool.brush ||
+                                                      activeTool ==
+                                                          CanvasTool
+                                                              .highlight ||
+                                                      activeTool ==
+                                                          CanvasTool.eraser;
+                                                  if (needsMouseWorldPos ||
+                                                      snapChanged ||
+                                                      clearStaleArrowSnap ||
+                                                      nextHoverCursor !=
+                                                          _hoverHandleCursor) {
+                                                    setState(() {
+                                                      if (needsMouseWorldPos) {
+                                                        _mouseWorldPos = world;
+                                                      }
+                                                      if (needsArrowHoverSnap) {
+                                                        _connectorSnapNodeId =
+                                                            nextSnapNodeId;
+                                                        _connectorSnapPoint =
+                                                            nextSnapPoint;
+                                                      } else if (clearStaleArrowSnap) {
+                                                        _connectorSnapNodeId =
+                                                            null;
+                                                        _connectorSnapPoint =
+                                                            null;
+                                                      }
+                                                      _hoverHandleCursor =
+                                                          nextHoverCursor;
+                                                    });
+                                                  }
+                                                },
+                                                child: Listener(
+                                                  key: const ValueKey(
+                                                    'canvas-pointer-surface',
+                                                  ),
+                                                  onPointerDown:
+                                                      _handleCanvasPointerDown,
+                                                  onPointerMove:
+                                                      _handleCanvasPointerMove,
+                                                  onPointerUp:
+                                                      _handleCanvasPointerUp,
+                                                  onPointerCancel: (_) {
+                                                    _pointerDownLocalPosition =
+                                                        null;
+                                                    _lastCanvasPointerLocalPosition =
+                                                        null;
+                                                    _endMousePan();
+                                                  },
+                                                  onPointerPanZoomStart: (_) {
+                                                    _trackpadZoomScale = 1.0;
+                                                  },
+                                                  onPointerPanZoomUpdate:
+                                                      _handleCanvasPointerPanZoomUpdate,
+                                                  onPointerPanZoomEnd: (_) {
+                                                    _trackpadZoomScale = 1.0;
+                                                  },
+                                                  onPointerSignal:
+                                                      _handleCanvasPointerSignal,
+                                                  child: Semantics(
+                                                    container: true,
+                                                    explicitChildNodes: true,
+                                                    button: true,
+                                                    label: 'Canvas workspace',
+                                                    hint:
+                                                        'Use the Layers panel to browse and select individual canvas elements. Pointer and touch gestures can select, move, draw, and pan.',
+                                                    onTap: () {
+                                                      final renderObject =
+                                                          _canvasKey
+                                                              .currentContext
+                                                              ?.findRenderObject();
+                                                      if (renderObject
+                                                              is! RenderBox ||
+                                                          !renderObject
+                                                              .hasSize) {
+                                                        return;
+                                                      }
+                                                      final localPosition =
+                                                          renderObject.size
+                                                              .center(
+                                                                Offset.zero,
+                                                              );
+                                                      _handleTapUp(
+                                                        TapUpDetails(
+                                                          globalPosition:
+                                                              renderObject
+                                                                  .localToGlobal(
+                                                                    localPosition,
+                                                                  ),
+                                                          localPosition:
+                                                              localPosition,
+                                                          kind:
+                                                              PointerDeviceKind
+                                                                  .touch,
+                                                        ),
+                                                        activeTool,
+                                                      );
+                                                    },
+                                                    child: GestureDetector(
+                                                      excludeFromSemantics:
+                                                          true,
+                                                      key: _canvasKey,
+                                                      behavior: HitTestBehavior
+                                                          .opaque,
+                                                      onSecondaryTapUp: (details) =>
+                                                          _handleSecondaryTapUp(
+                                                            details,
+                                                            activeTool,
+                                                          ),
+                                                      onPanStart: (details) =>
+                                                          _handlePanStart(
+                                                            details,
+                                                            activeTool,
+                                                          ),
+                                                      onPanUpdate: (details) =>
+                                                          _handlePanUpdate(
+                                                            details,
+                                                            activeTool,
+                                                          ),
+                                                      onPanEnd: (details) {
+                                                        _handlePanEnd(
+                                                          details,
+                                                          activeTool,
+                                                        );
+                                                        _pointerDownLocalPosition =
+                                                            null;
+                                                        _lastCanvasPointerLocalPosition =
+                                                            null;
+                                                      },
+                                                      onPanCancel: () {
+                                                        _pointerDownLocalPosition =
+                                                            null;
+                                                        _lastCanvasPointerLocalPosition =
+                                                            null;
+                                                        _lastEraserWorldPos =
+                                                            null;
+                                                        if (_activeBrushStroke
+                                                            .isNotEmpty) {
+                                                          setState(() {
+                                                            _activeBrushStroke =
+                                                                [];
+                                                          });
+                                                        }
+                                                        _clearStickyStackDrag();
+                                                        ref
+                                                            .read(
+                                                              documentNodesProvider
+                                                                  .notifier,
+                                                            )
+                                                            .cancelTransaction();
+                                                        if (_connectorEditEdgeId !=
+                                                            null) {
+                                                          _cancelConnectorEdit();
+                                                        }
+                                                      },
+                                                      onTapUp: (details) {
+                                                        _handleTapUp(
+                                                          details,
+                                                          activeTool,
+                                                        );
+                                                        _pointerDownLocalPosition =
+                                                            null;
+                                                      },
+                                                      onDoubleTapDown: (details) {
+                                                        _lastTapLocalPosition =
+                                                            details
+                                                                .localPosition;
+                                                      },
+                                                      onDoubleTap: () =>
+                                                          _handleDoubleTap(
+                                                            activeTool,
+                                                          ),
+                                                      child: RepaintBoundary(
+                                                        key:
+                                                            _repaintBoundaryKey,
+                                                        child: Stack(
+                                                          key: const ValueKey(
+                                                            'canvas-render-stack',
+                                                          ),
+                                                          clipBehavior:
+                                                              Clip.hardEdge,
+                                                          children: [
+                                                            CustomPaint(
+                                                              painter: GridPainter(
+                                                                panX:
+                                                                    viewport.x,
+                                                                panY:
+                                                                    viewport.y,
+                                                                zoom: viewport
+                                                                    .zoom,
+                                                                gridVisible:
+                                                                    precision
+                                                                        .gridVisible,
+                                                                gridPreset:
+                                                                    precision
+                                                                        .gridPreset,
+                                                                gridSpacing:
+                                                                    precision
+                                                                        .gridSpacing,
+                                                                gridSubdivisions:
+                                                                    precision
+                                                                        .gridSubdivisions,
+                                                                tokens:
+                                                                    CanvasRenderTokens.fromAppTokens(
+                                                                      tokens,
+                                                                    ),
+                                                              ),
+                                                              size:
+                                                                  Size.infinite,
+                                                            ),
+                                                            CustomPaint(
+                                                              painter:
+                                                                  buildCanvasPainter(
+                                                                    renderEdges:
+                                                                        true,
+                                                                    renderNodes:
+                                                                        false,
+                                                                    renderForeground:
+                                                                        false,
+                                                                  ),
+                                                              size:
+                                                                  Size.infinite,
+                                                            ),
+                                                            ..._buildCanvasNodeLayers(
+                                                              nodes:
+                                                                  displayNodes,
+                                                              selectedIds:
+                                                                  selectedIds,
+                                                              viewport:
+                                                                  viewport,
+                                                              viewportSize:
+                                                                  MediaQuery.sizeOf(
+                                                                    context,
+                                                                  ),
+                                                              renderTokens:
+                                                                  CanvasRenderTokens.fromAppTokens(
+                                                                    tokens,
+                                                                  ),
+                                                              designTokens:
+                                                                  designTokens,
+                                                            ),
+                                                            IgnorePointer(
+                                                              child: CustomPaint(
+                                                                painter: buildCanvasPainter(
+                                                                  renderEdges:
+                                                                      false,
+                                                                  renderNodes:
+                                                                      false,
+                                                                  renderForeground:
+                                                                      true,
+                                                                ),
+                                                                size: Size
+                                                                    .infinite,
+                                                              ),
+                                                            ),
+                                                            if (_laserTrail
+                                                                    .isNotEmpty ||
+                                                                _zoomMarqueeRect !=
+                                                                    null ||
+                                                                _eraserTrail
+                                                                    .isNotEmpty ||
+                                                                _eraserMarkedNodeIds
+                                                                    .isNotEmpty)
+                                                              IgnorePointer(
+                                                                child: CustomPaint(
+                                                                  painter: _TldrawInteractiveOverlayPainter(
+                                                                    viewport:
+                                                                        viewport,
+                                                                    accentColor:
+                                                                        tokens
+                                                                            .accent,
+                                                                    dangerColor:
+                                                                        const Color(
+                                                                          0xFFEF4444,
+                                                                        ),
+                                                                    laserPoints:
+                                                                        List.unmodifiable(
+                                                                          _laserTrail,
+                                                                        ),
+                                                                    zoomMarquee:
+                                                                        _zoomMarqueeRect,
+                                                                    eraserTrail:
+                                                                        List.unmodifiable(
+                                                                          _eraserTrail,
+                                                                        ),
+                                                                    eraserMarkedRects: [
+                                                                      for (final n
+                                                                          in nodes)
+                                                                        if (_eraserMarkedNodeIds
+                                                                            .contains(
+                                                                              n.id,
+                                                                            ))
+                                                                          n.bounds,
+                                                                    ],
+                                                                  ),
+                                                                  size: Size
+                                                                      .infinite,
+                                                                ),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              Positioned.fill(
+                                                child: MathNodeOverlay(
+                                                  viewport: viewport,
+                                                  readOnly:
+                                                      _collaborationReadOnly,
+                                                ),
+                                              ),
+                                              Positioned.fill(
+                                                child: CanvasRulersAndGuidesOverlay(
+                                                  projectId: widget.projectId,
+                                                  viewport: viewport,
+                                                  canvasSize: canvasSize,
+                                                  readOnly:
+                                                      _collaborationReadOnly,
+                                                  onOpenPrecisionSettings: () =>
+                                                      unawaited(
+                                                        _openCanvasPrecisionSettings(),
+                                                      ),
+                                                ),
+                                              ),
+                                              if (widget
+                                                  .services
+                                                  .enableCollaboration)
+                                                Positioned.fill(
+                                                  child: CollaboratorOverlay(
+                                                    nodes: nodes,
+                                                    viewport: viewport,
+                                                    projectionScope:
+                                                        _projectionScope,
+                                                  ),
+                                                ),
+                                              if (commentDropTargetRect !=
+                                                      null &&
+                                                  !commentDropTargetRect
+                                                      .isEmpty)
+                                                Positioned.fromRect(
+                                                  rect: commentDropTargetRect,
+                                                  child: IgnorePointer(
+                                                    child: DecoratedBox(
+                                                      decoration: BoxDecoration(
+                                                        color: Colors.black
+                                                            .withValues(
+                                                              alpha: 0.2,
+                                                            ),
+                                                        border: Border.all(
+                                                          color: tokens.accent,
+                                                          width: 2,
+                                                        ),
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              AppRadius.panel,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ...orderedCommentThreads.map((
+                                                thread,
+                                              ) {
+                                                final anchorComment =
+                                                    thread.first;
+                                                final anchorNode =
+                                                    anchorComment.nodeId == null
+                                                    ? null
+                                                    : nodes
+                                                          .cast<CanvasNode?>()
+                                                          .firstWhere(
+                                                            (node) =>
+                                                                node?.id ==
+                                                                anchorComment
+                                                                    .nodeId,
+                                                            orElse: () => null,
+                                                          );
+                                                final anchorWorld =
+                                                    anchorNode == null
+                                                    ? Offset(
+                                                        anchorComment.x,
+                                                        anchorComment.y,
+                                                      )
+                                                    : _commentAnchorWorld(
+                                                        anchorComment,
+                                                        nodes,
+                                                      );
+                                                final draggingThisComment =
+                                                    _draggingCommentId ==
+                                                    anchorComment.id;
+                                                final dragWorldDelta = Offset(
+                                                  _commentDragPreviewDelta.dx /
+                                                      viewport.zoom,
+                                                  _commentDragPreviewDelta.dy /
+                                                      viewport.zoom,
+                                                );
+                                                final displayAnchorWorld =
+                                                    anchorWorld +
+                                                    (draggingThisComment
+                                                        ? dragWorldDelta
+                                                        : Offset.zero);
+                                                final screenPos = ref
                                                     .read(
                                                       viewportProvider.notifier,
                                                     )
-                                                    .zoomToNode(
-                                                      bounds,
-                                                      canvasSize,
+                                                    .toScreen(
+                                                      displayAnchorWorld,
                                                     );
-                                              },
-                                              onZoomIn: () => ref
-                                                  .read(
-                                                    viewportProvider.notifier,
-                                                  )
-                                                  .zoomBy(
-                                                    1.1,
-                                                    canvasSize.center(
-                                                      Offset.zero,
+                                                final cardOffset = Offset(
+                                                  anchorComment.cardOffsetX ??
+                                                      0,
+                                                  anchorComment.cardOffsetY ??
+                                                      0,
+                                                );
+                                                final cardOffsetScreen = Offset(
+                                                  cardOffset.dx * viewport.zoom,
+                                                  cardOffset.dy * viewport.zoom,
+                                                );
+                                                final editing =
+                                                    _feedbackNodeId ==
+                                                    anchorComment.id;
+                                                final focused = thread.any(
+                                                  (comment) =>
+                                                      comment.id ==
+                                                      _focusedCommentId,
+                                                );
+                                                final pinnedPanelVisible =
+                                                    anchorComment.isPinned;
+                                                final expanded =
+                                                    editing ||
+                                                    focused ||
+                                                    pinnedPanelVisible;
+                                                final previewing =
+                                                    !expanded &&
+                                                    (_hoveredCommentId ==
+                                                            anchorComment.id ||
+                                                        draggingThisComment);
+                                                final overlayLeft =
+                                                    (anchorNode == null
+                                                            ? screenPos.dx - 22
+                                                            : screenPos.dx -
+                                                                  (AppControlSize
+                                                                              .minimumHitTarget /
+                                                                          2 -
+                                                                      _attachedCommentPinVisualOffsetX))
+                                                        .clamp(
+                                                          0.0,
+                                                          math.max(
+                                                            0.0,
+                                                            canvasSize.width -
+                                                                AppControlSize
+                                                                    .minimumHitTarget,
+                                                          ),
+                                                        )
+                                                        .toDouble();
+                                                final canMoveComment =
+                                                    !widget.readOnly &&
+                                                    _collaborationCanComment;
+                                                final commentColor = Color(
+                                                  anchorComment.colorValue ??
+                                                      tokens.warning.toARGB32(),
+                                                );
+                                                final anchor = TapRegion(
+                                                  groupId: anchorComment
+                                                      .feedbackThreadKey,
+                                                  onTapOutside: (_) =>
+                                                      _dismissCommentThread(
+                                                        anchorComment,
+                                                      ),
+                                                  child: MouseRegion(
+                                                    onEnter: (_) =>
+                                                        _showCommentPreview(
+                                                          anchorComment.id,
+                                                        ),
+                                                    onExit: (_) =>
+                                                        _scheduleCommentPreviewDismiss(
+                                                          anchorComment.id,
+                                                        ),
+                                                    child: Semantics(
+                                                      key: ValueKey(
+                                                        'canvas-comment-anchor-${anchorComment.id}',
+                                                      ),
+                                                      button: true,
+                                                      label:
+                                                          'Comment by ${anchorComment.authorName}',
+                                                      hint:
+                                                          anchorComment
+                                                              .text
+                                                              .isEmpty
+                                                          ? 'Open comment editor'
+                                                          : 'Show comment thread',
+                                                      child: Tooltip(
+                                                        message:
+                                                            anchorComment
+                                                                .text
+                                                                .isEmpty
+                                                            ? 'Add comment'
+                                                            : 'Show comment',
+                                                        child: GestureDetector(
+                                                          behavior:
+                                                              HitTestBehavior
+                                                                  .opaque,
+                                                          dragStartBehavior:
+                                                              DragStartBehavior
+                                                                  .down,
+                                                          onTap: () {
+                                                            if (anchorComment
+                                                                .text
+                                                                .isEmpty) {
+                                                              setState(() {
+                                                                _feedbackNodeId =
+                                                                    anchorComment
+                                                                        .id;
+                                                              });
+                                                            } else {
+                                                              _openCommentThread(
+                                                                anchorComment,
+                                                              );
+                                                            }
+                                                          },
+                                                          onPanStart:
+                                                              canMoveComment
+                                                              ? (
+                                                                  _,
+                                                                ) => _beginCommentDrag(
+                                                                  anchorComment,
+                                                                )
+                                                              : null,
+                                                          onPanUpdate:
+                                                              canMoveComment
+                                                              ? (
+                                                                  details,
+                                                                ) => _updateCommentDrag(
+                                                                  details.delta,
+                                                                )
+                                                              : null,
+                                                          onPanEnd:
+                                                              canMoveComment
+                                                              ? (_) =>
+                                                                    _finishCommentDrag()
+                                                              : null,
+                                                          onPanCancel:
+                                                              canMoveComment
+                                                              ? _cancelCommentDrag
+                                                              : null,
+                                                          child: ConstrainedBox(
+                                                            constraints: BoxConstraints.tightFor(
+                                                              width: AppControlSize
+                                                                  .minimumHitTarget,
+                                                              height: AppControlSize
+                                                                  .minimumHitTarget,
+                                                            ),
+                                                            child: Center(
+                                                              child: Container(
+                                                                key: ValueKey(
+                                                                  'canvas-comment-pin-visual-${anchorComment.id}',
+                                                                ),
+                                                                width: 24,
+                                                                height: 24,
+                                                                decoration: BoxDecoration(
+                                                                  color:
+                                                                      commentColor,
+                                                                  shape: BoxShape
+                                                                      .circle,
+                                                                ),
+                                                                child: Icon(
+                                                                  LucideIcons
+                                                                      .messageCircle,
+                                                                  size: 14,
+                                                                  color:
+                                                                      commentColor
+                                                                              .computeLuminance() >
+                                                                          0.52
+                                                                      ? const Color(
+                                                                          0xFF1B2430,
+                                                                        )
+                                                                      : Colors
+                                                                            .white,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
                                                     ),
                                                   ),
-                                              onZoomOut: () => ref
-                                                  .read(
-                                                    viewportProvider.notifier,
+                                                );
+                                                final Widget? threadOverlay;
+                                                if (editing &&
+                                                    thread.length == 1 &&
+                                                    anchorComment
+                                                        .text
+                                                        .isEmpty) {
+                                                  threadOverlay =
+                                                      CommentDraftEditor(
+                                                        comment: anchorComment,
+                                                        readOnly:
+                                                            widget.readOnly ||
+                                                            !_collaborationCanComment,
+                                                        onCancel: () =>
+                                                            _cancelCommentDraft(
+                                                              anchorComment,
+                                                            ),
+                                                        onSave: (text) =>
+                                                            _saveCommentText(
+                                                              anchorComment,
+                                                              text,
+                                                            ),
+                                                      );
+                                                } else if (expanded) {
+                                                  threadOverlay = CanvasCommentThreadCard(
+                                                    comments: thread,
+                                                    readOnly:
+                                                        widget.readOnly ||
+                                                        !_collaborationCanComment,
+                                                    onReply: (comment, text) =>
+                                                        _addFeedbackReply(
+                                                          comment,
+                                                          text,
+                                                        ),
+                                                    onEdit: (comment, text) =>
+                                                        _saveCommentText(
+                                                          comment,
+                                                          text,
+                                                        ),
+                                                    onReaction: (comment, emoji) =>
+                                                        _toggleCommentReaction(
+                                                          comment,
+                                                          emoji,
+                                                        ),
+                                                    onResolve:
+                                                        (comment, resolved) =>
+                                                            _setCommentResolved(
+                                                              comment,
+                                                              resolved,
+                                                            ),
+                                                    onDelete: (comment) =>
+                                                        _confirmDeleteComment(
+                                                          comment,
+                                                        ),
+                                                    onMetadataChanged:
+                                                        (comment, updated) =>
+                                                            _updateCommentMetadata(
+                                                              comment,
+                                                              updated,
+                                                            ),
+                                                    onPickAttachment:
+                                                        _pickCommentAttachment,
+                                                    onEditReply:
+                                                        (
+                                                          comment,
+                                                          reply,
+                                                          text,
+                                                        ) => _editCommentReply(
+                                                          comment,
+                                                          reply,
+                                                          text,
+                                                        ),
+                                                    onDeleteReply:
+                                                        (comment, reply) =>
+                                                            _confirmDeleteCommentReply(
+                                                              comment,
+                                                              reply,
+                                                            ),
+                                                    onCreateNewComment: (text) =>
+                                                        _addNewCommentToThread(
+                                                          anchorComment,
+                                                          text,
+                                                        ),
+                                                    onDragStart: canMoveComment
+                                                        ? () =>
+                                                              _beginCommentDrag(
+                                                                anchorComment,
+                                                              )
+                                                        : null,
+                                                    onDragUpdate: canMoveComment
+                                                        ? _updateCommentDrag
+                                                        : null,
+                                                    onDragEnd: canMoveComment
+                                                        ? _finishCommentDrag
+                                                        : null,
+                                                    onDragCancel: canMoveComment
+                                                        ? _cancelCommentDrag
+                                                        : null,
+                                                  );
+                                                } else if (previewing) {
+                                                  threadOverlay =
+                                                      CanvasCommentPreviewCard(
+                                                        comment: anchorComment,
+                                                        onDragStart:
+                                                            canMoveComment
+                                                            ? () => _beginCommentDrag(
+                                                                anchorComment,
+                                                              )
+                                                            : null,
+                                                        onDragUpdate:
+                                                            canMoveComment
+                                                            ? _updateCommentDrag
+                                                            : null,
+                                                        onDragEnd:
+                                                            canMoveComment
+                                                            ? _finishCommentDrag
+                                                            : null,
+                                                        onDragCancel:
+                                                            canMoveComment
+                                                            ? _cancelCommentDrag
+                                                            : null,
+                                                        onTap: () {
+                                                          if (anchorComment.text
+                                                              .trim()
+                                                              .isEmpty) {
+                                                            setState(() {
+                                                              _feedbackNodeId =
+                                                                  anchorComment
+                                                                      .id;
+                                                            });
+                                                          } else {
+                                                            _openCommentThread(
+                                                              anchorComment,
+                                                            );
+                                                          }
+                                                        },
+                                                      );
+                                                } else {
+                                                  threadOverlay = null;
+                                                }
+                                                final panelWidth = math.max(
+                                                  1.0,
+                                                  math.min(
+                                                    previewing ? 250.0 : 320.0,
+                                                    canvasSize.width - 16,
+                                                  ),
+                                                );
+                                                final pinCenterWorld =
+                                                    displayAnchorWorld +
+                                                    (anchorNode == null
+                                                        ? Offset.zero
+                                                        : Offset(
+                                                            _attachedCommentPinVisualOffsetX /
+                                                                viewport.zoom,
+                                                            0,
+                                                          ));
+                                                final panelAnchorWorld =
+                                                    pinnedPanelVisible
+                                                    ? _pinnedCommentPanelAnchors
+                                                          .putIfAbsent(
+                                                            anchorComment.id,
+                                                            () =>
+                                                                pinCenterWorld,
+                                                          )
+                                                    : pinCenterWorld;
+                                                if (!pinnedPanelVisible) {
+                                                  _pinnedCommentPanelAnchors
+                                                      .remove(anchorComment.id);
+                                                }
+                                                final panelAnchorScreen = ref
+                                                    .read(
+                                                      viewportProvider.notifier,
+                                                    )
+                                                    .toScreen(panelAnchorWorld);
+                                                final panelOverlayLeft =
+                                                    (panelAnchorScreen.dx - 22)
+                                                        .clamp(
+                                                          0.0,
+                                                          math.max(
+                                                            0.0,
+                                                            canvasSize.width -
+                                                                AppControlSize
+                                                                    .minimumHitTarget,
+                                                          ),
+                                                        )
+                                                        .toDouble();
+                                                final requestedCardLeft =
+                                                    panelOverlayLeft +
+                                                    AppControlSize
+                                                        .minimumHitTarget;
+                                                final maxCardLeft = math.max(
+                                                  8.0,
+                                                  canvasSize.width -
+                                                      panelWidth -
+                                                      8,
+                                                );
+                                                final baseCardLeft =
+                                                    requestedCardLeft <=
+                                                        maxCardLeft
+                                                    ? requestedCardLeft
+                                                    : math.max(
+                                                        8.0,
+                                                        panelOverlayLeft -
+                                                            panelWidth -
+                                                            AppSpacing.sm,
+                                                      );
+                                                final pinTop =
+                                                    screenPos.dy - 22;
+                                                final baseCardTop =
+                                                    panelAnchorScreen.dy - 22;
+                                                final pinCenter = Offset(
+                                                  overlayLeft +
+                                                      AppControlSize
+                                                              .minimumHitTarget /
+                                                          2,
+                                                  pinTop +
+                                                      AppControlSize
+                                                              .minimumHitTarget /
+                                                          2,
+                                                );
+                                                final headerRect =
+                                                    Rect.fromLTWH(
+                                                      baseCardLeft +
+                                                          AppSpacing.sm +
+                                                          cardOffsetScreen.dx,
+                                                      baseCardTop +
+                                                          cardOffsetScreen.dy,
+                                                      math.max(
+                                                        1.0,
+                                                        panelWidth -
+                                                            AppSpacing.sm,
+                                                      ),
+                                                      AppControlSize
+                                                          .minimumHitTarget,
+                                                    );
+                                                final lineEnd =
+                                                    pinCenter.dx <
+                                                        headerRect.left
+                                                    ? Offset(
+                                                        headerRect.left,
+                                                        headerRect.center.dy,
+                                                      )
+                                                    : pinCenter.dx >
+                                                          headerRect.right
+                                                    ? Offset(
+                                                        headerRect.right,
+                                                        headerRect.center.dy,
+                                                      )
+                                                    : pinCenter.dy <
+                                                          headerRect.top
+                                                    ? Offset(
+                                                        pinCenter.dx,
+                                                        headerRect.top,
+                                                      )
+                                                    : Offset(
+                                                        pinCenter.dx,
+                                                        headerRect.bottom,
+                                                      );
+                                                final lineBounds =
+                                                    Rect.fromPoints(
+                                                      pinCenter,
+                                                      lineEnd,
+                                                    ).inflate(3);
+                                                final lineScene =
+                                                    CanvasCommentLeaderLineScene(
+                                                      start:
+                                                          pinCenter -
+                                                          lineBounds.topLeft,
+                                                      end:
+                                                          lineEnd -
+                                                          lineBounds.topLeft,
+                                                      color: commentColor
+                                                          .withValues(
+                                                            alpha: 0.78,
+                                                          ),
+                                                    );
+                                                return Positioned.fill(
+                                                  key: ValueKey(
+                                                    'canvas-comment-thread-${anchorComment.id}',
+                                                  ),
+                                                  child: Stack(
+                                                    clipBehavior: Clip.none,
+                                                    children: [
+                                                      if (pinnedPanelVisible &&
+                                                          expanded &&
+                                                          threadOverlay != null)
+                                                        Positioned(
+                                                          left: lineBounds.left,
+                                                          top: lineBounds.top,
+                                                          width:
+                                                              lineBounds.width,
+                                                          height:
+                                                              lineBounds.height,
+                                                          child: IgnorePointer(
+                                                            child: RepaintBoundary(
+                                                              child: CustomPaint(
+                                                                painter:
+                                                                    CanvasCommentLeaderLinePainter(
+                                                                      scene:
+                                                                          lineScene,
+                                                                    ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      if (threadOverlay != null)
+                                                        Positioned(
+                                                          left:
+                                                              baseCardLeft +
+                                                              cardOffsetScreen
+                                                                  .dx,
+                                                          top:
+                                                              baseCardTop +
+                                                              cardOffsetScreen
+                                                                  .dy,
+                                                          width: panelWidth,
+                                                          child: SizedBox(
+                                                            width: panelWidth,
+                                                            child: TapRegion(
+                                                              groupId: anchorComment
+                                                                  .feedbackThreadKey,
+                                                              child: MouseRegion(
+                                                                onEnter: (_) =>
+                                                                    _showCommentPreview(
+                                                                      anchorComment
+                                                                          .id,
+                                                                    ),
+                                                                onExit: (_) =>
+                                                                    _scheduleCommentPreviewDismiss(
+                                                                      anchorComment
+                                                                          .id,
+                                                                    ),
+                                                                child:
+                                                                    threadOverlay,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      Positioned(
+                                                        key: ValueKey(
+                                                          'canvas-comment-pin-position-${anchorComment.id}',
+                                                        ),
+                                                        left: overlayLeft,
+                                                        top: pinTop,
+                                                        child: anchor,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                );
+                                              }),
+                                              // Floating Focus Studio Button on Selected Drawing Paper Node
+                                              if (!_collaborationReadOnly)
+                                                ...nodes
+                                                    .where(
+                                                      (n) =>
+                                                          n.type ==
+                                                              NodeType
+                                                                  .drawingPaper &&
+                                                          !n.locked &&
+                                                          selectedIds.contains(
+                                                            n.id,
+                                                          ),
+                                                    )
+                                                    .map((paperNode) {
+                                                      final screenTopRight = ref
+                                                          .read(
+                                                            viewportProvider
+                                                                .notifier,
+                                                          )
+                                                          .toScreen(
+                                                            Offset(
+                                                              paperNode.x +
+                                                                  paperNode
+                                                                      .width,
+                                                              paperNode.y,
+                                                            ),
+                                                          );
+                                                      return Positioned(
+                                                        left:
+                                                            screenTopRight.dx -
+                                                            130,
+                                                        top:
+                                                            screenTopRight.dy -
+                                                            36,
+                                                        child: UiButton(
+                                                          onPressed: () {
+                                                            _openDrawingPaperStudio(
+                                                              paperNode,
+                                                            );
+                                                          },
+                                                          prefix: const Icon(
+                                                            LucideIcons
+                                                                .crosshair,
+                                                          ),
+                                                          child: const Text(
+                                                            'Focus Studio',
+                                                          ),
+                                                        ),
+                                                      );
+                                                    }),
+                                              ...nodes
+                                                  .where(
+                                                    (node) =>
+                                                        node.type ==
+                                                            NodeType
+                                                                .drawingPaper &&
+                                                        selectedIds.contains(
+                                                          node.id,
+                                                        ),
                                                   )
-                                                  .zoomBy(
-                                                    0.9,
-                                                    canvasSize.center(
-                                                      Offset.zero,
+                                                  .expand((paperNode) {
+                                                    const directions = <Offset>[
+                                                      Offset(1, 0),
+                                                      Offset(-1, 0),
+                                                      Offset(0, -1),
+                                                      Offset(0, 1),
+                                                    ];
+                                                    return directions.map((
+                                                      direction,
+                                                    ) {
+                                                      final anchor = Offset(
+                                                        direction.dx > 0
+                                                            ? paperNode.x +
+                                                                  paperNode
+                                                                      .width +
+                                                                  16
+                                                            : direction.dx < 0
+                                                            ? paperNode.x - 16
+                                                            : paperNode.x +
+                                                                  paperNode
+                                                                          .width /
+                                                                      2,
+                                                        direction.dy > 0
+                                                            ? paperNode.y +
+                                                                  paperNode
+                                                                      .height +
+                                                                  16
+                                                            : direction.dy < 0
+                                                            ? paperNode.y - 16
+                                                            : paperNode.y +
+                                                                  paperNode
+                                                                          .height /
+                                                                      2,
+                                                      );
+                                                      final screenAnchor = ref
+                                                          .read(
+                                                            viewportProvider
+                                                                .notifier,
+                                                          )
+                                                          .toScreen(anchor);
+                                                      return Positioned(
+                                                        left:
+                                                            screenAnchor.dx -
+                                                            16,
+                                                        top:
+                                                            screenAnchor.dy -
+                                                            16,
+                                                        child: UiIconButton(
+                                                          icon:
+                                                              LucideIcons.plus,
+                                                          tooltip:
+                                                              'Add same-size paper',
+                                                          size: UiButtonSize.sm,
+                                                          onPressed: () =>
+                                                              _addAdjacentDrawingPaper(
+                                                                paperNode,
+                                                                direction,
+                                                              ),
+                                                        ),
+                                                      );
+                                                    });
+                                                  }),
+                                              if (canvasSize.width >= 128 &&
+                                                  canvasSize.height >=
+                                                      AppControlSize
+                                                              .minimumHitTarget +
+                                                          canvasEdgeInsets
+                                                              .vertical +
+                                                          safeBottomInset)
+                                                Positioned(
+                                                  right: canvasEdgeInsets.right,
+                                                  bottom:
+                                                      canvasEdgeInsets.bottom +
+                                                      safeBottomInset +
+                                                      (compactCanvas
+                                                          ? AppControlSize
+                                                                    .minimumHitTarget +
+                                                                AppSpacing.md
+                                                          : 0),
+                                                  width: math.min(
+                                                    compactCanvas
+                                                        ? 170.0
+                                                        : 280.0,
+                                                    canvasSize.width -
+                                                        canvasEdgeInsets
+                                                            .horizontal,
+                                                  ),
+                                                  height: math.min(
+                                                    compactCanvas
+                                                        ? 128.0
+                                                        : 170.0,
+                                                    math.max(
+                                                      0.0,
+                                                      canvasSize.height -
+                                                          canvasEdgeInsets
+                                                              .vertical -
+                                                          safeBottomInset,
                                                     ),
                                                   ),
-                                              onReset: () => ref
-                                                  .read(
-                                                    viewportProvider.notifier,
-                                                  )
-                                                  .reset(),
+                                                  child: CanvasMinimap(
+                                                    nodes: nodes,
+                                                    edges: edges,
+                                                    viewport: viewport,
+                                                    selectedNodeIds:
+                                                        selectedIds,
+                                                    canvasSize: canvasSize,
+                                                    initiallyCollapsed:
+                                                        context.isCompactLayout,
+                                                    autoCollapseWhenEmpty: true,
+                                                    isPinned: _minimapPinned,
+                                                    onPinnedChanged: (pinned) =>
+                                                        setState(
+                                                          () => _minimapPinned =
+                                                              pinned,
+                                                        ),
+                                                    onJumpToStartView:
+                                                        _navigationLoaded &&
+                                                            _navigationState
+                                                                    .startViewBookmark !=
+                                                                null
+                                                        ? _jumpToStartView
+                                                        : null,
+                                                    onSetStartView:
+                                                        _navigationLoaded &&
+                                                            !_collaborationReadOnly &&
+                                                            _navigationState
+                                                                    .startViewBookmark ==
+                                                                null
+                                                        ? _setCurrentViewportAsStartView
+                                                        : null,
+                                                    onViewportCenterChanged: (center) {
+                                                      final zoom =
+                                                          viewport
+                                                                  .zoom
+                                                                  .isFinite &&
+                                                              viewport.zoom > 0
+                                                          ? viewport.zoom
+                                                          : 1.0;
+                                                      final width =
+                                                          canvasSize
+                                                                  .width
+                                                                  .isFinite &&
+                                                              canvasSize.width >
+                                                                  0
+                                                          ? canvasSize.width
+                                                          : 1.0;
+                                                      final height =
+                                                          canvasSize
+                                                                  .height
+                                                                  .isFinite &&
+                                                              canvasSize
+                                                                      .height >
+                                                                  0
+                                                          ? canvasSize.height
+                                                          : 1.0;
+                                                      ref
+                                                          .read(
+                                                            viewportProvider
+                                                                .notifier,
+                                                          )
+                                                          .setPosition(
+                                                            width / 2 -
+                                                                center.dx *
+                                                                    zoom,
+                                                            height / 2 -
+                                                                center.dy *
+                                                                    zoom,
+                                                          );
+                                                    },
+                                                    onFit: () {
+                                                      final visibleNodes = nodes
+                                                          .where(
+                                                            (node) =>
+                                                                node.visible,
+                                                          )
+                                                          .toList();
+                                                      if (visibleNodes
+                                                          .isEmpty) {
+                                                        ref
+                                                            .read(
+                                                              viewportProvider
+                                                                  .notifier,
+                                                            )
+                                                            .reset();
+                                                        return;
+                                                      }
+                                                      final bounds =
+                                                          MinimapTransform.worldBoundsFor(
+                                                            nodeBounds:
+                                                                visibleNodes.map(
+                                                                  (node) => node
+                                                                      .bounds,
+                                                                ),
+                                                          );
+                                                      ref
+                                                          .read(
+                                                            viewportProvider
+                                                                .notifier,
+                                                          )
+                                                          .zoomToNode(
+                                                            bounds,
+                                                            canvasSize,
+                                                          );
+                                                    },
+                                                    onZoomIn: () => ref
+                                                        .read(
+                                                          viewportProvider
+                                                              .notifier,
+                                                        )
+                                                        .zoomBy(
+                                                          1.1,
+                                                          canvasSize.center(
+                                                            Offset.zero,
+                                                          ),
+                                                        ),
+                                                    onZoomOut: () => ref
+                                                        .read(
+                                                          viewportProvider
+                                                              .notifier,
+                                                        )
+                                                        .zoomBy(
+                                                          0.9,
+                                                          canvasSize.center(
+                                                            Offset.zero,
+                                                          ),
+                                                        ),
+                                                    onZoomLevelReset:
+                                                        _resetCanvasZoom,
+                                                    onReset: () => ref
+                                                        .read(
+                                                          viewportProvider
+                                                              .notifier,
+                                                        )
+                                                        .reset(),
+                                                  ),
+                                                ),
+                                              if (!_collaborationReadOnly)
+                                                Positioned.fill(
+                                                  child: canvasToolbar,
+                                                ),
+                                              Positioned.fill(
+                                                child: Theme(
+                                                  data: blueprintChromeTheme,
+                                                  child: CanvasToolbarEditorDock(
+                                                    controller: _dockController,
+                                                    entry: _activeDockedEditor,
+                                                    bottomOffset:
+                                                        AppResponsive.pagePadding(
+                                                          context,
+                                                        ).bottom +
+                                                        MediaQuery.paddingOf(
+                                                          context,
+                                                        ).bottom +
+                                                        (_collaborationReadOnly
+                                                            ? 0.0
+                                                            : AppControlSize
+                                                                      .minimumHitTarget +
+                                                                  AppSpacing
+                                                                      .xs),
+                                                    topInset:
+                                                        leftPanelContentTopInset +
+                                                        AppSpacing.md +
+                                                        compactBootstrapNoticeReserve,
+                                                    onClose:
+                                                        _closeDockedEditorPanel,
+                                                    onExpand:
+                                                        _expandDockedEditorPanel,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (_showFacilitationBar)
+                                                Positioned(
+                                                  top: AppSpacing.md,
+                                                  left: AppSpacing.md,
+                                                  right: AppSpacing.md,
+                                                  child: Align(
+                                                    alignment:
+                                                        Alignment.topCenter,
+                                                    child: FacilitationBar(
+                                                      projectId:
+                                                          widget.projectId,
+                                                      currentUserId:
+                                                          ref
+                                                              .read(
+                                                                authUserProvider,
+                                                              )
+                                                              .asData
+                                                              ?.value
+                                                              ?.id ??
+                                                          'local-user',
+                                                      reactionOriginResolver: () {
+                                                        final center =
+                                                            canvasSize.center(
+                                                              Offset.zero,
+                                                            );
+                                                        return ref
+                                                            .read(
+                                                              viewportProvider
+                                                                  .notifier,
+                                                            )
+                                                            .toWorld(center);
+                                                      },
+                                                    ),
+                                                  ),
+                                                ),
+                                              if (focusMode)
+                                                Positioned(
+                                                  top: AppSpacing.md,
+                                                  right: AppSpacing.md,
+                                                  child: UiSurface(
+                                                    padding:
+                                                        const EdgeInsets.all(
+                                                          AppSpacing.xxs,
+                                                        ),
+                                                    color: tokens.panelElevated
+                                                        .withValues(
+                                                          alpha: 0.96,
+                                                        ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          AppRadius.control,
+                                                        ),
+                                                    child: UiIconButton(
+                                                      icon: Icons
+                                                          .fullscreen_exit_outlined,
+                                                      tooltip:
+                                                          'Exit focus mode',
+                                                      onPressed:
+                                                          _toggleCanvasFocusMode,
+                                                    ),
+                                                  ),
+                                                ),
+                                              if (!_collaborationReadOnly)
+                                                ..._buildObjectContextToolbar(
+                                                  canvasSize,
+                                                ),
+                                              ..._buildInlineEditor(),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                      if (candidates.isNotEmpty)
+                                        Positioned.fill(
+                                          child: IgnorePointer(
+                                            child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                color: tokens.accent.withValues(
+                                                  alpha: 0.08,
+                                                ),
+                                                border: Border.all(
+                                                  color: tokens.accent,
+                                                  width: 3,
+                                                ),
+                                              ),
+                                              child: Center(
+                                                child: Text(
+                                                  'Drop shape here',
+                                                  style: TextStyle(
+                                                    color: tokens.accent,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
                                             ),
                                           ),
-                                      ],
-                                    );
-                                  },
+                                        ),
+                                    ],
+                                  ),
                                 ),
-                                if (candidates.isNotEmpty)
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: tokens.accent.withValues(
-                                            alpha: 0.08,
-                                          ),
-                                          border: Border.all(
-                                            color: tokens.accent,
-                                            width: 3,
-                                          ),
-                                        ),
-                                        child: Center(
-                                          child: Text(
-                                            'Drop shape here',
-                                            style: TextStyle(
-                                              color: tokens.accent,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
+                              ),
+                              _AnimatedEditorPanelRail(
+                                visible: showDevRightRail,
+                                collapseImmediately: compactPanels,
+                                width: 280,
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    top: leftPanelContentTopInset,
+                                  ),
+                                  child: Theme(
+                                    data: blueprintChromeTheme,
+                                    child: DevInspectorRailPanel(
+                                      nodes: nodes,
+                                      selectedNodeIds: selectedIds,
+                                      onInsertBlueprint: _collaborationReadOnly
+                                          ? null
+                                          : _insertDevBlueprintToCanvas,
+                                      onRenderCodeToCanvas:
+                                          _collaborationReadOnly
+                                          ? null
+                                          : _renderDevCodeToCanvas,
+                                      onExportCode: (fw, code) => unawaited(
+                                        _exportDevCodeFile(fw, code),
                                       ),
                                     ),
                                   ),
-                              ],
-                            ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        if (inspectorVisible && !compactPanels)
-                          SizedBox(
-                            width: narrowStack ? narrowPanelWidth : null,
-                            child: Padding(
-                              padding: EdgeInsets.only(top: panelHeaderInset),
-                              child: InspectorPanel(
-                                projectId: widget.projectId,
-                                imageArtifactStore: _imageArtifactStore,
-                                fileArtifactStore: _fileArtifactStore,
-                                mediaArtifactStore: _mediaArtifactStore,
-                                videoArtifactStore: _videoArtifactStore,
-                                beginArtifactOperation: () =>
-                                    ++_artifactOperationGeneration,
-                                artifactOperationCurrent:
-                                    _isArtifactOperationCurrent,
-                                imageCache: _imageCache,
-                                width: narrowStack ? narrowPanelWidth : 280,
-                                onResetModel3d: _resetModel3DView,
-                                onRetryModel3d: _retryModel3DPreview,
-                                onReplaceModel3d: _replaceModel3D,
-                                onEditMermaid: _openMermaidEditor,
-                                onEditChartData: _collaborationReadOnly
-                                    ? null
-                                    : _openChartDataEditor,
-                              ),
-                            ),
+                        ClipRect(
+                          child: Builder(
+                            builder: (context) {
+                              final Widget dock =
+                                  !focusMode &&
+                                      studioMode == WorkspaceStudioMode.motion
+                                  ? Theme(
+                                      data: blueprintChromeTheme,
+                                      child: MotionTimelineDockStrip(
+                                        nodes: nodes,
+                                        selectedNodeIds: selectedIds,
+                                        onSelectNode: (nodeId) => ref
+                                            .read(selectionProvider.notifier)
+                                            .select(nodeId),
+                                        isExporting: _isMotionExporting,
+                                        onExportGif: _collaborationReadOnly
+                                            ? null
+                                            : () => unawaited(
+                                                _exportMotionGifClip(
+                                                  nodes,
+                                                  edges,
+                                                  CanvasRenderTokens.fromAppTokens(
+                                                    tokens,
+                                                  ),
+                                                  designTokens,
+                                                ),
+                                              ),
+                                      ),
+                                    )
+                                  : !focusMode &&
+                                        studioMode == WorkspaceStudioMode.decks
+                                  ? Theme(
+                                      data: blueprintChromeTheme,
+                                      child: DecksFormatToolbarStrip(
+                                        nodes: nodes,
+                                        selectedNodeIds: selectedIds,
+                                        onInsertDeckFrame: _addDeckPresetFrame,
+                                        onFocusFrame: (frameNode) {
+                                          ref
+                                              .read(selectionProvider.notifier)
+                                              .select(frameNode.id);
+                                          _focusCreatedAiNode(frameNode);
+                                        },
+                                        onDuplicateSelectedFrame:
+                                            _collaborationReadOnly
+                                            ? null
+                                            : () => _duplicateSelectedDeckSlide(
+                                                nodes,
+                                              ),
+                                        onTidyDeckFrames: _collaborationReadOnly
+                                            ? null
+                                            : () => _tidyDeckFrames(nodes),
+                                        onStartPresentation: () =>
+                                            _startDeckPresentation(nodes),
+                                      ),
+                                    )
+                                  : const SizedBox(
+                                      width: double.infinity,
+                                      height: 0,
+                                    );
+                              if (MediaQuery.disableAnimationsOf(context)) {
+                                return dock;
+                              }
+                              return AnimatedSize(
+                                duration: AppMotion.durationFor(
+                                  context,
+                                  AppMotion.settle,
+                                ),
+                                curve: AppMotion.settleCurve,
+                                alignment: Alignment.topCenter,
+                                child: dock,
+                              );
+                            },
                           ),
+                        ),
                       ],
                     ),
                   ),
-                  if (!focusMode &&
-                      !_collaborationReadOnly &&
-                      widget.services.enableAiStudio &&
-                      _showAiComposer)
-                    Positioned(
-                      left: isNarrowViewport
-                          ? panelInset
-                          : !compactPanels
-                          ? (narrowStack ? narrowPanelWidth : 250.0) *
-                                    (layersVisible ? 1 : 0) +
-                                (workspaceInRail ? 280.0 : 0)
-                          : 0,
-                      right: isNarrowViewport
-                          ? panelInset
-                          : !compactPanels && inspectorVisible
-                          ? (narrowStack ? narrowPanelWidth : 280.0)
-                          : 0,
-                      bottom: isNarrowViewport ? panelInset : AppSpacing.md,
-                      child: Align(
-                        alignment: Alignment.bottomCenter,
-                        child: AIPanel(
-                          projectId: widget.projectId,
-                          onNodeCreated: _focusCreatedAiNode,
-                          canEditCanvas: () =>
-                              mounted && !_collaborationReadOnly,
-                          compact: true,
-                          promptFocusNode: _aiPromptFocusNode,
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      ignoring: !compactPanelIsVisible,
+                      child: AnimatedOpacity(
+                        opacity: compactPanelIsVisible ? 1 : 0,
+                        duration: AppMotion.durationFor(
+                          context,
+                          AppMotion.settle,
                         ),
-                      ),
-                    ),
-                  if (compactPanels && compactPanel != null) ...[
-                    Positioned.fill(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.translucent,
-                        onTap: _closeCompactPanels,
-                        child: ColoredBox(
-                          color: Colors.black.withValues(alpha: 0.10),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: panelInset,
-                      right: panelInset,
-                      bottom: panelInset,
-                      height: compactPanelHeight,
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            tokens.panelRadius,
+                        curve: AppMotion.settleCurve,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onTap: _closeCompactPanels,
+                          child: ColoredBox(
+                            color: Theme.of(context).colorScheme.scrim
+                                .withValues(alpha: AppOpacity.subtleBackdrop),
                           ),
-                          child: compactPanel,
                         ),
                       ),
                     ),
-                  ],
+                  ),
+                  Positioned(
+                    left: panelInset,
+                    right: panelInset,
+                    bottom: compactPanelBottomInset,
+                    height: compactPanelHeight,
+                    child: Transform.translate(
+                      offset: Offset(0, -compactAiShortViewportLift),
+                      child: IgnorePointer(
+                        ignoring: !compactPanelIsVisible,
+                        child: AnimatedSwitcher(
+                          duration: AppMotion.durationFor(
+                            context,
+                            AppMotion.settle,
+                          ),
+                          reverseDuration: AppMotion.durationFor(
+                            context,
+                            AppMotion.settle,
+                          ),
+                          switchInCurve: AppMotion.settleCurve,
+                          switchOutCurve: AppMotion.settleCurve,
+                          transitionBuilder: (child, animation) =>
+                              FadeTransition(
+                                opacity: animation,
+                                child: SizeTransition(
+                                  sizeFactor: animation,
+                                  axis: Axis.vertical,
+                                  alignment: Alignment.bottomCenter,
+                                  child: child,
+                                ),
+                              ),
+                          child: compactPanelIsVisible
+                              ? Material(
+                                  key: compactPanelTransitionKey,
+                                  type: MaterialType.transparency,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(
+                                      tokens.panelRadius,
+                                    ),
+                                    child: compactPanel,
+                                  ),
+                                )
+                              : const SizedBox.expand(
+                                  key: ValueKey('canvas-compact-panel-hidden'),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (leftPanelToggleButtons.isNotEmpty)
+                    AnimatedPositioned(
+                      duration: AppMotion.durationFor(
+                        context,
+                        AppMotion.settle,
+                      ),
+                      curve: AppMotion.settleCurve,
+                      left: leftPanelToggleLeft,
+                      top: leftPanelContentTopInset,
+                      child: Row(
+                        key: const ValueKey(
+                          'canvas-floating-panel-controls-left',
+                        ),
+                        mainAxisSize: MainAxisSize.min,
+                        children: leftPanelToggleButtons,
+                      ),
+                    ),
+                  RuntimeBootstrapNoticeOverlay(
+                    leftInset: canvasNoticeLeftInset,
+                    rightInset: canvasNoticeRightInset,
+                    topInset: panelHeaderInset + AppSpacing.xs,
+                  ),
+                  if (presentSlideIndex != null)
+                    Builder(
+                      builder: (_) {
+                        final sortedSlides = _sortedDeckFrames(nodes);
+                        if (sortedSlides.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        return Positioned.fill(
+                          child: DeckPresentOverlay(
+                            allPageNodes: nodes,
+                            edges: edges,
+                            slides: sortedSlides,
+                            initialIndex: presentSlideIndex.clamp(
+                              0,
+                              sortedSlides.length - 1,
+                            ),
+                            designTokens: designTokens,
+                            imageCache: _imageCache,
+                            onIndexChanged: (nextIndex) =>
+                                ref
+                                        .read(
+                                          activeDeckPresentationIndexProvider
+                                              .notifier,
+                                        )
+                                        .state =
+                                    nextIndex,
+                            onFocusOnCanvas: (slide) {
+                              ref
+                                  .read(selectionProvider.notifier)
+                                  .select(slide.id);
+                              _focusCreatedAiNode(slide);
+                            },
+                            onClose: () =>
+                                ref
+                                        .read(
+                                          activeDeckPresentationIndexProvider
+                                              .notifier,
+                                        )
+                                        .state =
+                                    null,
+                          ),
+                        );
+                      },
+                    ),
                 ],
               );
             },
@@ -6932,10 +10451,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   void _handleCanvasObjectDrop(DragTargetDetails<Object> details) {
+    final renderObject = _canvasKey.currentContext?.findRenderObject();
+    final localPosition = renderObject is RenderBox
+        ? renderObject.globalToLocal(details.offset)
+        : details.offset;
     if (_collaborationReadOnly) return;
     final worldPosition = ref
         .read(viewportProvider.notifier)
-        .toWorld(details.offset);
+        .toWorld(localPosition);
     final data = details.data;
     if (data is DiagramShapeDefinition) {
       ref.read(activeDiagramShapeProvider.notifier).state = data;
@@ -6943,6 +10466,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     } else if (data is ChartType) {
       ref.read(activeChartTypeProvider.notifier).state = data;
       unawaited(_spawnNodeAt(CanvasTool.chart, worldPosition));
+    } else if (data is CanvasTool) {
+      if (data == CanvasTool.comment) {
+        _showAddCommentEditor(worldPosition, null);
+      } else if (data == CanvasTool.drawingPaper) {
+        _placeDrawingPaperAt(worldPosition);
+      } else {
+        unawaited(_spawnNodeAt(data, worldPosition));
+      }
     } else {
       return;
     }
@@ -7532,6 +11063,425 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
   }
 
+  void _triggerPrimaryEditForNode(CanvasNode node) {
+    if (node.locked || _collaborationReadOnly) return;
+    if (node.type == NodeType.frame) {
+      _startInlineEdit(node, frameLabel: true);
+      return;
+    }
+    if (node.payload is StickyNotePayload ||
+        node.payload is TextPayload ||
+        node.payload is FlipCardPayload ||
+        node.payload is ShapePayload ||
+        node.payload is MindMapPayload ||
+        node.payload is MindMapNodePayload) {
+      _startInlineEdit(node, frameLabel: false);
+      return;
+    }
+    if (node.type == NodeType.codeBlock && node.payload is CodeBlockPayload) {
+      unawaited(_openCodeBlockEditorDialog(node));
+      return;
+    }
+    if (node.type == NodeType.poll && node.payload is PollPayload) {
+      unawaited(_openPollInteractionDialog(node));
+      return;
+    }
+    if (node.type == NodeType.alignmentScale &&
+        node.payload is AlignmentScalePayload) {
+      unawaited(_openAlignmentScaleInteractionDialog(node));
+      return;
+    }
+    if (node.type == NodeType.matrix2x2 && node.payload is Matrix2x2Payload) {
+      _startMatrix2x2InlineEdit(node);
+      return;
+    }
+    if (node.type == NodeType.timeline && node.payload is TimelinePayload) {
+      _startTimelineInlineEdit(node);
+      return;
+    }
+    if (node.type == NodeType.actionButton &&
+        node.payload is ActionButtonPayload) {
+      _startActionButtonInlineEdit(node);
+      return;
+    }
+    if (node.type == NodeType.columnContainer) {
+      _startColumnInlineEdit(node);
+      return;
+    }
+    if (node.type == NodeType.tableGrid) {
+      _startTableMatrixInlineEdit(node);
+      return;
+    }
+    if (node.type == NodeType.todoList) {
+      _startTodoListInlineEdit(node);
+      return;
+    }
+    if (node.type == NodeType.nestedBoard) {
+      _startNestedBoardInlineEdit(node);
+      return;
+    }
+    if (node.type == NodeType.component) {
+      _startComponentInlineEdit(node);
+      return;
+    }
+    if (node.type == NodeType.aiFlowNode && node.payload is AiFlowNodePayload) {
+      unawaited(_openAiFlowNodeDialog(node));
+      return;
+    }
+    if (node.type == NodeType.mermaid && node.payload is MermaidPayload) {
+      unawaited(_openMermaidEditor(node));
+      return;
+    }
+    if (node.type == NodeType.chart && node.payload is ChartPayload) {
+      _openChartDataEditor(node);
+      return;
+    }
+    if (node.type == NodeType.mathNode && node.payload is MathNodePayload) {
+      final mathPayload = node.payload as MathNodePayload;
+      if (mathPayload.mode == MathNodeMode.formula) {
+        _startMathInlineEdit(node);
+        return;
+      }
+    }
+    if (node.type == NodeType.sketchCard && node.payload is SketchCardPayload) {
+      unawaited(_openSketchCardEditor(node));
+      return;
+    }
+    if (node.type == NodeType.colorSwatch &&
+        node.payload is ColorSwatchPayload) {
+      unawaited(_openColorSwatchPicker(node));
+      return;
+    }
+    if (node.type == NodeType.stickyStack &&
+        node.payload is StickyStackPayload) {
+      final payload = node.payload as StickyStackPayload;
+      final nextItem = payload.nextItem;
+      final offsetStep = (payload.spawnCount % 4) * 16.0;
+      final spawned = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.stickyNote,
+        x: node.x + node.width + 24.0 + offsetStep,
+        y: node.y + offsetStep,
+        width: 160,
+        height: 160,
+        pageId: node.pageId,
+        payload: StickyNotePayload(
+          text: nextItem?.text ?? '',
+          backgroundColor: nextItem?.backgroundColor ?? payload.color,
+          textColor: nextItem?.textColor ?? const Color(0xFF1E293B),
+        ),
+      );
+      final updatedPayload =
+          (nextItem != null ? payload.consumeNext() : payload).copyWith(
+            spawnCount: payload.spawnCount + 1,
+          );
+      final nodesNotifier = ref.read(documentNodesProvider.notifier);
+      nodesNotifier.beginTransaction(name: 'Spawn sticky note from stack');
+      nodesNotifier.updateNode(node.copyWith(payload: updatedPayload));
+      nodesNotifier.addNode(spawned);
+      nodesNotifier.commitTransaction();
+      ref.read(selectionProvider.notifier).select(spawned.id);
+      return;
+    }
+    if (node.type == NodeType.drawingPaper &&
+        node.payload is DrawingPaperPayload) {
+      _openDrawingPaperStudio(node);
+      return;
+    }
+  }
+
+  ColorSwatchPayload _buildColorSwatchPayloadAt(Offset worldPos) {
+    final hit = CanvasHitTester.hitTest(
+      ref.read(documentNodesProvider),
+      worldPos,
+      zoom: ref.read(viewportProvider).zoom,
+    );
+    if (hit != null) {
+      final sampled = sampleColorFromCanvasNode(hit);
+      if (sampled != null) {
+        return ColorSwatchPayload(
+          label: sampled.label,
+          color: sampled.color,
+          colorHex: formatSwatchColorHex(sampled.color),
+        );
+      }
+    }
+    return ColorSwatchPayload(
+      label: _canvasObjectDefaults.isLightCanvasPalette
+          ? 'Canvas Ink'
+          : 'Blueprint White',
+      color: _canvasObjectDefaults.ink,
+      colorHex: _canvasObjectDefaults.inkHex,
+    );
+  }
+
+  Future<void> _openColorSwatchPicker(CanvasNode node) async {
+    if (node.locked || _collaborationReadOnly) return;
+    final payload = node.payload;
+    if (payload is! ColorSwatchPayload) return;
+    await showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => ColorPickerDialog(
+        dialogContext: dialogContext,
+        dialogLabel: 'Color Swatch Picker',
+        title: 'Color Swatch',
+        currentColor: payload.color,
+        onColorChanged: (color) {
+          final latest = ref
+              .read(documentNodesProvider)
+              .where((candidate) => candidate.id == node.id)
+              .firstOrNull;
+          if (latest == null || latest.payload is! ColorSwatchPayload) return;
+          final current = latest.payload as ColorSwatchPayload;
+          ref
+              .read(documentNodesProvider.notifier)
+              .updateNode(
+                latest.copyWith(
+                  payload: ColorSwatchPayload(
+                    label: current.label,
+                    color: color,
+                    colorHex: formatSwatchColorHex(color),
+                  ),
+                ),
+              );
+        },
+      ),
+    );
+  }
+
+  List<Widget> _buildObjectContextToolbar(Size canvasSize) {
+    if (_activeDockedEditor != null ||
+        _editingNodeId != null ||
+        _activeResizeHandle != null ||
+        _shapeDragStart != null ||
+        _focusedCommentId != null) {
+      return const [];
+    }
+    final activeTool = ref.read(activeToolProvider);
+    if (activeTool != CanvasTool.select) return const [];
+    final selectedIds = ref.read(selectionProvider);
+    if (selectedIds.isEmpty) return const [];
+
+    final nodes = ref.read(documentNodesProvider);
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+
+    if (selectedIds.length > 1) {
+      final selectedNodes = nodes
+          .where((n) => selectedIds.contains(n.id) && n.visible)
+          .toList(growable: false);
+      if (selectedNodes.isEmpty) return const [];
+      Rect unionRect = CanvasNodeHitGeometry.visualWorldBounds(
+        selectedNodes.first,
+      );
+      for (final n in selectedNodes.skip(1)) {
+        unionRect = unionRect.expandToInclude(
+          CanvasNodeHitGeometry.visualWorldBounds(n),
+        );
+      }
+      final topLeft = viewportNotifier.toScreen(unionRect.topLeft);
+      final bottomRight = viewportNotifier.toScreen(unionRect.bottomRight);
+      if (bottomRight.dx < 0 ||
+          topLeft.dx > canvasSize.width ||
+          bottomRight.dy < 0 ||
+          topLeft.dy > canvasSize.height) {
+        return const [];
+      }
+      final objectCenterX = (topLeft.dx + bottomRight.dx) / 2.0;
+      return [
+        Positioned.fill(
+          child: CustomSingleChildLayout(
+            delegate: _AnchoredFloatingBarDelegate(
+              anchorCenterX: objectCenterX,
+              objectTopY: topLeft.dy,
+              objectBottomY: bottomRight.dy,
+              verticalGap: 44.0,
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: CanvasMultiSelectionContextToolbar(
+                nodes: selectedNodes,
+                onGroup: selectedNodes.length >= 2
+                    ? () {
+                        final groupId = ref
+                            .read(documentNodesProvider.notifier)
+                            .groupNodes(
+                              selectedNodes.map((n) => n.id).toList(),
+                            );
+                        if (groupId != null) {
+                          ref.read(selectionProvider.notifier).select(groupId);
+                        }
+                      }
+                    : null,
+                onDuplicate: () {
+                  final newIds = _duplicateNodesAndTrackUsage(
+                    selectedNodes.map((n) => n.id).toList(),
+                  );
+                  if (newIds.isNotEmpty) {
+                    ref.read(selectionProvider.notifier).selectAll(newIds);
+                  }
+                },
+                onDelete: () {
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .deleteNodes(selectedNodes.map((n) => n.id).toList());
+                  ref.read(selectionProvider.notifier).clear();
+                },
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
+
+    final selectedId = selectedIds.first;
+    final node = nodes.where((n) => n.id == selectedId).firstOrNull;
+    if (node == null || !node.visible) {
+      final edge = ref
+          .read(documentEdgesProvider)
+          .where((e) => e.id == selectedId)
+          .firstOrNull;
+      if (edge == null) return const [];
+      final nodeMap = {for (final n in nodes) n.id: n};
+      final geom = ConnectorRouter.resolvedGeometry(edge, nodeMap);
+      if (geom == null) return const [];
+      final edgeBounds = geom.clippedPath.getBounds().inflate(6);
+      final topLeft = viewportNotifier.toScreen(edgeBounds.topLeft);
+      final bottomRight = viewportNotifier.toScreen(edgeBounds.bottomRight);
+      if (bottomRight.dx < 0 ||
+          topLeft.dx > canvasSize.width ||
+          bottomRight.dy < 0 ||
+          topLeft.dy > canvasSize.height) {
+        return const [];
+      }
+      final objectCenterX = (topLeft.dx + bottomRight.dx) / 2.0;
+      return [
+        Positioned.fill(
+          child: CustomSingleChildLayout(
+            delegate: _AnchoredFloatingBarDelegate(
+              anchorCenterX: objectCenterX,
+              objectTopY: topLeft.dy,
+              objectBottomY: bottomRight.dy,
+              verticalGap: 36.0,
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: CanvasEdgeContextToolbar(
+                edge: edge,
+                readOnly: _collaborationReadOnly,
+                onUpdateEdge: (updated) {
+                  ref.read(documentNodesProvider.notifier).updateEdge(updated);
+                },
+                onEditLabel: () => _openEdgeLabelDialog(edge),
+                onDelete: () {
+                  ref.read(documentNodesProvider.notifier).deleteEdges([
+                    edge.id,
+                  ]);
+                  ref.read(selectionProvider.notifier).clear();
+                },
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
+
+    final visualBounds = CanvasNodeHitGeometry.visualWorldBounds(node);
+    final topLeft = viewportNotifier.toScreen(visualBounds.topLeft);
+    final bottomRight = viewportNotifier.toScreen(visualBounds.bottomRight);
+    if (bottomRight.dx < 0 ||
+        topLeft.dx > canvasSize.width ||
+        bottomRight.dy < 0 ||
+        topLeft.dy > canvasSize.height) {
+      return const [];
+    }
+
+    final objectCenterX = (topLeft.dx + bottomRight.dx) / 2.0;
+
+    return [
+      Positioned.fill(
+        child: CustomSingleChildLayout(
+          delegate: _AnchoredFloatingBarDelegate(
+            anchorCenterX: objectCenterX,
+            objectTopY: topLeft.dy,
+            objectBottomY: bottomRight.dy,
+            verticalGap: 44.0,
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: CanvasObjectContextToolbar(
+              node: node,
+              readOnly: _collaborationReadOnly,
+              canComment: !widget.readOnly && _collaborationCanComment,
+              onUpdateNode: (updated) {
+                ref.read(documentNodesProvider.notifier).updateNode(updated);
+              },
+              onPrimaryEdit: () => _triggerPrimaryEditForNode(node),
+              allPropertiesPopoverBuilder: (popoverCtx, close) =>
+                  InspectorPanel(
+                    embeddedInPopover: true,
+                    projectId: widget.projectId,
+                    imageArtifactStore: _imageArtifactStore,
+                    fileArtifactStore: _fileArtifactStore,
+                    mediaArtifactStore: _mediaArtifactStore,
+                    videoArtifactStore: _videoArtifactStore,
+                    beginArtifactOperation: () =>
+                        ++_artifactOperationGeneration,
+                    artifactOperationCurrent: _isArtifactOperationCurrent,
+                    imageCache: _imageCache,
+                    width: 304,
+                    onResetModel3d: _resetModel3DView,
+                    onRetryModel3d: _retryModel3DPreview,
+                    onReplaceModel3d: _replaceModel3D,
+                    onEditMermaid: _openMermaidEditor,
+                    onEditChartData: _collaborationReadOnly
+                        ? null
+                        : _openChartDataEditor,
+                    onOpenNestedBoard: _openNestedBoardEditor,
+                  ),
+              onAddComment: () => _showAddCommentEditor(
+                Offset(node.x + node.width, node.y),
+                node.id,
+              ),
+              onToggleLock: () {
+                ref
+                    .read(documentNodesProvider.notifier)
+                    .updateNode(node.copyWith(locked: !node.locked));
+              },
+              onDuplicate: () {
+                final newIds = _duplicateNodesAndTrackUsage([node.id]);
+                if (newIds.isNotEmpty) {
+                  ref.read(selectionProvider.notifier).selectAll(newIds);
+                }
+              },
+              onDelete: () {
+                ref.read(documentNodesProvider.notifier).deleteNodes([node.id]);
+                ref.read(selectionProvider.notifier).clear();
+              },
+              onRunAiFlow: node.payload is AiFlowNodePayload
+                  ? () => unawaited(_runAiFlowNode(node))
+                  : null,
+              onExecuteActionButton: node.payload is ActionButtonPayload
+                  ? () => _executeActionButton(
+                      node.payload as ActionButtonPayload,
+                    )
+                  : null,
+              onEditUrl: node.payload is EmbedPayload
+                  ? () => unawaited(_promptEmbedUrl(node))
+                  : node.payload is FilePayload
+                  ? () => unawaited(_promptFileUrl(node))
+                  : node.payload is LinkPayload
+                  ? () => unawaited(_promptLinkUrl(node))
+                  : null,
+              onPresentFrame: node.payload is FramePayload
+                  ? () => _startDeckPresentation(nodes, focusFrame: node)
+                  : null,
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
   List<Widget> _buildInlineEditor() {
     final nodeId = _editingNodeId;
     if (nodeId == null) return const [];
@@ -7541,330 +11491,878 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     final node = match.first;
     final tokens = context.appTokens;
     final viewport = ref.read(viewportProvider);
-    final isShapeNode = node.payload is ShapePayload;
-    final shapeTextInset = isShapeNode && !_editingFrameLabel ? 8.0 : 0.0;
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+    final zoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+    final angle = node.rotation.isFinite ? node.rotation : 0.0;
+    final overlayWidth = node.width * zoom;
+    final overlayHeight = node.height * zoom;
 
-    final Offset screenPos;
-    double width;
-    if (_editingFrameLabel) {
-      screenPos = ref
-          .read(viewportProvider.notifier)
-          .toScreen(Offset(node.x, node.y - 18));
-      width = math.max(120.0, node.width);
-    } else {
-      screenPos = ref
-          .read(viewportProvider.notifier)
-          .toScreen(Offset(node.x + shapeTextInset, node.y));
-      width = isShapeNode
-          ? math.max(1.0, node.width - shapeTextInset * 2) * viewport.zoom
-          : math.max(160.0, node.width);
+    Widget positionedRotatedLocalRect({
+      required String key,
+      required double localLeft,
+      required double localTop,
+      required double width,
+      double? height,
+      required Widget child,
+    }) {
+      if (height != null) {
+        final localCenter = Offset(
+          localLeft + width / (2.0 * zoom),
+          localTop + height / (2.0 * zoom),
+        );
+        final worldCenter = CanvasNodeHitGeometry.toWorld(node, localCenter);
+        final screenCenter = viewportNotifier.toScreen(worldCenter);
+        return Positioned(
+          key: ValueKey(key),
+          left: screenCenter.dx - width / 2.0,
+          top: screenCenter.dy - height / 2.0,
+          width: width,
+          height: height,
+          child: angle != 0.0
+              ? Transform.rotate(
+                  angle: angle,
+                  alignment: Alignment.center,
+                  child: child,
+                )
+              : child,
+        );
+      }
+
+      final topAnchorWorld = CanvasNodeHitGeometry.toWorld(
+        node,
+        Offset(localLeft + width / (2.0 * zoom), localTop),
+      );
+      final screenAnchor = viewportNotifier.toScreen(topAnchorWorld);
+      return Positioned(
+        key: ValueKey(key),
+        left: screenAnchor.dx - width / 2.0,
+        top: screenAnchor.dy,
+        width: width,
+        child: angle != 0.0
+            ? Transform.rotate(
+                angle: angle,
+                alignment: Alignment.topCenter,
+                child: child,
+              )
+            : child,
+      );
     }
 
+    Widget positioned(Widget child, String key) => positionedRotatedLocalRect(
+      key: key,
+      localLeft: 0.0,
+      localTop: 0.0,
+      width: overlayWidth,
+      height: overlayHeight,
+      child: child,
+    );
+    if (_editingTodoList && node.payload is TodoListPayload) {
+      return [
+        positioned(
+          TodoListInlineEditor(
+            key: ValueKey('todo-inline-editor-${node.id}'),
+            payload: node.payload as TodoListPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'todo-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingColumn && node.payload is ColumnPayload) {
+      return [
+        positioned(
+          ColumnCardEditorModal(
+            key: ValueKey('column-inline-editor-${node.id}'),
+            node: node,
+            embedded: true,
+            onCancel: _finishCardEditOverlay,
+            onUpdate: (updated) =>
+                _finishCardInlineEdit(node, (updated.payload as ColumnPayload)),
+          ),
+          'column-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingNestedBoard && node.payload is NestedBoardPayload) {
+      return [
+        positioned(
+          NestedBoardMetadataInlineEditor(
+            key: ValueKey('nested-board-inline-editor-${node.id}'),
+            node: node,
+            onOpenWorkspace: (payload) {
+              _finishCardInlineEdit(node, payload);
+              final savedNode =
+                  ref
+                      .read(documentNodesProvider)
+                      .where((candidate) => candidate.id == node.id)
+                      .firstOrNull ??
+                  node.copyWith(payload: payload);
+              _openNestedBoardEditor(savedNode);
+            },
+            onSave: (updated) => _finishCardInlineEdit(node, updated),
+            onCancel: _finishCardEditOverlay,
+          ),
+          'nested-board-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingActionButton && node.payload is ActionButtonPayload) {
+      return [
+        positioned(
+          ActionButtonInlineEditor(
+            key: ValueKey('action-button-inline-editor-${node.id}'),
+            payload: node.payload as ActionButtonPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'action-button-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingComponent && node.payload is ComponentPayload) {
+      return [
+        positioned(
+          UiSurface(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            color: tokens.panel,
+            child: Column(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: ComponentEditorModal(
+                      key: ValueKey('component-inline-editor-${node.id}'),
+                      node: node,
+                      inline: true,
+                      showEditorActions: false,
+                      onUpdate: (updated) => ref
+                          .read(documentNodesProvider.notifier)
+                          .updateTransientNode(updated),
+                    ),
+                  ),
+                ),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    UiButton(
+                      onPressed: _finishCardEditOverlay,
+                      variant: UiButtonVariant.ghost,
+                      child: const Text('Cancel'),
+                    ),
+                    UiButton(
+                      onPressed: () => _finishCardInlineEdit(
+                        node,
+                        (ref
+                                .read(documentNodesProvider)
+                                .firstWhere(
+                                  (candidate) => candidate.id == node.id,
+                                ))
+                            .payload,
+                      ),
+                      variant: UiButtonVariant.primary,
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          'component-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingMatrix2x2 && node.payload is Matrix2x2Payload) {
+      return [
+        positioned(
+          Matrix2x2EditorDialog(
+            key: ValueKey('matrix-inline-editor-${node.id}'),
+            initialPayload: node.payload as Matrix2x2Payload,
+            embedded: true,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'matrix-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingTimeline && node.payload is TimelinePayload) {
+      return [
+        positioned(
+          TimelineEditorDialog(
+            key: ValueKey('timeline-inline-editor-${node.id}'),
+            initialPayload: node.payload as TimelinePayload,
+            embedded: true,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'timeline-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingChart && node.payload is ChartPayload) {
+      return [
+        positioned(
+          ChartInlineEditor(
+            key: ValueKey('chart-inline-editor-${node.id}'),
+            payload: node.payload as ChartPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'chart-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingMath && node.payload is MathNodePayload) {
+      final mathPayload = node.payload as MathNodePayload;
+      return [
+        positionedRotatedLocalRect(
+          key: 'math-inline-position-${node.id}',
+          localLeft: 0.0,
+          localTop: 0.0,
+          width: math.max(overlayWidth, 430.0),
+          child: MathInlineEditor(
+            key: ValueKey('math-inline-editor-${node.id}'),
+            payload: mathPayload,
+            cardWidth: node.width,
+            cardHeight: node.height,
+            zoom: viewport.zoom,
+            onCancel: _finishCardEditOverlay,
+            onSave: (updated) => _finishCardInlineEdit(node, updated),
+            onSwitchToWorkflow: (updated) {
+              final nextHeight = MathNodeEngine.recommendedHeightFor(updated);
+              final latest =
+                  ref
+                      .read(documentNodesProvider)
+                      .where((candidate) => candidate.id == node.id)
+                      .firstOrNull ??
+                  node;
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(
+                    latest.copyWith(
+                      width: 230,
+                      height: nextHeight,
+                      payload: updated.copyWith(mode: MathNodeMode.workflow),
+                    ),
+                    historyFrom: node,
+                  );
+              setState(() {
+                _editingNodeId = null;
+                _editingMath = false;
+                _inlineEditOriginalNode = null;
+              });
+            },
+          ),
+        ),
+      ];
+    }
+    if (_editingTableMatrix && node.payload is TablePayload) {
+      return [
+        positioned(
+          TableMatrixEditorModal(
+            key: ValueKey('table-inline-editor-${node.id}'),
+            node: node,
+            embedded: true,
+            onSave: (updated) =>
+                _finishCardInlineEdit(node, updated.payload as TablePayload),
+            onCancel: _finishCardEditOverlay,
+          ),
+          'table-inline-position-${node.id}',
+        ),
+      ];
+    }
+    final isShapeNode = node.payload is ShapePayload;
+    final shapePayload = isShapeNode ? (node.payload as ShapePayload) : null;
     final isTextNode =
         node.type == NodeType.text && node.payload is TextPayload;
     final isStickyNoteNode =
         node.type == NodeType.stickyNote && node.payload is StickyNotePayload;
+    final isFlipCardNode =
+        node.type == NodeType.flipCard && node.payload is FlipCardPayload;
     final textPayload = isTextNode ? (node.payload as TextPayload) : null;
     final stickyPayload = isStickyNoteNode
         ? (node.payload as StickyNotePayload)
         : null;
-    final shapePayload = isShapeNode ? (node.payload as ShapePayload) : null;
+    final flipCardPayload = isFlipCardNode
+        ? (node.payload as FlipCardPayload)
+        : null;
+    final isLineLabelNode =
+        (node.type == NodeType.line || node.type == NodeType.arrow) &&
+        shapePayload != null;
 
+    final double insetLeft;
+    final double insetRight;
+    final double insetTop;
+    final double insetBottom;
+    if (_editingFrameLabel) {
+      insetLeft = 0;
+      insetRight = 0;
+      insetTop = 0;
+      insetBottom = 0;
+    } else if (isStickyNoteNode) {
+      insetLeft = 10.0;
+      insetRight = 10.0;
+      insetTop = 8.0;
+      insetBottom = 8.0;
+    } else if (isFlipCardNode) {
+      insetLeft = 14.0;
+      insetRight = 14.0;
+      insetTop = 28.0;
+      insetBottom = 12.0;
+    } else if (isShapeNode) {
+      insetLeft = 8.0;
+      insetRight = 8.0;
+      insetTop = 0.0;
+      insetBottom = 0.0;
+    } else {
+      insetLeft = 0.0;
+      insetRight = 0.0;
+      insetTop = 0.0;
+      insetBottom = 0.0;
+    }
+
+    final screenCorners =
+        [
+          Offset.zero,
+          Offset(node.width, 0),
+          Offset(node.width, node.height),
+          Offset(0, node.height),
+        ].map(
+          (pt) => viewportNotifier.toScreen(
+            CanvasNodeHitGeometry.toWorld(node, pt),
+          ),
+        );
+    var minScreenX = double.infinity;
+    var maxScreenX = double.negativeInfinity;
+    var minScreenY = double.infinity;
+    var maxScreenY = double.negativeInfinity;
+    for (final corner in screenCorners) {
+      if (corner.dx < minScreenX) minScreenX = corner.dx;
+      if (corner.dx > maxScreenX) maxScreenX = corner.dx;
+      if (corner.dy < minScreenY) minScreenY = corner.dy;
+      if (corner.dy > maxScreenY) maxScreenY = corner.dy;
+    }
+    final nodeTopY = minScreenY;
+    final nodeBottomY = maxScreenY;
+    final nodeCenterScreenX = (minScreenX + maxScreenX) / 2.0;
+    final double localLeft;
+    final double localTop;
+    final double width;
+    final double? height;
+    if (!_editingFrameLabel && isLineLabelNode) {
+      final labelAnchor =
+          CanvasNodeHitGeometry.pointOnPathWithNormalOffset(
+            node,
+            shapePayload.labelPosition,
+            shapePayload.labelOffset,
+          ) ??
+          Offset(node.x + node.width / 2, node.y + node.height / 2);
+      final localAnchor = CanvasNodeHitGeometry.toLocal(node, labelAnchor);
+      width = math.max(120.0, node.width * zoom);
+      height = math.max(20.0, shapePayload.labelFontSize * zoom * 1.5);
+      localLeft = localAnchor.dx - width / (2.0 * zoom);
+      localTop = localAnchor.dy - height / (2.0 * zoom);
+    } else if (_editingFrameLabel) {
+      localLeft = 0.0;
+      localTop = -18.0;
+      width = math.max(120.0, node.width * zoom);
+      height = null;
+    } else {
+      localLeft = insetLeft;
+      localTop = insetTop;
+      width = math.max(24.0, (node.width - insetLeft - insetRight) * zoom);
+      height = math.max(20.0, (node.height - insetTop - insetBottom) * zoom);
+    }
     final double inlineFontSize = _editingFrameLabel
         ? 12.0
-        : (textPayload?.fontSize ?? (stickyPayload?.fontSize ?? 14.0));
+        : (textPayload?.fontSize ??
+              stickyPayload?.fontSize ??
+              (isFlipCardNode ? 14.0 : 14.0));
+    final isMindMapNode =
+        node.payload is MindMapPayload || node.payload is MindMapNodePayload;
     final TextAlign inlineTextAlign =
         textPayload?.textAlign ??
         (stickyPayload?.textAlign ??
-            (isShapeNode ? TextAlign.center : TextAlign.left));
+            ((isShapeNode || isFlipCardNode || isMindMapNode)
+                ? TextAlign.center
+                : TextAlign.left));
+    final TextAlignVertical seamlessTextAlignVertical = textPayload == null
+        ? (isStickyNoteNode ? TextAlignVertical.top : TextAlignVertical.center)
+        : switch (textPayload.verticalAlign) {
+            TextVerticalAlign.top => TextAlignVertical.top,
+            TextVerticalAlign.middle => TextAlignVertical.center,
+            TextVerticalAlign.bottom => TextAlignVertical.bottom,
+          };
+    final bool useSeamlessBorderlessField =
+        !_editingFrameLabel &&
+        (isShapeNode ||
+            isStickyNoteNode ||
+            isFlipCardNode ||
+            isTextNode ||
+            isMindMapNode);
+    final Color seamlessTextColor = isShapeNode
+        ? shapePayload!.labelColor
+        : isStickyNoteNode
+        ? stickyPayload!.textColor
+        : isTextNode
+        ? textPayload!.color
+        : isFlipCardNode
+        ? (((flipCardPayload!.isFlipped
+                          ? flipCardPayload.backColor
+                          : flipCardPayload.frontColor)
+                      .computeLuminance() >
+                  0.5)
+              ? const Color(0xFF0F172A)
+              : const Color(0xFFF8FAFC))
+        : tokens.text;
+    final double seamlessFontSize =
+        (isShapeNode
+            ? shapePayload!.labelFontSize
+            : isStickyNoteNode
+            ? stickyPayload!.fontSize
+            : isTextNode
+            ? textPayload!.fontSize
+            : 14.0) *
+        zoom;
     return [
+      // Floating Flip Card side-toggle bar above active Flip Card editor
+      if (isFlipCardNode && flipCardPayload != null)
+        Positioned.fill(
+          child: CustomSingleChildLayout(
+            delegate: _AnchoredFloatingBarDelegate(
+              anchorCenterX: nodeCenterScreenX,
+              objectTopY: nodeTopY,
+              objectBottomY: nodeBottomY,
+              verticalGap: 36.0,
+            ),
+            child: TapRegion(
+              groupId: 'inline_text_editor',
+              child: Container(
+                key: const ValueKey('inline-flipcard-quick-bar'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs + AppSpacing.xxs,
+                  vertical: AppSpacing.xxs,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.panelElevated,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                  boxShadow: AppShadows.dock(
+                    tokens,
+                    dark: Theme.of(context).brightness == Brightness.dark,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      flipCardPayload.isFlipped ? 'BACK' : 'FRONT',
+                      style: TextStyle(
+                        color: tokens.textMuted,
+                        fontSize: AppTypography.compactMetadataSize,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing:
+                            AppTypography.inspectorSectionLabelTracking,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    UiButton(
+                      size: UiButtonSize.sm,
+                      variant: UiButtonVariant.outline,
+                      prefix: const Icon(LucideIcons.arrowLeftRight, size: 13),
+                      onPressed: () {
+                        final latestNodes = ref.read(documentNodesProvider);
+                        final latest = latestNodes
+                            .where((n) => n.id == node.id)
+                            .firstOrNull;
+                        if (latest == null ||
+                            latest.payload is! FlipCardPayload) {
+                          return;
+                        }
+                        final currentPayload =
+                            latest.payload as FlipCardPayload;
+                        final savedPayload = currentPayload.isFlipped
+                            ? currentPayload.copyWith(
+                                backText: _editController.text,
+                                isFlipped: false,
+                              )
+                            : currentPayload.copyWith(
+                                frontText: _editController.text,
+                                isFlipped: true,
+                              );
+                        ref
+                            .read(documentNodesProvider.notifier)
+                            .updateNode(latest.copyWith(payload: savedPayload));
+                        _editController.text = savedPayload.isFlipped
+                            ? savedPayload.backText
+                            : savedPayload.frontText;
+                        _editController.selection = TextSelection.collapsed(
+                          offset: _editController.text.length,
+                        );
+                        _editFocusNode.requestFocus();
+                      },
+                      child: Text(
+                        flipCardPayload.isFlipped
+                            ? 'Flip to Front'
+                            : 'Flip to Back',
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xxs),
+                    UiIconButton(
+                      icon: LucideIcons.check,
+                      tooltip: 'Done',
+                      size: UiButtonSize.sm,
+                      onPressed: _commitInlineEdit,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       // Floating Formatting Quick-Bar above active text editing or sticky note node
       if ((isTextNode || isStickyNoteNode) &&
           (textPayload != null || stickyPayload != null))
-        Positioned(
-          left: screenPos.dx,
-          top: math.max(8.0, screenPos.dy - 44),
-          child: TapRegion(
-            groupId: 'inline_text_editor',
-            child: Container(
-              key: const ValueKey('inline-text-formatting-quick-bar'),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.xs + AppSpacing.xxs,
-                vertical: AppSpacing.xs,
-              ),
-              decoration: BoxDecoration(
-                color: tokens.panelElevated,
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                border: Border.all(
-                  color: tokens.panelBorder,
-                  width: AppBorder.thin,
+        Positioned.fill(
+          child: CustomSingleChildLayout(
+            delegate: _AnchoredFloatingBarDelegate(
+              anchorCenterX: nodeCenterScreenX,
+              objectTopY: nodeTopY,
+              objectBottomY: nodeBottomY,
+              verticalGap: 36.0,
+            ),
+            child: TapRegion(
+              groupId: 'inline_text_editor',
+              child: Container(
+                key: const ValueKey('inline-text-formatting-quick-bar'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs + AppSpacing.xxs,
+                  vertical: AppSpacing.xs,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: tokens.text.withValues(alpha: 0.4),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Bold Button
-                  UiIconButton(
-                    icon: Icons.format_bold,
-                    tooltip: 'Bold (Ctrl+B)',
-                    size: UiButtonSize.sm,
-                    selected:
-                        textPayload?.fontWeight == FontWeight.bold ||
-                        textPayload?.fontWeight == FontWeight.w900,
-                    onPressed: () {
-                      if (isTextNode) {
-                        _applyFormattingToRichTextOrNode(
-                          node,
-                          formatType: 'bold',
-                          nodeFallback: (p) => p.copyWith(
-                            fontWeight:
-                                (p.fontWeight == FontWeight.bold ||
-                                    p.fontWeight == FontWeight.w900)
-                                ? FontWeight.normal
-                                : FontWeight.bold,
-                          ),
-                        );
-                      }
-                    },
-                  ),
-                  // Italic Button
-                  UiIconButton(
-                    icon: Icons.format_italic,
-                    tooltip: 'Italic (Ctrl+I)',
-                    size: UiButtonSize.sm,
-                    selected: textPayload?.fontStyle == FontStyle.italic,
-                    onPressed: () {
-                      if (isTextNode) {
-                        _applyFormattingToRichTextOrNode(
-                          node,
-                          formatType: 'italic',
-                          nodeFallback: (p) => p.copyWith(
-                            fontStyle: p.fontStyle == FontStyle.italic
-                                ? FontStyle.normal
-                                : FontStyle.italic,
-                          ),
-                        );
-                      }
-                    },
-                  ),
-
-                  // Underline Button
-                  UiIconButton(
-                    icon: Icons.format_underlined,
-                    tooltip: 'Underline (Ctrl+U)',
-                    size: UiButtonSize.sm,
-                    selected: textPayload?.underline == true,
-                    onPressed: () {
-                      if (isTextNode) {
-                        _applyFormattingToRichTextOrNode(
-                          node,
-                          formatType: 'underline',
-                          nodeFallback: (p) =>
-                              p.copyWith(underline: !p.underline),
-                        );
-                      }
-                    },
-                  ),
-                  // Strikethrough Button
-                  UiIconButton(
-                    icon: Icons.format_strikethrough,
-                    tooltip: 'Strikethrough',
-                    size: UiButtonSize.sm,
-                    selected: textPayload?.strikethrough == true,
-                    onPressed: () {
-                      if (isTextNode) {
-                        _applyFormattingToRichTextOrNode(
-                          node,
-                          formatType: 'strikethrough',
-                          nodeFallback: (p) =>
-                              p.copyWith(strikethrough: !p.strikethrough),
-                        );
-                      }
-                    },
-                  ),
-                  Container(
-                    width: AppBorder.thin,
-                    height: 16,
+                decoration: BoxDecoration(
+                  color: tokens.panelElevated,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(
                     color: tokens.panelBorder,
-                    margin: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xs,
-                    ),
+                    width: AppBorder.thin,
                   ),
-                  // Alignment cycles (Left -> Center -> Right -> Justify)
-                  UiIconButton(
-                    icon: inlineTextAlign == TextAlign.center
-                        ? Icons.format_align_center
-                        : (inlineTextAlign == TextAlign.right
-                              ? Icons.format_align_right
-                              : (inlineTextAlign == TextAlign.justify
-                                    ? Icons.format_align_justify
-                                    : Icons.format_align_left)),
-                    tooltip: 'Align: ${inlineTextAlign.name.toUpperCase()}',
-                    size: UiButtonSize.sm,
-                    onPressed: () {
-                      final nextAlign = inlineTextAlign == TextAlign.left
-                          ? TextAlign.center
-                          : (inlineTextAlign == TextAlign.center
-                                ? TextAlign.right
-                                : (inlineTextAlign == TextAlign.right
-                                      ? (isTextNode
-                                            ? TextAlign.justify
-                                            : TextAlign.left)
-                                      : TextAlign.left));
-                      if (isTextNode && textPayload != null) {
-                        _applyQuickStyle(
-                          node,
-                          (p) => p.copyWith(textAlign: nextAlign),
-                        );
-                      } else if (isStickyNoteNode && stickyPayload != null) {
-                        ref
-                            .read(documentNodesProvider.notifier)
-                            .updateNode(
-                              node.copyWith(
-                                payload: stickyPayload.copyWith(
-                                  textAlign: nextAlign,
+                  boxShadow: [
+                    BoxShadow(
+                      color: tokens.text.withValues(alpha: 0.4),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isTextNode) ...[
+                      // Bold Button
+                      UiIconButton(
+                        icon: LucideIcons.bold,
+                        tooltip: 'Bold (Ctrl/Cmd+B)',
+                        size: UiButtonSize.sm,
+                        selected:
+                            textPayload?.fontWeight == FontWeight.bold ||
+                            textPayload?.fontWeight == FontWeight.w900,
+                        onPressed: () {
+                          _applyFormattingToRichTextOrNode(
+                            node,
+                            formatType: 'bold',
+                            nodeFallback: (p) => p.copyWith(
+                              fontWeight:
+                                  (p.fontWeight == FontWeight.bold ||
+                                      p.fontWeight == FontWeight.w900)
+                                  ? FontWeight.normal
+                                  : FontWeight.bold,
+                            ),
+                          );
+                        },
+                      ),
+                      // Italic Button
+                      UiIconButton(
+                        icon: LucideIcons.italic,
+                        tooltip: 'Italic (Ctrl/Cmd+I)',
+                        size: UiButtonSize.sm,
+                        selected: textPayload?.fontStyle == FontStyle.italic,
+                        onPressed: () {
+                          _applyFormattingToRichTextOrNode(
+                            node,
+                            formatType: 'italic',
+                            nodeFallback: (p) => p.copyWith(
+                              fontStyle: p.fontStyle == FontStyle.italic
+                                  ? FontStyle.normal
+                                  : FontStyle.italic,
+                            ),
+                          );
+                        },
+                      ),
+                      // Underline Button
+                      UiIconButton(
+                        icon: LucideIcons.underline,
+                        tooltip: 'Underline (Ctrl/Cmd+U)',
+                        size: UiButtonSize.sm,
+                        selected: textPayload?.underline == true,
+                        onPressed: () {
+                          _applyFormattingToRichTextOrNode(
+                            node,
+                            formatType: 'underline',
+                            nodeFallback: (p) =>
+                                p.copyWith(underline: !p.underline),
+                          );
+                        },
+                      ),
+                      // Strikethrough Button
+                      UiIconButton(
+                        icon: LucideIcons.strikethrough,
+                        tooltip: 'Strikethrough',
+                        size: UiButtonSize.sm,
+                        selected: textPayload?.strikethrough == true,
+                        onPressed: () {
+                          _applyFormattingToRichTextOrNode(
+                            node,
+                            formatType: 'strikethrough',
+                            nodeFallback: (p) =>
+                                p.copyWith(strikethrough: !p.strikethrough),
+                          );
+                        },
+                      ),
+                      Container(
+                        width: AppBorder.thin,
+                        height: 16,
+                        color: tokens.panelBorder,
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.xs,
+                        ),
+                      ),
+                    ],
+                    if (isStickyNoteNode && stickyPayload != null) ...[
+                      for (final swatch in const <Color>[
+                        Color(0xFFFEF08A),
+                        Color(0xFFDBEAFE),
+                        Color(0xFFDCFCE7),
+                        Color(0xFFFCE7F3),
+                        Color(0xFFFED7AA),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: UiPressable(
+                            onTap: () {
+                              ref
+                                  .read(documentNodesProvider.notifier)
+                                  .updateNode(
+                                    node.copyWith(
+                                      payload: stickyPayload.copyWith(
+                                        backgroundColor: swatch,
+                                      ),
+                                    ),
+                                  );
+                              _editFocusNode.requestFocus();
+                            },
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                            child: Container(
+                              width: 18,
+                              height: 18,
+                              decoration: BoxDecoration(
+                                color: swatch,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color:
+                                      stickyPayload.backgroundColor
+                                              .toARGB32() ==
+                                          swatch.toARGB32()
+                                      ? tokens.accent
+                                      : tokens.panelBorder,
+                                  width:
+                                      stickyPayload.backgroundColor
+                                              .toARGB32() ==
+                                          swatch.toARGB32()
+                                      ? 2.0
+                                      : 1.0,
                                 ),
                               ),
-                            );
-                        _editFocusNode.requestFocus();
-                      }
-                    },
-                  ),
-                  // Vertical Align cycles
-                  if (isTextNode && textPayload != null)
+                            ),
+                          ),
+                        ),
+                      Container(
+                        width: AppBorder.thin,
+                        height: 16,
+                        color: tokens.panelBorder,
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.xs,
+                        ),
+                      ),
+                    ],
+                    // Alignment cycles (Left -> Center -> Right -> Justify)
                     UiIconButton(
-                      icon:
-                          textPayload.verticalAlign == TextVerticalAlign.middle
-                          ? Icons.vertical_align_center
-                          : (textPayload.verticalAlign ==
-                                    TextVerticalAlign.bottom
-                                ? Icons.vertical_align_bottom
-                                : Icons.vertical_align_top),
-                      tooltip:
-                          'Vertical Align: ${textPayload.verticalAlign.name.toUpperCase()}',
+                      icon: inlineTextAlign == TextAlign.center
+                          ? LucideIcons.alignCenter
+                          : (inlineTextAlign == TextAlign.right
+                                ? LucideIcons.alignRight
+                                : (inlineTextAlign == TextAlign.justify
+                                      ? LucideIcons.alignJustify
+                                      : LucideIcons.alignLeft)),
+                      tooltip: 'Align: ${inlineTextAlign.name.toUpperCase()}',
                       size: UiButtonSize.sm,
                       onPressed: () {
-                        final nextVAlign =
-                            textPayload.verticalAlign == TextVerticalAlign.top
-                            ? TextVerticalAlign.middle
-                            : (textPayload.verticalAlign ==
-                                      TextVerticalAlign.middle
-                                  ? TextVerticalAlign.bottom
-                                  : TextVerticalAlign.top);
-                        _applyQuickStyle(
-                          node,
-                          (p) => p.copyWith(verticalAlign: nextVAlign),
-                        );
+                        final nextAlign = inlineTextAlign == TextAlign.left
+                            ? TextAlign.center
+                            : (inlineTextAlign == TextAlign.center
+                                  ? TextAlign.right
+                                  : (inlineTextAlign == TextAlign.right
+                                        ? (isTextNode
+                                              ? TextAlign.justify
+                                              : TextAlign.left)
+                                        : TextAlign.left));
+                        if (isTextNode && textPayload != null) {
+                          _applyQuickStyle(
+                            node,
+                            (p) => p.copyWith(textAlign: nextAlign),
+                          );
+                        } else if (isStickyNoteNode && stickyPayload != null) {
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(
+                                node.copyWith(
+                                  payload: stickyPayload.copyWith(
+                                    textAlign: nextAlign,
+                                  ),
+                                ),
+                              );
+                          _editFocusNode.requestFocus();
+                        }
                       },
                     ),
-                  Container(
-                    width: AppBorder.thin,
-                    height: 16,
-                    color: tokens.panelBorder,
-                    margin: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xs,
-                    ),
-                  ),
-                  // Font Size quick increment / decrement
-                  UiIconButton(
-                    icon: Icons.remove,
-                    tooltip: 'Decrease Font Size',
-                    size: UiButtonSize.sm,
-                    onPressed: () {
-                      if (isTextNode && textPayload != null) {
-                        _applyQuickStyle(
-                          node,
-                          (p) => p.copyWith(
-                            fontSize: (p.fontSize - 2).clamp(8.0, 140.0),
-                          ),
-                        );
-                      } else if (isStickyNoteNode && stickyPayload != null) {
-                        ref
-                            .read(documentNodesProvider.notifier)
-                            .updateNode(
-                              node.copyWith(
-                                payload: stickyPayload.copyWith(
-                                  fontSize: (stickyPayload.fontSize - 2).clamp(
-                                    8.0,
-                                    72.0,
-                                  ),
-                                ),
-                              ),
-                            );
-                        _editFocusNode.requestFocus();
-                      }
-                    },
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xxs,
-                    ),
-                    child: Text(
-                      '${inlineFontSize.toInt()}',
-                      style: TextStyle(
-                        color: tokens.text,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
+                    // Vertical Align cycles
+                    if (isTextNode && textPayload != null)
+                      UiIconButton(
+                        icon:
+                            textPayload.verticalAlign ==
+                                TextVerticalAlign.middle
+                            ? LucideIcons.arrowUpDown
+                            : (textPayload.verticalAlign ==
+                                      TextVerticalAlign.bottom
+                                  ? LucideIcons.arrowDownToLine
+                                  : LucideIcons.arrowUpToLine),
+                        tooltip:
+                            'Vertical Align: ${textPayload.verticalAlign.name.toUpperCase()}',
+                        size: UiButtonSize.sm,
+                        onPressed: () {
+                          final nextVAlign =
+                              textPayload.verticalAlign == TextVerticalAlign.top
+                              ? TextVerticalAlign.middle
+                              : (textPayload.verticalAlign ==
+                                        TextVerticalAlign.middle
+                                    ? TextVerticalAlign.bottom
+                                    : TextVerticalAlign.top);
+                          _applyQuickStyle(
+                            node,
+                            (p) => p.copyWith(verticalAlign: nextVAlign),
+                          );
+                        },
+                      ),
+                    Container(
+                      width: AppBorder.thin,
+                      height: 16,
+                      color: tokens.panelBorder,
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
                       ),
                     ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.add,
-                    tooltip: 'Increase Font Size',
-                    size: UiButtonSize.sm,
-                    onPressed: () {
-                      if (isTextNode && textPayload != null) {
-                        _applyQuickStyle(
-                          node,
-                          (p) => p.copyWith(
-                            fontSize: (p.fontSize + 2).clamp(8.0, 140.0),
-                          ),
-                        );
-                      } else if (isStickyNoteNode && stickyPayload != null) {
-                        ref
-                            .read(documentNodesProvider.notifier)
-                            .updateNode(
-                              node.copyWith(
-                                payload: stickyPayload.copyWith(
-                                  fontSize: (stickyPayload.fontSize + 2).clamp(
-                                    8.0,
-                                    72.0,
+                    // Font Size quick increment / decrement
+                    UiIconButton(
+                      icon: LucideIcons.minus,
+                      tooltip: 'Decrease Font Size',
+                      size: UiButtonSize.sm,
+                      onPressed: () {
+                        if (isTextNode && textPayload != null) {
+                          _applyQuickStyle(
+                            node,
+                            (p) => p.copyWith(
+                              fontSize: (p.fontSize - 2).clamp(8.0, 140.0),
+                            ),
+                          );
+                        } else if (isStickyNoteNode && stickyPayload != null) {
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(
+                                node.copyWith(
+                                  payload: stickyPayload.copyWith(
+                                    fontSize: (stickyPayload.fontSize - 2)
+                                        .clamp(8.0, 72.0),
                                   ),
                                 ),
-                              ),
-                            );
-                        _editFocusNode.requestFocus();
-                      }
-                    },
-                  ),
-                ],
+                              );
+                          _editFocusNode.requestFocus();
+                        }
+                      },
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xxs,
+                      ),
+                      child: Text(
+                        '${inlineFontSize.toInt()}',
+                        style: TextStyle(
+                          color: tokens.text,
+                          fontSize: AppTypography.metadataSize,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    UiIconButton(
+                      icon: LucideIcons.plus,
+                      tooltip: 'Increase Font Size',
+                      size: UiButtonSize.sm,
+                      onPressed: () {
+                        if (isTextNode && textPayload != null) {
+                          _applyQuickStyle(
+                            node,
+                            (p) => p.copyWith(
+                              fontSize: (p.fontSize + 2).clamp(8.0, 140.0),
+                            ),
+                          );
+                        } else if (isStickyNoteNode && stickyPayload != null) {
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(
+                                node.copyWith(
+                                  payload: stickyPayload.copyWith(
+                                    fontSize: (stickyPayload.fontSize + 2)
+                                        .clamp(8.0, 72.0),
+                                  ),
+                                ),
+                              );
+                          _editFocusNode.requestFocus();
+                        }
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
 
-      Positioned(
-        left: screenPos.dx,
-        top: screenPos.dy,
+      positionedRotatedLocalRect(
+        key: 'inline-editor-position-${node.id}',
+        localLeft: localLeft,
+        localTop: localTop,
         width: width,
-        height: _editingFrameLabel
-            ? null
-            : (isShapeNode
-                  ? math.max(1.0, node.height * viewport.zoom)
-                  : math.max(40.0, node.height)),
+        height: height,
         child: TapRegion(
           groupId: 'inline_text_editor',
           onTapOutside: (_) {
             _commitInlineEdit();
           },
-          child: shapePayload == null
+          child: !useSeamlessBorderlessField
               ? UiTextField(
                   controller: _editController,
                   focusNode: _editFocusNode,
@@ -7899,36 +12397,34 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                       ? (_) => _commitInlineEdit()
                       : null,
                 )
-              : Material(
-                  type: MaterialType.transparency,
+              : ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(
+                    context,
+                  ).copyWith(scrollbars: false),
                   child: TextField(
                     controller: _editController,
                     focusNode: _editFocusNode,
+                    scrollController: _inlineTextScrollController,
+                    scrollPhysics: const NeverScrollableScrollPhysics(),
                     autofocus: true,
                     maxLines: null,
                     expands: true,
                     keyboardType: TextInputType.multiline,
                     textInputAction: TextInputAction.newline,
                     textAlign: inlineTextAlign,
-                    textAlignVertical: TextAlignVertical.center,
+                    textAlignVertical: seamlessTextAlignVertical,
+                    decoration: const InputDecoration.collapsed(hintText: null),
                     onChanged: _updateInlineEditTransient,
                     style: TextStyle(
-                      color: shapePayload.labelColor,
-                      fontSize: shapePayload.labelFontSize,
-                      fontWeight: FontWeight.w500,
+                      color: seamlessTextColor,
+                      fontSize: seamlessFontSize.clamp(6.0, 200.0),
+                      fontFamily: textPayload?.fontFamily,
+                      fontWeight: textPayload?.fontWeight ?? FontWeight.w500,
+                      fontStyle: textPayload?.fontStyle ?? FontStyle.normal,
+                      height: textPayload?.lineHeight ?? 1.3,
+                      letterSpacing: textPayload?.letterSpacing,
                     ),
-                    cursorColor: shapePayload.labelColor,
-                    decoration: const InputDecoration(
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
-                      errorBorder: InputBorder.none,
-                      focusedErrorBorder: InputBorder.none,
-                      filled: false,
-                      isDense: true,
-                      contentPadding: EdgeInsets.zero,
-                    ),
+                    cursorColor: seamlessTextColor,
                   ),
                 ),
         ),
@@ -7936,17 +12432,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     ];
   }
 
-  /*
-  // Legacy coordinate-sensitive TextField styling is kept below for reference.
-  Widget _legacyInlineEditorField() => TextField(
-        controller: _editController,
-        focusNode: _editFocusNode,
-        autofocus: true,
-        textAlign: inlineTextAlign,
-      );
-  */
-
   void _handleSecondaryTapUp(TapUpDetails details, CanvasTool activeTool) {
+    if (_suppressNextSecondaryTapUp) {
+      _suppressNextSecondaryTapUp = false;
+      return;
+    }
     if (activeTool == CanvasTool.pen || _activePenPoints.isNotEmpty) {
       _finalizePenPath(isClosed: false);
       return;
@@ -7960,7 +12450,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         .read(viewportProvider.notifier)
         .toWorld(details.localPosition);
     final nodes = ref.read(documentNodesProvider);
-    final hit = CanvasHitTester.hitTest(nodes, worldPos);
+    final hit = CanvasHitTester.hitTest(
+      nodes,
+      worldPos,
+      additionalHitTest: _hitTestTextPathLabel,
+      zoom: ref.read(viewportProvider).zoom,
+    );
 
     if (hit != null) {
       final selectedIds = ref.read(selectionProvider);
@@ -7990,14 +12485,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     CanvasNode node,
     Offset worldPos,
   ) {
+    final allNodes = ref.read(documentNodesProvider);
     final selectedIds = ref.read(selectionProvider).toList();
     final isMulti = selectedIds.length > 1;
+    final pageId = _navigationState.activePageId;
+    final canCluster =
+        isMulti &&
+        pageId != null &&
+        selectedIds.contains(node.id) &&
+        !_collaborationReadOnly &&
+        widget.services.enableAiStudio &&
+        SmartClustering.eligibleNodes(
+              CanvasNavigationMath.nodesForPage(allNodes, pageId),
+              selectedIds.toSet(),
+            ).length >=
+            2;
     final hasVariants =
         !isMulti &&
         (node.variantOfNodeId != null ||
-            ref
-                .read(documentNodesProvider)
-                .any((candidate) => candidate.variantOfNodeId == node.id));
+            allNodes.any((candidate) => candidate.variantOfNodeId == node.id));
     final mermaidSource = !isMulti ? _mermaidSourceForNode(node) : null;
     final mermaidPayload = mermaidSource?.payload;
     final mermaidIsNative =
@@ -8007,218 +12513,356 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         mermaidSource != null &&
         ref.read(mermaidConversionInFlightProvider).contains(mermaidSource.id);
 
-    showUiContextMenu<String>(
+    final nodeMap = {for (final candidate in allNodes) candidate.id: candidate};
+    final targetNodes = isMulti
+        ? selectedIds
+              .map((id) => nodeMap[id])
+              .whereType<CanvasNode>()
+              .toList(growable: false)
+        : <CanvasNode>[node];
+    var worldBounds = CanvasNodeHitGeometry.visualWorldBounds(
+      node,
+      ancestors: FrameProjection.ancestorsFor(node, nodeMap),
+    );
+    for (final candidate in targetNodes.skip(1)) {
+      worldBounds = worldBounds.expandToInclude(
+        CanvasNodeHitGeometry.visualWorldBounds(
+          candidate,
+          ancestors: FrameProjection.ancestorsFor(candidate, nodeMap),
+        ),
+      );
+    }
+
+    showNodeContextMenu(
       context: context,
       position: screenPos,
-      semanticsLabel: 'Canvas element actions',
-      items: [
-        const UiMenuAction<String>(
-          value: 'ai_generate',
-          label: 'Edit with AI',
-          icon: Icons.auto_awesome,
-        ),
-        if (hasVariants)
-          const UiMenuAction<String>(
-            value: 'browse_variants',
-            label: 'Browse Variants / Compare',
-            icon: Icons.compare_arrows_outlined,
-          ),
-        const UiMenuAction<String>(
-          value: 'create_component',
-          label: 'Create Component (Ctrl+Alt+K)',
-          icon: Icons.widgets_outlined,
-        ),
-        if (!_collaborationReadOnly && node.type == NodeType.vectorPath)
-          const UiMenuAction<String>(
-            value: 'vector_tools',
-            label: 'Vector Path Tools',
-            icon: Icons.polyline_outlined,
-          ),
-        const UiMenuAction<String>(
-          value: 'duplicate',
-          label: 'Duplicate (Ctrl+D)',
-          icon: Icons.copy,
-        ),
-        if (!_collaborationReadOnly && mermaidSource != null) ...[
-          const UiMenuAction<String>(
-            value: 'edit_mermaid_source',
-            label: 'Edit Mermaid Source',
-            icon: Icons.account_tree_outlined,
-          ),
-          if (mermaidIsNative)
-            UiMenuAction<String>(
-              value: 'regenerate_mermaid',
-              label: 'Regenerate Native Diagram',
-              icon: Icons.refresh,
-              enabled: !mermaidConversionInFlight,
-            )
-          else
-            UiMenuAction<String>(
-              value: 'convert_mermaid',
-              label: 'Convert to Native',
-              icon: Icons.transform_outlined,
-              enabled: !mermaidConversionInFlight,
-            ),
-          if (mermaidIsNative)
-            const UiMenuAction<String>(
-              value: 'revert_mermaid',
-              label: 'Revert to Mermaid Source',
-              icon: Icons.undo,
-            ),
+      data: CanvasNodeContextMenuData(
+        node: node,
+        selectedCount: isMulti ? selectedIds.length : 1,
+        worldBounds: worldBounds,
+        readOnly: _collaborationReadOnly,
+        aiEnabled: widget.services.enableAiStudio,
+        canCluster: canCluster,
+        clustering: _clustering,
+        hasVariants: hasVariants,
+        clusterOptions: [
+          for (final mode in ClusterMode.values)
+            CanvasNodeClusterOption(name: mode.name, label: mode.label),
         ],
-        if (node.type == NodeType.group)
-          const UiMenuAction<String>(
-            value: 'ungroup',
-            label: 'Ungroup (Ctrl+Shift+G)',
-            icon: Icons.folder_open,
-          )
-        else if (isMulti)
-          const UiMenuAction<String>(
-            value: 'group',
-            label: 'Group Selection (Ctrl+G)',
-            icon: Icons.folder_outlined,
-          ),
-        const UiMenuAction<String>(
-          value: 'rename',
-          label: 'Rename / Edit Text',
-          icon: Icons.edit_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'toggle_lock',
-          label: node.locked ? 'Unlock Element' : 'Lock Element',
-          icon: node.locked ? Icons.lock_open : Icons.lock_outline,
-        ),
-        UiMenuAction<String>(
-          value: 'toggle_visibility',
-          label: node.visible ? 'Hide Element' : 'Show Element',
-          icon: node.visible
-              ? Icons.visibility_off_outlined
-              : Icons.visibility_outlined,
-        ),
-        const UiMenuAction<String>(
-          value: 'bring_to_front',
-          label: 'Bring to Front',
-          icon: Icons.flip_to_front,
-        ),
-        const UiMenuAction<String>(
-          value: 'bring_forward',
-          label: 'Bring Forward (Ctrl+])',
-          icon: Icons.arrow_upward,
-        ),
-        const UiMenuAction<String>(
-          value: 'send_backward',
-          label: 'Send Backward (Ctrl+[)',
-          icon: Icons.arrow_downward,
-        ),
-        const UiMenuAction<String>(
-          value: 'send_to_back',
-          label: 'Send to Back',
-          icon: Icons.flip_to_back,
-        ),
-        const UiMenuAction<String>(
-          value: 'delete',
-          label: 'Delete (Del)',
-          icon: Icons.delete_outline,
-          destructive: true,
-        ),
-      ],
-    ).then((choice) {
-      if (choice == null) return;
-      final ids = ref.read(selectionProvider).toList();
-
-      switch (choice) {
-        case 'ai_generate':
-          _focusAiComposer();
-          break;
-        case 'vector_tools':
-          unawaited(_openVectorPathTools(node, ids));
-          break;
-        case 'browse_variants':
-          _openVariantBrowser(node);
-          break;
-        case 'create_component':
-          _createComponentFromSelection(ids.isNotEmpty ? ids : [node.id]);
-          break;
-        case 'duplicate':
-          final newIds = _duplicateNodesAndTrackUsage(
-            ids.isNotEmpty ? ids : [node.id],
-          );
-          ref.read(selectionProvider.notifier).selectAll(newIds);
-          break;
-        case 'group':
-          if (ids.length > 1) {
-            final groupId = ref
-                .read(documentNodesProvider.notifier)
-                .groupNodes(ids);
-            if (groupId != null) {
-              ref.read(selectionProvider.notifier).select(groupId);
-            }
-          }
-          break;
-        case 'ungroup':
-          if (node.type == NodeType.group) {
-            final payload = node.payload as GroupPayload;
-            ref.read(documentNodesProvider.notifier).ungroupNodes(node.id);
-            ref
-                .read(selectionProvider.notifier)
-                .selectAll(payload.childNodeIds);
-          }
-          break;
-        case 'edit_mermaid_source':
-          if (mermaidSource != null) _openMermaidEditor(mermaidSource);
-          break;
-        case 'convert_mermaid':
-          if (mermaidSource != null) {
-            unawaited(_runMermaidConversion(mermaidSource, regenerate: false));
-          }
-          break;
-        case 'regenerate_mermaid':
-          if (mermaidSource != null) {
-            unawaited(_runMermaidConversion(mermaidSource, regenerate: true));
-          }
-          break;
-        case 'revert_mermaid':
-          if (mermaidSource != null) {
-            _showMermaidConversionResult(
-              ref
-                  .read(documentNodesProvider.notifier)
-                  .revertMermaidToSource(mermaidSource.id),
-            );
-          }
-          break;
-        case 'rename':
-          _showRenameDialog(node);
-          break;
-        case 'toggle_lock':
-          ref
-              .read(documentNodesProvider.notifier)
-              .toggleLock(ids.isNotEmpty ? ids : [node.id]);
-          break;
-        case 'toggle_visibility':
-          ref
-              .read(documentNodesProvider.notifier)
-              .toggleVisibility(ids.isNotEmpty ? ids : [node.id]);
-          break;
-        case 'bring_to_front':
-          ref.read(documentNodesProvider.notifier).bringToFront(node.id);
-          break;
-        case 'bring_forward':
-          ref.read(documentNodesProvider.notifier).bringForward(node.id);
-          break;
-        case 'send_backward':
-          ref.read(documentNodesProvider.notifier).sendBackward(node.id);
-          break;
-        case 'send_to_back':
-          ref.read(documentNodesProvider.notifier).sendToBack(node.id);
-          break;
-        case 'delete':
-          ref
-              .read(documentNodesProvider.notifier)
-              .deleteNodes(ids.isNotEmpty ? ids : [node.id]);
-          ref.read(selectionProvider.notifier).clear();
-          break;
-      }
+        hasMermaidSource: mermaidSource != null,
+        mermaidIsNative: mermaidIsNative,
+        mermaidConversionInFlight: mermaidConversionInFlight,
+      ),
+    ).then((result) {
+      if (!mounted || result == null) return;
+      _handleNodeContextAction(
+        result: result,
+        node: node,
+        worldPos: worldPos,
+        selectedIdsAtOpen: selectedIds,
+        pageId: pageId,
+        mermaidSource: mermaidSource,
+      );
     });
+  }
+
+  void _handleNodeContextAction({
+    required CanvasNodeContextResult result,
+    required CanvasNode node,
+    required Offset worldPos,
+    required List<String> selectedIdsAtOpen,
+    required String? pageId,
+    required CanvasNode? mermaidSource,
+  }) {
+    final ids = ref.read(selectionProvider).toList();
+    final targetIds = ids.isNotEmpty ? ids : [node.id];
+
+    switch (result.action) {
+      case CanvasNodeContextAction.clusterBy:
+        for (final mode in ClusterMode.values) {
+          if (mode.name == result.clusterModeName) {
+            if (pageId != null &&
+                setEquals(ids.toSet(), selectedIdsAtOpen.toSet())) {
+              unawaited(
+                _clusterSelection(selectedIdsAtOpen.toSet(), mode, pageId),
+              );
+            }
+            return;
+          }
+        }
+        return;
+      case CanvasNodeContextAction.editWithAi:
+        _focusAiComposer();
+        return;
+      case CanvasNodeContextAction.primaryEdit:
+        _triggerPrimaryEditForNode(node);
+        return;
+      case CanvasNodeContextAction.flipCardSide:
+        if (node.payload is FlipCardPayload) {
+          final fp = node.payload as FlipCardPayload;
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(
+                    payload: fp.copyWith(isFlipped: !fp.isFlipped),
+                  ),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.spawnStickyFromStack:
+        _triggerPrimaryEditForNode(node);
+        return;
+      case CanvasNodeContextAction.flipLineDirection:
+        if ((node.type == NodeType.line || node.type == NodeType.arrow) &&
+            node.payload is ShapePayload) {
+          final p = node.payload as ShapePayload;
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(
+                    payload: p.copyWith(
+                      startXRatio: p.endXRatio,
+                      startYRatio: p.endYRatio,
+                      endXRatio: p.startXRatio,
+                      endYRatio: p.startYRatio,
+                    ),
+                  ),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.cycleLineRouting:
+        if ((node.type == NodeType.line || node.type == NodeType.arrow) &&
+            node.payload is ShapePayload) {
+          final p = node.payload as ShapePayload;
+          final nextRouting = switch (p.lineRouting) {
+            LineRouting.straight => LineRouting.curved,
+            LineRouting.curved => LineRouting.orthogonal,
+            LineRouting.orthogonal => LineRouting.straight,
+          };
+          final nextDepth =
+              nextRouting == LineRouting.curved && p.curveDepth == 0
+              ? 0.25
+              : (nextRouting == LineRouting.straight ? 0.0 : p.curveDepth);
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(
+                    payload: p.copyWith(
+                      lineRouting: nextRouting,
+                      curveDepth: nextDepth,
+                    ),
+                  ),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.toggleFrameClip:
+        if (node.type == NodeType.frame && node.payload is FramePayload) {
+          final fp = node.payload as FramePayload;
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(
+                    payload: fp.copyWith(clipContent: !fp.clipContent),
+                  ),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.openDrawingStudio:
+        _openDrawingPaperStudio(node);
+        return;
+      case CanvasNodeContextAction.addNextDrawingPaper:
+        _addAdjacentDrawingPaper(node, const Offset(1, 0));
+        return;
+      case CanvasNodeContextAction.cropImage:
+        unawaited(_openImageCrop(node));
+        return;
+      case CanvasNodeContextAction.editAnnotationPins:
+        final pinsList =
+            node.type == NodeType.annotatedImage &&
+                node.payload is AnnotatedImagePayload
+            ? (node.payload as AnnotatedImagePayload).pins
+            : node.pins;
+        if (pinsList.isNotEmpty) {
+          _showAnnotationPinEditor(node, 0);
+        }
+        return;
+      case CanvasNodeContextAction.playVideo:
+        _openVideoPlayer(node);
+        return;
+      case CanvasNodeContextAction.playAudio:
+        _openAudioPlayer(node);
+        return;
+      case CanvasNodeContextAction.openLinkInApp:
+        _openLinkInApp(node);
+        return;
+      case CanvasNodeContextAction.openLinkExternal:
+        _openLinkExternal(node);
+        return;
+      case CanvasNodeContextAction.refreshLinkPreview:
+        ref.read(linkPreviewControllerProvider.notifier).refresh(node);
+        return;
+      case CanvasNodeContextAction.openEmbed:
+        _openEmbed(node);
+        return;
+      case CanvasNodeContextAction.openMap:
+        _openMapViewer(node);
+        return;
+      case CanvasNodeContextAction.openFile:
+        if (node.payload is FilePayload) {
+          _openFilePayload(node, node.payload as FilePayload);
+        }
+        return;
+      case CanvasNodeContextAction.openDocument:
+        _openDocumentEditor(node);
+        return;
+      case CanvasNodeContextAction.editCodeBlock:
+        unawaited(_openCodeBlockEditorDialog(node));
+        return;
+      case CanvasNodeContextAction.openChartEditor:
+        _openChartDataEditor(node);
+        return;
+      case CanvasNodeContextAction.editMath:
+        _startMathInlineEdit(node);
+        return;
+      case CanvasNodeContextAction.openNestedBoard:
+        _openNestedBoardEditor(node);
+        return;
+      case CanvasNodeContextAction.spinWheel:
+        if (node.type == NodeType.spinnerWheel &&
+            node.payload is SpinnerWheelPayload) {
+          final sp = node.payload as SpinnerWheelPayload;
+          final seed =
+              DateTime.now().microsecondsSinceEpoch ^
+              node.id.hashCode ^
+              (sp.selectedIndex ?? 0);
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(
+                  oldNode: node,
+                  newNode: node.copyWith(payload: sp.spinDeterministic(seed)),
+                ),
+              );
+        }
+        return;
+      case CanvasNodeContextAction.copyColorHex:
+        if (node.payload is ColorSwatchPayload) {
+          final hex = (node.payload as ColorSwatchPayload).colorHex;
+          Clipboard.setData(ClipboardData(text: hex));
+          showUiToast(
+            context,
+            'Copied $hex',
+            variant: UiToastVariant.info,
+            duration: const Duration(seconds: 2),
+          );
+        }
+        return;
+      case CanvasNodeContextAction.vectorPathTools:
+        unawaited(_openVectorPathTools(node, ids));
+        return;
+      case CanvasNodeContextAction.browseVariants:
+        _openVariantBrowser(node);
+        return;
+      case CanvasNodeContextAction.editMermaidSource:
+        if (mermaidSource != null) _openMermaidEditor(mermaidSource);
+        return;
+      case CanvasNodeContextAction.convertMermaid:
+        if (mermaidSource != null) {
+          unawaited(_runMermaidConversion(mermaidSource, regenerate: false));
+        }
+        return;
+      case CanvasNodeContextAction.regenerateMermaid:
+        if (mermaidSource != null) {
+          unawaited(_runMermaidConversion(mermaidSource, regenerate: true));
+        }
+        return;
+      case CanvasNodeContextAction.revertMermaid:
+        if (mermaidSource != null) {
+          _showMermaidConversionResult(
+            ref
+                .read(documentNodesProvider.notifier)
+                .revertMermaidToSource(mermaidSource.id),
+          );
+        }
+        return;
+      case CanvasNodeContextAction.cut:
+        _copySelection(cut: true);
+        return;
+      case CanvasNodeContextAction.copy:
+        _copySelection();
+        return;
+      case CanvasNodeContextAction.duplicate:
+        final newIds = _duplicateNodesAndTrackUsage(targetIds);
+        ref.read(selectionProvider.notifier).selectAll(newIds);
+        return;
+      case CanvasNodeContextAction.createComponent:
+        _createComponentFromSelection(targetIds);
+        return;
+      case CanvasNodeContextAction.groupSelection:
+        if (ids.length > 1) {
+          final groupId = ref
+              .read(documentNodesProvider.notifier)
+              .groupNodes(ids);
+          if (groupId != null) {
+            ref.read(selectionProvider.notifier).select(groupId);
+          }
+        }
+        return;
+      case CanvasNodeContextAction.ungroupSelection:
+        if (node.type == NodeType.group) {
+          final payload = node.payload as GroupPayload;
+          ref.read(documentNodesProvider.notifier).ungroupNodes(node.id);
+          ref.read(selectionProvider.notifier).selectAll(payload.childNodeIds);
+        }
+        return;
+      case CanvasNodeContextAction.renameLayer:
+        _showRenameDialog(node);
+        return;
+      case CanvasNodeContextAction.bringToFront:
+        ref.read(documentNodesProvider.notifier).bringToFront(node.id);
+        return;
+      case CanvasNodeContextAction.bringForward:
+        ref.read(documentNodesProvider.notifier).bringForward(node.id);
+        return;
+      case CanvasNodeContextAction.sendBackward:
+        ref.read(documentNodesProvider.notifier).sendBackward(node.id);
+        return;
+      case CanvasNodeContextAction.sendToBack:
+        ref.read(documentNodesProvider.notifier).sendToBack(node.id);
+        return;
+      case CanvasNodeContextAction.resetRotation:
+        ref
+            .read(documentNodesProvider.notifier)
+            .executeCommand(
+              UpdateNodeCommand(
+                oldNode: node,
+                newNode: node.copyWith(rotation: 0.0),
+              ),
+            );
+        return;
+      case CanvasNodeContextAction.toggleLock:
+        ref.read(documentNodesProvider.notifier).toggleLock(targetIds);
+        return;
+      case CanvasNodeContextAction.toggleVisibility:
+        ref.read(documentNodesProvider.notifier).toggleVisibility(targetIds);
+        return;
+      case CanvasNodeContextAction.delete:
+        ref.read(documentNodesProvider.notifier).deleteNodes(targetIds);
+        ref.read(selectionProvider.notifier).clear();
+        return;
+    }
   }
 
   void _createComponentFromSelection(List<String> selectedIds) {
@@ -8353,157 +12997,169 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     ref.read(selectionProvider.notifier).select(node.id);
   }
 
+  Future<void> _clusterSelection(
+    Set<String> selection,
+    ClusterMode mode,
+    String pageId,
+  ) async {
+    if (_clustering ||
+        _collaborationReadOnly ||
+        !widget.services.enableAiStudio) {
+      return;
+    }
+    _clustering = true;
+    final projectId = widget.projectId;
+    bool canApply() =>
+        mounted &&
+        widget.projectId == projectId &&
+        _navigationState.activePageId == pageId &&
+        !_collaborationReadOnly &&
+        widget.services.enableAiStudio &&
+        setEquals(ref.read(selectionProvider), selection);
+    try {
+      await ref.read(backendConfigProvider.notifier).waitUntilReady();
+      if (!canApply()) return;
+      final plan = await SmartClustering.classify(
+        service: ref.read(aiServiceProvider),
+        projectId: projectId,
+        pageId: pageId,
+        nodes: ref.read(documentNodesProvider),
+        selectedIds: selection,
+        mode: mode,
+      );
+      if (canApply()) plan.applyTo(ref.read(documentNodesProvider.notifier));
+    } on FormatException catch (error) {
+      if (mounted && widget.projectId == projectId) {
+        showUiToast(context, error.message, variant: UiToastVariant.error);
+      }
+    } catch (_) {
+      if (mounted && widget.projectId == projectId) {
+        showUiToast(
+          context,
+          'Clustering failed. Try again.',
+          variant: UiToastVariant.error,
+        );
+      }
+    } finally {
+      _clustering = false;
+    }
+  }
+
+  void _selectAllOnActivePage() {
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final nodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final visibleNodeIds = nodes.map((node) => node.id).toSet();
+    final edgeIds = ref
+        .read(documentEdgesProvider)
+        .where(
+          (edge) =>
+              (edge.sourceNodeId == null ||
+                  visibleNodeIds.contains(edge.sourceNodeId)) &&
+              (edge.targetNodeId == null ||
+                  visibleNodeIds.contains(edge.targetNodeId)),
+        )
+        .map((edge) => edge.id);
+    ref.read(selectionProvider.notifier).selectAll([
+      ...nodes.map((node) => node.id),
+      ...edgeIds,
+    ]);
+  }
+
   void _showEmptyCanvasContextMenu(Offset screenPos, Offset worldPos) {
-    showUiContextMenu<String>(
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final pageNodeIds = pageNodes.map((node) => node.id).toSet();
+    final hasPageEdges = ref
+        .read(documentEdgesProvider)
+        .any(
+          (edge) =>
+              (edge.sourceNodeId == null ||
+                  pageNodeIds.contains(edge.sourceNodeId)) &&
+              (edge.targetNodeId == null ||
+                  pageNodeIds.contains(edge.targetNodeId)),
+        );
+    final precision = ref.read(canvasPrecisionProvider(widget.projectId));
+    final history = ref.read(historyProvider);
+    final viewport = ref.read(viewportProvider);
+    final visibleBounds = CanvasNavigationMath.visibleBounds(
+      ref.read(documentNodesProvider),
+    );
+
+    showEmptyCanvasContextMenu(
       context: context,
       position: screenPos,
-      semanticsLabel: 'Canvas creation actions',
-      items: const [
-        UiMenuAction<String>(
-          value: 'open_ai_engine',
-          label: 'Show or focus AI prompt',
-          icon: Icons.auto_awesome,
-        ),
-        UiMenuAction<String>(
-          value: 'add_paper',
-          label: 'Add Drawing Paper Studio',
-          icon: Icons.note_add_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_rectangle',
-          label: 'Add Rectangle',
-          icon: Icons.crop_square,
-        ),
-        UiMenuAction<String>(
-          value: 'add_ellipse',
-          label: 'Add Ellipse',
-          icon: Icons.circle_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_text',
-          label: 'Add Text',
-          icon: Icons.title,
-        ),
-        UiMenuAction<String>(
-          value: 'add_sticky',
-          label: 'Add Sticky Note',
-          icon: Icons.sticky_note_2_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_document',
-          label: 'Add Document',
-          icon: Icons.description_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_frame',
-          label: 'Add Frame Container',
-          icon: Icons.crop_free,
-        ),
-        UiMenuAction<String>(
-          value: 'add_diamond',
-          label: 'Add Decision (Diamond)',
-          icon: Icons.change_history,
-        ),
-        UiMenuAction<String>(
-          value: 'add_cylinder',
-          label: 'Add Database (Cylinder)',
-          icon: Icons.storage_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_todo',
-          label: 'Add To-do List',
-          icon: Icons.checklist_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_table',
-          label: 'Add Table Matrix',
-          icon: Icons.table_chart_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_column',
-          label: 'Add Column Card',
-          icon: Icons.view_column_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_swatch',
-          label: 'Add Color Swatch',
-          icon: Icons.palette_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_file',
-          label: 'Add File Card',
-          icon: Icons.insert_drive_file_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_link',
-          label: 'Add Link Bookmark',
-          icon: Icons.link_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'add_template',
-          label: 'Insert Flowchart Template',
-          icon: Icons.account_tree_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'insert_saved_template',
-          label: 'Insert Saved Template',
-          icon: Icons.bookmark_border_outlined,
-        ),
-        UiMenuAction<String>(
-          value: 'reset_view',
-          label: 'Reset View (100%)',
-          icon: Icons.center_focus_strong,
-        ),
-      ],
+      data: CanvasEmptyContextMenuData(
+        readOnly: _collaborationReadOnly,
+        aiEnabled: widget.services.enableAiStudio,
+        canPaste: _clipboardNodes.isNotEmpty,
+        canUndo: history.canUndo,
+        canRedo: history.canRedo,
+        canSelectAll: pageNodes.isNotEmpty || hasPageEdges,
+        canZoomToFit: !visibleBounds.isEmpty,
+        gridVisible: precision.gridVisible,
+        rulersVisible: precision.rulersVisible,
+        zoom: viewport.zoom,
+      ),
     ).then((choice) {
-      if (choice == null) return;
+      if (!mounted || choice == null) return;
       switch (choice) {
-        case 'open_ai_engine':
+        case CanvasEmptyContextAction.openAiPrompt:
           _focusAiComposer();
           break;
-        case 'add_paper':
-          if (!mounted) break;
-          showUiDialog(
-            context: context,
-            builder: (ctx) => PaperTemplateDialog(
-              onSelected: (paperPayload) {
-                final double paperAspect =
-                    paperPayload.pixelHeight / paperPayload.pixelWidth;
-                const double targetWidth = 400.0;
-                final double targetHeight = targetWidth * paperAspect;
-
-                final paperNode = CanvasNode(
-                  id: const Uuid().v4(),
-                  type: NodeType.drawingPaper,
-                  x: worldPos.dx - targetWidth / 2,
-                  y: worldPos.dy - targetHeight / 2,
-                  width: targetWidth,
-                  height: targetHeight,
-                  payload: paperPayload as NodePayload,
-                );
-                ref.read(documentNodesProvider.notifier).addNode(paperNode);
-                ref.read(selectionProvider.notifier).select(paperNode.id);
-              },
-            ),
-          );
+        case CanvasEmptyContextAction.addDrawingPaper:
+          if (_collaborationReadOnly) break;
+          ref
+              .read(activeToolProvider.notifier)
+              .setTool(CanvasTool.drawingPaper);
           break;
-        case 'add_rectangle':
+        case CanvasEmptyContextAction.addRectangle:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.rectangle, worldPos);
           break;
-        case 'add_ellipse':
+        case CanvasEmptyContextAction.addEllipse:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.ellipse, worldPos);
           break;
-        case 'add_text':
+        case CanvasEmptyContextAction.addDiamond:
+          if (_collaborationReadOnly) break;
+          _spawnNodeAt(CanvasTool.diamond, worldPos);
+          break;
+        case CanvasEmptyContextAction.addCylinder:
+          if (_collaborationReadOnly) break;
+          _spawnNodeAt(CanvasTool.cylinder, worldPos);
+          break;
+        case CanvasEmptyContextAction.addDiagramShape:
+          if (_collaborationReadOnly) break;
+          _spawnNodeAt(CanvasTool.diagramShape, worldPos);
+          break;
+        case CanvasEmptyContextAction.addText:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.text, worldPos);
           break;
-        case 'add_sticky':
+        case CanvasEmptyContextAction.addStickyNote:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.stickyNote, worldPos);
           break;
-        case 'add_document':
+        case CanvasEmptyContextAction.addDocument:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.document, worldPos);
           break;
-        case 'add_frame':
-          if (!mounted) break;
+        case CanvasEmptyContextAction.addCodeBlock:
+          if (_collaborationReadOnly) break;
+          _spawnNodeAt(CanvasTool.codeBlock, worldPos);
+          break;
+        case CanvasEmptyContextAction.addMathNode:
+          if (_collaborationReadOnly) break;
+          _spawnNodeAt(CanvasTool.mathNode, worldPos);
+          break;
+        case CanvasEmptyContextAction.addFrame:
+          if (_collaborationReadOnly) break;
           showUiDialog(
             context: context,
             builder: (ctx) => FramePresetDialog(
@@ -8521,6 +13177,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                     name: preset.name,
                     presetId: preset.id,
                     isLandscape: isLandscape,
+                    background: _canvasObjectDefaults.frameBackground,
+                    borderColor: _canvasObjectDefaults.frameBorder,
                   ),
                 );
                 ref.read(documentNodesProvider.notifier).addNode(frameNode);
@@ -8529,38 +13187,78 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             ),
           );
           break;
-        case 'add_diamond':
-          _spawnNodeAt(CanvasTool.diamond, worldPos);
-          break;
-        case 'add_cylinder':
-          _spawnNodeAt(CanvasTool.cylinder, worldPos);
-          break;
-        case 'add_todo':
+        case CanvasEmptyContextAction.addTodoList:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.todoList, worldPos);
           break;
-        case 'add_table':
+        case CanvasEmptyContextAction.addTableGrid:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.tableGrid, worldPos);
           break;
-        case 'add_column':
+        case CanvasEmptyContextAction.addColumnContainer:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.columnContainer, worldPos);
           break;
-        case 'add_swatch':
+        case CanvasEmptyContextAction.addChart:
+          if (_collaborationReadOnly) break;
+          _spawnNodeAt(CanvasTool.chart, worldPos);
+          break;
+        case CanvasEmptyContextAction.addColorSwatch:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.colorSwatch, worldPos);
           break;
-        case 'add_file':
+        case CanvasEmptyContextAction.addFileCard:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.fileCard, worldPos);
           break;
-        case 'add_link':
+        case CanvasEmptyContextAction.addLinkCard:
+          if (_collaborationReadOnly) break;
           _spawnNodeAt(CanvasTool.linkCard, worldPos);
           break;
-        case 'add_template':
+        case CanvasEmptyContextAction.insertFlowchartTemplate:
+          if (_collaborationReadOnly) break;
           _insertFlowchartTemplate();
           break;
-        case 'insert_saved_template':
+        case CanvasEmptyContextAction.insertSavedTemplate:
+          if (_collaborationReadOnly) break;
           unawaited(_insertSavedTemplateAt(worldPos));
           break;
-        case 'reset_view':
+        case CanvasEmptyContextAction.pasteHere:
+          if (_collaborationReadOnly) break;
+          _pasteClipboard(targetWorldCenter: worldPos);
+          break;
+        case CanvasEmptyContextAction.undo:
+          if (_collaborationReadOnly) break;
+          ref.read(documentNodesProvider.notifier).undo();
+          break;
+        case CanvasEmptyContextAction.redo:
+          if (_collaborationReadOnly) break;
+          ref.read(documentNodesProvider.notifier).redo();
+          break;
+        case CanvasEmptyContextAction.selectAll:
+          _selectAllOnActivePage();
+          break;
+        case CanvasEmptyContextAction.openSearch:
+          _openSearchDialog();
+          break;
+        case CanvasEmptyContextAction.zoomToFit:
+          _zoomToCanvasContent();
+          break;
+        case CanvasEmptyContextAction.resetZoom:
           ref.read(viewportProvider.notifier).reset();
+          break;
+        case CanvasEmptyContextAction.toggleGrid:
+          final currentPrecision = ref.read(
+            canvasPrecisionProvider(widget.projectId),
+          );
+          ref
+              .read(canvasPrecisionProvider(widget.projectId).notifier)
+              .setGridVisible(!currentPrecision.gridVisible);
+          break;
+        case CanvasEmptyContextAction.toggleRulers:
+          ref
+              .read(canvasPrecisionProvider(widget.projectId).notifier)
+              .toggleRulers();
           break;
       }
     });
@@ -8652,21 +13350,74 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     Navigator.pop(dialogContext);
   }
 
-  Future<void> _openFilePayload(CanvasNode node, FilePayload payload) =>
-      openFilePreview(
+  Future<void> _openFilePayload(CanvasNode node, FilePayload payload) async {
+    void onAnnotationsChanged(PdfAnnotationData annotations) {
+      final latestNode = ref
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == node.id, orElse: () => node);
+      if (_collaborationReadOnly || latestNode.locked) return;
+      final latestPayload = latestNode.payload is FilePayload
+          ? latestNode.payload as FilePayload
+          : payload;
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(
+            latestNode.copyWith(
+              payload: latestPayload.copyWith(pdfAnnotations: annotations),
+            ),
+          );
+    }
+
+    final annotationsCallback = (_collaborationReadOnly || node.locked)
+        ? null
+        : onAnnotationsChanged;
+
+    final inAppPreview =
+        classifyFilePreview(payload) == FilePreviewType.external
+        ? null
+        : buildInAppFilePreviewScreen(
+            payload,
+            fileArtifactStore: _fileArtifactStore,
+            onAnnotationsChanged: annotationsCallback,
+          );
+    if (inAppPreview == null) {
+      await openFilePreview(
         context,
         payload,
         fileArtifactStore: _fileArtifactStore,
-        onAnnotationsChanged: (annotations) {
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateNode(
-                node.copyWith(
-                  payload: payload.copyWith(pdfAnnotations: annotations),
-                ),
-              );
-        },
+        onAnnotationsChanged: annotationsCallback,
       );
+      return;
+    }
+
+    await _openDockedEditorPanel<void>(
+      title: payload.fileName.isEmpty ? 'File Preview' : payload.fileName,
+      icon: LucideIcons.file,
+      preferredWidth: 780,
+      preferredHeight: 520,
+      builder: (_) => inAppPreview,
+      onExpandFullScreen: () {
+        final latestNode = ref
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == node.id, orElse: () => node);
+        final latestPayload = latestNode.payload is FilePayload
+            ? latestNode.payload as FilePayload
+            : payload;
+        final expandAnnotationsCallback =
+            (_collaborationReadOnly || latestNode.locked)
+            ? null
+            : onAnnotationsChanged;
+        unawaited(
+          openFilePreview(
+            context,
+            latestPayload,
+            fileArtifactStore: _fileArtifactStore,
+            onAnnotationsChanged: expandAnnotationsCallback,
+          ),
+        );
+      },
+    );
+  }
 
   void _handleDoubleTap(CanvasTool activeTool) {
     _chartTapTimer?.cancel();
@@ -8691,6 +13442,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     final hit = CanvasHitTester.hitTest(
       ref.read(documentNodesProvider),
       worldPos,
+      additionalHitTest: _hitTestTextPathLabel,
+      zoom: ref.read(viewportProvider).zoom,
     );
     if (hit == null) return;
     ref.read(selectionProvider.notifier).select(hit.id);
@@ -8710,23 +13463,151 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
-    if (hit.type == NodeType.text) {
+    if (hit.type == NodeType.aiFlowNode && hit.payload is AiFlowNodePayload) {
+      unawaited(_openAiFlowNodeDialog(hit));
+      return;
+    }
+
+    if (hit.type == NodeType.colorSwatch &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is ColorSwatchPayload) {
+      unawaited(_openColorSwatchPicker(hit));
+      return;
+    }
+
+    if (hit.type == NodeType.stickyStack &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is StickyStackPayload) {
+      final payload = hit.payload as StickyStackPayload;
+      final nextItem = payload.nextItem;
+      final offsetStep = (payload.spawnCount % 4) * 16.0;
+      final spawned = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.stickyNote,
+        x: hit.x + hit.width + 24.0 + offsetStep,
+        y: hit.y + offsetStep,
+        width: 160,
+        height: 160,
+        pageId: hit.pageId,
+        payload: StickyNotePayload(
+          text: nextItem?.text ?? '',
+          backgroundColor: nextItem?.backgroundColor ?? payload.color,
+          textColor: nextItem?.textColor ?? const Color(0xFF1E293B),
+        ),
+      );
+      final updatedPayload =
+          (nextItem != null ? payload.consumeNext() : payload).copyWith(
+            spawnCount: payload.spawnCount + 1,
+          );
+      final nodesNotifier = ref.read(documentNodesProvider.notifier);
+      nodesNotifier.beginTransaction(name: 'Spawn sticky note from stack');
+      nodesNotifier.updateNode(hit.copyWith(payload: updatedPayload));
+      nodesNotifier.addNode(spawned);
+      nodesNotifier.commitTransaction();
+      ref.read(selectionProvider.notifier).select(spawned.id);
+      return;
+    }
+
+    if (hit.type == NodeType.flipCard &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is FlipCardPayload) {
+      final payload = hit.payload as FlipCardPayload;
+      final localX = worldPos.dx - hit.x;
+      final localY = worldPos.dy - hit.y;
+      final tappedFlipBadge = localX >= hit.width - 76 && localY <= 34;
+      if (tappedFlipBadge) {
+        final updatedNode = hit.copyWith(
+          payload: payload.copyWith(isFlipped: !payload.isFlipped),
+        );
+        ref
+            .read(documentNodesProvider.notifier)
+            .executeCommand(
+              UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
+            );
+      } else {
+        _startInlineEdit(hit, frameLabel: false);
+      }
+      return;
+    }
+
+    if (hit.type == NodeType.spinnerWheel &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is SpinnerWheelPayload) {
+      final payload = hit.payload as SpinnerWheelPayload;
+      final seed =
+          DateTime.now().microsecondsSinceEpoch ^
+          hit.id.hashCode ^
+          (payload.selectedIndex ?? 0);
+      final updatedNode = hit.copyWith(
+        payload: payload.spinDeterministic(seed),
+      );
+      ref
+          .read(documentNodesProvider.notifier)
+          .executeCommand(
+            UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
+          );
+      return;
+    }
+
+    if (hit.type == NodeType.actionButton &&
+        hit.payload is ActionButtonPayload) {
+      _startActionButtonInlineEdit(hit);
+      return;
+    }
+
+    if (hit.type == NodeType.codeBlock &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is CodeBlockPayload) {
+      unawaited(_openCodeBlockEditorDialog(hit));
+      return;
+    }
+
+    if (hit.type == NodeType.poll &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is PollPayload) {
+      unawaited(_openPollInteractionDialog(hit));
+      return;
+    }
+
+    if (hit.type == NodeType.alignmentScale &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is AlignmentScalePayload) {
+      unawaited(_openAlignmentScaleInteractionDialog(hit));
+      return;
+    }
+
+    if (hit.type == NodeType.matrix2x2 &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is Matrix2x2Payload) {
+      _startMatrix2x2InlineEdit(hit);
+      return;
+    }
+
+    if (hit.type == NodeType.timeline &&
+        !hit.locked &&
+        !_collaborationReadOnly &&
+        hit.payload is TimelinePayload) {
+      _startTimelineInlineEdit(hit);
+      return;
+    }
+
+    if (hit.type == NodeType.text ||
+        hit.type == NodeType.mindMap ||
+        hit.type == NodeType.mindMapNode) {
       _startInlineEdit(hit, frameLabel: false);
       return;
     }
 
     if (hit.type == NodeType.sketchCard && hit.payload is SketchCardPayload) {
-      showUiDialog(
-        context: context,
-        builder: (ctx) => SketchCardEditorDialog(
-          node: hit,
-          onSave: (updatedPayload) {
-            ref
-                .read(documentNodesProvider.notifier)
-                .updateNode(hit.copyWith(payload: updatedPayload));
-          },
-        ),
-      );
+      unawaited(_openSketchCardEditor(hit));
       return;
     }
 
@@ -8815,79 +13696,47 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
-    if (hit.type == NodeType.text || hit.type == NodeType.stickyNote) {
+    if (hit.type == NodeType.text ||
+        hit.type == NodeType.mindMap ||
+        hit.type == NodeType.stickyNote) {
       _startInlineEdit(hit, frameLabel: false);
       return;
     }
 
     if (hit.type == NodeType.drawingPaper) {
-      final payload = hit.payload as DrawingPaperPayload;
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (ctx) => DrawingStudioScreen(
-            initialPayload: payload,
-            onSaveAndExit: (updated) {
-              _saveDrawingStudioWorkspace(hit, payload, updated);
-            },
-          ),
-        ),
-      );
+      _openDrawingPaperStudio(hit);
       return;
     }
 
     if (hit.type == NodeType.tableGrid) {
-      TableMatrixEditorModal.show(
-        context,
-        node: hit,
-        onUpdate: (updatedNode) {
-          ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
-        },
-      );
+      _startTableMatrixInlineEdit(hit);
       return;
     }
 
     if (hit.type == NodeType.component) {
-      ComponentEditorModal.show(
-        context,
-        node: hit,
-        onUpdate: (updatedNode) {
-          ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
-        },
-      );
+      _startComponentInlineEdit(hit);
       return;
     }
 
     if (hit.type == NodeType.nestedBoard) {
-      NestedBoardScreen.show(
-        context,
-        node: hit,
-        onUpdate: (updatedNode) {
-          ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
-        },
-      );
+      _startNestedBoardInlineEdit(hit);
       return;
     }
 
     if (hit.type == NodeType.columnContainer) {
-      ColumnCardEditorModal.show(
-        context,
-        node: hit,
-        onUpdate: (updatedNode) {
-          ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
-        },
-      );
+      _startColumnInlineEdit(hit);
       return;
     }
 
     if (hit.type == NodeType.todoList) {
-      TodoListEditorModal.show(
-        context,
-        node: hit,
-        onUpdate: (updatedNode) {
-          ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
-        },
-      );
+      _startTodoListInlineEdit(hit);
+      return;
+    }
+
+    if (hit.type == NodeType.mathNode &&
+        hit.payload is MathNodePayload &&
+        (hit.payload as MathNodePayload).mode == MathNodeMode.formula) {
+      _startMathInlineEdit(hit);
       return;
     }
 
@@ -8932,6 +13781,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   void _showAnnotationPinEditor(CanvasNode node, int pinIndex) {
+    if (_collaborationReadOnly || node.locked) return;
     final bool isAnnImage =
         node.type == NodeType.annotatedImage &&
         node.payload is AnnotatedImagePayload;
@@ -8942,43 +13792,48 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (pinIndex < 0 || pinIndex >= pinsList.length) return;
 
     final pin = pinsList[pinIndex];
-    showUiDialog(
-      context: context,
-      builder: (ctx) => AnnotationPinEditorDialog(
-        pin: pin,
-        pinIndex: pinIndex,
-        onSave: (updatedPin) {
-          final updatedPins = List<ImageAnnotationPin>.from(pinsList);
-          updatedPins[pinIndex] = updatedPin;
-          if (isAnnImage) {
-            final ap = node.payload as AnnotatedImagePayload;
-            ref
-                .read(documentNodesProvider.notifier)
-                .updateNode(
-                  node.copyWith(payload: ap.copyWith(pins: updatedPins)),
-                );
-          } else {
-            ref
-                .read(documentNodesProvider.notifier)
-                .updateNode(node.copyWith(pins: updatedPins));
-          }
-        },
-        onDelete: () {
-          final updatedPins = List<ImageAnnotationPin>.from(pinsList)
-            ..removeAt(pinIndex);
-          if (isAnnImage) {
-            final ap = node.payload as AnnotatedImagePayload;
-            ref
-                .read(documentNodesProvider.notifier)
-                .updateNode(
-                  node.copyWith(payload: ap.copyWith(pins: updatedPins)),
-                );
-          } else {
-            ref
-                .read(documentNodesProvider.notifier)
-                .updateNode(node.copyWith(pins: updatedPins));
-          }
-        },
+    unawaited(
+      _openDockedEditorPanel<void>(
+        title: 'Annotation Pin',
+        icon: LucideIcons.pin,
+        preferredWidth: 520,
+        preferredHeight: 440,
+        builder: (ctx) => AnnotationPinEditorDialog(
+          pin: pin,
+          pinIndex: pinIndex,
+          onSave: (updatedPin) {
+            final updatedPins = List<ImageAnnotationPin>.from(pinsList);
+            updatedPins[pinIndex] = updatedPin;
+            if (isAnnImage) {
+              final ap = node.payload as AnnotatedImagePayload;
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(
+                    node.copyWith(payload: ap.copyWith(pins: updatedPins)),
+                  );
+            } else {
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(node.copyWith(pins: updatedPins));
+            }
+          },
+          onDelete: () {
+            final updatedPins = List<ImageAnnotationPin>.from(pinsList)
+              ..removeAt(pinIndex);
+            if (isAnnImage) {
+              final ap = node.payload as AnnotatedImagePayload;
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(
+                    node.copyWith(payload: ap.copyWith(pins: updatedPins)),
+                  );
+            } else {
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(node.copyWith(pins: updatedPins));
+            }
+          },
+        ),
       ),
     );
   }
@@ -9011,6 +13866,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   Future<void> _openMeetingEntry() async {
+    if (!_requireSignedInForFeature(context, 'Video Meetings')) return;
     final configuration = ref.read(meetingConfigurationProvider);
     if (!configuration.isAvailable) return;
     final meetingState = ref.read(meetingControllerProvider(widget.projectId));
@@ -9026,6 +13882,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   Future<void> _openRoomDialog() async {
+    if (!_requireSignedInForFeature(context, 'Collaboration Rooms')) return;
     if (!_collaborationCanManageRoom) return;
     final cachedRoom = await CollaborationRoomCache.read(widget.projectId);
     if (!mounted) return;
@@ -9065,7 +13922,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
                 Text(
                   'Buat Room ID lalu bagikan enam angka ini kepada collaborator. Room disimpan sampai host mencabut atau masa berlakunya habis.',
-                  style: style.bodyTextStyle.copyWith(fontSize: 11),
+                  style: style.bodyTextStyle.copyWith(
+                    fontSize: AppTypography.metadataSize,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
                 UiTextField(
@@ -9095,7 +13954,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 if (room != null)
                   Text(
                     expirationLabel(room!),
-                    style: style.bodyTextStyle.copyWith(fontSize: 11),
+                    style: style.bodyTextStyle.copyWith(
+                      fontSize: AppTypography.metadataSize,
+                    ),
                   ),
                 const SizedBox(height: AppSpacing.sm),
                 Consumer(
@@ -9105,7 +13966,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                     );
                     return Text(
                       'Peserta aktif: ${collaboration.participantCount}',
-                      style: style.bodyTextStyle.copyWith(fontSize: 11),
+                      style: style.bodyTextStyle.copyWith(
+                        fontSize: AppTypography.metadataSize,
+                      ),
                     );
                   },
                 ),
@@ -9128,7 +13991,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                           }
                         },
                         variant: UiButtonVariant.ghost,
-                        prefix: const Icon(Icons.copy_outlined),
+                        prefix: const Icon(LucideIcons.files),
                         child: const Text('Copy'),
                       ),
                     if (room != null) const SizedBox(width: AppSpacing.sm),
@@ -9449,7 +14312,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                         ),
                         if (_collaborationCanManageRoom)
                           UiIconButton(
-                            icon: Icons.bookmark_add_outlined,
+                            icon: LucideIcons.bookmark,
                             tooltip: 'Save named version',
                             onPressed: () => _showSaveVersionDialog(context),
                           ),
@@ -9458,7 +14321,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                     const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
                     Text(
                       'Named versions and autosave checkpoints survive restart.',
-                      style: style.bodyTextStyle.copyWith(fontSize: 11),
+                      style: style.bodyTextStyle.copyWith(
+                        fontSize: AppTypography.metadataSize,
+                      ),
                     ),
                     const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
                     Expanded(
@@ -9513,8 +14378,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                             children: [
                                               Icon(
                                                 named
-                                                    ? Icons.bookmark
-                                                    : Icons.restore,
+                                                    ? LucideIcons.bookmark
+                                                    : LucideIcons.rotateCcw,
                                                 size: 16,
                                               ),
                                               const SizedBox(
@@ -9531,20 +14396,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                                   crossAxisAlignment:
                                                       CrossAxisAlignment.start,
                                                   children: [
-                                                    Text(
-                                                      title,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
+                                                    Tooltip(
+                                                      message: title,
+                                                      child: Text(
+                                                        title,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
                                                     ),
-                                                    Text(
-                                                      '${_formatTimestamp(snap.timestamp)} · ${snap.document.nodes.length} nodes',
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        color: context
-                                                            .appTokens
-                                                            .textMuted,
-                                                        fontSize: 10,
+                                                    Tooltip(
+                                                      message:
+                                                          '${_formatTimestamp(snap.timestamp)} · ${snap.document.nodes.length} nodes',
+                                                      child: Text(
+                                                        '${_formatTimestamp(snap.timestamp)} · ${snap.document.nodes.length} nodes',
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          color: context
+                                                              .appTokens
+                                                              .textMuted,
+                                                          fontSize:
+                                                              AppTypography
+                                                                  .metadataSize,
+                                                        ),
                                                       ),
                                                     ),
                                                   ],
@@ -9555,14 +14429,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                                         ),
                                       ),
                                       UiIconButton(
-                                        icon: Icons.compare_arrows_outlined,
+                                        icon: LucideIcons.arrowLeftRight,
                                         tooltip: 'Compare $title',
                                         onPressed: () => _openVersionDiff(snap),
                                         variant: UiButtonVariant.outline,
                                         size: UiButtonSize.sm,
                                       ),
                                       UiIconButton(
-                                        icon: Icons.call_split_outlined,
+                                        icon: LucideIcons.gitBranch,
                                         tooltip: 'Create branch from $title',
                                         onPressed: () =>
                                             _branchDocumentSnapshot(snap),
@@ -9632,7 +14506,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 onPressed: () => Navigator.of(
                   dialogContext,
                 ).pop(_DocumentRestoreMode.inPlace),
-                prefix: const Icon(Icons.restore_rounded, size: 16),
+                prefix: const Icon(LucideIcons.rotateCcw, size: 16),
                 child: const Text('Restore in place'),
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -9640,7 +14514,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 onPressed: () =>
                     Navigator.of(dialogContext).pop(_DocumentRestoreMode.copy),
                 variant: UiButtonVariant.outline,
-                prefix: const Icon(Icons.call_split_outlined, size: 16),
+                prefix: const Icon(LucideIcons.gitBranch, size: 16),
                 child: const Text('Restore as branch'),
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -9895,6 +14769,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       case 'canvas.toggle_focus':
         _toggleCanvasFocusMode();
         return;
+      case 'create.bulk_sticky':
+        unawaited(_openBulkStickyDialog());
+        return;
       case 'history.undo':
         if (!_collaborationReadOnly) {
           ref.read(documentNodesProvider.notifier).undo();
@@ -9940,28 +14817,901 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       case 'selection.align':
         _openSelectionArrangeMenu();
         return;
+      case 'selection.cluster_keywords':
+        _clusterSelectionLocally(ClusterStrategy.keywords);
+        return;
+      case 'selection.cluster_sentiment':
+        _clusterSelectionLocally(ClusterStrategy.sentiment);
+        return;
+      case 'arrange.diagram_auto_layout':
+        _runDiagramAutoLayout();
+        return;
+      case 'arrange.swap_nodes':
+        _swapSelectedNodes();
+        return;
+      case 'arrange.semantic_move':
+        unawaited(_openSemanticMovePalette());
+        return;
+      case 'arrange.toggle_kanban_table_view':
+        _toggleKanbanTableView();
+        return;
+      case 'ai.run_selected_flow':
+        unawaited(_runSelectedAiFlowNode());
+        return;
+      case 'review.a11y_checker':
+        unawaited(_openBoardA11yChecker());
+        return;
+      case 'collab.facilitation_bar':
+        setState(() => _showFacilitationBar = !_showFacilitationBar);
+        return;
+      case 'collab.cursor_chat':
+        unawaited(_openCursorChatDialog());
+        return;
     }
+  }
+
+  Future<void> _openAiFlowNodeDialog(CanvasNode flowNode) async {
+    if (!mounted || flowNode.payload is! AiFlowNodePayload) return;
+    final payload = flowNode.payload as AiFlowNodePayload;
+    final allNodes = ref.read(documentNodesProvider);
+    final allEdges = ref.read(documentEdgesProvider);
+    final upstreamCount = AiFlowGraphRunner.collectUpstreamInputs(
+      flowNodeId: flowNode.id,
+      allNodes: allNodes,
+      allEdges: allEdges,
+    ).length;
+
+    final result = await _openDockedEditorPanel<AiFlowDialogResult>(
+      title: 'AI Flow',
+      icon: LucideIcons.sparkles,
+      preferredWidth: 620,
+      preferredHeight: 480,
+      builder: (_) => AiFlowNodeDialog(
+        initialPayload: payload,
+        upstreamInputCount: upstreamCount,
+        canRun: !_collaborationReadOnly && !flowNode.locked,
+      ),
+    );
+    if (!mounted || result == null) return;
+    if (_collaborationReadOnly || flowNode.locked) {
+      showUiToast(
+        context,
+        'Cannot edit this AI Flow node in read-only or locked mode.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+
+    final currentNodes = ref.read(documentNodesProvider);
+    final currentNode = currentNodes
+        .where((node) => node.id == flowNode.id)
+        .firstOrNull;
+    if (currentNode == null || currentNode.locked) return;
+    final updatedNode = currentNode.copyWith(
+      name: result.payload.title,
+      payload: result.payload,
+    );
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(
+          UpdateNodeCommand(oldNode: currentNode, newNode: updatedNode),
+        );
+
+    if (result.shouldRunNow) {
+      await _runAiFlowNode(updatedNode);
+    }
+  }
+
+  String get _activeInteractiveUserId {
+    final client = ref.read(supabaseClientProvider);
+    final candidate =
+        client?.auth.currentUser?.id ??
+        client?.auth.currentSession?.user.id ??
+        _localUserId;
+    return candidate.trim().isEmpty ? 'local-user' : candidate;
+  }
+
+  void _commitInteractiveNodePayload(
+    CanvasNode originalNode,
+    NodePayload updatedPayload,
+  ) {
+    if (!mounted || _collaborationReadOnly) return;
+    final currentNodes = ref.read(documentNodesProvider);
+    final currentNode = currentNodes
+        .where((node) => node.id == originalNode.id)
+        .firstOrNull;
+    if (currentNode == null || currentNode.locked) return;
+    final updatedNode = currentNode.copyWith(payload: updatedPayload);
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(
+          UpdateNodeCommand(oldNode: currentNode, newNode: updatedNode),
+        );
+  }
+
+  Future<void> _openCodeBlockEditorDialog(CanvasNode node) async {
+    if (!mounted ||
+        node.locked ||
+        _collaborationReadOnly ||
+        node.payload is! CodeBlockPayload) {
+      return;
+    }
+    final result = await _openDockedEditorPanel<CodeBlockPayload>(
+      title: 'Code Block',
+      icon: LucideIcons.code,
+      preferredWidth: 680,
+      preferredHeight: 480,
+      builder: (_) => CodeBlockEditorDialog(
+        initialPayload: node.payload as CodeBlockPayload,
+      ),
+    );
+    if (result == null) return;
+    _commitInteractiveNodePayload(node, result);
+  }
+
+  Future<void> _openPollInteractionDialog(CanvasNode node) async {
+    if (!mounted ||
+        node.locked ||
+        _collaborationReadOnly ||
+        node.payload is! PollPayload) {
+      return;
+    }
+    final result = await _openDockedEditorPanel<PollPayload>(
+      title: 'Poll',
+      icon: LucideIcons.chartColumn,
+      preferredWidth: 560,
+      preferredHeight: 460,
+      builder: (_) => PollInteractionDialog(
+        initialPayload: node.payload as PollPayload,
+        currentUserId: _activeInteractiveUserId,
+      ),
+    );
+    if (result == null) return;
+    _commitInteractiveNodePayload(node, result);
+  }
+
+  Future<void> _openAlignmentScaleInteractionDialog(CanvasNode node) async {
+    if (!mounted ||
+        node.locked ||
+        _collaborationReadOnly ||
+        node.payload is! AlignmentScalePayload) {
+      return;
+    }
+    final result = await _openDockedEditorPanel<AlignmentScalePayload>(
+      title: 'Alignment Scale',
+      icon: LucideIcons.slidersHorizontal,
+      preferredWidth: 560,
+      preferredHeight: 440,
+      builder: (_) => AlignmentScaleInteractionDialog(
+        initialPayload: node.payload as AlignmentScalePayload,
+        currentUserId: _activeInteractiveUserId,
+      ),
+    );
+    if (result == null) return;
+    _commitInteractiveNodePayload(node, result);
+  }
+
+  Future<void> _runSelectedAiFlowNode() async {
+    if (!mounted) return;
+    if (_collaborationReadOnly) {
+      showUiToast(
+        context,
+        'AI Flow execution is unavailable in read-only mode.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+    final selectedIds = ref.read(selectionProvider);
+    final selectedFlow = ref
+        .read(documentNodesProvider)
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) &&
+              node.type == NodeType.aiFlowNode &&
+              node.payload is AiFlowNodePayload,
+        )
+        .firstOrNull;
+    if (selectedFlow == null) {
+      showUiToast(
+        context,
+        'Select an AI Flow node to run.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+    if (selectedFlow.locked) {
+      showUiToast(
+        context,
+        'Unlock the AI Flow node before running it.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+    await _runAiFlowNode(selectedFlow);
+  }
+
+  Future<void> _runAiFlowNode(CanvasNode flowNode) async {
+    if (!mounted ||
+        _collaborationReadOnly ||
+        flowNode.locked ||
+        flowNode.payload is! AiFlowNodePayload) {
+      return;
+    }
+
+    final initialPayload = flowNode.payload as AiFlowNodePayload;
+    final runningNode = flowNode.copyWith(
+      payload: initialPayload.copyWith(status: 'running'),
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.updateNode(runningNode);
+
+    final allNodes = ref.read(documentNodesProvider);
+    final allEdges = ref.read(documentEdgesProvider);
+    final upstreamNodes = AiFlowGraphRunner.collectUpstreamInputs(
+      flowNodeId: flowNode.id,
+      allNodes: allNodes,
+      allEdges: allEdges,
+    );
+    final inputTexts = [
+      for (final node in upstreamNodes)
+        if (AiFlowGraphRunner.extractNodeText(node).isNotEmpty)
+          AiFlowGraphRunner.extractNodeText(node),
+    ];
+
+    var usedLocalFallback = false;
+    String? liveOutput;
+    String? activeJobId;
+    AIService? activeAiService;
+    try {
+      await ref.read(backendConfigProvider.notifier).waitUntilReady();
+      final aiService = ref.read(aiServiceProvider);
+      activeAiService = aiService;
+      final promptBuffer = StringBuffer(initialPayload.prompt.trim());
+      if (inputTexts.isNotEmpty) {
+        promptBuffer.writeln('\n\nConnected inputs:');
+        for (var i = 0; i < inputTexts.length; i++) {
+          promptBuffer.writeln('${i + 1}. ${inputTexts[i]}');
+        }
+      }
+      promptBuffer.writeln(
+        '\nOutput format: ${initialPayload.outputFormat}. Return concise plain text lines.',
+      );
+      final now = DateTime.now();
+      final job = AIJob(
+        id: const Uuid().v4(),
+        projectId: widget.projectId,
+        capability: AICapability.understandSelection,
+        prompt: promptBuffer.toString().trim(),
+        status: AIJobStatus.processing,
+        sourceNodeIds: [flowNode.id, ...upstreamNodes.map((n) => n.id)],
+        createdAt: now,
+        updatedAt: now,
+      );
+      activeJobId = job.id;
+      final completed = await aiService.executeJob(job, allNodes);
+      final text = completed.resultText?.trim() ?? '';
+      if (completed.status == AIJobStatus.completed &&
+          !completed.isSimulated &&
+          text.isNotEmpty) {
+        liveOutput = text;
+      } else {
+        usedLocalFallback = true;
+      }
+    } catch (_) {
+      usedLocalFallback = true;
+    } finally {
+      if (activeAiService != null && activeJobId != null) {
+        activeAiService.completeJob(activeJobId);
+      }
+    }
+
+    if (!mounted || _collaborationReadOnly) return;
+    final latestNodes = ref.read(documentNodesProvider);
+    final latestEdges = ref.read(documentEdgesProvider);
+    final latestFlowNode = latestNodes
+        .where((node) => node.id == flowNode.id)
+        .firstOrNull;
+    if (latestFlowNode == null || latestFlowNode.locked) return;
+
+    final nextZIndex = latestNodes.isEmpty
+        ? 1
+        : latestNodes.map((node) => node.zIndex).reduce(math.max) + 1;
+
+    final result = await AiFlowGraphRunner.runFlow(
+      flowNode: latestFlowNode.copyWith(payload: runningNode.payload),
+      allNodes: latestNodes,
+      allEdges: latestEdges,
+      nextZIndex: nextZIndex,
+      executor: liveOutput != null ? (_, _) async => liveOutput! : null,
+      idGenerator: () => const Uuid().v4(),
+    );
+    if (!mounted || _collaborationReadOnly) return;
+    final postRunNodes = ref.read(documentNodesProvider);
+    final postRunFlowNode = postRunNodes
+        .where((node) => node.id == flowNode.id)
+        .firstOrNull;
+    if (postRunFlowNode == null || postRunFlowNode.locked) return;
+
+    final completedFlowNode = postRunFlowNode.copyWith(
+      payload: result.updatedFlowPayload,
+    );
+    nodesNotifier.beginTransaction(name: 'Run AI Flow');
+    try {
+      if (result.createdNodes.isNotEmpty || result.createdEdges.isNotEmpty) {
+        nodesNotifier.executeCommand(
+          CreateNodesCommand(
+            nodes: result.createdNodes,
+            edges: result.createdEdges,
+          ),
+        );
+      }
+      nodesNotifier.executeCommand(
+        UpdateNodeCommand(oldNode: postRunFlowNode, newNode: completedFlowNode),
+      );
+    } finally {
+      nodesNotifier.commitTransaction();
+    }
+
+    if (result.createdNodes.isNotEmpty) {
+      ref.read(selectionProvider.notifier).selectAll([
+        for (final created in result.createdNodes) created.id,
+      ]);
+    }
+
+    if (result.updatedFlowPayload.status == 'error') {
+      showUiToast(
+        context,
+        result.updatedFlowPayload.lastRunSummary ?? 'AI Flow execution failed.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+
+    final summary =
+        result.updatedFlowPayload.lastRunSummary ??
+        'Generated ${result.createdNodes.length} output node(s).';
+    final message = usedLocalFallback
+        ? 'AI Flow completed (Local fallback): $summary'
+        : 'AI Flow completed: $summary';
+    showUiToast(
+      context,
+      message,
+      variant: usedLocalFallback ? UiToastVariant.info : UiToastVariant.success,
+    );
+  }
+
+  Future<void> _openCursorChatDialog() async {
+    if (!mounted) return;
+    final controller = TextEditingController();
+    final message = await showUiDialog<String>(
+      context: context,
+      builder: (dialogContext) => UiDialog(
+        semanticsLabel: 'Post cursor chat',
+        builder: (context, style) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.md + AppSpacing.sm),
+          child: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Post cursor chat', style: style.titleTextStyle),
+                const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
+                UiTextField(
+                  controller: controller,
+                  autofocus: true,
+                  hint: 'Share a quick note at your cursor...',
+                  onSubmitted: (value) =>
+                      Navigator.of(dialogContext).pop(value.trim()),
+                ),
+                const SizedBox(height: AppSpacing.lg + AppSpacing.xxs),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    UiButton(
+                      variant: UiButtonVariant.ghost,
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    UiButton(
+                      variant: UiButtonVariant.primary,
+                      onPressed: () => Navigator.of(
+                        dialogContext,
+                      ).pop(controller.text.trim()),
+                      child: const Text('Post'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    controller.dispose();
+    if (!mounted || message == null || message.isEmpty) return;
+    final screenSize = MediaQuery.sizeOf(context);
+    final worldCenter = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(screenSize.width / 2, screenSize.height / 2));
+    final currentUserId =
+        ref.read(authUserProvider).asData?.value?.id ?? 'local-user';
+    final displayName = _effectiveCollaborationDisplayName();
+    ref
+        .read(facilitationProvider(widget.projectId).notifier)
+        .postCursorChat(
+          CursorChatBubble(
+            userId: currentUserId,
+            displayName: displayName,
+            text: message,
+            worldPosition: worldCenter,
+            expiresAt: DateTime.now().add(const Duration(seconds: 6)),
+          ),
+        );
+  }
+
+  Future<void> _openBoardA11yChecker() async {
+    final nodes = ref.read(documentNodesProvider);
+    final issues = BoardA11yChecker.audit(nodes);
+    if (!mounted) return;
+    await showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => BoardA11yDialog(
+        issues: issues,
+        totalNodesAudited: nodes.length,
+        onFocusNode: (nodeId) {
+          Navigator.of(dialogContext).pop();
+          final target = nodes.where((n) => n.id == nodeId).firstOrNull;
+          if (target != null) {
+            _focusCreatedAiNode(target);
+          }
+        },
+      ),
+    );
+  }
+
+  void _toggleKanbanTableView() {
+    if (_collaborationReadOnly) return;
+    final selectedIds = ref.read(selectionProvider);
+    final allNodes = ref.read(documentNodesProvider);
+    final selectedNodes = allNodes
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) && node.visible && !node.locked,
+        )
+        .toList(growable: false);
+
+    if (selectedNodes.isEmpty) {
+      showUiToast(
+        context,
+        'Select Kanban column(s) or a single table to convert views.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final allColumns = selectedNodes.every(
+      (node) =>
+          node.type == NodeType.columnContainer &&
+          node.payload is ColumnPayload,
+    );
+
+    if (allColumns) {
+      final orderedColumns = List<CanvasNode>.from(selectedNodes)
+        ..sort((a, b) => a.x.compareTo(b.x));
+      final tablePayload = KanbanTableViewConverter.columnsToTable(
+        orderedColumns,
+      );
+      final anchorX = orderedColumns.map((n) => n.x).reduce(math.min);
+      final anchorY = orderedColumns.map((n) => n.y).reduce(math.min);
+      final tableWidth = math.max(580.0, tablePayload.columns.length * 105.0);
+      final tableHeight = math.max(
+        160.0,
+        52.0 + tablePayload.rows.length * 36.0,
+      );
+      final tableNode = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.tableGrid,
+        x: anchorX,
+        y: anchorY,
+        width: tableWidth,
+        height: tableHeight,
+        parentId: orderedColumns.first.parentId,
+        payload: tablePayload,
+      );
+
+      ref
+          .read(documentNodesProvider.notifier)
+          .executeCommand(
+            CompositeEditorCommand(
+              label: 'Convert Kanban to Table',
+              commands: [
+                DeleteNodeCommand(orderedColumns),
+                CreateNodesCommand(nodes: [tableNode]),
+              ],
+            ),
+          );
+      ref.read(selectionProvider.notifier).select(tableNode.id);
+      showUiToast(
+        context,
+        'Converted ${orderedColumns.length} Kanban column(s) into table view.',
+        variant: UiToastVariant.success,
+      );
+      return;
+    }
+
+    if (selectedNodes.length == 1 &&
+        selectedNodes.first.type == NodeType.tableGrid &&
+        selectedNodes.first.payload is TablePayload) {
+      final sourceTable = selectedNodes.first;
+      final columnPayloads = KanbanTableViewConverter.tableToColumns(
+        sourceTable.payload as TablePayload,
+      );
+      if (columnPayloads.isEmpty) {
+        showUiToast(
+          context,
+          'Table has no card rows to convert into Kanban columns.',
+          variant: UiToastVariant.info,
+        );
+        return;
+      }
+
+      const columnWidth = 250.0;
+      const columnGap = 24.0;
+      final columnNodes = <CanvasNode>[];
+      for (var i = 0; i < columnPayloads.length; i++) {
+        final colPayload = columnPayloads[i];
+        final colHeight = math.max(
+          240.0,
+          64.0 + colPayload.cards.length * 56.0,
+        );
+        columnNodes.add(
+          CanvasNode(
+            id: const Uuid().v4(),
+            type: NodeType.columnContainer,
+            x: sourceTable.x + i * (columnWidth + columnGap),
+            y: sourceTable.y,
+            width: columnWidth,
+            height: colHeight,
+            parentId: sourceTable.parentId,
+            payload: colPayload,
+          ),
+        );
+      }
+
+      ref
+          .read(documentNodesProvider.notifier)
+          .executeCommand(
+            CompositeEditorCommand(
+              label: 'Convert Table to Kanban',
+              commands: [
+                DeleteNodeCommand([sourceTable]),
+                CreateNodesCommand(nodes: columnNodes),
+              ],
+            ),
+          );
+      ref
+          .read(selectionProvider.notifier)
+          .selectAll(columnNodes.map((n) => n.id).toList(growable: false));
+      showUiToast(
+        context,
+        'Converted table into ${columnNodes.length} Kanban column(s).',
+        variant: UiToastVariant.success,
+      );
+      return;
+    }
+
+    showUiToast(
+      context,
+      'Select Kanban column(s) or a single table to convert views.',
+      variant: UiToastVariant.info,
+    );
+  }
+
+  void _runDiagramAutoLayout() {
+    if (_collaborationReadOnly) return;
+    final allNodes = ref.read(documentNodesProvider);
+    final edges = ref.read(documentEdgesProvider);
+    final selectedIds = ref.read(selectionProvider);
+    final pageId = _navigationState.activePageId;
+    final scopedNodes = pageId == null
+        ? allNodes
+        : CanvasNavigationMath.nodesForPage(allNodes, pageId);
+    final unlockedNodes = scopedNodes
+        .where((node) => node.visible && !node.locked)
+        .toList(growable: false);
+
+    final selectedUnlocked = unlockedNodes
+        .where((node) => selectedIds.contains(node.id))
+        .toList(growable: false);
+    final targetNodes = selectedUnlocked.length >= 2
+        ? selectedUnlocked
+        : unlockedNodes;
+
+    if (targetNodes.length < 2) {
+      showUiToast(
+        context,
+        'Need at least 2 unlocked nodes to run diagram auto-layout.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final layout = SemanticPositioningEngine.computeLayeredDiagramLayout(
+      nodes: targetNodes,
+      edges: edges,
+    );
+    if (layout.isEmpty) return;
+
+    final updatedNodes = targetNodes
+        .map((node) {
+          final pos = layout[node.id];
+          if (pos == null) return node;
+          return node.copyWith(x: pos.dx, y: pos.dy);
+        })
+        .toList(growable: false);
+
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(
+          AlignNodesCommand(
+            previousNodes: targetNodes,
+            alignedNodes: updatedNodes,
+          ),
+        );
+    showUiToast(
+      context,
+      'Arranged ${updatedNodes.length} nodes into layered diagram layout.',
+      variant: UiToastVariant.success,
+    );
+  }
+
+  void _swapSelectedNodes() {
+    if (_collaborationReadOnly) return;
+    final selectedIds = ref.read(selectionProvider);
+    final allNodes = ref.read(documentNodesProvider);
+    final selectedNodes = allNodes
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) && node.visible && !node.locked,
+        )
+        .toList(growable: false);
+    if (selectedNodes.length != 2) {
+      showUiToast(
+        context,
+        'Select exactly 2 unlocked nodes to swap.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final swapped = SemanticPositioningEngine.swapNodesPreservingConnectors(
+      selectedNodes[0],
+      selectedNodes[1],
+    );
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(
+          AlignNodesCommand(
+            previousNodes: selectedNodes,
+            alignedNodes: [swapped.updatedA, swapped.updatedB],
+          ),
+        );
+    showUiToast(
+      context,
+      'Swapped 2 nodes while preserving connectors.',
+      variant: UiToastVariant.success,
+    );
+  }
+
+  Future<void> _openSemanticMovePalette() async {
+    if (!mounted || _collaborationReadOnly) return;
+    final selectedIds = ref.read(selectionProvider);
+    final allNodes = ref.read(documentNodesProvider);
+    final pageId = _navigationState.activePageId;
+    final scopedNodes = pageId == null
+        ? allNodes
+        : CanvasNavigationMath.nodesForPage(allNodes, pageId);
+    final movingNodes = scopedNodes
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) && node.visible && !node.locked,
+        )
+        .toList(growable: false);
+    if (movingNodes.length != 1) {
+      showUiToast(
+        context,
+        'Select 1 unlocked node to move relative to a target.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+    final moving = movingNodes.first;
+    final targets = scopedNodes
+        .where((node) => node.id != moving.id && node.visible)
+        .toList(growable: false);
+    if (targets.isEmpty) {
+      showUiToast(
+        context,
+        'Add another visible node to use as a positioning anchor.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    SemanticDirection? chosenDirection;
+    await showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final prompt = chosenDirection == null
+              ? const CanvasMultiStepPrompt(
+                  commandId: 'arrange.semantic_move',
+                  stepTitle: 'Choose relative direction',
+                  options: [
+                    CanvasMultiStepOption(
+                      id: 'above',
+                      label: 'Above target',
+                      subtitle: 'Center horizontally above the anchor node',
+                    ),
+                    CanvasMultiStepOption(
+                      id: 'below',
+                      label: 'Below target',
+                      subtitle: 'Center horizontally below the anchor node',
+                    ),
+                    CanvasMultiStepOption(
+                      id: 'left',
+                      label: 'Left of target',
+                      subtitle: 'Center vertically to the left of the anchor',
+                    ),
+                    CanvasMultiStepOption(
+                      id: 'right',
+                      label: 'Right of target',
+                      subtitle: 'Center vertically to the right of the anchor',
+                    ),
+                  ],
+                )
+              : CanvasMultiStepPrompt(
+                  commandId: 'arrange.semantic_move',
+                  stepTitle: 'Choose anchor node (${chosenDirection!.name})',
+                  options: targets
+                      .map(
+                        (target) => CanvasMultiStepOption(
+                          id: target.id,
+                          label: (target.name?.trim().isNotEmpty ?? false)
+                              ? target.name!.trim()
+                              : '${target.type.name} (${target.id.substring(0, math.min(6, target.id.length))})',
+                          subtitle:
+                              '${target.width.round()}×${target.height.round()} at (${target.x.round()}, ${target.y.round()})',
+                        ),
+                      )
+                      .toList(growable: false),
+                );
+
+          return CanvasCommandPalette(
+            commands: const [],
+            onSelected: (_) {},
+            activeMultiStep: prompt,
+            onMultiStepBack: () {
+              if (chosenDirection != null) {
+                setDialogState(() => chosenDirection = null);
+              } else {
+                Navigator.of(dialogContext).pop();
+              }
+            },
+            onMultiStepSelected: (optionId) {
+              if (chosenDirection == null) {
+                final dir = SemanticDirection.values.firstWhere(
+                  (d) => d.name == optionId,
+                  orElse: () => SemanticDirection.right,
+                );
+                setDialogState(() => chosenDirection = dir);
+                return;
+              }
+              final anchor = targets.where((t) => t.id == optionId).firstOrNull;
+              Navigator.of(dialogContext).pop();
+              if (anchor == null) return;
+              final nextPos = SemanticPositioningEngine.positionRelativeTo(
+                moving: moving,
+                anchor: anchor,
+                direction: chosenDirection!,
+              );
+              final movedNode = moving.copyWith(x: nextPos.dx, y: nextPos.dy);
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .executeCommand(
+                    AlignNodesCommand(
+                      previousNodes: [moving],
+                      alignedNodes: [movedNode],
+                    ),
+                  );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  void _clusterSelectionLocally(ClusterStrategy strategy) {
+    if (_collaborationReadOnly) return;
+    final selectedIds = ref.read(selectionProvider);
+    final allNodes = ref.read(documentNodesProvider);
+    final pageId = _navigationState.activePageId;
+    final scopedNodes = pageId == null
+        ? allNodes
+        : CanvasNavigationMath.nodesForPage(allNodes, pageId);
+    final selectedNodes = scopedNodes
+        .where(
+          (node) =>
+              selectedIds.contains(node.id) && node.visible && !node.locked,
+        )
+        .toList(growable: false);
+
+    if (selectedNodes.length < 2) {
+      showUiToast(
+        context,
+        'Select at least 2 nodes to cluster.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final minSelectedZ = selectedNodes.map((n) => n.zIndex).reduce(math.min);
+    final startZIndex = minSelectedZ - selectedNodes.length;
+
+    final plan = StickyClusteringEngine.buildLayoutPlan(
+      selectedNodes: selectedNodes,
+      strategy: strategy,
+      startZIndex: startZIndex,
+      pageId: pageId,
+    );
+
+    if (plan.framesToCreate.isEmpty || plan.nodeMoves.isEmpty) {
+      showUiToast(
+        context,
+        'No clusterable nodes found in selection.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+
+    final originalPositions =
+        <String, ({double x, double y, String? parentId})>{
+          for (final node in selectedNodes)
+            if (plan.nodeMoves.containsKey(node.id))
+              node.id: (x: node.x, y: node.y, parentId: node.parentId),
+        };
+    final targetPositions = <String, ({double x, double y, String? parentId})>{
+      for (final entry in plan.nodeMoves.entries)
+        entry.key: (
+          x: entry.value.position.dx,
+          y: entry.value.position.dy,
+          parentId: entry.value.parentId,
+        ),
+    };
+
+    final command = ClusterNodesCommand(
+      framesToCreate: plan.framesToCreate,
+      originalPositions: originalPositions,
+      targetPositions: targetPositions,
+    );
+    ref.read(documentNodesProvider.notifier).executeCommand(command);
+    ref
+        .read(selectionProvider.notifier)
+        .selectAll(
+          plan.framesToCreate.map((frame) => frame.id).toList(growable: false),
+        );
+    showUiToast(
+      context,
+      'Clustered ${plan.nodeMoves.length} nodes into ${plan.framesToCreate.length} groups',
+      variant: UiToastVariant.success,
+    );
   }
 
   void _openCanvasCommandPalette() {
     if (!mounted) return;
-    final history = ref.read(historyProvider);
-    final selectedIds = ref.read(selectionProvider);
-    final toolHistory = ref.read(canvasToolHistoryProvider);
-    showUiDialog(
-      context: context,
-      builder: (_) => CanvasCommandPalette(
-        commands: _canvasCommandDescriptors(
-          canUndo: history.canUndo,
-          canRedo: history.canRedo,
-          hasSelection: selectedIds.isNotEmpty,
-        ),
-        recentToolIds: toolHistory
-            .map((entry) => entry.toolId)
-            .toList(growable: false),
-        onSelected: _handleCanvasCommand,
-      ),
-    );
+    _openSearchDialog(initialMode: SearchDialogMode.commands);
   }
 
   void _deleteSelectedNodes() {
@@ -9985,6 +15735,49 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       ref.read(documentNodesProvider.notifier).deleteEdges(edgeIds);
     }
     ref.read(selectionProvider.notifier).clear();
+  }
+
+  Future<void> _openBulkStickyDialog() async {
+    if (!mounted || _collaborationReadOnly) return;
+    final result = await showUiDialog<BulkStickyResult>(
+      context: context,
+      builder: (_) => const BulkStickyDialog(),
+    );
+    if (!mounted ||
+        result == null ||
+        result.lines.isEmpty ||
+        _collaborationReadOnly) {
+      return;
+    }
+    final canvasSize = _canvasKey.currentContext?.size;
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+    final originCenter = (canvasSize != null && !canvasSize.isEmpty)
+        ? viewportNotifier.toWorld(
+            Offset(canvasSize.width / 2, canvasSize.height / 2),
+          )
+        : viewportNotifier.toWorld(Offset.zero);
+    final currentNodes = ref.read(documentNodesProvider);
+    final startZIndex = currentNodes.isEmpty
+        ? 0
+        : currentNodes.map((node) => node.zIndex).reduce(math.max) + 1;
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final createdNodes = BulkStickyBuilder.buildNodes(
+      lines: result.lines,
+      originCenter: originCenter,
+      startZIndex: startZIndex,
+      pageId: pageId,
+      config: BulkStickyConfig(
+        selectedColor: result.selectedColor,
+        cycleColors: result.cycleColors,
+      ),
+    );
+    if (createdNodes.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(CreateNodesCommand(nodes: createdNodes));
+    ref
+        .read(selectionProvider.notifier)
+        .selectAll(createdNodes.map((node) => node.id).toList(growable: false));
   }
 
   Future<void> _openCanvasPrecisionSettings() async {
@@ -10192,10 +15985,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         .toWorld(Offset(size.width / 2, size.height / 2));
   }
 
-  void _openSearchDialog() {
+  void _openSearchDialog({
+    SearchDialogMode initialMode = SearchDialogMode.canvas,
+  }) {
+    if (!mounted) return;
+    final history = ref.read(historyProvider);
+    final selectedIds = ref.read(selectionProvider);
+    final toolHistory = ref.read(canvasToolHistoryProvider);
     showUiDialog(
       context: context,
       builder: (ctx) => SearchDialog(
+        initialMode: initialMode,
+        commands: _canvasCommandDescriptors(
+          canUndo: history.canUndo,
+          canRedo: history.canRedo,
+          hasSelection: selectedIds.isNotEmpty,
+        ),
+        recentToolIds: toolHistory
+            .map((entry) => entry.toolId)
+            .toList(growable: false),
+        onSelectCommand: _handleCanvasCommand,
         onSelectNode: (nodeId) {
           final node = ref
               .read(documentNodesProvider)
@@ -10606,6 +16415,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   Future<void> _openPublishedSnapshotDialog() async {
+    if (!_requireSignedInForFeature(context, 'Publish Snapshot')) return;
     if (_collaborationReadOnly) return;
     final storage = ref.read(localStorageServiceProvider);
     PublishedSnapshot? existing;
@@ -10647,6 +16457,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   Future<void> _openReviewWorkflowDialog() async {
+    if (!_requireSignedInForFeature(context, 'Review & Handoff')) return;
     final session = _collaborationSession;
     final role = widget.collaborationRole;
     final canEditCanvas =
@@ -10668,6 +16479,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   Future<void> _openWorkspaceGovernanceDialog() async {
+    if (!_requireSignedInForFeature(context, 'Workspace Governance')) return;
     final storage = ref.read(localStorageServiceProvider);
     final sync = ref.read(supabaseSyncServiceProvider);
     AccessibilitySettings settings;
@@ -11187,52 +16999,95 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   };
 
   void _openDocumentEditor(CanvasNode node) {
+    if (_collaborationReadOnly || node.locked) return;
     final payload = node.payload as DocumentPayload;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (ctx) => DocumentEditorScreen(
-          initialPayload: payload,
-          onSave: (updated) {
-            final latestNode = ref
-                .read(documentNodesProvider)
-                .firstWhere((n) => n.id == node.id, orElse: () => node);
-            ref
-                .read(documentNodesProvider.notifier)
-                .updateNode(
-                  latestNode.copyWith(name: updated.title, payload: updated),
-                );
-          },
-          onSaveAndExit: (updated) {
-            final latestNode = ref
-                .read(documentNodesProvider)
-                .firstWhere((n) => n.id == node.id, orElse: () => node);
-            ref
-                .read(documentNodesProvider.notifier)
-                .updateNode(
-                  latestNode.copyWith(name: updated.title, payload: updated),
-                );
-          },
-        ),
+    VoidCallback? flushDraft;
+    Widget buildEditor(
+      DocumentPayload initialPayload, {
+      ValueChanged<VoidCallback?>? onRegisterDraftFlush,
+    }) => DocumentEditorScreen(
+      initialPayload: initialPayload,
+      onRegisterDraftFlush: onRegisterDraftFlush,
+      onSave: (updated) {
+        final latestNode = ref
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == node.id, orElse: () => node);
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(
+              latestNode.copyWith(name: updated.title, payload: updated),
+            );
+      },
+      onSaveAndExit: (updated) {
+        final latestNode = ref
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == node.id, orElse: () => node);
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(
+              latestNode.copyWith(name: updated.title, payload: updated),
+            );
+      },
+    );
+    unawaited(
+      _openDockedEditorPanel<void>(
+        title: payload.title.isEmpty ? 'Document' : payload.title,
+        icon: LucideIcons.fileText,
+        preferredWidth: 780,
+        preferredHeight: 520,
+        builder: (_) =>
+            buildEditor(payload, onRegisterDraftFlush: (cb) => flushDraft = cb),
+        onExpandFullScreen: () {
+          flushDraft?.call();
+          final latestNode = ref
+              .read(documentNodesProvider)
+              .firstWhere((n) => n.id == node.id, orElse: () => node);
+          final latestPayload = latestNode.payload is DocumentPayload
+              ? latestNode.payload as DocumentPayload
+              : payload;
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => buildEditor(latestPayload)),
+          );
+        },
       ),
     );
   }
 
   void _openVideoPlayer(CanvasNode node) {
     final payload = node.payload as VideoPayload;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (ctx) => VideoPlayerScreen(
-          sourcePath: payload.videoPath ?? '',
-          networkUrl: payload.videoUrl,
-          storagePath: payload.storagePath,
-          artifactReference: payload.videoArtifactReference,
+    Widget buildPlayer(CanvasNode targetNode, VideoPayload targetPayload) =>
+        VideoPlayerScreen(
+          sourcePath: targetPayload.videoPath ?? '',
+          networkUrl: targetPayload.videoUrl,
+          storagePath: targetPayload.storagePath,
+          artifactReference: targetPayload.videoArtifactReference,
           sourceResolver: _mediaSourceResolver,
-          caption: payload.caption,
-          timeline: payload.mediaTimeline,
-          onDownload: () => _downloadVideo(node),
-        ),
+          caption: targetPayload.caption,
+          timeline: targetPayload.mediaTimeline,
+          onDownload: () => _downloadVideo(targetNode),
+        );
+    unawaited(
+      _openDockedEditorPanel<void>(
+        title: payload.title.isEmpty ? 'Video Player' : payload.title,
+        icon: LucideIcons.video,
+        preferredWidth: 760,
+        preferredHeight: 480,
+        builder: (_) => buildPlayer(node, payload),
+        onExpandFullScreen: () {
+          final latestNode = ref
+              .read(documentNodesProvider)
+              .firstWhere((n) => n.id == node.id, orElse: () => node);
+          final latestPayload = latestNode.payload is VideoPayload
+              ? latestNode.payload as VideoPayload
+              : payload;
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => buildPlayer(latestNode, latestPayload),
+            ),
+          );
+        },
       ),
     );
   }
@@ -11272,42 +17127,75 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
   void _openAudioPlayer(CanvasNode node) {
     final payload = node.payload as AudioPayload;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (ctx) => AudioPlayerScreen(
-          sourcePath: payload.audioPath,
-          networkUrl: payload.audioUrl,
-          storagePath: payload.storagePath,
-          audioArtifactReference: payload.audioArtifactReference,
-          sourceResolver: _mediaSourceResolver,
-          title: payload.trackName,
-          artist: payload.artist,
-          timeline: payload.mediaTimeline,
-        ),
+    Widget buildPlayer(AudioPayload targetPayload) => AudioPlayerScreen(
+      sourcePath: targetPayload.audioPath,
+      networkUrl: targetPayload.audioUrl,
+      storagePath: targetPayload.storagePath,
+      audioArtifactReference: targetPayload.audioArtifactReference,
+      sourceResolver: _mediaSourceResolver,
+      title: targetPayload.trackName,
+      artist: targetPayload.artist,
+      timeline: targetPayload.mediaTimeline,
+    );
+    unawaited(
+      _openDockedEditorPanel<void>(
+        title: payload.trackName.isEmpty ? 'Audio Player' : payload.trackName,
+        icon: LucideIcons.music,
+        preferredWidth: 620,
+        preferredHeight: 420,
+        builder: (_) => buildPlayer(payload),
+        onExpandFullScreen: () {
+          final latestNode = ref
+              .read(documentNodesProvider)
+              .firstWhere((n) => n.id == node.id, orElse: () => node);
+          final latestPayload = latestNode.payload is AudioPayload
+              ? latestNode.payload as AudioPayload
+              : payload;
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => buildPlayer(latestPayload)),
+          );
+        },
       ),
     );
   }
 
   void _openMapViewer(CanvasNode node) {
+    if (_collaborationReadOnly || node.locked) return;
     final payload = node.payload as MapPayload;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (ctx) => MapViewerScreen(
-          initialPayload: payload,
-          onSaveAndExit: (updated) {
-            final current = ref
-                .read(documentNodesProvider)
-                .firstWhere(
-                  (candidate) => candidate.id == node.id,
-                  orElse: () => node,
-                );
-            ref
-                .read(documentNodesProvider.notifier)
-                .updateNode(current.copyWith(payload: updated));
-          },
-        ),
+    Widget buildViewer(MapPayload initialPayload) => MapViewerScreen(
+      initialPayload: initialPayload,
+      onSaveAndExit: (updated) {
+        final current = ref
+            .read(documentNodesProvider)
+            .firstWhere(
+              (candidate) => candidate.id == node.id,
+              orElse: () => node,
+            );
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(current.copyWith(payload: updated));
+      },
+    );
+    unawaited(
+      _openDockedEditorPanel<void>(
+        title: 'Map Location',
+        icon: LucideIcons.map,
+        preferredWidth: 760,
+        preferredHeight: 500,
+        builder: (_) => buildViewer(payload),
+        onExpandFullScreen: () {
+          final latestNode = ref
+              .read(documentNodesProvider)
+              .firstWhere((n) => n.id == node.id, orElse: () => node);
+          final latestPayload = latestNode.payload is MapPayload
+              ? latestNode.payload as MapPayload
+              : payload;
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => buildViewer(latestPayload)),
+          );
+        },
       ),
     );
   }
@@ -11340,13 +17228,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     try {
       final payload = node.payload as LinkPayload;
       final uri = normalizeLinkUrl(payload.url);
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => EmbedWebviewScreen(
-            url: uri.toString(),
-            title: payload.title.isEmpty ? uri.host : payload.title,
-          ),
+      final title = payload.title.isEmpty ? uri.host : payload.title;
+      Widget buildWebview(BuildContext _) =>
+          EmbedWebviewScreen(url: uri.toString(), title: title);
+      unawaited(
+        _openDockedEditorPanel<void>(
+          title: title,
+          icon: LucideIcons.link,
+          preferredWidth: 780,
+          preferredHeight: 520,
+          builder: buildWebview,
+          onExpandFullScreen: () {
+            Navigator.push(context, MaterialPageRoute(builder: buildWebview));
+          },
         ),
       );
     } on LinkUrlValidationException catch (error) {
@@ -11377,17 +17271,488 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
   }
 
+  void _executeActionButton(ActionButtonPayload payload) {
+    final targetId = payload.targetId?.trim();
+    switch (payload.actionType) {
+      case CanvasActionButtonType.jumpToFrame:
+        if (targetId == null || targetId.isEmpty) return;
+        final nodes = ref.read(documentNodesProvider);
+        final target = nodes.where((node) => node.id == targetId).firstOrNull;
+        if (target == null) return;
+        final canvasSize =
+            _canvasKey.currentContext?.size ?? MediaQuery.sizeOf(context);
+        if (!canvasSize.width.isFinite ||
+            !canvasSize.height.isFinite ||
+            canvasSize.width <= 0 ||
+            canvasSize.height <= 0) {
+          return;
+        }
+        ref
+            .read(viewportProvider.notifier)
+            .zoomToNode(target.bounds, canvasSize);
+        return;
+      case CanvasActionButtonType.jumpToBookmark:
+        if (targetId == null || targetId.isEmpty) return;
+        final bookmark = _navigationState.bookmarks
+            .where((item) => item.id == targetId)
+            .firstOrNull;
+        if (bookmark == null) return;
+        _applyViewportBookmark(bookmark);
+        return;
+      case CanvasActionButtonType.runCommand:
+        if (targetId == null || targetId.isEmpty) return;
+        _handleCanvasCommand(targetId);
+        return;
+      case CanvasActionButtonType.openUrl:
+        if (targetId == null || targetId.isEmpty) return;
+        unawaited(_openActionButtonUrl(targetId));
+        return;
+    }
+  }
+
+  Future<void> _openActionButtonUrl(String rawUrl) async {
+    try {
+      final uri = normalizeLinkUrl(rawUrl);
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        showUiToast(
+          context,
+          'Could not open URL.',
+          variant: UiToastVariant.error,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        final message = error is LinkUrlValidationException
+            ? error.message
+            : 'Could not open URL.';
+        showUiToast(context, message, variant: UiToastVariant.error);
+      }
+    }
+  }
+
+  Future<String?> _promptUrlDialog({
+    required String title,
+    required String label,
+    required String initialValue,
+    String placeholder = 'https://...',
+  }) async {
+    final controller = TextEditingController(text: initialValue);
+    try {
+      return await showUiDialog<String>(
+        context: context,
+        builder: (dialogContext) => UiDialog(
+          builder: (context, _) => SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                UiTextField(
+                  controller: controller,
+                  label: label,
+                  hint: placeholder,
+                  autofocus: true,
+                  onSubmitted: (value) =>
+                      Navigator.of(dialogContext).pop(value.trim()),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    UiButton(
+                      variant: UiButtonVariant.outline,
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    UiButton(
+                      variant: UiButtonVariant.primary,
+                      onPressed: () => Navigator.of(
+                        dialogContext,
+                      ).pop(controller.text.trim()),
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  void _applyEmbedUrl(CanvasNode node, String submitted) {
+    if (_collaborationReadOnly || node.locked) return;
+    try {
+      final info = parseEmbedUrl(submitted);
+      final latest = ref
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == node.id, orElse: () => node);
+      if (latest.payload is! EmbedPayload) return;
+      final current = latest.payload as EmbedPayload;
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(
+            latest.copyWith(
+              payload: current.copyWith(
+                url: info.url.toString(),
+                provider: info.providerLabel,
+                thumbnailUrl: info.thumbnailUrl ?? current.thumbnailUrl,
+              ),
+            ),
+          );
+    } on LinkUrlValidationException catch (error) {
+      if (mounted) {
+        showUiToast(context, error.message, variant: UiToastVariant.error);
+      }
+    }
+  }
+
+  void _applyFileUrl(CanvasNode node, String submitted) {
+    if (_collaborationReadOnly || node.locked) return;
+    try {
+      final uri = normalizeLinkUrl(submitted);
+      final segment = uri.pathSegments.isNotEmpty
+          ? uri.pathSegments.last
+          : 'Document.pdf';
+      final fileName = segment.trim().isEmpty ? 'Document.pdf' : segment;
+      final ext = fileName.contains('.')
+          ? fileName.split('.').last.toUpperCase()
+          : 'PDF';
+      final latest = ref
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == node.id, orElse: () => node);
+      if (latest.payload is! FilePayload) return;
+      final current = latest.payload as FilePayload;
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(
+            latest.copyWith(
+              width: ext == 'PDF'
+                  ? math.max(latest.width, 360.0)
+                  : latest.width,
+              height: ext == 'PDF'
+                  ? math.max(latest.height, 440.0)
+                  : latest.height,
+              payload: current.copyWith(
+                fileName: fileName,
+                fileExtension: ext,
+                remoteUrl: uri.toString(),
+                fileSizeText: current.fileSizeText.isEmpty
+                    ? 'Remote $ext'
+                    : current.fileSizeText,
+              ),
+            ),
+          );
+    } on LinkUrlValidationException catch (error) {
+      if (mounted) {
+        showUiToast(context, error.message, variant: UiToastVariant.error);
+      }
+    }
+  }
+
+  Future<void> _promptEmbedUrl(CanvasNode node) async {
+    if (_collaborationReadOnly || node.locked) return;
+    final payload = node.payload;
+    if (payload is! EmbedPayload) return;
+    final submitted = await _promptUrlDialog(
+      title: 'Website / YouTube Embed',
+      label: 'YouTube or website URL',
+      initialValue: payload.url,
+      placeholder: 'https://www.youtube.com/watch?v=... or https://example.com',
+    );
+    if (submitted == null || submitted.isEmpty || !mounted) return;
+    try {
+      final info = parseEmbedUrl(submitted);
+      final latest = ref
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == node.id, orElse: () => node);
+      if (latest.payload is! EmbedPayload) return;
+      final current = latest.payload as EmbedPayload;
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(
+            latest.copyWith(
+              payload: current.copyWith(
+                url: info.url.toString(),
+                provider: info.providerLabel,
+                thumbnailUrl: info.thumbnailUrl ?? current.thumbnailUrl,
+              ),
+            ),
+          );
+    } on LinkUrlValidationException catch (error) {
+      if (mounted) {
+        showUiToast(context, error.message, variant: UiToastVariant.error);
+      }
+    }
+  }
+
+  Future<void> _promptFileUrl(CanvasNode node) async {
+    if (_collaborationReadOnly || node.locked) return;
+    final payload = node.payload;
+    if (payload is! FilePayload) return;
+    final submitted = await _promptUrlDialog(
+      title: 'File / PDF Link',
+      label: 'Direct file or PDF URL',
+      initialValue: payload.remoteUrl ?? '',
+      placeholder: 'https://example.com/document.pdf',
+    );
+    if (submitted == null || submitted.isEmpty || !mounted) return;
+    try {
+      final uri = normalizeLinkUrl(submitted);
+      final segment = uri.pathSegments.isNotEmpty
+          ? uri.pathSegments.last
+          : 'Document.pdf';
+      final fileName = segment.trim().isEmpty ? 'Document.pdf' : segment;
+      final ext = fileName.contains('.')
+          ? fileName.split('.').last.toUpperCase()
+          : 'PDF';
+      final latest = ref
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == node.id, orElse: () => node);
+      if (latest.payload is! FilePayload) return;
+      final current = latest.payload as FilePayload;
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(
+            latest.copyWith(
+              width: ext == 'PDF'
+                  ? math.max(latest.width, 360.0)
+                  : latest.width,
+              height: ext == 'PDF'
+                  ? math.max(latest.height, 440.0)
+                  : latest.height,
+              payload: current.copyWith(
+                fileName: fileName,
+                fileExtension: ext,
+                remoteUrl: uri.toString(),
+                fileSizeText: current.fileSizeText.isEmpty
+                    ? 'Remote $ext'
+                    : current.fileSizeText,
+              ),
+            ),
+          );
+    } on LinkUrlValidationException catch (error) {
+      if (mounted) {
+        showUiToast(context, error.message, variant: UiToastVariant.error);
+      }
+    }
+  }
+
+  Future<void> _promptLinkUrl(CanvasNode node) async {
+    if (_collaborationReadOnly || node.locked) return;
+    final payload = node.payload;
+    if (payload is! LinkPayload) return;
+    final submitted = await _promptUrlDialog(
+      title: 'Edit Link URL',
+      label: 'Website URL',
+      initialValue: payload.url,
+    );
+    if (submitted == null || submitted.isEmpty || !mounted) return;
+    await _submitLinkUrl(node, submitted);
+  }
+
+  Future<void> _pickFileForExistingNode(CanvasNode node) async {
+    if (_collaborationReadOnly || node.locked) return;
+    final capturedNode = ref
+        .read(documentNodesProvider)
+        .where((candidate) => candidate.id == node.id)
+        .firstOrNull;
+    if (capturedNode == null || capturedNode.payload is! FilePayload) return;
+
+    final operationGeneration = ++_artifactOperationGeneration;
+    final projectId = widget.projectId;
+    final sync = ref.read(supabaseSyncServiceProvider);
+    final accountId = sync.currentUserId;
+    try {
+      final picker = AssetService(sync);
+      final picked =
+          await (widget.services.pickAnyFile?.call(projectId: projectId) ??
+              picker.pickAnyFile(projectId: projectId));
+      if (!_isArtifactOperationCurrent(
+            generation: operationGeneration,
+            projectId: projectId,
+            accountId: accountId,
+          ) ||
+          picked == null) {
+        return;
+      }
+
+      final bytes = picked.bytes;
+      final fileName = picked.name.trim().isEmpty
+          ? 'Document.pdf'
+          : picked.name;
+      final extension = picked.fileExt.isEmpty
+          ? 'FILE'
+          : picked.fileExt.toUpperCase();
+      final storagePath = _validatedFileStoragePath(picked.storagePath);
+      final savedFile = bytes == null || bytes.isEmpty
+          ? null
+          : await _fileArtifactStore.save(bytes, fileName: fileName);
+      if (!_isArtifactOperationCurrent(
+        generation: operationGeneration,
+        projectId: projectId,
+        accountId: accountId,
+      )) {
+        return;
+      }
+
+      final artifactReference = validFileArtifactReference(
+        savedFile?.reference,
+      );
+      if (artifactReference == null && storagePath == null) {
+        if (!mounted) return;
+        showUiToast(
+          context,
+          'The file could not be stored in owned artifact storage.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+
+      final current = ref
+          .read(documentNodesProvider)
+          .where((candidate) => candidate.id == capturedNode.id)
+          .firstOrNull;
+      if (current == null || current.payload is! FilePayload) return;
+      if (!canCommitDocumentAssetReplacement(
+        capturedNode: capturedNode,
+        currentNode: current,
+        operationProjectId: projectId,
+        currentProjectId: widget.projectId,
+        expectedAccountId: accountId,
+        currentAccountId: ref.read(supabaseSyncServiceProvider).currentUserId,
+      )) {
+        return;
+      }
+
+      final currentPayload = current.payload as FilePayload;
+      final originalManifest = ref.read(documentAssetsProvider);
+      final assetId = stableDocumentAssetId(
+        candidate: currentPayload.assetId ?? current.id,
+        manifest: originalManifest,
+        nodes: ref.read(documentNodesProvider),
+        ownerNodeId: current.id,
+        fallback: current.id,
+      );
+      final asset = buildDocumentAsset(
+        id: assetId,
+        kind: DocumentAssetKind.document,
+        name: fileName,
+        mimeType: picked.detectedMimeType,
+        artifactReference: artifactReference,
+        storagePath: storagePath,
+        declaredSize: picked.size,
+        bytes: bytes,
+        existing: originalManifest[assetId],
+      );
+      if (asset == null) {
+        if (!mounted) return;
+        showUiToast(
+          context,
+          'The file could not be registered in the asset manifest.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+
+      final updatedNode = current.copyWith(
+        width: extension == 'PDF'
+            ? math.max(current.width, 360.0)
+            : current.width,
+        height: extension == 'PDF'
+            ? math.max(current.height, 440.0)
+            : current.height,
+        payload: currentPayload.copyWith(
+          fileName: fileName,
+          fileExtension: extension,
+          fileSizeText: picked.formattedSize,
+          assetId: assetId,
+          artifactReference: artifactReference,
+          storagePath: storagePath,
+          clearArtifactReference: artifactReference == null,
+          clearStoragePath: storagePath == null,
+          clearLocalPath: true,
+          clearBase64Data: true,
+          clearRemoteUrl: true,
+          clearPdfAnnotations: true,
+        ),
+      );
+      if (!_isArtifactOperationCurrent(
+        generation: operationGeneration,
+        projectId: projectId,
+        accountId: accountId,
+      )) {
+        return;
+      }
+      publishDocumentAssetAndNode(
+        originalManifest: originalManifest,
+        committedManifest: originalManifest.upsert(asset),
+        setManifest: (next) =>
+            ref.read(documentAssetsProvider.notifier).setManifest(next),
+        publishNode: () =>
+            ref.read(documentNodesProvider.notifier).updateNode(updatedNode),
+      );
+    } catch (error) {
+      if (!_isArtifactOperationCurrent(
+        generation: operationGeneration,
+        projectId: projectId,
+        accountId: accountId,
+      )) {
+        return;
+      }
+      debugPrint('[CanvasEditorSurface] Error attaching file card: $error');
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'The file could not be stored in owned artifact storage.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
   void _openEmbed(CanvasNode node) {
     final payload = node.payload as EmbedPayload;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (ctx) => EmbedWebviewScreen(
-          url: parseEmbedUrl(payload.url).launchUrl.toString(),
-          title: payload.title?.isNotEmpty == true
-              ? payload.title!
-              : payload.provider,
-        ),
+    if (payload.url.trim().isEmpty) {
+      unawaited(_promptEmbedUrl(node));
+      return;
+    }
+    final EmbedUrlInfo embed;
+    try {
+      embed = parseEmbedUrl(payload.url);
+    } on LinkUrlValidationException catch (error) {
+      if (mounted) {
+        showUiToast(context, error.message, variant: UiToastVariant.error);
+      }
+      return;
+    }
+
+    final title = payload.title?.isNotEmpty == true
+        ? payload.title!
+        : payload.provider;
+    Widget buildWebview(BuildContext _) =>
+        EmbedWebviewScreen(url: embed.launchUrl.toString(), title: title);
+    unawaited(
+      _openDockedEditorPanel<void>(
+        title: title,
+        icon: LucideIcons.play,
+        preferredWidth: 780,
+        preferredHeight: 520,
+        builder: buildWebview,
+        onExpandFullScreen: () {
+          Navigator.push(context, MaterialPageRoute(builder: buildWebview));
+        },
       ),
     );
   }
@@ -11532,6 +17897,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   Future<void> _openImageCrop(CanvasNode node) async {
+    if (_collaborationReadOnly || node.locked) return;
     final operationGeneration = ++_artifactOperationGeneration;
     final projectId = widget.projectId;
     final accountId = ref.read(supabaseSyncServiceProvider).currentUserId;
@@ -11614,55 +17980,79 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       ).toImageRect(sourceSize);
 
       if (!mounted) return;
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (ctx) => ImageCropScreen(
-            imageData: bytes,
-            initialArea: sourceRect,
-            onCroppedWithArea: (_, imageArea) {
-              if (!_isArtifactOperationCurrent(
-                generation: operationGeneration,
-                projectId: projectId,
-                accountId: accountId,
+      Widget buildCropScreen(Rect initialArea) => ImageCropScreen(
+        imageData: bytes,
+        initialArea: initialArea,
+        onCroppedWithArea: (_, imageArea) {
+          if (!_isArtifactOperationCurrent(
+            generation: operationGeneration,
+            projectId: projectId,
+            accountId: accountId,
+          )) {
+            return;
+          }
+          final latest = ref
+              .read(documentNodesProvider)
+              .where((candidate) => candidate.id == capturedNode.id)
+              .firstOrNull;
+          if (latest == null ||
+              !canCommitDocumentAssetReplacement(
+                capturedNode: capturedNode,
+                currentNode: latest,
+                operationProjectId: projectId,
+                currentProjectId: widget.projectId,
+                expectedAccountId: accountId,
+                currentAccountId: ref
+                    .read(supabaseSyncServiceProvider)
+                    .currentUserId,
               )) {
-                return;
-              }
-              final latest = ref
-                  .read(documentNodesProvider)
-                  .where((candidate) => candidate.id == capturedNode.id)
-                  .firstOrNull;
-              if (latest == null ||
-                  !canCommitDocumentAssetReplacement(
-                    capturedNode: capturedNode,
-                    currentNode: latest,
-                    operationProjectId: projectId,
-                    currentProjectId: widget.projectId,
-                    expectedAccountId: accountId,
-                    currentAccountId: ref
-                        .read(supabaseSyncServiceProvider)
-                        .currentUserId,
-                  )) {
-                return;
-              }
-              final selection = ImageCropSelection.fromImageRect(
-                imageArea,
-                sourceSize,
+            return;
+          }
+          final selection = ImageCropSelection.fromImageRect(
+            imageArea,
+            sourceSize,
+          );
+          ref
+              .read(documentNodesProvider.notifier)
+              .updateNode(
+                latest.copyWith(
+                  payload: (latest.payload as ImagePayload).copyWith(
+                    cropX: selection.x,
+                    cropY: selection.y,
+                    cropWidth: selection.width,
+                    cropHeight: selection.height,
+                  ),
+                ),
               );
-              ref
-                  .read(documentNodesProvider.notifier)
-                  .updateNode(
-                    latest.copyWith(
-                      payload: (latest.payload as ImagePayload).copyWith(
-                        cropX: selection.x,
-                        cropY: selection.y,
-                        cropWidth: selection.width,
-                        cropHeight: selection.height,
-                      ),
-                    ),
-                  );
-            },
-          ),
+        },
+      );
+      unawaited(
+        _openDockedEditorPanel<void>(
+          title: 'Crop Image',
+          icon: LucideIcons.crop,
+          preferredWidth: 760,
+          preferredHeight: 520,
+          builder: (_) => buildCropScreen(sourceRect),
+          onExpandFullScreen: () {
+            final latestNode = ref
+                .read(documentNodesProvider)
+                .firstWhere((n) => n.id == node.id, orElse: () => current);
+            final latestPayload = latestNode.payload is ImagePayload
+                ? latestNode.payload as ImagePayload
+                : currentPayload;
+            final latestSourceRect = ImageCropSelection(
+              x: latestPayload.cropX,
+              y: latestPayload.cropY,
+              width: latestPayload.cropWidth,
+              height: latestPayload.cropHeight,
+            ).toImageRect(sourceSize);
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => buildCropScreen(latestSourceRect),
+              ),
+            );
+          },
         ),
       );
     } finally {
@@ -11684,8 +18074,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       initialText = (node.payload as TextPayload).text;
     } else if (node.payload is StickyNotePayload) {
       initialText = (node.payload as StickyNotePayload).text;
+    } else if (node.payload is MindMapPayload) {
+      initialText = (node.payload as MindMapPayload).text;
+    } else if (node.payload is MindMapNodePayload) {
+    } else if (node.payload is FlipCardPayload) {
+      final fp = node.payload as FlipCardPayload;
+      initialText = fp.isFlipped ? fp.backText : fp.frontText;
+      initialText = (node.payload as MindMapNodePayload).text;
     }
     _editController.text = initialText;
+
+    if (node.payload is TextPayload) {
+      final payload = node.payload as TextPayload;
+      final size = _measureTextNodeSize(node, payload, initialText);
+      if (size.width != node.width || size.height != node.height) {
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateTransientNode(
+              node.copyWith(width: size.width, height: size.height),
+            );
+      }
+    }
+
     _inlineEditOriginalNode = node;
     setState(() {
       _editingNodeId = node.id;
@@ -11697,7 +18107,57 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         baseOffset: 0,
         extentOffset: _editController.text.length,
       );
+      if (_inlineTextScrollController.hasClients) {
+        _inlineTextScrollController.jumpTo(0);
+      }
     });
+  }
+
+  void _resetInlineTextScrollAfterLayout() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_inlineTextScrollController.hasClients) return;
+      _inlineTextScrollController.jumpTo(0);
+    });
+  }
+
+  Size _measureTextNodeSize(CanvasNode node, TextPayload payload, String text) {
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          fontFamily: payload.fontFamily,
+          fontSize: payload.fontSize,
+          fontWeight: payload.fontWeight,
+          fontStyle: payload.fontStyle,
+          height: payload.lineHeight,
+          letterSpacing: payload.letterSpacing,
+        ),
+      ),
+      textAlign: payload.textAlign,
+      textDirection: TextDirection.ltr,
+      maxLines: payload.wrapMode == TextWrapMode.ellipsis ? 1 : null,
+      ellipsis: payload.wrapMode == TextWrapMode.ellipsis ? '\u2026' : null,
+    );
+    final padding = payload.backgroundColor != null
+        ? payload.backgroundPadding * 2
+        : 16.0;
+
+    if (payload.sizeMode == TextSizeMode.autoWidth) {
+      textPainter.layout(maxWidth: double.infinity);
+      return Size(
+        math.max(60.0, textPainter.width + padding),
+        math.max(30.0, textPainter.height + padding),
+      );
+    }
+
+    textPainter.layout(maxWidth: math.max(10.0, node.width - padding));
+    final contentHeight = math.max(30.0, textPainter.height + padding);
+    return Size(
+      node.width,
+      payload.sizeMode == TextSizeMode.autoHeight
+          ? contentHeight
+          : math.max(node.height, contentHeight),
+    );
   }
 
   void _updateInlineEditTransient(String text) {
@@ -11708,6 +18168,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     if (node == null) return;
 
     CanvasNode updated = node;
+    var textBoxSizeChanged = false;
     if (_editingFrameLabel) {
       updated = node.copyWith(name: text);
     } else if (node.payload is ShapePayload) {
@@ -11718,10 +18179,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       updated = node.copyWith(payload: payload.copyWith(text: text));
     } else if (node.payload is TextPayload) {
       final payload = node.payload as TextPayload;
+      final size = _measureTextNodeSize(node, payload, text);
+      textBoxSizeChanged =
+          size.width != node.width || size.height != node.height;
+      updated = node.copyWith(
+        width: size.width,
+        height: size.height,
+        payload: payload.copyWith(text: text),
+      );
+    } else if (node.payload is MindMapPayload) {
+      final payload = node.payload as MindMapPayload;
       updated = node.copyWith(payload: payload.copyWith(text: text));
+    } else if (node.payload is MindMapNodePayload) {
+      final payload = node.payload as MindMapNodePayload;
+      updated = node.copyWith(payload: payload.copyWith(text: text));
+    } else if (node.payload is FlipCardPayload) {
+      final payload = node.payload as FlipCardPayload;
+      updated = node.copyWith(
+        payload: payload.isFlipped
+            ? payload.copyWith(backText: text)
+            : payload.copyWith(frontText: text),
+      );
     }
 
     ref.read(documentNodesProvider.notifier).updateTransientNode(updated);
+    if (textBoxSizeChanged) _resetInlineTextScrollAfterLayout();
   }
 
   void _commitInlineEdit() {
@@ -11741,18 +18223,47 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             );
       } else if (node.payload is ShapePayload) {
         final payload = node.payload as ShapePayload;
+        final updatedNode = TldrawStyleState.expandGeoNodeForLabel(
+          node.copyWith(payload: payload.copyWith(label: text)),
+        );
         ref
             .read(documentNodesProvider.notifier)
-            .updateNode(
-              node.copyWith(payload: payload.copyWith(label: text)),
-              historyFrom: _inlineEditOriginalNode,
-            );
+            .updateNode(updatedNode, historyFrom: _inlineEditOriginalNode);
       } else if (node.payload is StickyNotePayload) {
         final payload = node.payload as StickyNotePayload;
         ref
             .read(documentNodesProvider.notifier)
             .updateNode(
               node.copyWith(payload: payload.copyWith(text: text)),
+              historyFrom: _inlineEditOriginalNode,
+            );
+      } else if (node.payload is MindMapPayload) {
+        final payload = node.payload as MindMapPayload;
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(
+              node.copyWith(payload: payload.copyWith(text: text)),
+              historyFrom: _inlineEditOriginalNode,
+            );
+        _reflowMindMap();
+      } else if (node.payload is MindMapNodePayload) {
+        final payload = node.payload as MindMapNodePayload;
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(
+              node.copyWith(payload: payload.copyWith(text: text)),
+              historyFrom: _inlineEditOriginalNode,
+            );
+      } else if (node.payload is FlipCardPayload) {
+        final payload = node.payload as FlipCardPayload;
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(
+              node.copyWith(
+                payload: payload.isFlipped
+                    ? payload.copyWith(backText: text)
+                    : payload.copyWith(frontText: text),
+              ),
               historyFrom: _inlineEditOriginalNode,
             );
       } else if (node.payload is TextPayload) {
@@ -11771,45 +18282,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 .toList();
           }
 
-          // Auto-resize node width / height according to text if sizeMode is auto
-          double newWidth = node.width;
-          double newHeight = node.height;
-
-          if (payload.sizeMode == TextSizeMode.autoWidth ||
-              payload.sizeMode == TextSizeMode.autoHeight) {
-            final textSpan = TextSpan(
-              text: text,
-              style: TextStyle(
-                fontSize: payload.fontSize,
-                fontWeight: payload.fontWeight,
-                height: payload.lineHeight,
-                letterSpacing: payload.letterSpacing,
-              ),
-            );
-            final tp = TextPainter(
-              text: textSpan,
-              textAlign: payload.textAlign,
-              textDirection: TextDirection.ltr,
-            );
-            final double pad = payload.backgroundColor != null
-                ? payload.backgroundPadding * 2
-                : 16.0;
-            if (payload.sizeMode == TextSizeMode.autoWidth) {
-              tp.layout(maxWidth: double.infinity);
-              newWidth = math.max(60.0, tp.width + pad);
-              newHeight = math.max(30.0, tp.height + pad);
-            } else if (payload.sizeMode == TextSizeMode.autoHeight) {
-              tp.layout(maxWidth: math.max(10.0, node.width - pad));
-              newHeight = math.max(30.0, tp.height + pad);
-            }
-          }
+          final size = _measureTextNodeSize(node, payload, text);
 
           ref
               .read(documentNodesProvider.notifier)
               .updateNode(
                 node.copyWith(
-                  width: newWidth,
-                  height: newHeight,
+                  width: size.width,
+                  height: size.height,
                   payload: payload.copyWith(text: text, blocks: updatedBlocks),
                 ),
                 historyFrom: _inlineEditOriginalNode,
@@ -11958,6 +18438,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       final hit = CanvasHitTester.hitTest(
         ref.read(documentNodesProvider),
         worldPos,
+        zoom: ref.read(viewportProvider).zoom,
       );
       _showAddCommentEditor(worldPos, hit?.id);
       ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
@@ -11966,7 +18447,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
     if (activeTool == CanvasTool.annotate) {
       final nodes = ref.read(documentNodesProvider);
-      final hit = CanvasHitTester.hitTest(nodes, worldPos);
+      final hit = CanvasHitTester.hitTest(
+        nodes,
+        worldPos,
+        zoom: ref.read(viewportProvider).zoom,
+      );
       if (hit != null) {
         final local = Offset(worldPos.dx - hit.x, worldPos.dy - hit.y);
 
@@ -12025,6 +18510,43 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
 
     if (activeTool == CanvasTool.select) {
+      if (!_collaborationReadOnly) {
+        final selectedIds = ref.read(selectionProvider);
+        if (selectedIds.length == 1) {
+          final nodes = ref.read(documentNodesProvider);
+          final selectedNode = nodes
+              .where((node) => node.id == selectedIds.first)
+              .firstOrNull;
+          if (selectedNode != null &&
+              selectedNode.visible &&
+              !selectedNode.locked &&
+              ConnectorQuickCreateEngine.supportsQuickCreate(selectedNode)) {
+            final zoom = ref.read(viewportProvider).zoom;
+            final safeZoom = zoom.isFinite && zoom > 0 ? zoom : 1.0;
+            final hitAnchor = ConnectorQuickCreateEngine.hitTestHandle(
+              selectedNode,
+              worldPos,
+              offset: 28.0 / safeZoom,
+              hitRadius: 14.0 / safeZoom,
+            );
+            if (hitAnchor != null) {
+              final nextZ = nodes.isEmpty
+                  ? 0
+                  : nodes.map((n) => n.zIndex).reduce(math.max) + 1;
+              final created = ConnectorQuickCreateEngine.buildConnectedNode(
+                source: selectedNode,
+                direction: hitAnchor,
+                nextZIndex: nextZ,
+              );
+              ref.read(documentNodesProvider.notifier).addNode(created.node);
+              ref.read(documentEdgesProvider.notifier).addEdge(created.edge);
+              ref.read(selectionProvider.notifier).select(created.node.id);
+              return;
+            }
+          }
+        }
+      }
+      final extendSelection = _isControlPressed;
       final hit = _hitTestForSelection(worldPos);
       if (hit != null) {
         // Interactive Toggle for Column Container Cards
@@ -12119,8 +18641,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           final colCount = math.max(1, payload.columns.length);
           final colWidth = hit.width / colCount;
 
-          if (localY >= 28.0) {
-            final rowIndex = ((localY - 28.0) / 24.0).floor();
+          final tableHeaderOffset =
+              (payload.name.trim().isNotEmpty ? 24.0 : 0.0) + 28.0;
+          if (localY >= tableHeaderOffset) {
+            final rowIndex = ((localY - tableHeaderOffset) / 24.0).floor();
             final colIndex = (localX / colWidth).floor();
             if (rowIndex >= 0 &&
                 rowIndex < payload.rows.length &&
@@ -12152,6 +18676,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           }
         }
 
+        // Interactive "Open ↗" footer action for Nested Board
+        if (hit.type == NodeType.nestedBoard &&
+            hit.payload is NestedBoardPayload &&
+            !hit.locked &&
+            !_collaborationReadOnly) {
+          final localX = worldPos.dx - hit.x;
+          final localY = worldPos.dy - hit.y;
+          if (localX >= hit.width - 68 && localY >= hit.height - 28) {
+            _applyClickSelection(hit.id, extendSelection: extendSelection);
+            _openNestedBoardEditor(hit);
+            return;
+          }
+        }
+
         // Interactive Pin Click on any node in Select Tool mode
         final currentPins =
             hit.type == NodeType.annotatedImage &&
@@ -12169,13 +18707,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             // Check click either on target dot or on outside badge
             if ((targetPoint - local).distance <= 16.0 ||
                 (outsideBadgePos - local).distance <= 20.0) {
-              ref.read(selectionProvider.notifier).select(hit.id);
+              _applyClickSelection(hit.id, extendSelection: extendSelection);
               _showAnnotationPinEditor(hit, i);
               return;
             }
           }
         }
-        ref.read(selectionProvider.notifier).select(hit.id);
+        _applyClickSelection(hit.id, extendSelection: extendSelection);
       } else {
         // Check if user tapped on a Smart Connector Edge
         final edges = ref.read(documentEdgesProvider);
@@ -12190,8 +18728,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         );
 
         if (edgeHit != null) {
-          ref.read(selectionProvider.notifier).select(edgeHit.id);
-        } else {
+          _applyClickSelection(edgeHit.id, extendSelection: extendSelection);
+        } else if (!extendSelection) {
           ref.read(selectionProvider.notifier).clear();
         }
       }
@@ -12199,6 +18737,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       final hit = CanvasHitTester.hitTest(
         ref.read(documentNodesProvider),
         worldPos,
+        zoom: ref.read(viewportProvider).zoom,
       );
       if (hit != null) {
         if (_connectorSourceNodeId == null) {
@@ -12211,6 +18750,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             id: const Uuid().v4(),
             sourceNodeId: _connectorSourceNodeId!,
             targetNodeId: hit.id,
+            strokeColor: CanvasBlueprintDefaults.ink,
           );
           ref.read(documentEdgesProvider.notifier).addEdge(edge);
           setState(() {
@@ -12236,12 +18776,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         activeTool == CanvasTool.nestedBoard ||
         activeTool == CanvasTool.tableGrid ||
         activeTool == CanvasTool.todoList ||
+        activeTool == CanvasTool.matrix2x2 ||
+        activeTool == CanvasTool.timeline ||
+        activeTool == CanvasTool.poll ||
+        activeTool == CanvasTool.alignmentScale ||
+        activeTool == CanvasTool.spinnerWheel ||
+        activeTool == CanvasTool.aiFlowNode ||
         activeTool == CanvasTool.document ||
         activeTool == CanvasTool.mermaid ||
         activeTool == CanvasTool.chart ||
+        activeTool == CanvasTool.mathNode ||
+        activeTool == CanvasTool.colorSwatch ||
         activeTool == CanvasTool.diagramShape) {
       _spawnNodeAt(activeTool, worldPos);
-      ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+      _maybeReturnToSelectTool();
+    } else if (activeTool == CanvasTool.eraser && !_collaborationReadOnly) {
+      final hit = CanvasHitTester.hitTest(
+        ref.read(documentNodesProvider),
+        worldPos,
+        zoom: ref.read(viewportProvider).zoom,
+      );
+      if (hit != null && !hit.locked && hit.type != NodeType.frame) {
+        ref.read(documentNodesProvider.notifier).deleteNodes([hit.id]);
+      }
+    } else if (activeTool == CanvasTool.zoom) {
+      final factor = _altPressed ? 0.72 : 1.35;
+      ref.read(viewportProvider.notifier).zoomBy(factor, details.localPosition);
     }
   }
 
@@ -12275,7 +18835,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       y: minY,
       width: (maxX - minX).clamp(10.0, double.infinity),
       height: (maxY - minY).clamp(10.0, double.infinity),
-      payload: VectorPathPayload(points: localPoints, isClosed: isClosed),
+      payload: VectorPathPayload(
+        points: localPoints,
+        isClosed: isClosed,
+        fill: _canvasObjectDefaults.vectorFill,
+        stroke: _canvasObjectDefaults.shapeStroke,
+      ),
     );
 
     ref.read(documentNodesProvider.notifier).addNode(penNode);
@@ -12306,6 +18871,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     final comment = CanvasComment(
       id: const Uuid().v4(),
       feedbackThreadId: anchor.feedbackThreadKey,
+      nodeOffsetX: anchor.nodeOffsetX,
+      nodeOffsetY: anchor.nodeOffsetY,
       nodeId: anchor.nodeId,
       authorId: _localUserId,
       authorName: _effectiveCollaborationDisplayName(),
@@ -12401,7 +18968,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                   UiButton(
                     onPressed: () => Navigator.of(dialogContext).pop(true),
                     variant: UiButtonVariant.destructive,
-                    prefix: const Icon(Icons.delete_outline_rounded, size: 15),
+                    prefix: const Icon(LucideIcons.delete, size: 15),
                     child: const Text('Hapus'),
                   ),
                 ],
@@ -12512,7 +19079,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                   UiButton(
                     onPressed: () => Navigator.of(dialogContext).pop(true),
                     variant: UiButtonVariant.destructive,
-                    prefix: const Icon(Icons.delete_outline_rounded, size: 15),
+                    prefix: const Icon(LucideIcons.delete, size: 15),
                     child: const Text('Hapus'),
                   ),
                 ],
@@ -12582,11 +19149,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
   }
 
   void _showAddCommentEditor(Offset worldPos, String? nodeId) {
+    final anchorNode = nodeId == null
+        ? null
+        : ref
+              .read(documentNodesProvider)
+              .where((node) => node.id == nodeId)
+              .firstOrNull;
+    final nodeOffset = anchorNode == null
+        ? null
+        : CanvasNodeHitGeometry.toLocal(anchorNode, worldPos);
     if (!_collaborationCanComment) return;
     final commentId = const Uuid().v4();
     final comment = CanvasComment(
       id: commentId,
       feedbackThreadId: commentId,
+      nodeOffsetX: nodeOffset?.dx,
+      nodeOffsetY: nodeOffset?.dy,
       nodeId: nodeId,
       authorId: _localUserId,
       authorName: _effectiveCollaborationDisplayName(),
@@ -12665,11 +19243,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
   }
 
-  void _pasteClipboard() {
-    if (_clipboardNodes.isEmpty) return;
+  void _pasteClipboard({Offset? targetWorldCenter}) {
+    if (_collaborationReadOnly || _clipboardNodes.isEmpty) return;
 
-    final offset = 24.0 * _pasteCount;
-    _pasteCount++;
+    final Offset pasteDelta;
+    if (targetWorldCenter != null) {
+      var minX = _clipboardNodes.first.x;
+      var minY = _clipboardNodes.first.y;
+      var maxX = _clipboardNodes.first.x + _clipboardNodes.first.width;
+      var maxY = _clipboardNodes.first.y + _clipboardNodes.first.height;
+      for (final node in _clipboardNodes.skip(1)) {
+        minX = math.min(minX, node.x);
+        minY = math.min(minY, node.y);
+        maxX = math.max(maxX, node.x + node.width);
+        maxY = math.max(maxY, node.y + node.height);
+      }
+      final sourceCenter = Offset((minX + maxX) / 2, (minY + maxY) / 2);
+      pasteDelta = targetWorldCenter - sourceCenter;
+    } else {
+      final offset = 24.0 * _pasteCount;
+      _pasteCount++;
+      pasteDelta = Offset(offset, offset);
+    }
+
     final idMap = <String, String>{};
     final baseZ = ref.read(documentNodesProvider).length;
     final newNodes = <CanvasNode>[];
@@ -12681,8 +19277,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       newNodes.add(
         src.copyWith(
           id: newId,
-          x: src.x + offset,
-          y: src.y + offset,
+          x: src.x + pasteDelta.dx,
+          y: src.y + pasteDelta.dy,
           zIndex: baseZ + i,
           payload: src.payload.clone(),
         ),
@@ -12704,14 +19300,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         id: const Uuid().v4(),
         sourceNodeId: sourceId,
         sourcePoint: sourceId == null
-            ? _shiftClipboardPoint(edge.sourcePoint, offset)
+            ? _shiftClipboardPoint(edge.sourcePoint, pasteDelta)
             : null,
         targetNodeId: targetId,
         targetPoint: targetId == null
-            ? _shiftClipboardPoint(edge.targetPoint, offset)
+            ? _shiftClipboardPoint(edge.targetPoint, pasteDelta)
             : null,
         waypoints: edge.waypoints
-            .map((point) => point + Offset(offset, offset))
+            .map((point) => point + pasteDelta)
             .toList(growable: false),
       );
       if (newEdge.sourceNodeId != null || newEdge.sourcePoint != null) {
@@ -12728,8 +19324,75 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     ]);
   }
 
-  Offset? _shiftClipboardPoint(Offset? point, double offset) {
-    return point == null ? null : point + Offset(offset, offset);
+  Offset? _shiftClipboardPoint(Offset? point, Offset delta) {
+    return point == null ? null : point + delta;
+  }
+
+  StickyStackPayload _newStickyStackPayload() => StickyStackPayload(
+    items: List.generate(
+      5,
+      (_) => StickyStackItem(id: const Uuid().v4(), text: ''),
+    ),
+  );
+
+  void _placeDrawingPaperAt(Offset worldPosition) {
+    if (_collaborationReadOnly) return;
+
+    final preset = _selectedDrawingPaperPreset;
+    final payload = DrawingPaperPayload(
+      presetName: preset.name,
+      dpi: preset.defaultDpi,
+      pixelWidth: preset.pixelWidth.toDouble(),
+      pixelHeight: preset.pixelHeight.toDouble(),
+      paperColor: Colors.white,
+    );
+    const targetWidth = 400.0;
+    final targetHeight = targetWidth * payload.pixelHeight / payload.pixelWidth;
+    final paperNode = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.drawingPaper,
+      x: worldPosition.dx - targetWidth / 2,
+      y: worldPosition.dy - targetHeight / 2,
+      width: targetWidth,
+      height: targetHeight,
+      payload: payload,
+    );
+
+    ref.read(documentNodesProvider.notifier).addNode(paperNode);
+    ref.read(selectionProvider.notifier).select(paperNode.id);
+    ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+  }
+
+  double _fitDefaultTextFontSize(double width, double height) {
+    final availableWidth = width.isFinite ? math.max(1.0, width - 16.0) : 144.0;
+    final availableHeight = height.isFinite
+        ? math.max(1.0, height - 16.0)
+        : 24.0;
+    var minFontSize = 6.0;
+    var maxFontSize = 200.0;
+
+    for (var attempt = 0; attempt < 18; attempt++) {
+      final candidate = (minFontSize + maxFontSize) / 2;
+      final textPainter = TextPainter(
+        text: TextSpan(
+          text: 'Hello Canvas',
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: candidate,
+            height: 1.2,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: availableWidth);
+
+      if (textPainter.height <= availableHeight) {
+        minFontSize = candidate;
+      } else {
+        maxFontSize = candidate;
+      }
+    }
+
+    return minFontSize;
   }
 
   Future<void> _spawnNodeAt(CanvasTool tool, Offset pos) async {
@@ -12762,8 +19425,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             diagramShapeId: shape.id,
             cornerRadius: shape.defaultCornerRadius,
             label: '',
-            fill: const Color(0xFF334155),
-            stroke: const Color(0xFF94A3B8),
+            fill: _canvasObjectDefaults.shapeFill,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -12776,9 +19441,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: pos.dy - 120,
           width: 360,
           height: 240,
-          payload: ChartPayload(
-            title: '${chartType.name.toUpperCase()} CHART',
-            chartType: chartType,
+          payload: _defaultChartPayload(chartType),
+        );
+        break;
+      case CanvasTool.mindMap:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.mindMapNode,
+          x:
+              pos.dx -
+              diagrams_mind_map.MindMapLayoutEngine.defaultRootWidth / 2,
+          y:
+              pos.dy -
+              diagrams_mind_map.MindMapLayoutEngine.defaultRootHeight / 2,
+          width: diagrams_mind_map.MindMapLayoutEngine.defaultRootWidth,
+          height: diagrams_mind_map.MindMapLayoutEngine.defaultRootHeight,
+          payload: MindMapNodePayload(
+            text: 'Central Topic',
+            depth: 0,
+            side: MindMapSide.root,
           ),
         );
         break;
@@ -12790,7 +19471,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: pos.dy - 40,
           width: 120,
           height: 80,
-          payload: ShapePayload(),
+          payload: ShapePayload(
+            fill: _canvasObjectDefaults.shapeFill,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
+          ),
         );
         break;
       case CanvasTool.ellipse:
@@ -12802,8 +19488,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: 100,
           height: 100,
           payload: ShapePayload(
-            fill: const Color(0xFF10B981),
-            stroke: const Color(0xFF34D399),
+            fill: _canvasObjectDefaults.shapeFillElevated,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -12816,8 +19504,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: 120,
           height: 90,
           payload: ShapePayload(
-            fill: const Color(0xFFD97706),
-            stroke: const Color(0xFFFBBF24),
+            fill: _canvasObjectDefaults.shapeFillElevated,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -12830,8 +19520,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: 100,
           height: 120,
           payload: ShapePayload(
-            fill: const Color(0xFF2563EB),
-            stroke: const Color(0xFF60A5FA),
+            fill: _canvasObjectDefaults.shapeFill,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -12844,8 +19536,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: 130,
           height: 80,
           payload: ShapePayload(
-            fill: const Color(0xFF10B981),
-            stroke: const Color(0xFF34D399),
+            fill: _canvasObjectDefaults.shapeFillElevated,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -12858,8 +19552,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: 120,
           height: 0,
           payload: ShapePayload(
-            strokeWidth: 2.5,
-            stroke: const Color(0xFFF97316),
+            strokeWidth: 2.2,
+            stroke: _canvasObjectDefaults.ink,
+            labelColor: _canvasObjectDefaults.ink,
           ),
         );
         break;
@@ -12872,8 +19567,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: 120,
           height: 0,
           payload: ShapePayload(
-            strokeWidth: 2.5,
-            stroke: const Color(0xFFF97316),
+            strokeWidth: 2.2,
+            stroke: _canvasObjectDefaults.ink,
+            labelColor: _canvasObjectDefaults.ink,
           ),
         );
         break;
@@ -12885,7 +19581,136 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: pos.dy - 70,
           width: 140,
           height: 140,
-          payload: StickyNotePayload(),
+          payload: StickyNotePayload(
+            backgroundColor: _canvasObjectDefaults.stickyNoteBackground,
+            textColor: _canvasObjectDefaults.stickyNoteText,
+          ),
+        );
+        break;
+      case CanvasTool.stickyStack:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.stickyStack,
+          x: pos.dx - 90,
+          y: pos.dy - 60,
+          width: 180,
+          height: 120,
+          payload: _newStickyStackPayload(),
+        );
+        break;
+      case CanvasTool.codeBlock:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.codeBlock,
+          x: pos.dx - 180,
+          y: pos.dy - 110,
+          width: 360,
+          height: 220,
+          payload: CodeBlockPayload(
+            code: "void main() {\n  print('Hello Varian');\n}",
+          ),
+        );
+        break;
+      case CanvasTool.flipCard:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.flipCard,
+          x: pos.dx - 110,
+          y: pos.dy - 80,
+          width: 220,
+          height: 160,
+          payload: FlipCardPayload(),
+        );
+        break;
+      case CanvasTool.actionButton:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.actionButton,
+          x: pos.dx - 90,
+          y: pos.dy - 24,
+          width: 180,
+          height: 48,
+          payload: ActionButtonPayload(),
+        );
+        break;
+      case CanvasTool.matrix2x2:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.matrix2x2,
+          x: pos.dx - 280,
+          y: pos.dy - 220,
+          width: 560,
+          height: 440,
+          payload: Matrix2x2Payload(),
+        );
+        break;
+      case CanvasTool.timeline:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.timeline,
+          x: pos.dx - 320,
+          y: pos.dy - 160,
+          width: 640,
+          height: 320,
+          payload: TimelinePayload(items: TimelinePayload.starterItems()),
+        );
+        break;
+      case CanvasTool.poll:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.poll,
+          x: pos.dx - 170,
+          y: pos.dy - 130,
+          width: 340,
+          height: 260,
+          payload: PollPayload(),
+        );
+        break;
+      case CanvasTool.alignmentScale:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.alignmentScale,
+          x: pos.dx - 210,
+          y: pos.dy - 90,
+          width: 420,
+          height: 180,
+          payload: AlignmentScalePayload(),
+        );
+        break;
+      case CanvasTool.spinnerWheel:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.spinnerWheel,
+          x: pos.dx - 160,
+          y: pos.dy - 180,
+          width: 320,
+          height: 360,
+          payload: SpinnerWheelPayload(),
+        );
+        break;
+      case CanvasTool.aiFlowNode:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.aiFlowNode,
+          x: pos.dx - 160,
+          y: pos.dy - 100,
+          width: 320,
+          height: 200,
+          payload: AiFlowNodePayload(),
+        );
+      case CanvasTool.mathNode:
+        final mathPayload = MathNodePayload.formula();
+        const mathWidth = 340.0;
+        const mathHeight = 120.0;
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.mathNode,
+          x: pos.dx - mathWidth / 2,
+          y: pos.dy - mathHeight / 2,
+          width: mathWidth,
+          height: mathHeight,
+          name: 'Math Formula',
+          payload: mathPayload,
         );
         break;
       case CanvasTool.text:
@@ -12896,7 +19721,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: pos.dy - 15,
           width: 160,
           height: 40,
-          payload: TextPayload(),
+          payload: TextPayload(
+            color: _canvasObjectDefaults.ink,
+            fontSize: _fitDefaultTextFontSize(160, 40),
+            sizeMode: TextSizeMode.autoHeight,
+          ),
         );
         break;
       case CanvasTool.frame:
@@ -12907,7 +19736,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: pos.dy - 100,
           width: 300,
           height: 200,
-          payload: FramePayload(),
+          payload: FramePayload(
+            background: _canvasObjectDefaults.frameBackground,
+            borderColor: _canvasObjectDefaults.frameBorder,
+          ),
         );
         break;
       case CanvasTool.component:
@@ -12922,6 +19754,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             masterComponentId: id,
             componentName: 'Primary Button',
             isMaster: true,
+            themeColor: _canvasObjectDefaults.ink,
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            borderColor: _canvasObjectDefaults.ink,
           ),
         );
         break;
@@ -12949,6 +19784,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
               ),
             ],
             isClosed: true,
+            fill: _canvasObjectDefaults.vectorFill,
+            stroke: _canvasObjectDefaults.shapeStroke,
           ),
         );
         break;
@@ -12977,84 +19814,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         newNode = preparedModel.node;
         break;
       case CanvasTool.fileCard:
-        final generation = ++_artifactOperationGeneration;
-        final projectId = widget.projectId;
-        final accountId = ref.read(supabaseSyncServiceProvider).currentUserId;
-        final filePicker = AssetService(ref.read(supabaseSyncServiceProvider));
-        final fileResult =
-            await (widget.services.pickAnyFile?.call(projectId: projectId) ??
-                filePicker.pickAnyFile(projectId: projectId));
-        if (!_isArtifactOperationCurrent(
-              generation: generation,
-              projectId: projectId,
-              accountId: accountId,
-            ) ||
-            fileResult == null) {
-          return;
-        }
-        final fileName = fileResult.name;
-        final ext = fileResult.fileExt;
-        final sizeStr = fileResult.formattedSize;
-        final bytes = fileResult.bytes;
-        final savedFile = bytes == null || bytes.isEmpty
-            ? null
-            : await _fileArtifactStore.save(bytes, fileName: fileName);
-        if (!_isArtifactOperationCurrent(
-          generation: generation,
-          projectId: projectId,
-          accountId: accountId,
-        )) {
-          return;
-        }
-        final artifactReference = validFileArtifactReference(
-          savedFile?.reference,
-        );
-        if (!mounted) return;
-        if (artifactReference == null) {
-          showUiToast(
-            context,
-            'The file could not be stored in owned artifact storage.',
-            variant: UiToastVariant.error,
-          );
-          return;
-        }
-        final asset = buildDocumentAsset(
-          id: id,
-          kind: DocumentAssetKind.document,
-          name: fileName,
-          mimeType: fileResult.detectedMimeType,
-          artifactReference: artifactReference,
-          storagePath: null,
-          declaredSize: fileResult.size,
-          bytes: bytes,
-        );
-        if (asset == null) {
-          if (!mounted) return;
-          showUiToast(
-            context,
-            'The file could not be registered in the asset manifest.',
-            variant: UiToastVariant.error,
-          );
-          return;
-        }
-        pendingAsset = asset;
-        pendingArtifactGeneration = generation;
-        pendingArtifactProjectId = projectId;
-        pendingArtifactAccountId = accountId;
-
         newNode = CanvasNode(
           id: id,
           type: NodeType.fileCard,
-          x: pos.dx - 120,
-          y: pos.dy - 35,
-          width: 240,
-          height: 70,
+          x: pos.dx - 160,
+          y: pos.dy - 95,
+          width: 320,
+          height: 190,
           payload: FilePayload(
-            fileName: fileName,
-            fileExtension: ext,
-            fileSizeText: sizeStr,
-            assetId: id,
-            artifactReference: artifactReference,
+            fileName: '',
+            fileExtension: '',
+            fileSizeText: '',
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            borderColor: _canvasObjectDefaults.ink,
           ),
         );
         break;
@@ -13121,11 +19893,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: pos.dy - 70,
           width: 120,
           height: 140,
-          payload: ColorSwatchPayload(
-            label: 'Industrial Orange',
-            color: const Color(0xFFF97316),
-            colorHex: '#F97316',
-          ),
+          payload: _buildColorSwatchPayloadAt(pos),
         );
         break;
       case CanvasTool.document:
@@ -13136,7 +19904,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: pos.dy - 100,
           width: 280,
           height: 200,
-          payload: DocumentPayload(),
+          payload: DocumentPayload(
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            borderColor: _canvasObjectDefaults.ink,
+          ),
         );
         break;
       case CanvasTool.embed:
@@ -13180,9 +19951,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 Offset(210, 90),
               ],
             ],
-            strokeColor: const Color(0xFFF59E0B),
-            strokeWidth: 2.5,
-            backgroundColor: const Color(0xFF1E2028),
+            strokeColor: _canvasObjectDefaults.ink,
+            strokeWidth: 2.2,
+            backgroundColor: _canvasObjectDefaults.sketchCardBackground,
             cardPattern: 'dots',
             smoothCurves: true,
           ),
@@ -13198,7 +19969,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           height: 240,
           payload: ColumnPayload(
             headerTitle: 'Sprint Backlog',
-            headerColor: const Color(0xFFF97316),
+            headerColor: _canvasObjectDefaults.ink,
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            borderColor: _canvasObjectDefaults.ink,
             itemTitles: const [
               '1. Implement Canvas Engine',
               '2. Add Color Palette',
@@ -13217,7 +19990,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           height: 160,
           payload: NestedBoardPayload(
             boardName: 'Brand Strategy Board',
-            childNodeCount: 16,
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            borderColor: _canvasObjectDefaults.ink,
+            accentColor: _canvasObjectDefaults.ink,
           ),
         );
         break;
@@ -13236,6 +20011,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
               ['Vector Engine', '5 Days', 'Sarah'],
               ['Cloud Sync', '2 Days', 'Dev'],
             ],
+            headerBgColor: _canvasObjectDefaults.cardHeaderBackground,
+            headerTextColor: _canvasObjectDefaults.ink,
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            zebraColor: _canvasObjectDefaults.cardZebraBackground,
+            borderColor: _canvasObjectDefaults.inkMuted,
           ),
         );
         break;
@@ -13249,6 +20029,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           height: 160,
           payload: TodoListPayload(
             title: 'Design Review Checklist',
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            accentColor: _canvasObjectDefaults.ink,
+            borderColor: _canvasObjectDefaults.ink,
             items: [
               TodoItem(id: '1', text: 'Color contrast check', isDone: true),
               TodoItem(id: '2', text: 'Typography hierarchy', isDone: true),
@@ -13396,55 +20179,194 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         ref.read(documentNodesProvider.notifier).addNode(newNode);
       }
       ref.read(selectionProvider.notifier).select(newNode.id);
-      if (tool == CanvasTool.text || tool == CanvasTool.diagramShape) {
+      if (tool == CanvasTool.text ||
+          tool == CanvasTool.diagramShape ||
+          tool == CanvasTool.stickyNote) {
         _startInlineEdit(newNode, frameLabel: false);
+      } else if (tool == CanvasTool.mathNode) {
+        _startMathInlineEdit(newNode);
       } else if (tool == CanvasTool.mermaid) {
         unawaited(_openMermaidEditor(newNode));
       }
     }
   }
 
-  void _applyEraserAt(Offset worldPos, BrushConfig config) {
+  void _maybeReturnToSelectTool() {
+    if (!ref.read(isToolLockedProvider)) {
+      ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+    }
+  }
+
+  BrushConfig _effectiveHighlightConfig(BrushConfig base) {
+    final c = base.color.toARGB32();
+    const monochromeInks = {
+      0xFF000000,
+      0xFFFFFFFF,
+      0xFF0F172A,
+      0xFF1E293B,
+      0xFFE2E8F0,
+    };
+    final color = monochromeInks.contains(c)
+        ? const Color(0xFFFACC15)
+        : base.color;
+    return base.copyWith(
+      brushType: BrushType.highlighter,
+      color: color,
+      strokeWidth: math.max(base.strokeWidth, 16.0),
+      opacity: 0.42,
+      smoothCurves: true,
+    );
+  }
+
+  void _appendLaserPoint(Offset worldPos) {
+    final now = DateTime.now();
+    _laserTrail.add((worldPos: worldPos, time: now));
+    _laserPruneTimer ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+      if (!mounted) {
+        _laserPruneTimer?.cancel();
+        _laserPruneTimer = null;
+        return;
+      }
+      final cutoff = DateTime.now().subtract(
+        const Duration(milliseconds: 1200),
+      );
+      final before = _laserTrail.length;
+      _laserTrail.removeWhere((p) => p.time.isBefore(cutoff));
+      if (_laserTrail.isEmpty) {
+        _laserPruneTimer?.cancel();
+        _laserPruneTimer = null;
+      }
+      if (before != _laserTrail.length || _laserTrail.isNotEmpty) {
+        setState(() {});
+      }
+    });
+    setState(() {});
+  }
+
+  void _markAndEraseAtSegment(Offset fromWorld, Offset toWorld) {
+    final eraserConfig = ref
+        .read(activeBrushConfigProvider)
+        .copyWith(brushType: BrushType.eraser, strokeWidth: 18.0);
+    _applyEraserSegment(fromWorld, toWorld, eraserConfig);
+    final zoom = ref.read(viewportProvider).zoom;
+    final safeZoom = zoom > 0 ? zoom : 1.0;
+    final segmentRect = Rect.fromPoints(
+      fromWorld,
+      toWorld,
+    ).inflate(9.0 / safeZoom);
     final nodes = ref.read(documentNodesProvider);
-    final eraserRadius = config.strokeWidth / 2.0;
+    for (final node in nodes) {
+      if (!node.visible ||
+          node.locked ||
+          node.type == NodeType.drawing ||
+          node.type == NodeType.frame) {
+        continue;
+      }
+      if (segmentRect.overlaps(node.bounds)) {
+        _eraserMarkedNodeIds.add(node.id);
+      }
+    }
+  }
+
+  void _zoomToWorldRect(Rect worldRect) {
+    final box = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final viewSize = box.size;
+    final targetZoom = math
+        .min(
+          viewSize.width / math.max(worldRect.width, 24.0),
+          viewSize.height / math.max(worldRect.height, 24.0),
+        )
+        .clamp(0.15, 4.0)
+        .toDouble();
+    final center = worldRect.center;
+    final nextX = viewSize.width / 2 - center.dx * targetZoom;
+    final nextY = viewSize.height / 2 - center.dy * targetZoom;
+    ref
+        .read(viewportProvider.notifier)
+        .setViewport(
+          canvas_model.Viewport(x: nextX, y: nextY, zoom: targetZoom),
+        );
+  }
+
+  void _applyEraserSegment(
+    Offset fromWorld,
+    Offset toWorld,
+    BrushConfig config,
+  ) {
+    final nodes = ref.read(documentNodesProvider);
+    final eraserRadius = math.max(1.0, config.strokeWidth / 2.0);
+    final notifier = ref.read(documentNodesProvider.notifier);
 
     if (config.eraserMode == EraserMode.stroke) {
       final toDeleteIds = <String>[];
       for (final node in nodes) {
-        if (BrushEraserEngine.intersectsDrawingNode(
+        if (BrushEraserEngine.intersectsSegment(
           node,
-          worldPos,
+          fromWorld,
+          toWorld,
           eraserRadius,
         )) {
           toDeleteIds.add(node.id);
         }
       }
       if (toDeleteIds.isNotEmpty) {
-        ref.read(documentNodesProvider.notifier).deleteNodes(toDeleteIds);
+        notifier.deleteNodes(toDeleteIds);
       }
     } else {
-      // Precise Partial/Pixel Cutout eraser mode
+      // Smooth interpolated partial/pixel cutout eraser mode with automatic
+      // cleanup of completely erased strokes.
+      final toDeleteIds = <String>[];
       for (final node in nodes) {
-        if (BrushEraserEngine.intersectsDrawingNode(
+        if (BrushEraserEngine.intersectsSegment(
           node,
-          worldPos,
+          fromWorld,
+          toWorld,
           eraserRadius,
         )) {
-          final updatedNode = BrushEraserEngine.applyCutout(
+          final updatedNode = BrushEraserEngine.applyCutoutSegment(
             node,
-            worldPos,
+            fromWorld,
+            toWorld,
             eraserRadius,
           );
-          if (updatedNode != null) {
-            ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
+          if (updatedNode == null) {
+            toDeleteIds.add(node.id);
+          } else if (!identical(updatedNode, node)) {
+            notifier.updateNode(updatedNode);
           }
+        }
+        if (toDeleteIds.isNotEmpty) {
+          notifier.deleteNodes(toDeleteIds);
         }
       }
     }
   }
 
+  ChartPayload _defaultChartPayload(ChartType chartType) {
+    final palette = chartPaletteForContext(context);
+    return ChartPayload(
+      title: '${chartTypeShortLabel(chartType)} Chart',
+      chartType: chartType,
+      colors: palette,
+      series: [
+        ChartSeries(
+          name: 'Series 1',
+          values: const [4, 7, 5, 9],
+          color: palette.first,
+        ),
+      ],
+    );
+  }
+
   bool _isShapeTool(CanvasTool tool) {
-    return tool == CanvasTool.rectangle ||
+    return tool == CanvasTool.todoList ||
+        tool == CanvasTool.tableGrid ||
+        tool == CanvasTool.columnContainer ||
+        tool == CanvasTool.nestedBoard ||
+        tool == CanvasTool.chart ||
+        tool == CanvasTool.mathNode ||
+        tool == CanvasTool.rectangle ||
         tool == CanvasTool.ellipse ||
         tool == CanvasTool.diamond ||
         tool == CanvasTool.cylinder ||
@@ -13452,10 +20374,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         tool == CanvasTool.line ||
         tool == CanvasTool.arrow ||
         tool == CanvasTool.stickyNote ||
+        tool == CanvasTool.stickyStack ||
+        tool == CanvasTool.codeBlock ||
+        tool == CanvasTool.flipCard ||
+        tool == CanvasTool.matrix2x2 ||
+        tool == CanvasTool.timeline ||
+        tool == CanvasTool.poll ||
+        tool == CanvasTool.alignmentScale ||
+        tool == CanvasTool.spinnerWheel ||
+        tool == CanvasTool.aiFlowNode ||
+        tool == CanvasTool.actionButton ||
+        tool == CanvasTool.colorSwatch ||
         tool == CanvasTool.text ||
         tool == CanvasTool.frame ||
         tool == CanvasTool.component ||
-        tool == CanvasTool.diagramShape;
+        tool == CanvasTool.todoList ||
+        tool == CanvasTool.tableGrid ||
+        tool == CanvasTool.columnContainer ||
+        tool == CanvasTool.nestedBoard ||
+        tool == CanvasTool.diagramShape ||
+        tool == CanvasTool.mindMap;
   }
 
   bool _startConnectorControlDrag(Offset worldPos, double zoom) {
@@ -13474,6 +20412,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         .where((candidate) => candidate.id == control.edgeId)
         .firstOrNull;
     if (edge == null) return false;
+    _connectorLabelDragStartTangentOffset = null;
+    _connectorLabelDragStartNormalOffset = null;
+    if (control.kind == ConnectorControlKind.label) {
+      final nodeMap = {for (final node in nodes) node.id: node};
+      final projection = ConnectorRouter.projectPointToEdgePath(
+        edge,
+        nodeMap,
+        worldPos,
+      );
+      if (projection != null) {
+        _connectorLabelDragStartTangentOffset =
+            projection.distanceAlong -
+            edge.normalizedLabelPosition * projection.pathLength;
+        _connectorLabelDragStartNormalOffset =
+            projection.signedNormalDistance - edge.labelNormalOffset;
+      }
+    }
     setState(() {
       _connectorEditEdgeId = edge.id;
       _connectorEditControl = control;
@@ -13487,31 +20442,79 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     return true;
   }
 
-  (String, AnchorPosition, Offset)? _nearestConnectorSnap(
+  ConnectorSnapTarget? _nearestConnectorSnap(
     CanvasEdge edge,
     Offset point, {
     required bool source,
     required double zoom,
   }) {
     final oppositeNodeId = source ? edge.targetNodeId : edge.sourceNodeId;
-    final radius = 20.0 / zoom.clamp(0.25, 4.0);
-    (String, AnchorPosition, Offset)? best;
-    var bestDistance = radius;
-    for (final node in ref.read(documentNodesProvider)) {
-      if (!node.visible || node.locked || node.id == oppositeNodeId) continue;
-      final candidate = ConnectorRouter.nearestAnchorWithin(
-        node,
-        point,
-        radius: radius,
-      );
-      if (candidate == null) continue;
-      final distance = (candidate.$2 - point).distance;
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = (node.id, candidate.$1, candidate.$2);
-      }
-    }
-    return best;
+    return ConnectorRouter.findSnapTarget(
+      ref.read(documentNodesProvider),
+      point,
+      excludeNodeId: oppositeNodeId,
+      zoom: zoom,
+    );
+  }
+
+  void _openEdgeLabelDialog(CanvasEdge edge) {
+    final controller = TextEditingController(text: edge.label ?? '');
+    showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => UiDialog(
+        semanticsLabel: 'Edit connector label',
+        builder: (context, style) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Connector Label', style: style.titleTextStyle),
+              const SizedBox(height: AppSpacing.md),
+              UiTextField(
+                controller: controller,
+                autofocus: true,
+                hint: 'Enter label...',
+                onSubmitted: (_) {
+                  final text = controller.text.trim();
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .updateEdge(
+                        edge.copyWith(label: text.isEmpty ? null : text),
+                      );
+                  Navigator.of(dialogContext).pop();
+                },
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  UiButton(
+                    variant: UiButtonVariant.ghost,
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  UiButton(
+                    variant: UiButtonVariant.primary,
+                    onPressed: () {
+                      final text = controller.text.trim();
+                      ref
+                          .read(documentNodesProvider.notifier)
+                          .updateEdge(
+                            edge.copyWith(label: text.isEmpty ? null : text),
+                          );
+                      Navigator.of(dialogContext).pop();
+                    },
+                    child: const Text('Save'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   CanvasEdge? _updateConnectorPreview(Offset worldPos) {
@@ -13534,24 +20537,46 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         );
         if (source) {
           next = snap == null
-              ? edge.copyWith(sourceNodeId: null, sourcePoint: worldPos)
+              ? edge.copyWith(
+                  sourceNodeId: null,
+                  sourceNormalizedAnchor: null,
+                  sourcePoint: worldPos,
+                )
               : edge.copyWith(
-                  sourceNodeId: snap.$1,
-                  sourceAnchor: snap.$2,
+                  sourceNodeId: snap.nodeId,
+                  sourceAnchor: snap.anchor,
+                  sourceNormalizedAnchor: snap.normalizedAnchor,
                   sourcePoint: null,
                 );
         } else {
           next = snap == null
-              ? edge.copyWith(targetNodeId: null, targetPoint: worldPos)
+              ? edge.copyWith(
+                  targetNodeId: null,
+                  targetNormalizedAnchor: null,
+                  targetPoint: worldPos,
+                )
               : edge.copyWith(
-                  targetNodeId: snap.$1,
-                  targetAnchor: snap.$2,
+                  targetNodeId: snap.nodeId,
+                  targetAnchor: snap.anchor,
+                  targetNormalizedAnchor: snap.normalizedAnchor,
                   targetPoint: null,
                 );
         }
         setState(() {
-          _connectorSnapNodeId = snap?.$1;
-          _connectorSnapPoint = snap?.$3;
+          _connectorSnapNodeId = snap?.nodeId;
+          _connectorSnapPoint = snap?.snapPoint;
+        });
+        break;
+      case ConnectorControlKind.midpoint:
+        next = edge.copyWith(
+          waypoints: [worldPos],
+          routing: edge.routing == ConnectorRouting.straight
+              ? ConnectorRouting.curved
+              : edge.routing,
+        );
+        setState(() {
+          _connectorSnapNodeId = null;
+          _connectorSnapPoint = null;
         });
         break;
       case ConnectorControlKind.waypoint:
@@ -13602,10 +20627,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         });
         break;
       case ConnectorControlKind.label:
-        final route = ConnectorRouter.routePointsForEdge(edge, nodeMap);
-        if (route.length < 2) return null;
+        final projection = ConnectorRouter.projectPointToEdgePath(
+          edge,
+          nodeMap,
+          worldPos,
+        );
+        if (projection == null || projection.pathLength <= 0) return null;
+        final tangentialOffset =
+            _connectorLabelDragStartTangentOffset ??
+            projection.distanceAlong -
+                edge.normalizedLabelPosition * projection.pathLength;
+        final normalGrabOffset =
+            _connectorLabelDragStartNormalOffset ??
+            projection.signedNormalDistance - edge.labelNormalOffset;
         next = edge.copyWith(
-          labelPosition: ConnectorRouter.routeFractionForPoint(route, worldPos),
+          labelPosition:
+              ((projection.distanceAlong - tangentialOffset) /
+                      projection.pathLength)
+                  .clamp(0.0, 1.0)
+                  .toDouble(),
+          labelNormalOffset: projection.signedNormalDistance - normalGrabOffset,
         );
         setState(() {
           _connectorSnapNodeId = null;
@@ -13630,6 +20671,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       _connectorEditPreview = null;
       _connectorEditLastWorldPosition = null;
       _connectorSnapNodeId = null;
+      _connectorLabelDragStartTangentOffset = null;
+      _connectorLabelDragStartNormalOffset = null;
       _connectorSnapPoint = null;
     });
   }
@@ -13749,13 +20792,76 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       }
     }
 
-    if (activeTool == CanvasTool.brush) {
-      final brushConfig = ref.read(activeBrushConfigProvider);
+    if (activeTool == CanvasTool.select && !_collaborationReadOnly) {
+      final nodes = ref.read(documentNodesProvider);
+      final hit = _pointerDownSelectionNodeId == null
+          ? CanvasHitTester.hitTest(
+              nodes,
+              worldPos,
+              additionalHitTest: _hitTestTextPathLabel,
+              zoom: ref.read(viewportProvider).zoom,
+            )
+          : nodes
+                .where((node) => node.id == _pointerDownSelectionNodeId)
+                .firstOrNull;
+      if (hit != null &&
+          !hit.locked &&
+          hit.type == NodeType.stickyStack &&
+          hit.payload is StickyStackPayload &&
+          !(hit.payload as StickyStackPayload).isEmpty) {
+        final pointerPosition = _lastCanvasPointerLocalPosition;
+        _stickyStackDragNodeId = hit.id;
+        _stickyStackDragStartWorld = worldPos;
+        _stickyStackDragWorldPosition = pointerPosition == null
+            ? worldPos
+            : ref.read(viewportProvider.notifier).toWorld(pointerPosition);
+        _isDraggingNodes = false;
+        ref.read(selectionProvider.notifier).select(hit.id);
+        return;
+      }
+    }
+
+    if (_collaborationReadOnly) return;
+    if (activeTool == CanvasTool.brush || activeTool == CanvasTool.highlight) {
+      final brushConfig = activeTool == CanvasTool.highlight
+          ? _effectiveHighlightConfig(ref.read(activeBrushConfigProvider))
+          : ref.read(activeBrushConfigProvider);
       if (brushConfig.brushType == BrushType.eraser) {
-        _applyEraserAt(worldPos, brushConfig);
+        ref
+            .read(documentNodesProvider.notifier)
+            .beginTransaction(name: 'Erase drawing');
+        _lastEraserWorldPos = worldPos;
+        _applyEraserSegment(worldPos, worldPos, brushConfig);
       }
       setState(() {
         _activeBrushStroke = [worldPos];
+      });
+      return;
+    }
+
+    if (activeTool == CanvasTool.eraser) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .beginTransaction(name: 'Erase canvas items');
+      _lastEraserWorldPos = worldPos;
+      _eraserMarkedNodeIds.clear();
+      _eraserTrail
+        ..clear()
+        ..add(worldPos);
+      _markAndEraseAtSegment(worldPos, worldPos);
+      setState(() {});
+      return;
+    }
+
+    if (activeTool == CanvasTool.laser) {
+      _appendLaserPoint(worldPos);
+      return;
+    }
+
+    if (activeTool == CanvasTool.zoom) {
+      setState(() {
+        _zoomDragStart = worldPos;
+        _zoomMarqueeRect = Rect.fromPoints(worldPos, worldPos);
       });
       return;
     }
@@ -13794,7 +20900,54 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
 
     if (_isShapeTool(activeTool)) {
-      _shapeDragStart = worldPos;
+      final anchorWorld = _pointerDownLocalPosition != null
+          ? ref
+                .read(viewportProvider.notifier)
+                .toWorld(_pointerDownLocalPosition!)
+          : worldPos;
+      if (activeTool == CanvasTool.arrow) {
+        final zoom = ref.read(viewportProvider).zoom;
+        final startSnap = ConnectorRouter.findSnapTarget(
+          ref.read(documentNodesProvider),
+          anchorWorld,
+          zoom: zoom,
+        );
+        final effectiveStart = startSnap?.snapPoint ?? anchorWorld;
+        final endSnap = ConnectorRouter.findSnapTarget(
+          ref.read(documentNodesProvider),
+          worldPos,
+          excludeNodeId: startSnap?.nodeId,
+          zoom: zoom,
+        );
+        final effectiveEnd = endSnap?.snapPoint ?? worldPos;
+        _shapeDragStart = effectiveStart;
+        setState(() {
+          _arrowCreationStartSnap = startSnap;
+          _arrowCreationEndSnap = endSnap;
+          _connectorSnapNodeId = (endSnap ?? startSnap)?.nodeId;
+          _connectorSnapPoint = (endSnap ?? startSnap)?.snapPoint;
+          if ((effectiveEnd - effectiveStart).distance >= 4) {
+            _creationPreviewLine = (effectiveStart, effectiveEnd);
+            _creationPreviewRect = null;
+          }
+        });
+        return;
+      }
+      _shapeDragStart = anchorWorld;
+      final previewRect = Rect.fromPoints(anchorWorld, worldPos);
+      if (activeTool == CanvasTool.line) {
+        if ((worldPos - anchorWorld).distance >= 4) {
+          setState(() {
+            _creationPreviewLine = (anchorWorld, worldPos);
+            _creationPreviewRect = null;
+          });
+        }
+      } else if (previewRect.width >= 4 && previewRect.height >= 4) {
+        setState(() {
+          _creationPreviewRect = previewRect;
+          _creationPreviewLine = null;
+        });
+      }
       return;
     }
 
@@ -13811,6 +20964,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         nodes,
         selectedIds,
         worldPos,
+        additionalHitTest: _hitTestTextPathLabel,
         zoom,
       );
 
@@ -13820,17 +20974,84 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             .beginTransaction(
               name: handleHit.$2 == ResizeHandle.rotation
                   ? 'Rotate selection'
+                  : handleHit.$2 == ResizeHandle.lineLabel
+                  ? 'Move line label'
+                  : handleHit.$2 == ResizeHandle.textPathLabel
+                  ? 'Move text along path'
                   : 'Resize selection',
             );
         _resizingNodeId = handleHit.$1;
         _activeResizeHandle = handleHit.$2;
         final target = nodes.firstWhere((n) => n.id == handleHit.$1);
+        if (_activeResizeHandle == ResizeHandle.curveControl &&
+            (target.type == NodeType.line || target.type == NodeType.arrow) &&
+            target.payload is ShapePayload &&
+            (target.payload as ShapePayload).lineRouting ==
+                LineRouting.orthogonal) {
+          _activeOrthogonalSegmentIndex =
+              CanvasNodeHitGeometry.orthogonalSegmentHandleIndex(
+                target,
+                worldPos,
+                tolerance: 8.0 / zoom,
+              );
+          _orthogonalSegmentDragStartRoute =
+              CanvasNodeHitGeometry.orthogonalRoutePoints(target);
+          _orthogonalSegmentDragStartPointer = CanvasNodeHitGeometry.toLocal(
+            target,
+            worldPos,
+          );
+        } else {
+          _activeOrthogonalSegmentIndex = null;
+          _orthogonalSegmentDragStartRoute = null;
+          _orthogonalSegmentDragStartPointer = null;
+        }
         _initialNodeBounds = Rect.fromLTWH(
           target.x,
           target.y,
           target.width,
           target.height,
         );
+        if (_activeResizeHandle == ResizeHandle.textPathLabel &&
+            target.payload is TextPayload) {
+          final payload = target.payload as TextPayload;
+          final pathNode = payload.textPathNodeId == null
+              ? null
+              : nodes
+                    .where((node) => node.id == payload.textPathNodeId)
+                    .firstOrNull;
+          final projection = pathNode == null
+              ? null
+              : _projectTextPathPosition(target, pathNode, worldPos);
+          _textPathDragStartDistance = projection?.distanceAlong;
+          _textPathDragStartNormalDistance = projection?.signedNormalDistance;
+          _textPathDragStartOffset = payload.textPathOffset;
+          _textPathDragStartNormalOffset = payload.textPathNormalOffset;
+        } else {
+          _textPathDragStartDistance = null;
+          _textPathDragStartNormalDistance = null;
+          _textPathDragStartOffset = null;
+          _textPathDragStartNormalOffset = null;
+        }
+
+        if (_activeResizeHandle == ResizeHandle.lineLabel &&
+            (target.type == NodeType.line || target.type == NodeType.arrow) &&
+            target.payload is ShapePayload) {
+          final payload = target.payload as ShapePayload;
+          final projection = CanvasNodeHitGeometry.projectToPath(
+            target,
+            worldPos,
+          );
+          _lineLabelDragStartTangentOffset = projection == null
+              ? null
+              : projection.distanceAlong -
+                    payload.labelPosition * projection.pathLength;
+          _lineLabelDragStartNormalOffset = projection == null
+              ? null
+              : projection.signedNormalDistance - payload.labelOffset;
+        } else {
+          _lineLabelDragStartTangentOffset = null;
+          _lineLabelDragStartNormalOffset = null;
+        }
         if (_activeResizeHandle == ResizeHandle.rotation) {
           final center = Offset(
             target.x + target.width / 2,
@@ -13903,20 +21124,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             target.payload is ShapePayload) {
           final p = target.payload as ShapePayload;
           if (_activeResizeHandle == ResizeHandle.startPoint) {
-            _fixedLineAnchor = Offset(
-              target.x + p.endXRatio * target.width,
-              target.y + p.endYRatio * target.height,
+            _fixedLineAnchor = CanvasNodeHitGeometry.toWorld(
+              target,
+              Offset(p.endXRatio * target.width, p.endYRatio * target.height),
             );
+            _fixedCurveMidpointWorld = p.lineRouting == LineRouting.curved
+                ? CanvasNodeHitGeometry.curveMidpointHandle(target)
+                : null;
           } else if (_activeResizeHandle == ResizeHandle.endPoint) {
-            _fixedLineAnchor = Offset(
-              target.x + p.startXRatio * target.width,
-              target.y + p.startYRatio * target.height,
+            _fixedLineAnchor = CanvasNodeHitGeometry.toWorld(
+              target,
+              Offset(
+                p.startXRatio * target.width,
+                p.startYRatio * target.height,
+              ),
             );
+            _fixedCurveMidpointWorld = p.lineRouting == LineRouting.curved
+                ? CanvasNodeHitGeometry.curveMidpointHandle(target)
+                : null;
           } else {
             _fixedLineAnchor = null;
+            _fixedCurveMidpointWorld = null;
           }
         } else {
           _fixedLineAnchor = null;
+          _fixedCurveMidpointWorld = null;
         }
         _isDraggingNodes = false;
         return;
@@ -13925,7 +21157,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       // 2. Hit-test nodes. Reuse the pointer-down result so select-through
       // cycling does not change the drag target mid-gesture.
       final hit = _pointerDownSelectionNodeId == null
-          ? CanvasHitTester.hitTest(nodes, worldPos)
+          ? CanvasHitTester.hitTest(
+              nodes,
+              worldPos,
+              additionalHitTest: _hitTestTextPathLabel,
+              zoom: ref.read(viewportProvider).zoom,
+            )
           : nodes
                 .where((node) => node.id == _pointerDownSelectionNodeId)
                 .firstOrNull;
@@ -13935,6 +21172,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           ref.read(selectionProvider.notifier).select(hit.id);
         }
         _isDraggingNodes = true;
+        final motionState = ref.read(motionTimelineProvider);
+        if (ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.motion &&
+            motionState.isRecording) {
+          _motionRecordDragOrigins = {for (final n in nodes) n.id: n};
+        }
         ref
             .read(documentNodesProvider.notifier)
             .beginTransaction(name: 'Move selection');
@@ -13978,6 +21221,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       editing: _editingNodeId != null,
     );
 
+    if (_stickyStackDragNodeId != null) {
+      _stickyStackDragWorldPosition = worldPos;
+      return;
+    }
+
     if (activeTool == CanvasTool.sketchCard && _drawingOnSketchCardId != null) {
       final nodes = ref.read(documentNodesProvider);
       final match = nodes.where((n) => n.id == _drawingOnSketchCardId).toList();
@@ -14002,13 +21250,75 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
-    if (activeTool == CanvasTool.brush) {
-      final brushConfig = ref.read(activeBrushConfigProvider);
+    if (_collaborationReadOnly) return;
+    if (activeTool == CanvasTool.brush || activeTool == CanvasTool.highlight) {
+      final brushConfig = activeTool == CanvasTool.highlight
+          ? _effectiveHighlightConfig(ref.read(activeBrushConfigProvider))
+          : ref.read(activeBrushConfigProvider);
       if (brushConfig.brushType == BrushType.eraser) {
-        _applyEraserAt(worldPos, brushConfig);
+        final previousPos = _lastEraserWorldPos ?? worldPos;
+        _applyEraserSegment(previousPos, worldPos, brushConfig);
+        _lastEraserWorldPos = worldPos;
       }
+      final minSampleDistance = 1.5 / (viewport.zoom > 0 ? viewport.zoom : 1.0);
+      final isShiftPressed =
+          HardwareKeyboard.instance.logicalKeysPressed.contains(
+            LogicalKeyboardKey.shiftLeft,
+          ) ||
+          HardwareKeyboard.instance.logicalKeysPressed.contains(
+            LogicalKeyboardKey.shiftRight,
+          );
       setState(() {
-        _activeBrushStroke.add(worldPos);
+        if (isShiftPressed && _activeBrushStroke.isNotEmpty) {
+          final start = _activeBrushStroke.first;
+          final delta = worldPos - start;
+          final snappedAngle =
+              (math.atan2(delta.dy, delta.dx) / (math.pi / 4)).round() *
+              (math.pi / 4);
+          final snappedEnd =
+              start +
+              Offset(
+                delta.distance * math.cos(snappedAngle),
+                delta.distance * math.sin(snappedAngle),
+              );
+          _activeBrushStroke = [start, snappedEnd];
+        } else {
+          final shouldAppend =
+              _activeBrushStroke.isEmpty ||
+              (_activeBrushStroke.last - worldPos).distance >=
+                  minSampleDistance;
+          if (shouldAppend) {
+            _activeBrushStroke.add(worldPos);
+          }
+        }
+        _mouseWorldPos = worldPos;
+      });
+      return;
+    }
+
+    if (activeTool == CanvasTool.eraser) {
+      final previousPos = _lastEraserWorldPos ?? worldPos;
+      _markAndEraseAtSegment(previousPos, worldPos);
+      _lastEraserWorldPos = worldPos;
+      setState(() {
+        _eraserTrail.add(worldPos);
+        if (_eraserTrail.length > 36) _eraserTrail.removeAt(0);
+        _mouseWorldPos = worldPos;
+      });
+      return;
+    }
+
+    if (activeTool == CanvasTool.laser) {
+      _appendLaserPoint(worldPos);
+      setState(() {
+        _mouseWorldPos = worldPos;
+      });
+      return;
+    }
+
+    if (activeTool == CanvasTool.zoom && _zoomDragStart != null) {
+      setState(() {
+        _zoomMarqueeRect = Rect.fromPoints(_zoomDragStart!, worldPos);
         _mouseWorldPos = worldPos;
       });
       return;
@@ -14032,9 +21342,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
     }
 
     if (_isShapeTool(activeTool) && _shapeDragStart != null) {
+      if (activeTool == CanvasTool.arrow) {
+        final zoom = ref.read(viewportProvider).zoom;
+        final endSnap = ConnectorRouter.findSnapTarget(
+          ref.read(documentNodesProvider),
+          worldPos,
+          excludeNodeId: _arrowCreationStartSnap?.nodeId,
+          zoom: zoom,
+        );
+        final start = _arrowCreationStartSnap?.snapPoint ?? _shapeDragStart!;
+        final end = endSnap?.snapPoint ?? worldPos;
+        setState(() {
+          _mouseWorldPos = worldPos;
+          _arrowCreationEndSnap = endSnap;
+          _connectorSnapNodeId = endSnap?.nodeId;
+          _connectorSnapPoint = endSnap?.snapPoint;
+          _creationPreviewLine = (start, end);
+          _creationPreviewRect = null;
+        });
+        return;
+      }
       setState(() {
         _mouseWorldPos = worldPos;
-        if (activeTool == CanvasTool.line || activeTool == CanvasTool.arrow) {
+        if (activeTool == CanvasTool.line) {
           _creationPreviewLine = (_shapeDragStart!, worldPos);
           _creationPreviewRect = null;
         } else {
@@ -14194,44 +21524,160 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 );
             return;
           }
+          if (_activeResizeHandle == ResizeHandle.textPathLabel &&
+              node.type == NodeType.text &&
+              node.payload is TextPayload) {
+            final payload = node.payload as TextPayload;
+            final nodesById = {
+              for (final item in ref.read(documentNodesProvider)) item.id: item,
+            };
+            final pathNodeId = payload.textPathNodeId;
+            final pathNode = pathNodeId == null ? null : nodesById[pathNodeId];
+            final projection = pathNode == null
+                ? null
+                : _projectTextPathPosition(node, pathNode, worldPos);
+            final dragStartDistance = _textPathDragStartDistance;
+            final dragStartNormalDistance = _textPathDragStartNormalDistance;
+            if (projection != null && dragStartDistance != null) {
+              final direction = payload.textPathReversed ? -1.0 : 1.0;
+              final offset =
+                  (_textPathDragStartOffset ?? payload.textPathOffset) +
+                  (projection.distanceAlong - dragStartDistance) * direction;
+              final normalOffset = dragStartNormalDistance == null
+                  ? payload.textPathNormalOffset
+                  : (_textPathDragStartNormalOffset ??
+                            payload.textPathNormalOffset) +
+                        projection.signedNormalDistance -
+                        dragStartNormalDistance;
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(
+                    node.copyWith(
+                      payload: payload.copyWith(
+                        textPathOffset: offset,
+                        textPathNormalOffset: normalOffset,
+                      ),
+                    ),
+                  );
+            }
+            return;
+          }
+
+          if (_activeResizeHandle == ResizeHandle.lineLabel &&
+              (node.type == NodeType.line || node.type == NodeType.arrow) &&
+              node.payload is ShapePayload) {
+            final projection = CanvasNodeHitGeometry.projectToPath(
+              node,
+              worldPos,
+            );
+            if (projection != null && projection.pathLength > 0) {
+              final payload = node.payload as ShapePayload;
+              final tangentialOffset =
+                  _lineLabelDragStartTangentOffset ??
+                  projection.distanceAlong -
+                      payload.labelPosition * projection.pathLength;
+              final normalGrabOffset =
+                  _lineLabelDragStartNormalOffset ??
+                  projection.signedNormalDistance - payload.labelOffset;
+              final labelPosition =
+                  ((projection.distanceAlong - tangentialOffset) /
+                          projection.pathLength)
+                      .clamp(0.0, 1.0)
+                      .toDouble();
+              final labelOffset =
+                  projection.signedNormalDistance - normalGrabOffset;
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(
+                    node.copyWith(
+                      payload: payload.copyWith(
+                        labelPosition: labelPosition,
+                        labelOffset: labelOffset,
+                      ),
+                    ),
+                  );
+            }
+            return;
+          }
+
+          if (_activeResizeHandle == ResizeHandle.curveControl &&
+              (node.type == NodeType.line || node.type == NodeType.arrow) &&
+              node.payload is ShapePayload &&
+              (node.payload as ShapePayload).lineRouting ==
+                  LineRouting.orthogonal) {
+            final segmentIndex = _activeOrthogonalSegmentIndex;
+            final startRoute = _orthogonalSegmentDragStartRoute;
+            final startPointer = _orthogonalSegmentDragStartPointer;
+            if (segmentIndex != null &&
+                startRoute != null &&
+                startPointer != null) {
+              final payload = node.payload as ShapePayload;
+              final pointerLocal = CanvasNodeHitGeometry.toLocal(
+                node,
+                worldPos,
+              );
+              final movedRoute = CanvasNodeHitGeometry.offsetOrthogonalSegment(
+                startRoute,
+                segmentIndex,
+                pointerLocal - startPointer,
+              );
+              final safeWidth = node.width.abs() < 1e-6 ? 1.0 : node.width;
+              final safeHeight = node.height.abs() < 1e-6 ? 1.0 : node.height;
+              final waypoints = movedRoute
+                  .skip(1)
+                  .take(movedRoute.length - 2)
+                  .map(
+                    (point) =>
+                        Offset(point.dx / safeWidth, point.dy / safeHeight),
+                  )
+                  .toList(growable: false);
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(
+                    node.copyWith(
+                      payload: payload.copyWith(orthogonalWaypoints: waypoints),
+                    ),
+                  );
+            }
+            return;
+          }
 
           if (_activeResizeHandle == ResizeHandle.curveControl &&
               (node.type == NodeType.line || node.type == NodeType.arrow) &&
               node.payload is ShapePayload) {
             final payload = node.payload as ShapePayload;
-            final pStart = Offset(
-              node.x + payload.startXRatio * node.width,
-              node.y + payload.startYRatio * node.height,
+            final pStart = CanvasNodeHitGeometry.toWorld(
+              node,
+              Offset(
+                payload.startXRatio * node.width,
+                payload.startYRatio * node.height,
+              ),
             );
-            final pEnd = Offset(
-              node.x + payload.endXRatio * node.width,
-              node.y + payload.endYRatio * node.height,
+            final pEnd = CanvasNodeHitGeometry.toWorld(
+              node,
+              Offset(
+                payload.endXRatio * node.width,
+                payload.endYRatio * node.height,
+              ),
             );
-
-            final mid = Offset(
-              (pStart.dx + pEnd.dx) / 2,
-              (pStart.dy + pEnd.dy) / 2,
-            );
-            final lineVec = pEnd - pStart;
-            final lineLen = lineVec.distance;
-
-            if (lineLen > 1.0) {
-              // Normal perpendicular vector (-dy, dx)
-              final perpUnit = Offset(
-                -lineVec.dy / lineLen,
-                lineVec.dx / lineLen,
+            if ((pEnd - pStart).distance > 1.0) {
+              final solved = CanvasNodeHitGeometry.curveParamsForMidpoint(
+                pStart,
+                pEnd,
+                worldPos,
+                snapToStraight: true,
               );
-              final dragVec = worldPos - mid;
-              // Project drag vector onto perpendicular
-              final projectedDist =
-                  dragVec.dx * perpUnit.dx + dragVec.dy * perpUnit.dy;
-              final newDepth = (projectedDist / lineLen).clamp(-1.5, 1.5);
-
               ref
                   .read(documentNodesProvider.notifier)
                   .updateNode(
                     node.copyWith(
-                      payload: payload.copyWith(curveDepth: newDepth),
+                      payload: payload.copyWith(
+                        lineRouting: solved.snapStraight
+                            ? LineRouting.straight
+                            : LineRouting.curved,
+                        curveDepth: solved.curveDepth,
+                        curveTangentOffset: solved.curveTangentOffset,
+                      ),
                     ),
                   );
             }
@@ -14371,15 +21817,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             // True static anchor captured at drag start
             final anchor =
                 _fixedLineAnchor ??
-                (isStart
-                    ? Offset(
-                        node.x + payload.endXRatio * node.width,
-                        node.y + payload.endYRatio * node.height,
-                      )
-                    : Offset(
-                        node.x + payload.startXRatio * node.width,
-                        node.y + payload.startYRatio * node.height,
-                      ));
+                CanvasNodeHitGeometry.toWorld(
+                  node,
+                  isStart
+                      ? Offset(
+                          payload.endXRatio * node.width,
+                          payload.endYRatio * node.height,
+                        )
+                      : Offset(
+                          payload.startXRatio * node.width,
+                          payload.startYRatio * node.height,
+                        ),
+                );
 
             final newStart = isStart ? worldPos : anchor;
             final newEnd = isStart ? anchor : worldPos;
@@ -14404,6 +21853,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 ? 1.0
                 : (newStart.dy <= newEnd.dy ? 1.0 : 0.0);
 
+            var updatedPayload = payload.copyWith(
+              startXRatio: sxRatio,
+              startYRatio: syRatio,
+              endXRatio: exRatio,
+              endYRatio: eyRatio,
+            );
+            if (payload.lineRouting == LineRouting.curved &&
+                _fixedCurveMidpointWorld != null) {
+              final solved = CanvasNodeHitGeometry.curveParamsForMidpoint(
+                newStart,
+                newEnd,
+                _fixedCurveMidpointWorld!,
+                maxRatio: 8.0,
+              );
+              updatedPayload = updatedPayload.copyWith(
+                lineRouting: LineRouting.curved,
+                curveDepth: solved.curveDepth,
+                curveTangentOffset: solved.curveTangentOffset,
+              );
+            }
+
             ref
                 .read(documentNodesProvider.notifier)
                 .updateNode(
@@ -14412,12 +21882,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                     y: minY,
                     width: width,
                     height: height,
-                    payload: payload.copyWith(
-                      startXRatio: sxRatio,
-                      startYRatio: syRatio,
-                      endXRatio: exRatio,
-                      endYRatio: eyRatio,
-                    ),
+                    rotation: 0.0,
+                    payload: updatedPayload,
                   ),
                 );
             return;
@@ -14476,6 +21942,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             case ResizeHandle.drawingPoint:
             case ResizeHandle.vectorAnchor:
             case ResizeHandle.vectorHandleIn:
+            case ResizeHandle.lineLabel:
+            case ResizeHandle.textPathLabel:
             case ResizeHandle.vectorHandleOut:
               break;
           }
@@ -14620,6 +22088,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
                 details.delta.dy / zoom,
               );
         }
+        final nextDropZone = AutoLayoutEngine.resolveDropZone(
+          dragWorldCenter: worldPos,
+          allNodes: ref.read(documentNodesProvider),
+          draggingNodeIds: selectedIds.toSet(),
+        );
+        if (nextDropZone != _activeDropZone) {
+          setState(() {
+            _activeDropZone = nextDropZone;
+          });
+        }
       } else if (_dragStart != null) {
         final worldStart = ref
             .read(viewportProvider.notifier)
@@ -14636,6 +22114,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
   void _handlePanEnd(DragEndDetails details, CanvasTool activeTool) {
     ref.read(documentNodesProvider.notifier).commitTransaction();
+    if (_stickyStackDragNodeId != null) {
+      _completeStickyStackDrag();
+      _clearStickyStackDrag();
+      return;
+    }
     if (_connectorEditEdgeId != null) {
       _commitConnectorEdit();
       return;
@@ -14646,9 +22129,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       return;
     }
 
-    if (activeTool == CanvasTool.brush) {
-      final brushConfig = ref.read(activeBrushConfigProvider);
+    if (activeTool == CanvasTool.brush || activeTool == CanvasTool.highlight) {
+      final brushConfig = activeTool == CanvasTool.highlight
+          ? _effectiveHighlightConfig(ref.read(activeBrushConfigProvider))
+          : ref.read(activeBrushConfigProvider);
       if (brushConfig.brushType == BrushType.eraser) {
+        ref.read(documentNodesProvider.notifier).commitTransaction();
+        _lastEraserWorldPos = null;
         setState(() {
           _activeBrushStroke = [];
         });
@@ -14656,39 +22143,91 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       }
 
       if (_activeBrushStroke.length > 1) {
-        final xs = _activeBrushStroke.map((p) => p.dx);
-        final ys = _activeBrushStroke.map((p) => p.dy);
-        final minX = xs.reduce((a, b) => a < b ? a : b);
-        final maxX = xs.reduce((a, b) => a > b ? a : b);
-        final minY = ys.reduce((a, b) => a < b ? a : b);
-        final maxY = ys.reduce((a, b) => a > b ? a : b);
+        final autoSnap = ref.read(drawAutoSnapShapeProvider);
+        final snappedNode = autoSnap
+            ? DrawShapeRecognizer.recognize(
+                _activeBrushStroke,
+                strokeColor: brushConfig.color,
+                strokeWidth: brushConfig.strokeWidth,
+                opacity: brushConfig.opacity,
+              )
+            : null;
+        if (snappedNode != null) {
+          ref.read(documentNodesProvider.notifier).addNode(snappedNode);
+        } else {
+          final xs = _activeBrushStroke.map((p) => p.dx);
+          final ys = _activeBrushStroke.map((p) => p.dy);
+          final minX = xs.reduce((a, b) => a < b ? a : b);
+          final maxX = xs.reduce((a, b) => a > b ? a : b);
+          final minY = ys.reduce((a, b) => a < b ? a : b);
+          final maxY = ys.reduce((a, b) => a > b ? a : b);
 
-        final localPoints = _activeBrushStroke
-            .map((p) => Offset(p.dx - minX, p.dy - minY))
-            .toList();
+          final rawLocalPoints = _activeBrushStroke
+              .map((p) => Offset(p.dx - minX, p.dy - minY))
+              .toList();
+          final localPoints = brushConfig.smoothCurves
+              ? BrushPathSmoother.simplifyPoints(
+                  rawLocalPoints,
+                  tolerance: BrushPathSmoother.defaultToleranceForStroke(
+                    brushConfig.strokeWidth,
+                  ),
+                )
+              : rawLocalPoints;
 
-        final strokeNode = CanvasNode(
-          id: const Uuid().v4(),
-          type: NodeType.drawing,
-          x: minX,
-          y: minY,
-          width: (maxX - minX).clamp(4.0, double.infinity),
-          height: (maxY - minY).clamp(4.0, double.infinity),
-          payload: DrawingPayload(
-            points: localPoints,
-            brushType: brushConfig.brushType,
-            strokeColor: brushConfig.color,
-            strokeWidth: brushConfig.strokeWidth,
-            opacity: brushConfig.opacity,
-            isSmoothed: brushConfig.smoothCurves,
-          ),
-        );
+          final strokeNode = CanvasNode(
+            id: const Uuid().v4(),
+            type: NodeType.drawing,
+            x: minX,
+            y: minY,
+            width: (maxX - minX).clamp(4.0, double.infinity),
+            height: (maxY - minY).clamp(4.0, double.infinity),
+            payload: DrawingPayload(
+              points: localPoints,
+              brushType: brushConfig.brushType,
+              strokeColor: brushConfig.color,
+              strokeWidth: brushConfig.strokeWidth,
+              opacity: brushConfig.opacity,
+              isSmoothed: brushConfig.smoothCurves,
+            ),
+          );
 
-        ref.read(documentNodesProvider.notifier).addNode(strokeNode);
+          ref.read(documentNodesProvider.notifier).addNode(strokeNode);
+        }
       }
       setState(() {
         _activeBrushStroke = [];
       });
+      return;
+    }
+
+    if (activeTool == CanvasTool.eraser) {
+      if (_eraserMarkedNodeIds.isNotEmpty) {
+        ref
+            .read(documentNodesProvider.notifier)
+            .deleteNodes(_eraserMarkedNodeIds.toList(growable: false));
+      }
+      ref.read(documentNodesProvider.notifier).commitTransaction();
+      _lastEraserWorldPos = null;
+      setState(() {
+        _eraserMarkedNodeIds.clear();
+        _eraserTrail.clear();
+      });
+      return;
+    }
+
+    if (activeTool == CanvasTool.laser) {
+      return;
+    }
+
+    if (activeTool == CanvasTool.zoom) {
+      final zoomRect = _zoomMarqueeRect;
+      setState(() {
+        _zoomDragStart = null;
+        _zoomMarqueeRect = null;
+      });
+      if (zoomRect != null && zoomRect.width >= 12 && zoomRect.height >= 12) {
+        _zoomToWorldRect(zoomRect);
+      }
       return;
     }
 
@@ -14703,43 +22242,66 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
 
       if (previewLine != null) {
         final (p1, p2) = previewLine;
-        final minX = p1.dx < p2.dx ? p1.dx : p2.dx;
-        final minY = p1.dy < p2.dy ? p1.dy : p2.dy;
-        final rawW = (p2.dx - p1.dx).abs();
-        final rawH = (p2.dy - p1.dy).abs();
-        final width = rawW.clamp(20.0, double.infinity);
-        final height = rawH.clamp(0.0, double.infinity);
-
-        final double sxRatio = p1.dx <= p2.dx ? 0.0 : 1.0;
-        final double syRatio = (rawH < 1.0)
-            ? 0.0
-            : (p1.dy <= p2.dy ? 0.0 : 1.0);
-        final double exRatio = p1.dx <= p2.dx ? 1.0 : 0.0;
-        final double eyRatio = (rawH < 1.0)
-            ? 0.0
-            : (p1.dy <= p2.dy ? 1.0 : 0.0);
-
         final isArrow = activeTool == CanvasTool.arrow;
-        final id = const Uuid().v4();
-        final node = CanvasNode(
-          id: id,
-          type: isArrow ? NodeType.arrow : NodeType.line,
-          x: minX,
-          y: minY,
-          width: width,
-          height: height,
-          payload: ShapePayload(
-            strokeWidth: 2.5,
-            stroke: const Color(0xFFF97316),
-            startXRatio: sxRatio,
-            startYRatio: syRatio,
-            endXRatio: exRatio,
-            endYRatio: eyRatio,
-            endMarker: isArrow ? LineMarker.arrow : LineMarker.none,
-          ),
-        );
-        ref.read(documentNodesProvider.notifier).addNode(node);
-        ref.read(selectionProvider.notifier).select(node.id);
+        final startSnap = isArrow ? _arrowCreationStartSnap : null;
+        final endSnap = isArrow ? _arrowCreationEndSnap : null;
+        if (isArrow && (startSnap != null || endSnap != null)) {
+          final edge = CanvasEdge(
+            id: const Uuid().v4(),
+            sourceNodeId: startSnap?.nodeId,
+            sourceAnchor: startSnap?.anchor ?? AnchorPosition.right,
+            sourceNormalizedAnchor: startSnap?.normalizedAnchor,
+            sourcePoint: startSnap == null ? p1 : null,
+            targetNodeId: endSnap?.nodeId,
+            targetAnchor: endSnap?.anchor ?? AnchorPosition.left,
+            targetNormalizedAnchor: endSnap?.normalizedAnchor,
+            targetPoint: endSnap == null ? p2 : null,
+            routing: ConnectorRouting.straight,
+            strokeColor: _canvasObjectDefaults.ink,
+            strokeWidth: 2.2,
+            endMarker: LineMarker.arrow,
+          );
+          ref.read(documentEdgesProvider.notifier).addEdge(edge);
+          ref.read(selectionProvider.notifier).select(edge.id);
+        } else {
+          final minX = p1.dx < p2.dx ? p1.dx : p2.dx;
+          final minY = p1.dy < p2.dy ? p1.dy : p2.dy;
+          final rawW = (p2.dx - p1.dx).abs();
+          final rawH = (p2.dy - p1.dy).abs();
+          final width = rawW.clamp(20.0, double.infinity);
+          final height = rawH.clamp(0.0, double.infinity);
+
+          final double sxRatio = p1.dx <= p2.dx ? 0.0 : 1.0;
+          final double syRatio = (rawH < 1.0)
+              ? 0.0
+              : (p1.dy <= p2.dy ? 0.0 : 1.0);
+          final double exRatio = p1.dx <= p2.dx ? 1.0 : 0.0;
+          final double eyRatio = (rawH < 1.0)
+              ? 0.0
+              : (p1.dy <= p2.dy ? 1.0 : 0.0);
+
+          final id = const Uuid().v4();
+          final node = CanvasNode(
+            id: id,
+            type: isArrow ? NodeType.arrow : NodeType.line,
+            x: minX,
+            y: minY,
+            width: width,
+            height: height,
+            payload: ShapePayload(
+              strokeWidth: 2.2,
+              stroke: CanvasBlueprintDefaults.ink,
+              labelColor: CanvasBlueprintDefaults.ink,
+              startXRatio: sxRatio,
+              startYRatio: syRatio,
+              endXRatio: exRatio,
+              endYRatio: eyRatio,
+              endMarker: isArrow ? LineMarker.arrow : LineMarker.none,
+            ),
+          );
+          ref.read(documentNodesProvider.notifier).addNode(node);
+          ref.read(selectionProvider.notifier).select(node.id);
+        }
       } else if (previewRect != null &&
           previewRect.width >= 4 &&
           previewRect.height >= 4) {
@@ -14753,13 +22315,47 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
         _shapeDragStart = null;
         _creationPreviewRect = null;
         _creationPreviewLine = null;
+        _arrowCreationStartSnap = null;
+        _arrowCreationEndSnap = null;
+        _connectorSnapNodeId = null;
+        _connectorSnapPoint = null;
       });
-      ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+      _maybeReturnToSelectTool();
       return;
     }
 
     if (_isDraggingNodes) {
       ref.read(documentNodesProvider.notifier).reparentNodes();
+      final recordOrigins = _motionRecordDragOrigins;
+      _motionRecordDragOrigins = null;
+      if (recordOrigins != null &&
+          ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion) {
+        final motionNotifier = ref.read(motionTimelineProvider.notifier);
+        final motionState = ref.read(motionTimelineProvider);
+        final currentNodes = ref.read(documentNodesProvider);
+        final restoreNodes = <CanvasNode>[];
+        for (final moved in currentNodes) {
+          final base = recordOrigins[moved.id];
+          if (base == null) continue;
+          if ((moved.x - base.x).abs() > 0.5 ||
+              (moved.y - base.y).abs() > 0.5 ||
+              (moved.width - base.width).abs() > 0.5 ||
+              (moved.rotation - base.rotation).abs() > 0.005) {
+            motionNotifier.recordDeltaFromBase(base, moved);
+            if (motionState.playheadSeconds > 0.05) {
+              restoreNodes.add(base);
+            }
+          }
+        }
+        if (restoreNodes.isNotEmpty) {
+          ref
+              .read(documentNodesProvider.notifier)
+              .updateNodes(
+                restoreNodes,
+                historyName: 'Anchor motion base pose',
+              );
+        }
+      }
     }
 
     if (_selectionMarquee != null) {
@@ -14769,7 +22365,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       );
       ref
           .read(selectionProvider.notifier)
-          .selectAll(hits.map((e) => e.id).toList());
+          .selectAll(hits.map((node) => node.id).toList());
     }
 
     setState(() {
@@ -14782,12 +22378,64 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       _rotationStartNodeRotation = null;
       _initialNodeBounds = null;
       _fixedLineAnchor = null;
+      _fixedCurveMidpointWorld = null;
       _activeSnapGuides = [];
       _activeMeasurements = [];
+      _activeDropZone = null;
       _dragOriginBounds = null;
       _dragAccum = Offset.zero;
       _pointerDownSelectionNodeId = null;
     });
+  }
+
+  void _completeStickyStackDrag() {
+    if (_collaborationReadOnly) return;
+    final nodeId = _stickyStackDragNodeId;
+    final start = _stickyStackDragStartWorld;
+    final destination = _stickyStackDragWorldPosition;
+    if (nodeId == null || start == null || destination == null) return;
+    final zoom = ref.read(viewportProvider).zoom;
+    if ((destination - start).distance < 12 / zoom) return;
+
+    final stack = ref
+        .read(documentNodesProvider)
+        .where((node) => node.id == nodeId)
+        .firstOrNull;
+    if (stack == null ||
+        stack.locked ||
+        stack.type != NodeType.stickyStack ||
+        stack.payload is! StickyStackPayload) {
+      return;
+    }
+    final payload = stack.payload as StickyStackPayload;
+    final item = payload.nextItem;
+    if (item == null) return;
+
+    final note = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.stickyNote,
+      x: destination.dx - 70,
+      y: destination.dy - 70,
+      width: 140,
+      height: 140,
+      payload: StickyNotePayload(
+        text: item.text,
+        backgroundColor: item.backgroundColor,
+        textColor: item.textColor,
+      ),
+    );
+    final nodes = ref.read(documentNodesProvider.notifier);
+    nodes.beginTransaction(name: 'Draw note from stack');
+    nodes.updateNode(stack.copyWith(payload: payload.consumeNext()));
+    nodes.addNode(note);
+    nodes.commitTransaction();
+    ref.read(selectionProvider.notifier).select(note.id);
+  }
+
+  void _clearStickyStackDrag() {
+    _stickyStackDragNodeId = null;
+    _stickyStackDragStartWorld = null;
+    _stickyStackDragWorldPosition = null;
   }
 
   void _createNodeFromRect(CanvasTool tool, Rect rect) {
@@ -14824,8 +22472,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             diagramShapeId: shape.id,
             cornerRadius: shape.defaultCornerRadius,
             label: '',
-            fill: const Color(0xFF334155),
-            stroke: const Color(0xFF94A3B8),
+            fill: _canvasObjectDefaults.shapeFill,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -14836,11 +22486,35 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           type: NodeType.chart,
           x: minX,
           y: minY,
-          width: width,
-          height: height,
-          payload: ChartPayload(
-            title: '${chartType.name.toUpperCase()} CHART',
-            chartType: chartType,
+          width: width.clamp(180.0, 1400.0),
+          height: height.clamp(140.0, 1000.0),
+          payload: _defaultChartPayload(chartType),
+        );
+        break;
+      case CanvasTool.mathNode:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.mathNode,
+          x: minX,
+          y: minY,
+          width: width.clamp(220.0, 1000.0),
+          height: height.clamp(104.0, 600.0),
+          name: 'Math Formula',
+          payload: MathNodePayload.formula(),
+        );
+        break;
+      case CanvasTool.mindMap:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.mindMapNode,
+          x: minX,
+          y: minY,
+          width: width.clamp(140.0, 260.0),
+          height: height.clamp(48.0, 80.0),
+          payload: MindMapNodePayload(
+            text: 'Central Topic',
+            depth: 0,
+            side: MindMapSide.root,
           ),
         );
         break;
@@ -14852,7 +22526,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: minY,
           width: width,
           height: height,
-          payload: ShapePayload(),
+          payload: ShapePayload(
+            fill: _canvasObjectDefaults.shapeFill,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
+          ),
         );
         break;
       case CanvasTool.ellipse:
@@ -14864,8 +22543,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: width,
           height: height,
           payload: ShapePayload(
-            fill: const Color(0xFF10B981),
-            stroke: const Color(0xFF34D399),
+            fill: _canvasObjectDefaults.shapeFillElevated,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -14878,8 +22559,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: width,
           height: height,
           payload: ShapePayload(
-            fill: const Color(0xFFD97706),
-            stroke: const Color(0xFFFBBF24),
+            fill: _canvasObjectDefaults.shapeFillElevated,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -14892,8 +22575,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: width,
           height: height,
           payload: ShapePayload(
-            fill: const Color(0xFF2563EB),
-            stroke: const Color(0xFF60A5FA),
+            fill: _canvasObjectDefaults.shapeFill,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -14906,8 +22591,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           width: width,
           height: height,
           payload: ShapePayload(
-            fill: const Color(0xFF10B981),
-            stroke: const Color(0xFF34D399),
+            fill: _canvasObjectDefaults.shapeFillElevated,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+            labelColor: _canvasObjectDefaults.shapeLabelInk,
           ),
         );
         break;
@@ -14919,7 +22606,133 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: minY,
           width: width,
           height: height,
-          payload: StickyNotePayload(),
+          payload: StickyNotePayload(
+            backgroundColor: _canvasObjectDefaults.stickyNoteBackground,
+            textColor: _canvasObjectDefaults.stickyNoteText,
+          ),
+        );
+        break;
+      case CanvasTool.stickyStack:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.stickyStack,
+          x: minX,
+          y: minY,
+          width: width.clamp(140.0, 360.0),
+          height: height.clamp(90.0, 260.0),
+          payload: _newStickyStackPayload(),
+        );
+        break;
+      case CanvasTool.codeBlock:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.codeBlock,
+          x: minX,
+          y: minY,
+          width: width.clamp(220.0, 800.0),
+          height: height.clamp(120.0, 640.0),
+          payload: CodeBlockPayload(
+            code: "void main() {\n  print('Hello Varian');\n}",
+          ),
+        );
+        break;
+      case CanvasTool.flipCard:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.flipCard,
+          x: minX,
+          y: minY,
+          width: width.clamp(140.0, 480.0),
+          height: height.clamp(100.0, 360.0),
+          payload: FlipCardPayload(),
+        );
+        break;
+      case CanvasTool.actionButton:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.actionButton,
+          x: minX,
+          y: minY,
+          width: width.clamp(120.0, 360.0),
+          height: height.clamp(38.0, 84.0),
+          payload: ActionButtonPayload(),
+        );
+        break;
+      case CanvasTool.colorSwatch:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.colorSwatch,
+          x: minX,
+          y: minY,
+          width: width.clamp(100.0, 480.0),
+          height: height.clamp(120.0, 480.0),
+          payload: _buildColorSwatchPayloadAt(Offset(minX, minY)),
+        );
+        break;
+      case CanvasTool.matrix2x2:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.matrix2x2,
+          x: minX,
+          y: minY,
+          width: width.clamp(280.0, 960.0),
+          height: height.clamp(240.0, 840.0),
+          payload: Matrix2x2Payload(),
+        );
+        break;
+      case CanvasTool.timeline:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.timeline,
+          x: minX,
+          y: minY,
+          width: width.clamp(360.0, 1200.0),
+          height: height.clamp(180.0, 560.0),
+          payload: TimelinePayload(),
+        );
+        break;
+      case CanvasTool.poll:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.poll,
+          x: minX,
+          y: minY,
+          width: width.clamp(240.0, 560.0),
+          height: height.clamp(180.0, 520.0),
+          payload: PollPayload(),
+        );
+        break;
+      case CanvasTool.alignmentScale:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.alignmentScale,
+          x: minX,
+          y: minY,
+          width: width.clamp(260.0, 720.0),
+          height: height.clamp(120.0, 260.0),
+          payload: AlignmentScalePayload(),
+        );
+        break;
+      case CanvasTool.spinnerWheel:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.spinnerWheel,
+          x: minX,
+          y: minY,
+          width: width.clamp(200.0, 480.0),
+          height: height.clamp(200.0, 480.0),
+          payload: SpinnerWheelPayload(),
+        );
+        break;
+      case CanvasTool.aiFlowNode:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.aiFlowNode,
+          x: minX,
+          y: minY,
+          width: width.clamp(240.0, 560.0),
+          height: height.clamp(160.0, 420.0),
+          payload: AiFlowNodePayload(),
         );
         break;
       case CanvasTool.text:
@@ -14930,7 +22743,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: minY,
           width: width,
           height: height,
-          payload: TextPayload(),
+          payload: TextPayload(
+            color: _canvasObjectDefaults.ink,
+            fontSize: _fitDefaultTextFontSize(
+              width.toDouble(),
+              height.toDouble(),
+            ),
+            sizeMode: TextSizeMode.autoHeight,
+          ),
         );
         break;
       case CanvasTool.frame:
@@ -14941,7 +22761,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
           y: minY,
           width: width,
           height: height,
-          payload: FramePayload(),
+          payload: FramePayload(
+            background: _canvasObjectDefaults.frameBackground,
+            borderColor: _canvasObjectDefaults.frameBorder,
+          ),
         );
         break;
       case CanvasTool.component:
@@ -14956,6 +22779,90 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
             masterComponentId: id,
             componentName: 'Component',
             isMaster: true,
+            themeColor: _canvasObjectDefaults.ink,
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            borderColor: _canvasObjectDefaults.ink,
+          ),
+        );
+        break;
+      case CanvasTool.tableGrid:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.tableGrid,
+          x: minX,
+          y: minY,
+          width: width.clamp(200.0, 960.0),
+          height: height.clamp(120.0, 720.0),
+          payload: TablePayload(
+            columns: const ['Module', 'Effort', 'Lead'],
+            rows: const [
+              ['Canvas Painter', '3 Days', 'Alex'],
+              ['Vector Engine', '5 Days', 'Sarah'],
+              ['Cloud Sync', '2 Days', 'Dev'],
+            ],
+            headerBgColor: _canvasObjectDefaults.cardHeaderBackground,
+            headerTextColor: _canvasObjectDefaults.ink,
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            zebraColor: _canvasObjectDefaults.cardZebraBackground,
+            borderColor: _canvasObjectDefaults.inkMuted,
+          ),
+        );
+        break;
+      case CanvasTool.todoList:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.todoList,
+          x: minX,
+          y: minY,
+          width: width.clamp(200.0, 720.0),
+          height: height.clamp(160.0, 640.0),
+          payload: TodoListPayload(
+            title: 'Design Review Checklist',
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            accentColor: _canvasObjectDefaults.ink,
+            borderColor: _canvasObjectDefaults.ink,
+            items: [
+              TodoItem(id: '1', text: 'Color contrast check', isDone: true),
+              TodoItem(id: '2', text: 'Typography hierarchy', isDone: true),
+              TodoItem(id: '3', text: 'Touch targets >= 44px', isDone: false),
+            ],
+          ),
+        );
+        break;
+      case CanvasTool.columnContainer:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.columnContainer,
+          x: minX,
+          y: minY,
+          width: width.clamp(180.0, 960.0),
+          height: height.clamp(180.0, 960.0),
+          payload: ColumnPayload(
+            headerTitle: 'Sprint Backlog',
+            headerColor: _canvasObjectDefaults.ink,
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            borderColor: _canvasObjectDefaults.ink,
+            itemTitles: const [
+              '1. Implement Canvas Engine',
+              '2. Add Color Palette',
+              '3. QA & Release',
+            ],
+          ),
+        );
+        break;
+      case CanvasTool.nestedBoard:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.nestedBoard,
+          x: minX,
+          y: minY,
+          width: width.clamp(180.0, 1200.0),
+          height: height.clamp(120.0, 960.0),
+          payload: NestedBoardPayload(
+            boardName: 'Brand Strategy Board',
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            borderColor: _canvasObjectDefaults.ink,
+            accentColor: _canvasObjectDefaults.ink,
           ),
         );
         break;
@@ -14968,6 +22875,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       ref.read(selectionProvider.notifier).select(newNode.id);
       if (tool == CanvasTool.text || tool == CanvasTool.diagramShape) {
         _startInlineEdit(newNode, frameLabel: false);
+      } else if (tool == CanvasTool.mathNode) {
+        _startMathInlineEdit(newNode);
       }
     }
   }
@@ -15158,9 +23067,194 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface> {
       );
 }
 
+class ActionButtonInlineEditor extends StatefulWidget {
+  final ActionButtonPayload payload;
+  final ValueChanged<ActionButtonPayload> onSave;
+  final VoidCallback onCancel;
+
+  const ActionButtonInlineEditor({
+    required this.payload,
+    required this.onSave,
+    required this.onCancel,
+    super.key,
+  });
+
+  @override
+  State<ActionButtonInlineEditor> createState() =>
+      _ActionButtonInlineEditorState();
+}
+
+class _ActionButtonInlineEditorState extends State<ActionButtonInlineEditor> {
+  late final TextEditingController _label;
+  late final TextEditingController _target;
+  late CanvasActionButtonType _type;
+
+  @override
+  void initState() {
+    super.initState();
+    _label = TextEditingController(text: widget.payload.label);
+    _target = TextEditingController(text: widget.payload.targetId ?? '');
+    _type = widget.payload.actionType;
+  }
+
+  @override
+  void dispose() {
+    _label.dispose();
+    _target.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return UiSurface(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      color: tokens.panel,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Button configuration',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          UiTextField(controller: _label, label: 'Button label'),
+          const SizedBox(height: AppSpacing.xs),
+          UiSelect<CanvasActionButtonType>(
+            items: const {
+              'Frame': CanvasActionButtonType.jumpToFrame,
+              'Bookmark': CanvasActionButtonType.jumpToBookmark,
+              'Command': CanvasActionButtonType.runCommand,
+              'Open URL': CanvasActionButtonType.openUrl,
+            },
+            value: _type,
+            label: 'Action type',
+            onChanged: (value) {
+              if (value != null) setState(() => _type = value);
+            },
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Expanded(
+            child: UiTextField(
+              controller: _target,
+              label: switch (_type) {
+                CanvasActionButtonType.jumpToFrame => 'Destination frame ID',
+                CanvasActionButtonType.jumpToBookmark => 'Bookmark ID',
+                CanvasActionButtonType.runCommand => 'Canvas command',
+                CanvasActionButtonType.openUrl => 'Web address',
+              },
+            ),
+          ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: AppSpacing.xs,
+            children: [
+              UiButton(
+                onPressed: widget.onCancel,
+                variant: UiButtonVariant.ghost,
+                child: const Text('Cancel'),
+              ),
+              UiButton(
+                onPressed: () => widget.onSave(
+                  widget.payload.copyWith(
+                    label: _label.text.trim().isEmpty
+                        ? 'Run Action'
+                        : _label.text.trim(),
+                    actionType: _type,
+                    targetId: _target.text.trim().isEmpty
+                        ? null
+                        : _target.text.trim(),
+                  ),
+                ),
+                variant: UiButtonVariant.primary,
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AnimatedEditorPanelRail extends StatefulWidget {
+  final bool visible;
+  final bool collapseImmediately;
+  final double width;
+  final AlignmentGeometry alignment;
+  final Widget child;
+
+  const _AnimatedEditorPanelRail({
+    required this.visible,
+    this.collapseImmediately = false,
+    required this.width,
+    required this.alignment,
+    required this.child,
+  });
+
+  @override
+  State<_AnimatedEditorPanelRail> createState() =>
+      _AnimatedEditorPanelRailState();
+}
+
+class _AnimatedEditorPanelRailState extends State<_AnimatedEditorPanelRail> {
+  late bool _keepChildMounted = widget.visible;
+
+  @override
+  void didUpdateWidget(covariant _AnimatedEditorPanelRail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible) {
+      _keepChildMounted = true;
+    } else if (widget.collapseImmediately) {
+      // Move the panel subtree to the compact overlay in the same update.
+      // Keeping both copies mounted for an exit animation can duplicate
+      // GlobalKeys and invalidate inherited dependents during a resize.
+      _keepChildMounted = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(
+        begin: widget.visible ? 1 : 0,
+        end: widget.visible ? 1 : 0,
+      ),
+      duration: !widget.visible && widget.collapseImmediately
+          ? Duration.zero
+          : AppMotion.durationFor(context, AppMotion.settle),
+      curve: AppMotion.settleCurve,
+      onEnd: () {
+        if (!widget.visible &&
+            !widget.collapseImmediately &&
+            _keepChildMounted) {
+          setState(() => _keepChildMounted = false);
+        }
+      },
+      child: SizedBox(
+        width: widget.width,
+        child: _keepChildMounted ? widget.child : null,
+      ),
+      builder: (context, progress, child) => SizedBox(
+        width: widget.width * progress,
+        child: ClipRect(
+          child: OverflowBox(
+            alignment: widget.alignment,
+            minWidth: widget.width,
+            maxWidth: widget.width,
+            child: IgnorePointer(
+              ignoring: !widget.visible,
+              child: Opacity(opacity: progress, child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _CanvasNodeLayerPainter extends CustomPainter {
   final CanvasNode node;
-  final CanvasNode? clipParent;
   final CanvasRenderTokens renderTokens;
   final DesignTokenSet designTokens;
   final double zoom;
@@ -15168,7 +23262,6 @@ class _CanvasNodeLayerPainter extends CustomPainter {
 
   const _CanvasNodeLayerPainter({
     required this.node,
-    required this.clipParent,
     required this.renderTokens,
     required this.designTokens,
     required this.zoom,
@@ -15179,23 +23272,6 @@ class _CanvasNodeLayerPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(zoom, zoom);
-
-    if (clipParent != null) {
-      final parent = clipParent!;
-      final clipRect = Rect.fromLTWH(
-        parent.x - node.x,
-        parent.y - node.y,
-        parent.width,
-        parent.height,
-      );
-      final framePayload = parent.payload as FramePayload;
-      CanvasPainter.clipToFrame(
-        canvas,
-        frameRect: clipRect,
-        rotation: parent.rotation,
-        cornerRadius: framePayload.cornerRadius,
-      );
-    }
 
     NodePainter.paint(
       canvas,
@@ -15210,10 +23286,219 @@ class _CanvasNodeLayerPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CanvasNodeLayerPainter oldDelegate) {
     return oldDelegate.node != node ||
-        oldDelegate.clipParent != clipParent ||
         oldDelegate.renderTokens != renderTokens ||
         oldDelegate.designTokens != designTokens ||
         oldDelegate.zoom != zoom ||
         !identical(oldDelegate.imageCache, imageCache);
   }
+}
+
+class _CanvasNodeFrameClipper extends CustomClipper<Path> {
+  final Rect frameRect;
+  final double rotation;
+  final double cornerRadius;
+
+  const _CanvasNodeFrameClipper({
+    required this.frameRect,
+    required this.rotation,
+    required this.cornerRadius,
+  });
+
+  @override
+  Path getClip(Size size) => CanvasPainter.rotatedFrameClipPath(
+    frameRect: frameRect,
+    rotation: rotation,
+    cornerRadius: cornerRadius,
+  );
+
+  @override
+  bool shouldReclip(covariant _CanvasNodeFrameClipper oldClipper) =>
+      oldClipper.frameRect != frameRect ||
+      oldClipper.rotation != rotation ||
+      oldClipper.cornerRadius != cornerRadius;
+}
+
+/// Centers a floating object settings bar horizontally over [anchorCenterX]
+/// and places it comfortably above [objectTopY] with [verticalGap] breathing
+/// room (clearing rotation handles), flipping cleanly below [objectBottomY]
+/// when there isn't enough space near the top edge of the viewport.
+class _AnchoredFloatingBarDelegate extends SingleChildLayoutDelegate {
+  static const double _viewportPadding = 12.0;
+
+  final double anchorCenterX;
+  final double objectTopY;
+  final double objectBottomY;
+  final double verticalGap;
+
+  const _AnchoredFloatingBarDelegate({
+    required this.anchorCenterX,
+    required this.objectTopY,
+    required this.objectBottomY,
+    this.verticalGap = 44.0,
+  });
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final maxWidth = math.max(0.0, constraints.maxWidth - _viewportPadding * 2);
+    return BoxConstraints(
+      minWidth: 0,
+      maxWidth: maxWidth,
+      minHeight: 0,
+      maxHeight: constraints.maxHeight,
+    );
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final idealLeft = anchorCenterX - childSize.width / 2.0;
+    final maxLeft = math.max(
+      _viewportPadding,
+      size.width - childSize.width - _viewportPadding,
+    );
+    final left = idealLeft.clamp(_viewportPadding, maxLeft).toDouble();
+
+    final aboveTop = objectTopY - childSize.height - verticalGap;
+    final double top;
+    if (aboveTop >= _viewportPadding) {
+      top = aboveTop;
+    } else {
+      final belowTop = objectBottomY + 24.0;
+      final maxTop = math.max(
+        _viewportPadding,
+        size.height - childSize.height - _viewportPadding,
+      );
+      top = belowTop.clamp(_viewportPadding, maxTop).toDouble();
+    }
+    return Offset(left, top);
+  }
+
+  @override
+  bool shouldRelayout(covariant _AnchoredFloatingBarDelegate oldDelegate) {
+    return anchorCenterX != oldDelegate.anchorCenterX ||
+        objectTopY != oldDelegate.objectTopY ||
+        objectBottomY != oldDelegate.objectBottomY ||
+        verticalGap != oldDelegate.verticalGap;
+  }
+}
+
+class _TldrawInteractiveOverlayPainter extends CustomPainter {
+  final canvas_model.Viewport viewport;
+  final Color accentColor;
+  final Color dangerColor;
+  final List<({Offset worldPos, DateTime time})> laserPoints;
+  final Rect? zoomMarquee;
+  final List<Offset> eraserTrail;
+  final List<Rect> eraserMarkedRects;
+
+  const _TldrawInteractiveOverlayPainter({
+    required this.viewport,
+    required this.accentColor,
+    required this.dangerColor,
+    required this.laserPoints,
+    required this.zoomMarquee,
+    required this.eraserTrail,
+    required this.eraserMarkedRects,
+  });
+
+  Offset _toScreen(Offset world) => Offset(
+    world.dx * viewport.zoom + viewport.x,
+    world.dy * viewport.zoom + viewport.y,
+  );
+
+  Rect _rectToScreen(Rect worldRect) => Rect.fromPoints(
+    _toScreen(worldRect.topLeft),
+    _toScreen(worldRect.bottomRight),
+  );
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 1. Eraser target highlights + fading trail
+    for (final rect in eraserMarkedRects) {
+      final sr = _rectToScreen(rect).inflate(3);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(sr, const Radius.circular(8)),
+        Paint()..color = dangerColor.withValues(alpha: 0.14),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(sr, const Radius.circular(8)),
+        Paint()
+          ..color = dangerColor.withValues(alpha: 0.72)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+    }
+
+    if (eraserTrail.length >= 2) {
+      for (var i = 1; i < eraserTrail.length; i++) {
+        final t = i / eraserTrail.length;
+        canvas.drawLine(
+          _toScreen(eraserTrail[i - 1]),
+          _toScreen(eraserTrail[i]),
+          Paint()
+            ..color = dangerColor.withValues(alpha: 0.18 + t * 0.35)
+            ..strokeWidth = 3.0 + t * 9.0
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+    }
+
+    // 2. Glowing tldraw Laser Pointer trail
+    if (laserPoints.isNotEmpty) {
+      final now = DateTime.now();
+      for (var i = 0; i < laserPoints.length; i++) {
+        final pt = laserPoints[i];
+        final ageMs = now.difference(pt.time).inMilliseconds.clamp(0, 1200);
+        final alpha = (1.0 - ageMs / 1200.0).clamp(0.0, 1.0);
+        if (alpha <= 0.01) continue;
+        final screenPt = _toScreen(pt.worldPos);
+        if (i > 0) {
+          final prevScreen = _toScreen(laserPoints[i - 1].worldPos);
+          canvas.drawLine(
+            prevScreen,
+            screenPt,
+            Paint()
+              ..color = dangerColor.withValues(alpha: alpha * 0.32)
+              ..strokeWidth = 6.0 + alpha * 8.0
+              ..strokeCap = StrokeCap.round
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0),
+          );
+          canvas.drawLine(
+            prevScreen,
+            screenPt,
+            Paint()
+              ..color = dangerColor.withValues(alpha: alpha * 0.95)
+              ..strokeWidth = 2.2 + alpha * 3.0
+              ..strokeCap = StrokeCap.round,
+          );
+        }
+        if (i == laserPoints.length - 1) {
+          canvas.drawCircle(
+            screenPt,
+            5.0 * alpha + 1.5,
+            Paint()..color = Colors.white.withValues(alpha: alpha),
+          );
+        }
+      }
+    }
+
+    // 3. Zoom marquee selection box
+    if (zoomMarquee != null) {
+      final sr = _rectToScreen(zoomMarquee!);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(sr, const Radius.circular(6)),
+        Paint()..color = accentColor.withValues(alpha: 0.10),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(sr, const Radius.circular(6)),
+        Paint()
+          ..color = accentColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TldrawInteractiveOverlayPainter oldDelegate) =>
+      true;
 }

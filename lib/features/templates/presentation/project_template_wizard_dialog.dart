@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 import '../../../app/responsive.dart';
@@ -44,7 +45,6 @@ class _ProjectTemplateWizardDialogState
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.appTokens;
     final templates = widget.catalog.templates
         .where((template) => template.diagramTemplateId != null)
         .toList(growable: false);
@@ -66,13 +66,16 @@ class _ProjectTemplateWizardDialogState
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('STARTER PROJECT WIZARD', style: style.titleTextStyle),
+                const AppDialogHeader(
+                  title: 'STARTER PROJECT WIZARD',
+                  icon: LucideIcons.layoutGrid,
+                ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   'Start from a built-in, personal, or team template without ID collisions.',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+                  style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                    color: context.appTokens.textMuted,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 UiTextField(
@@ -124,10 +127,7 @@ class _ProjectTemplateWizardDialogState
                                 includeSampleAssets: _includeSampleAssets,
                               ),
                             ),
-                      prefix: const Icon(
-                        Icons.rocket_launch_outlined,
-                        size: 16,
-                      ),
+                      prefix: const Icon(LucideIcons.rocket, size: 16),
                       child: const Text('Create project'),
                     ),
                   ],

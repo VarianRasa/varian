@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
@@ -22,80 +24,158 @@ class WorkspaceHelpButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = MenuController();
     final copy = CreativeStudioLocalizations.of(context);
+    final menuMaxHeight =
+        (AppResponsive.dialogHeight(context, preferred: 560) -
+                AppControlSize.regular -
+                AppSpacing.sm)
+            .clamp(0.0, AppOverlaySize.menuMaxHeight)
+            .toDouble();
     return MenuAnchor(
       key: const ValueKey('workspace-help-popover'),
       controller: controller,
-      alignmentOffset: const Offset(0, AppSpacing.sm),
+      style: MenuStyle(
+        backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        shadowColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(0),
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+        side: const WidgetStatePropertyAll(BorderSide.none),
+        maximumSize: WidgetStatePropertyAll(Size(336, menuMaxHeight)),
+      ),
       menuChildren: [
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 320),
-          child: Builder(
-            builder: (context) {
-              final tokens = context.appTokens;
-              return UiSurface(
-                color: tokens.panelElevated,
-                padding: const EdgeInsets.all(AppSpacing.lg),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.lightbulb_outline,
-                          size: 18,
-                          color: tokens.accent,
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            copy.workspaceQuickStart,
-                            style: Theme.of(context).textTheme.bodySmall!
-                                .copyWith(
-                                  color: tokens.text,
-                                  fontWeight: FontWeight.w800,
-                                ),
+          constraints: BoxConstraints(maxWidth: 320, maxHeight: menuMaxHeight),
+          child: SingleChildScrollView(
+            key: const ValueKey('workspace-help-scroll-view'),
+            primary: false,
+            child: Builder(
+              builder: (context) {
+                final tokens = context.appTokens;
+                return UiSurface(
+                  color: tokens.panelElevated,
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: AppControlSize.extraSmall,
+                            height: AppControlSize.extraSmall,
+                            decoration: BoxDecoration(
+                              color: tokens.panel,
+                              borderRadius: BorderRadius.circular(
+                                tokens.controlRadius,
+                              ),
+                              border: Border.all(
+                                color: tokens.panelBorder,
+                                width: AppBorder.thin,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              LucideIcons.lightbulb,
+                              size: AppIconSize.regular,
+                              color: tokens.text,
+                            ),
                           ),
-                        ),
-                        UiIconButton(
-                          icon: Icons.close,
-                          tooltip: copy.workspaceHelpClose,
-                          size: UiButtonSize.sm,
-                          onPressed: controller.close,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    _HelpStep(number: '1', text: copy.workspaceHelpStepOne),
-                    const SizedBox(height: AppSpacing.sm),
-                    _HelpStep(number: '2', text: copy.workspaceHelpStepTwo),
-                    const SizedBox(height: AppSpacing.sm),
-                    _HelpStep(number: '3', text: copy.workspaceHelpStepThree),
-                    const SizedBox(height: AppSpacing.sm),
-                    _HelpStep(number: '4', text: copy.workspaceHelpStepFour),
-                    const SizedBox(height: AppSpacing.md),
-                    UiButton(
-                      key: const ValueKey('resume-onboarding-button'),
-                      onPressed: () {
-                        controller.close();
-                        unawaited(_resumeOnboarding(context, ref));
-                      },
-                      variant: UiButtonVariant.outline,
-                      prefix: const Icon(Icons.school_outlined),
-                      child: Text(copy.workspaceResumeGuide),
-                    ),
-                  ],
-                ),
-              );
-            },
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              copy.workspaceQuickStart,
+                              style: Theme.of(context).textTheme.titleSmall!
+                                  .copyWith(
+                                    color: tokens.text,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                          UiIconButton(
+                            icon: LucideIcons.x,
+                            tooltip: copy.workspaceHelpClose,
+                            size: UiButtonSize.sm,
+                            onPressed: controller.close,
+                          ),
+                        ],
+                      ),
+                      const AppDivider(
+                        variant: AppDividerVariant.small,
+                        padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                      ),
+                      _HelpStep(number: '1', text: copy.workspaceHelpStepOne),
+                      const SizedBox(height: AppSpacing.sm),
+                      _HelpStep(number: '2', text: copy.workspaceHelpStepTwo),
+                      const SizedBox(height: AppSpacing.sm),
+                      _HelpStep(number: '3', text: copy.workspaceHelpStepThree),
+                      const SizedBox(height: AppSpacing.sm),
+                      _HelpStep(number: '4', text: copy.workspaceHelpStepFour),
+                      const SizedBox(height: AppSpacing.md),
+                      UiButton(
+                        key: const ValueKey('resume-onboarding-button'),
+                        onPressed: () {
+                          controller.close();
+                          unawaited(_resumeOnboarding(context, ref));
+                        },
+                        variant: UiButtonVariant.outline,
+                        prefix: const Icon(LucideIcons.bookOpen),
+                        child: Text(copy.workspaceResumeGuide),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Wrap(
+                        spacing: AppSpacing.xs,
+                        children: [
+                          UiButton(
+                            key: const ValueKey('workspace-privacy-link'),
+                            onPressed: () {
+                              controller.close();
+                              unawaited(
+                                launchUrl(
+                                  Uri.parse('https://varian.web.app/privacy'),
+                                  mode: LaunchMode.externalApplication,
+                                ),
+                              );
+                            },
+                            variant: UiButtonVariant.ghost,
+                            size: UiButtonSize.sm,
+                            child: const Text('Privacy Policy'),
+                          ),
+                          UiButton(
+                            key: const ValueKey('workspace-terms-link'),
+                            onPressed: () {
+                              controller.close();
+                              unawaited(
+                                launchUrl(
+                                  Uri.parse('https://varian.web.app/terms'),
+                                  mode: LaunchMode.externalApplication,
+                                ),
+                              );
+                            },
+                            variant: UiButtonVariant.ghost,
+                            size: UiButtonSize.sm,
+                            child: const Text('Terms of Service'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ],
       builder: (context, controller, child) => UiIconButton(
         key: const ValueKey('workspace-help-button'),
-        icon: Icons.help_outline,
+        icon: LucideIcons.circleHelp,
         tooltip: copy.workspaceHelpLabel,
-        onPressed: controller.open,
+        onPressed: () {
+          if (controller.isOpen) {
+            controller.close();
+          } else {
+            controller.open();
+          }
+        },
       ),
     );
   }
@@ -245,10 +325,10 @@ class _BulkProjectActionDialogState extends State<BulkProjectActionDialog> {
                             padding: const EdgeInsets.all(AppSpacing.sm),
                             child: Icon(
                               widget.permanent
-                                  ? Icons.delete_forever_outlined
-                                  : Icons.delete_outline,
+                                  ? LucideIcons.trash
+                                  : LucideIcons.trash2,
                               color: tokens.danger,
-                              size: 20,
+                              size: AppIconSize.large,
                             ),
                           ),
                         ),
@@ -295,8 +375,8 @@ class _BulkProjectActionDialogState extends State<BulkProjectActionDialog> {
                           variant: UiButtonVariant.destructive,
                           prefix: Icon(
                             widget.permanent
-                                ? Icons.delete_forever_outlined
-                                : Icons.delete_outline,
+                                ? LucideIcons.trash
+                                : LucideIcons.trash2,
                           ),
                           child: Text(
                             widget.permanent
@@ -417,10 +497,10 @@ class DeleteProjectDialog extends StatelessWidget {
                             padding: const EdgeInsets.all(AppSpacing.sm),
                             child: Icon(
                               permanent
-                                  ? Icons.delete_forever_outlined
-                                  : Icons.delete_outline,
+                                  ? LucideIcons.trash
+                                  : LucideIcons.trash2,
                               color: tokens.danger,
-                              size: 20,
+                              size: AppIconSize.large,
                             ),
                           ),
                         ),
@@ -438,8 +518,6 @@ class DeleteProjectDialog extends StatelessWidget {
                     const SizedBox(height: AppSpacing.lg),
                     Text(
                       '“${project.name}”',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodyMedium!.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -465,9 +543,7 @@ class DeleteProjectDialog extends StatelessWidget {
                           onPressed: onConfirm,
                           variant: UiButtonVariant.destructive,
                           prefix: Icon(
-                            permanent
-                                ? Icons.delete_forever_outlined
-                                : Icons.delete_outline,
+                            permanent ? LucideIcons.trash : LucideIcons.trash2,
                           ),
                           child: Text(
                             permanent

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -174,7 +175,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await _settleSmoke(tester);
@@ -191,7 +195,10 @@ void main() {
     final created = WorkspaceNote.fromJson(api.rows.values.single);
     expect(created.ownerUserId, 'notes-smoke-account');
     expect(created.projectId, isNull);
-    expect(find.text('Private'), findsWidgets);
+    expect(
+      find.byKey(ValueKey('workspace-note-${created.id}')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

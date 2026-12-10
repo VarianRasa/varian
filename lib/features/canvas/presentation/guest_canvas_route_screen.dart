@@ -5,8 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import 'package:varian/app/workspace_timestamp.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/document.dart';
+import 'package:varian/features/auth/state/auth_provider.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/guest_canvas_promotion.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
@@ -51,7 +54,10 @@ class _GuestCanvasRouteScreenState
     try {
       final preferences = await SharedPreferences.getInstance();
       if (!mounted) return;
-      if (!widget.saveAfterAuthentication) {
+      // A staged rename survives ordinary mounts of the guest canvas
+      // (including returning to `/` after abandoning sign-in); it is only
+      // consumed/discarded by the save-after-authentication promotion path.
+      if (widget.saveAfterAuthentication) {
         await preferences.remove(guestPendingRenamePreferenceKey);
       }
       final storage = ref.read(localStorageServiceProvider);
@@ -164,6 +170,30 @@ class _GuestCanvasRouteScreenState
     }
   }
 
+  Future<void> _createBlankCanvas(BuildContext context) async {
+    final projectId = _projectId;
+    if (projectId == null) return;
+    final user = ref.read(authUserProvider).asData?.value;
+    if (!isSignedInUser(user)) return;
+    try {
+      await _flushGuestBeforeNavigation(projectId);
+      if (!mounted || !context.mounted) return;
+      final metadata = await ref
+          .read(homeProjectsProvider.notifier)
+          .createProject(formatWorkspaceTimestamp(DateTime.now()));
+      if (!mounted || !context.mounted) return;
+      context.go('/project/${Uri.encodeComponent(metadata.id)}');
+    } catch (error) {
+      if (context.mounted) {
+        showUiToast(
+          context,
+          'Could not create a blank canvas: $error',
+          variant: UiToastVariant.error,
+        );
+      }
+    }
+  }
+
   Future<void> _requestWorkspaceSave(BuildContext context) async {
     final projectId = _projectId;
     if (projectId == null) return;
@@ -180,8 +210,10 @@ class _GuestCanvasRouteScreenState
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Draft could not be saved locally: $error')),
+        showUiToast(
+          context,
+          'Draft could not be saved locally: $error',
+          variant: UiToastVariant.error,
         );
       }
     }
@@ -220,11 +252,13 @@ class _GuestCanvasRouteScreenState
     try {
       await _flushGuestBeforeNavigation(projectId);
       if (!context.mounted) return;
-      context.go('/');
+      context.go('/library');
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Draft could not be saved locally: $error')),
+        showUiToast(
+          context,
+          'Draft could not be saved locally: $error',
+          variant: UiToastVariant.error,
         );
       }
     }
@@ -234,23 +268,31 @@ class _GuestCanvasRouteScreenState
   Widget build(BuildContext context) {
     final projectId = _projectId;
     if (_error case final error?) {
-      return Scaffold(
-        body: Center(child: Text('Unable to open canvas: $error')),
+      return UiPageScaffold(
+        title: const Text('Canvas'),
+        child: Center(child: Text('Unable to open canvas: $error')),
       );
     }
     if (projectId == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const UiPageScaffold(
+        title: Text('Canvas'),
+        child: UiLoadingState(label: 'Loading canvas'),
+      );
     }
-    return CanvasScreen(
-      projectId: projectId,
-      projectName: _projectName,
-      services: CanvasEditorServices.root.copyWith(
-        enableCloudSync: false,
-        enableCollaboration: false,
+    return KeyedSubtree(
+      key: ValueKey('guest-canvas-$projectId'),
+      child: CanvasScreen(
+        projectId: projectId,
+        projectName: _projectName,
+        services: CanvasEditorServices.root.copyWith(
+          enableCloudSync: false,
+          enableCollaboration: false,
+        ),
+        onCreateProject: _requestWorkspaceSave,
+        onCreateBlankCanvas: _createBlankCanvas,
+        onOpenProjectLibrary: _openLibrary,
+        onProjectNameChanged: _requestDocumentRename,
       ),
-      onCreateProject: _requestWorkspaceSave,
-      onOpenProjectLibrary: _openLibrary,
-      onProjectNameChanged: _requestDocumentRename,
     );
   }
 }

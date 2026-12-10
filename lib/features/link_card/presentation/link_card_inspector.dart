@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
@@ -138,7 +139,9 @@ class _LinkCardInspectorState extends State<LinkCardInspector> {
             children: [
               Text(
                 hostname.isEmpty ? 'No URL' : hostname,
-                style: TextStyle(color: tokens.textMuted, fontSize: 11),
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
               ),
               const SizedBox(height: AppSpacing.xs),
               Text(
@@ -161,18 +164,18 @@ class _LinkCardInspectorState extends State<LinkCardInspector> {
               onPressed: _payload.url.isEmpty ? null : widget.onRefresh,
               variant: UiButtonVariant.outline,
               size: UiButtonSize.sm,
-              prefix: const Icon(Icons.refresh),
+              prefix: const Icon(LucideIcons.refreshCw),
               child: const Text('Refresh'),
             ),
             UiButton(
               onPressed: _payload.url.isEmpty ? null : widget.onOpenInApp,
               variant: UiButtonVariant.outline,
               size: UiButtonSize.sm,
-              prefix: const Icon(Icons.visibility),
+              prefix: const Icon(LucideIcons.eye),
               child: const Text('Open'),
             ),
             UiIconButton(
-              icon: Icons.open_in_new,
+              icon: LucideIcons.externalLink,
               tooltip: 'Open in browser',
               onPressed: _payload.url.isEmpty ? null : widget.onOpenExternal,
             ),

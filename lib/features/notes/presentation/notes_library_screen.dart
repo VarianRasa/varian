@@ -1,7 +1,9 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:varian/app/responsive.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
@@ -126,14 +128,27 @@ class _NotesLibraryScreenState extends ConsumerState<NotesLibraryScreen> {
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return UiPageScaffold(
       title: const Text('Notes'),
+      leading: UiIconButton(
+        tooltip: 'Back to Canvas',
+        onPressed: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/');
+          }
+        },
+        icon: shadcn.LucideIcons.chevronLeft,
+      ),
       actions: [
-        TextButton(
+        UiButton(
+          variant: UiButtonVariant.ghost,
+          size: UiButtonSize.sm,
           onPressed: () => context.go('/notes/trash'),
           child: const Text('Trash'),
         ),
-        IconButton(
+        UiIconButton(
           tooltip: 'Create Note',
-          icon: const Icon(Icons.add),
+          icon: shadcn.LucideIcons.plus,
           onPressed: () async {
             final note = await ref
                 .read(workspaceNotesProvider.notifier)
@@ -166,97 +181,159 @@ class _NotesLibraryScreenState extends ConsumerState<NotesLibraryScreen> {
                       setState(() => _selectedFolderId = folderId),
                 ),
               ),
-            TextField(
+            UiTextField(
               controller: _searchController,
               key: const ValueKey('notes-library-search'),
-              decoration: const InputDecoration(
-                labelText: 'Search notes',
-                prefixIcon: Icon(Icons.search),
-              ),
+              label: 'Search notes',
+              hint: 'Search notes...',
+              prefix: const Icon(shadcn.LucideIcons.search),
               onChanged: (value) => setState(() => _query = value),
             ),
-            const SizedBox(height: 16),
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            ),
             Expanded(
               child: state.loading && state.notes.isEmpty
                   ? const Center(child: UiLoadingState())
                   : state.error != null && state.notes.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text('Could not load Notes.'),
-                          TextButton(
-                            onPressed: () => ref
-                                .read(workspaceNotesProvider.notifier)
-                                .load(),
-                            child: const Text('Retry'),
-                          ),
-                        ],
+                  ? SingleChildScrollView(
+                      child: UiEmptyState(
+                        icon: shadcn.LucideIcons.circleAlert,
+                        title: 'Could not load Notes.',
+                        message: 'Try reloading your notes library.',
+                        action: UiButton(
+                          variant: UiButtonVariant.outline,
+                          onPressed: () =>
+                              ref.read(workspaceNotesProvider.notifier).load(),
+                          child: const Text('Retry'),
+                        ),
                       ),
                     )
                   : state.notes.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'No Notes yet. Create a Note to get started.',
+                  ? const SingleChildScrollView(
+                      child: UiEmptyState(
+                        icon: shadcn.LucideIcons.fileText,
+                        title: 'No Notes yet. Create a Note to get started.',
+                        message:
+                            'Draft structured documentation and project notes.',
                       ),
                     )
                   : notes.isEmpty
-                  ? Center(
-                      child: Text(
-                        isBookmarks && pins.isLoading
+                  ? SingleChildScrollView(
+                      child: UiEmptyState(
+                        icon: shadcn.LucideIcons.search,
+                        title: isBookmarks && pins.isLoading
                             ? 'Loading bookmarks…'
                             : isBookmarks && pins.hasError
                             ? 'Could not load bookmarks.'
                             : _selectedFolderId != null && !isBookmarks
                             ? 'No Notes in this folder.'
                             : 'No Notes match your search.',
+                        message: 'Adjust your filter or search query.',
                       ),
                     )
-                  : ListView.builder(
-                      itemCount: notes.length,
-                      itemBuilder: (context, index) {
-                        final note = notes[index];
-                        return ListTile(
-                          key: ValueKey('note-${note.id}'),
-                          title: Text(note.title),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                _excerpt(note.markdownContent),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
+                  : AppHoverListScope(
+                      child: ListView.separated(
+                        itemCount: notes.length,
+                        separatorBuilder: (_, _) => const AppDivider(),
+                        itemBuilder: (context, index) {
+                          final note = notes[index];
+                          final tokens = context.appTokens;
+                          return AppHoverListItem(
+                            itemId: note.id,
+                            child: AppInteractiveRow(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.md,
+                                vertical: AppSpacing.md,
                               ),
-                              Text(
-                                'Modified ${formatWorkspaceTimestamp(note.updatedAt)}',
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: AppInteractiveRow(
+                                      key: ValueKey('note-${note.id}'),
+                                      onTap: () => _openNote(note.id),
+                                      padding: EdgeInsets.zero,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            note.title,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleSmall
+                                                ?.copyWith(
+                                                  color: tokens.text,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                          const SizedBox(height: AppSpacing.xs),
+                                          Text(
+                                            _excerpt(note.markdownContent),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  color: tokens.textMuted,
+                                                ),
+                                          ),
+                                          const SizedBox(height: AppSpacing.xs),
+                                          Wrap(
+                                            spacing: AppSpacing.sm,
+                                            runSpacing: AppSpacing.xs,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            children: [
+                                              Text(
+                                                'Modified ${formatWorkspaceTimestamp(note.updatedAt)}',
+                                                style: AppTypography.bodySmall(
+                                                  context,
+                                                  color: tokens.textMuted,
+                                                ),
+                                              ),
+                                              UiBadge(
+                                                note.projectId == null
+                                                    ? 'Private'
+                                                    : 'Shared project',
+                                                variant:
+                                                    UiBadgeVariant.secondary,
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (state.accountId != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        left: AppSpacing.sm,
+                                      ),
+                                      child: NotesNoteActions(
+                                        noteId: note.id,
+                                        accountId: state.accountId!,
+                                        isPinned: pinnedIds.contains(note.id),
+                                        folders:
+                                            folders.valueOrNull
+                                                ?.where(
+                                                  (folder) =>
+                                                      folder.projectId ==
+                                                      note.projectId,
+                                                )
+                                                .toList(growable: false) ??
+                                            const [],
+                                      ),
+                                    ),
+                                ],
                               ),
-                              Text(
-                                note.projectId == null
-                                    ? 'Private'
-                                    : 'Shared project',
-                              ),
-                            ],
-                          ),
-                          trailing: state.accountId == null
-                              ? null
-                              : NotesNoteActions(
-                                  noteId: note.id,
-                                  accountId: state.accountId!,
-                                  isPinned: pinnedIds.contains(note.id),
-                                  folders:
-                                      folders.valueOrNull
-                                          ?.where(
-                                            (folder) =>
-                                                folder.projectId ==
-                                                note.projectId,
-                                          )
-                                          .toList(growable: false) ??
-                                      const [],
-                                ),
-                          onTap: () => _openNote(note.id),
-                        );
-                      },
+                            ),
+                          );
+                        },
+                      ),
                     ),
             ),
           ],

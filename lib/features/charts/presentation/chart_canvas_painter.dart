@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/charts/presentation/chart_theme_colors.dart';
 
 class ChartCanvasPainter {
   static void paint(
@@ -13,34 +15,55 @@ class ChartCanvasPainter {
     required CanvasRenderTokens tokens,
   }) {
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final card = RRect.fromRectAndRadius(rect, const Radius.circular(8));
-    canvas.drawRRect(card, Paint()..color = tokens.panelElevated);
+    final radius = Radius.circular(tokens.panelRadius);
+    final card = RRect.fromRectAndRadius(rect, radius);
+    final isBlueprintSurface =
+        tokens.text.computeLuminance() > 0.7 &&
+        tokens.canvas.b > tokens.canvas.r + 0.12;
     canvas.drawRRect(
       card,
       Paint()
-        ..color = tokens.panelBorder
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1,
+        ..color = isBlueprintSurface
+            ? CanvasBlueprintDefaults.cardBackground
+            : tokens.panelElevated,
     );
+
+    canvas.save();
+    canvas.clipRRect(card);
 
     var top = 8.0;
     if (payload.title.isNotEmpty) {
+      const headerHeight = 28.0;
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, node.width, headerHeight),
+        Paint()
+          ..color = isBlueprintSurface
+              ? CanvasBlueprintDefaults.cardHeaderBackground
+              : tokens.cardMutedSurface,
+      );
+      canvas.drawLine(
+        const Offset(0, headerHeight),
+        Offset(node.width, headerHeight),
+        Paint()
+          ..color = tokens.panelBorder
+          ..strokeWidth = 1.0,
+      );
       _paintText(
         canvas,
         payload.title,
-        Offset(10, top),
+        const Offset(10, 7),
         TextStyle(
           color: tokens.text,
-          fontSize: 12,
+          fontSize: AppTypography.labelSize,
           fontWeight: FontWeight.w600,
         ),
-        maxWidth: math.max(20, node.width - 20),
+        maxWidth: math.max(20, node.width - 70),
       );
-      top += 20;
+      top = headerHeight + 8.0;
     }
 
     final legendHeight = payload.showLegend && payload.series.isNotEmpty
-        ? 20.0
+        ? 22.0
         : 4.0;
     final plot = Rect.fromLTWH(
       10,
@@ -77,6 +100,15 @@ class ChartCanvasPainter {
         tokens,
       );
     }
+
+    canvas.restore();
+    canvas.drawRRect(
+      card,
+      Paint()
+        ..color = isBlueprintSurface ? tokens.text : tokens.panelBorder
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = isBlueprintSurface ? 1.4 : 1,
+    );
   }
 
   static void _paintLine(
@@ -85,6 +117,7 @@ class ChartCanvasPainter {
     ChartPayload payload,
     CanvasRenderTokens tokens,
   ) {
+    final palette = chartPaletteForRenderTokens(tokens);
     final values = payload.series.expand(_valuesFor).toList();
     final bounds = _chartBounds(values, payload);
     _paintGrid(canvas, plot, payload, bounds: bounds, tokens: tokens);
@@ -94,6 +127,11 @@ class ChartCanvasPainter {
       seriesIndex++
     ) {
       final series = payload.series[seriesIndex];
+      final seriesColor = resolveChartSeriesColor(
+        payload,
+        seriesIndex,
+        palette,
+      );
       final values = _valuesFor(series);
       if (values.isEmpty) continue;
       final path = Path();
@@ -131,7 +169,7 @@ class ChartCanvasPainter {
       canvas.drawPath(
         path,
         Paint()
-          ..color = series.color
+          ..color = seriesColor
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2
           ..strokeCap = StrokeCap.round
@@ -146,7 +184,7 @@ class ChartCanvasPainter {
             values.length,
             bounds,
           );
-          canvas.drawCircle(point, 3, Paint()..color = series.color);
+          canvas.drawCircle(point, 3, Paint()..color = seriesColor);
         }
       }
     }
@@ -159,6 +197,7 @@ class ChartCanvasPainter {
     ChartPayload payload,
     CanvasRenderTokens tokens,
   ) {
+    final palette = chartPaletteForRenderTokens(tokens);
     final values = payload.series.expand(_valuesFor).toList();
     final bounds = _chartBounds(values, payload);
     _paintGrid(canvas, plot, payload, bounds: bounds, tokens: tokens);
@@ -184,7 +223,7 @@ class ChartCanvasPainter {
       ) {
         final series = payload.series[seriesIndex];
         final value = _valueAt(series, groupIndex);
-        final color = series.color;
+        final color = resolveChartSeriesColor(payload, seriesIndex, palette);
         if (payload.barOrientation == ChartBarOrientation.horizontal) {
           final y =
               plot.top +
@@ -259,7 +298,7 @@ class ChartCanvasPainter {
         ..close();
       canvas.drawPath(
         path,
-        Paint()..color = _colorAt(payload, index, series.color),
+        Paint()..color = _colorAt(payload, index, series.color, tokens),
       );
       start += sweep;
     }
@@ -278,8 +317,11 @@ class ChartCanvasPainter {
     ChartPayload payload,
     CanvasRenderTokens tokens,
   ) {
+    final palette = chartPaletteForRenderTokens(tokens);
     final points = <(ChartPoint, Color)>[];
-    for (final series in payload.series) {
+    for (var sIdx = 0; sIdx < payload.series.length; sIdx++) {
+      final series = payload.series[sIdx];
+      final seriesColor = resolveChartSeriesColor(payload, sIdx, palette);
       final seriesPoints = series.points.isEmpty
           ? [
               for (var index = 0; index < series.values.length; index++)
@@ -287,11 +329,11 @@ class ChartCanvasPainter {
             ]
           : series.points;
       for (final point in seriesPoints) {
-        points.add((point, series.color));
+        points.add((point, seriesColor));
       }
     }
     final safePoints = points.isEmpty
-        ? [(ChartPoint(x: 0, y: 0), payload.colors.first)]
+        ? [(ChartPoint(x: 0, y: 0), palette.first)]
         : points;
     final xBounds = _bounds(safePoints.map((entry) => entry.$1.x));
     final yBounds = _chartBounds(
@@ -361,16 +403,25 @@ class ChartCanvasPainter {
         canvas,
         _categoryAt(payload, index),
         Offset(end.dx - 18, end.dy - 6),
-        TextStyle(color: tokens.textMuted, fontSize: 8),
+        TextStyle(
+          color: tokens.textMuted,
+          fontSize: AppTypography.metadataSize,
+        ),
         maxWidth: 36,
       );
     }
+    final palette = chartPaletteForRenderTokens(tokens);
     for (
       var seriesIndex = 0;
       seriesIndex < payload.series.length;
       seriesIndex++
     ) {
       final series = payload.series[seriesIndex];
+      final seriesColor = resolveChartSeriesColor(
+        payload,
+        seriesIndex,
+        palette,
+      );
       final values = _valuesFor(series);
       if (values.isEmpty) continue;
       final path = Path();
@@ -392,13 +443,13 @@ class ChartCanvasPainter {
       canvas.drawPath(
         path,
         Paint()
-          ..color = series.color.withValues(alpha: 0.2)
+          ..color = seriesColor.withValues(alpha: 0.2)
           ..style = PaintingStyle.fill,
       );
       canvas.drawPath(
         path,
         Paint()
-          ..color = series.color
+          ..color = seriesColor
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2,
       );
@@ -453,7 +504,10 @@ class ChartCanvasPainter {
         canvas,
         payload.categories[index],
         Offset(x - 18, plot.bottom + 3),
-        TextStyle(color: tokens.textMuted, fontSize: 8),
+        TextStyle(
+          color: tokens.textMuted,
+          fontSize: AppTypography.metadataSize,
+        ),
         maxWidth: 36,
       );
     }
@@ -466,13 +520,15 @@ class ChartCanvasPainter {
     double maxWidth,
     CanvasRenderTokens tokens,
   ) {
+    final palette = chartPaletteForRenderTokens(tokens);
     var x = offset.dx;
-    for (final series in payload.series) {
+    for (var i = 0; i < payload.series.length; i++) {
+      final series = payload.series[i];
       if (x >= offset.dx + maxWidth) break;
       canvas.drawCircle(
         Offset(x + 4, offset.dy + 5),
         3,
-        Paint()..color = series.color,
+        Paint()..color = resolveChartSeriesColor(payload, i, palette),
       );
       x += 10;
       final width = math.min(82.0, maxWidth - (x - offset.dx));
@@ -480,7 +536,10 @@ class ChartCanvasPainter {
         canvas,
         series.name,
         Offset(x, offset.dy),
-        TextStyle(color: tokens.textMuted, fontSize: 8),
+        TextStyle(
+          color: tokens.textMuted,
+          fontSize: AppTypography.metadataSize,
+        ),
         maxWidth: width,
       );
       x += width + 10;
@@ -596,9 +655,18 @@ class ChartCanvasPainter {
     return index < values.length ? values[index] : 0;
   }
 
-  static Color _colorAt(ChartPayload payload, int index, Color fallback) {
-    if (payload.colors.isEmpty) return fallback;
-    return payload.colors[index % payload.colors.length];
+  static Color _colorAt(
+    ChartPayload payload,
+    int index,
+    Color fallback,
+    CanvasRenderTokens tokens,
+  ) {
+    final palette = resolveChartSlicePalette(
+      payload,
+      chartPaletteForRenderTokens(tokens),
+    );
+    if (palette.isEmpty) return fallback;
+    return palette[index % palette.length];
   }
 
   static String _categoryAt(ChartPayload payload, int index) {

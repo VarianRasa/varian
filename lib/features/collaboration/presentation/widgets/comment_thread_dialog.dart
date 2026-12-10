@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/responsive.dart';
@@ -155,26 +156,35 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      reply.authorName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: tokens.text,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    Tooltip(
+                      message: reply.authorName,
+                      child: Text(
+                        reply.authorName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.text,
+                          fontSize: AppTypography.labelSize,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                     const SizedBox(height: AppSpacing.xxs),
-                    Text(
-                      formatCommentTimestamp(context, reply.createdAt),
-                      style: TextStyle(color: tokens.textMuted, fontSize: 10),
+                    Tooltip(
+                      message: formatCommentTimestamp(context, reply.createdAt),
+                      child: Text(
+                        formatCommentTimestamp(context, reply.createdAt),
+                        style: TextStyle(
+                          color: tokens.textMuted,
+                          fontSize: AppTypography.metadataSize,
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
               UiIconButton(
-                icon: Icons.reply_rounded,
+                icon: shadcn.LucideIcons.reply,
                 tooltip: 'Balas komentar utama',
                 onPressed: widget.readOnly
                     ? null
@@ -186,7 +196,9 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
           const SizedBox(height: AppSpacing.sm),
           Text(
             reply.text,
-            style: TextStyle(color: tokens.text, fontSize: 13, height: 1.35),
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium!.copyWith(color: tokens.text, height: 1.35),
           ),
         ],
       ),
@@ -197,9 +209,10 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
     if (widget.readOnly) {
       return Text(
         'Mode hanya baca. Anda tetap dapat melihat seluruh riwayat komentar.',
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall!.copyWith(color: tokens.textMuted, fontSize: 11),
+        style: Theme.of(context).textTheme.bodySmall!.copyWith(
+          color: tokens.textMuted,
+          fontSize: AppTypography.metadataSize,
+        ),
       );
     }
 
@@ -211,14 +224,14 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
               'Ingin menambahkan sesuatu pada canvas ini?',
               style: Theme.of(context).textTheme.bodySmall!.copyWith(
                 color: tokens.textMuted,
-                fontSize: 11,
+                fontSize: AppTypography.metadataSize,
               ),
             ),
           ),
           UiButton(
             onPressed: () => setState(() => _replyMode = true),
             size: UiButtonSize.sm,
-            prefix: const Icon(Icons.reply_rounded, size: 14),
+            prefix: const Icon(shadcn.LucideIcons.reply, size: 14),
             child: const Text('Balas'),
           ),
           const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
@@ -228,7 +241,7 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                 : _startNewComment,
             variant: UiButtonVariant.outline,
             size: UiButtonSize.sm,
-            prefix: const Icon(Icons.add_comment_outlined, size: 14),
+            prefix: const Icon(shadcn.LucideIcons.messageSquareText, size: 14),
             child: const Text('Komentar baru'),
           ),
         ],
@@ -240,17 +253,20 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
       children: [
         Row(
           children: [
-            Icon(Icons.reply_rounded, size: 14, color: tokens.accent),
+            Icon(shadcn.LucideIcons.reply, size: 14, color: tokens.accent),
             const SizedBox(width: AppSpacing.xs),
             Expanded(
-              child: Text(
-                'Membalas ${_currentComment.authorName}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelMedium!.copyWith(
-                  color: tokens.text,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
+              child: Tooltip(
+                message: 'Membalas ${_currentComment.authorName}',
+                child: Text(
+                  'Membalas ${_currentComment.authorName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium!.copyWith(
+                    color: tokens.text,
+                    fontSize: AppTypography.metadataSize,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
@@ -283,7 +299,7 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
             ),
             const SizedBox(width: AppSpacing.sm),
             UiIconButton(
-              icon: Icons.send_rounded,
+              icon: shadcn.LucideIcons.send,
               tooltip: 'Kirim balasan',
               onPressed: _sendReply,
               variant: UiButtonVariant.primary,
@@ -342,11 +358,11 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                         const SizedBox(height: AppSpacing.xxs),
                         Text(
                           titleName,
-                          style: TextStyle(
-                            color: tokens.text,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                          ),
+                          style: Theme.of(context).textTheme.titleMedium!
+                              .copyWith(
+                                color: tokens.text,
+                                fontWeight: FontWeight.w800,
+                              ),
                         ),
                         const SizedBox(height: AppSpacing.xxs),
                         Text(
@@ -356,7 +372,7 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                           ),
                           style: TextStyle(
                             color: tokens.textMuted,
-                            fontSize: 10,
+                            fontSize: AppTypography.metadataSize,
                           ),
                         ),
                       ],
@@ -365,7 +381,7 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                   if (_currentComment.resolved)
                     const UiBadge('Selesai', variant: UiBadgeVariant.success),
                   UiIconButton(
-                    icon: Icons.close,
+                    icon: shadcn.LucideIcons.x,
                     tooltip: 'Tutup thread komentar',
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -386,11 +402,8 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                             _currentComment.text.isEmpty
                                 ? 'Komentar belum memiliki isi.'
                                 : _currentComment.text,
-                            style: TextStyle(
-                              color: tokens.text,
-                              fontSize: 14,
-                              height: 1.4,
-                            ),
+                            style: Theme.of(context).textTheme.bodyMedium!
+                                .copyWith(color: tokens.text, height: 1.4),
                           ),
                         ),
                         if (_currentComment.mentions.isNotEmpty) ...[
@@ -444,7 +457,9 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                                         '$emoji reaction, $count ${active ? 'selected' : 'not selected'}',
                                     child: Text(
                                       '$emoji $count',
-                                      style: const TextStyle(fontSize: 11),
+                                      style: const TextStyle(
+                                        fontSize: AppTypography.metadataSize,
+                                      ),
                                     ),
                                   );
                                 },
@@ -471,7 +486,7 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                               style: Theme.of(context).textTheme.titleSmall!
                                   .copyWith(
                                     color: tokens.text,
-                                    fontSize: 12,
+                                    fontSize: AppTypography.labelSize,
                                     fontWeight: FontWeight.w800,
                                   ),
                             ),
@@ -488,7 +503,7 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                             style: Theme.of(context).textTheme.bodySmall!
                                 .copyWith(
                                   color: tokens.textMuted,
-                                  fontSize: 11,
+                                  fontSize: AppTypography.metadataSize,
                                 ),
                           )
                         else
@@ -513,7 +528,7 @@ class _CommentThreadDialogState extends State<CommentThreadDialog> {
                     onPressed: _deleteComment,
                     variant: UiButtonVariant.ghost,
                     size: UiButtonSize.sm,
-                    prefix: const Icon(Icons.delete_outline_rounded, size: 14),
+                    prefix: const Icon(shadcn.LucideIcons.trash2, size: 14),
                     child: const Text('Hapus komentar'),
                   ),
                 ),

@@ -2,6 +2,8 @@ import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import {
   buildGradioInput,
   type CreateInput,
+  CreateRateLimiter,
+  CreateRateLimitExceeded,
   gradioApiUrl,
   GradioStreamError,
   isSupportedVideoCapability,
@@ -20,9 +22,7 @@ const MAX_PROMPT_CHARS = 2000;
 const MAX_OPTIONAL_TEXT_CHARS = 1000;
 const SUBMIT_TIMEOUT_MS = 15_000;
 const POLL_TIMEOUT_MS = 120_000;
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX = 5;
-const MAX_RATE_BUCKETS = 10_000;
+const createRateLimiter = new CreateRateLimiter();
 const CORS_METHODS = "POST, OPTIONS";
 const CORS_HEADERS =
   "Authorization, apikey, Content-Type, X-Client-Info, Accept";
@@ -48,13 +48,6 @@ type JobRecord = {
   progress: number | null;
   video_url: string | null;
 };
-
-type RateBucket = {
-  startedAt: number;
-  count: number;
-};
-
-const rateBuckets = new Map<string, RateBucket>();
 
 class HttpError extends Error {
   readonly status: number;
@@ -91,7 +84,7 @@ async function handleRequest(request: Request): Promise<Response> {
     const action = body.action;
 
     if (action === "create") {
-      enforceCreateRateLimit(ownerSubject);
+      enforceCreateRateLimit(ownerSubject, request.headers.get("cf-connecting-ip"));
       return await createVideoJob(
         supabase,
         ownerSubject,
@@ -542,32 +535,15 @@ function validateRequestId(value: unknown): string {
   return requestId;
 }
 
-function enforceCreateRateLimit(ownerSubject: string): void {
-  const now = Date.now();
-  for (const [subject, bucket] of rateBuckets) {
-    if (now - bucket.startedAt >= RATE_LIMIT_WINDOW_MS) {
-      rateBuckets.delete(subject);
+function enforceCreateRateLimit(ownerSubject: string, clientIp: string | null): void {
+  try {
+    createRateLimiter.check(ownerSubject, clientIp);
+  } catch (error) {
+    if (error instanceof CreateRateLimitExceeded) {
+      throw new HttpError(429, "RATE_LIMITED", error.message);
     }
+    throw error;
   }
-  if (!rateBuckets.has(ownerSubject) && rateBuckets.size >= MAX_RATE_BUCKETS) {
-    const oldest = rateBuckets.keys().next().value;
-    if (typeof oldest === "string") rateBuckets.delete(oldest);
-  }
-  const existing = rateBuckets.get(ownerSubject);
-  if (
-    existing === undefined || now - existing.startedAt >= RATE_LIMIT_WINDOW_MS
-  ) {
-    rateBuckets.set(ownerSubject, { startedAt: now, count: 1 });
-    return;
-  }
-  if (existing.count >= RATE_LIMIT_MAX) {
-    throw new HttpError(
-      429,
-      "RATE_LIMITED",
-      "Too many video requests. Try again later.",
-    );
-  }
-  existing.count += 1;
 }
 
 async function createVideoJob(

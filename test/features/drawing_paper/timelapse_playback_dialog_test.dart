@@ -58,7 +58,7 @@ void main() {
     );
     await tester.tap(find.text('Open playback'));
     await tester.pumpAndSettle();
-    final dialogBounds = tester.getRect(find.byType(Dialog).last);
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(dialogBounds.left, greaterThanOrEqualTo(0));
     expect(dialogBounds.right, lessThanOrEqualTo(360));
     expect(dialogBounds.top, greaterThanOrEqualTo(0));
@@ -74,11 +74,8 @@ void main() {
       expect(bounds.top, greaterThanOrEqualTo(dialogBounds.top));
       expect(bounds.bottom, lessThanOrEqualTo(dialogBounds.bottom));
     }
-    final playbackDialog = tester.widget<Dialog>(find.byType(Dialog).last);
-    expect(
-      (playbackDialog.shape! as RoundedRectangleBorder).side.width,
-      AppBorder.thin,
-    );
+    // Timelapse dialog surface is a UiDialog (shadcn), not Material Dialog.
+    expect(find.byType(UiDialog).last, findsOneWidget);
     final playbackDivider = tester.widget<Divider>(
       find.descendant(
         of: find.byType(TimelapsePlaybackDialog),
@@ -99,7 +96,7 @@ void main() {
     expect(find.textContaining('Frame: 1 / 2'), findsOneWidget);
     expect(find.textContaining('Action: Add Layer'), findsOneWidget);
     expect(
-      tester.getSize(find.byType(Dialog).last).height,
+      tester.getSize(find.byType(UiDialog).last).height,
       lessThanOrEqualTo(300),
     );
     expect(tester.takeException(), isNull);

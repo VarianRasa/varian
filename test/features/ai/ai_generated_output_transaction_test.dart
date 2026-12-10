@@ -76,6 +76,115 @@ void main() {
     expect(container.read(documentNodesProvider), isEmpty);
   });
 
+  test(
+    'CLI output stays tied to its approving document and preserves Create state',
+    () async {
+      var targetIsActive = true;
+      final container = ProviderContainer(
+        overrides: [
+          aiServiceProvider.overrideWithValue(
+            _SwitchingTargetAIService(() => targetIsActive = false),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final engine = container.read(aiCreativeEngineProvider.notifier);
+      final createCapability = engine.state.activeCapability;
+      final job = await engine.executeSequence(
+        projectId: 'agent-target-project',
+        requestedCapability: AICapability.textToImage,
+        requestedPrompt: 'A simple blue room',
+        requestedOutputMode: AIOutputMode.replace,
+        targetDocumentId: 'approved-document',
+        targetDocumentIsCurrent: () => targetIsActive,
+      );
+
+      expect(job.status, AIJobStatus.completed);
+      expect(job.capability, AICapability.textToImage);
+      expect(job.prompt, 'A simple blue room');
+      expect(job.outputMode, AIOutputMode.replace);
+      expect(job.resultArtifact, isNotNull);
+      expect(job.provenance['agentCliTargetDocumentId'], 'approved-document');
+      expect(job.provenance['agentCliPlacementStatus'], 'deferred');
+      expect(container.read(documentNodesProvider), isEmpty);
+      expect(
+        container
+            .read(aiCanvasTransactionProvider('agent-target-project'))
+            .entries,
+        isEmpty,
+      );
+      expect(engine.state.activeCapability, createCapability);
+    },
+  );
+
+  test('stops a CLI job when approved provider settings change', () async {
+    final container = ProviderContainer(
+      overrides: [aiServiceProvider.overrideWithValue(_FixtureAIService())],
+    );
+    addTearDown(container.dispose);
+    final engine = container.read(aiCreativeEngineProvider.notifier);
+
+    await expectLater(
+      engine.executeSequence(
+        projectId: 'agent-provider-project',
+        requestedCapability: AICapability.textToImage,
+        requestedPrompt: 'A small blue room',
+        targetDocumentId: 'approved-document',
+        targetDocumentIsCurrent: () => true,
+        approvedProviderSettingsAreCurrent: () => false,
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    expect(engine.state.jobs, isEmpty);
+    expect(container.read(documentNodesProvider), isEmpty);
+  });
+
+  test('rechecks provider settings after async CLI authorization', () async {
+    late _TestBackendConfigNotifier configNotifier;
+    final container = ProviderContainer(
+      overrides: [
+        backendConfigProvider.overrideWith((ref) {
+          configNotifier = _TestBackendConfigNotifier();
+          return configNotifier;
+        }),
+        aiServiceProvider.overrideWithValue(_FixtureAIService()),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(backendConfigProvider.notifier).waitUntilReady();
+    configNotifier.replace(const BackendConfig(openAiApiKey: 'consented'));
+    final engine = container.read(aiCreativeEngineProvider.notifier);
+
+    await expectLater(
+      engine.executeSequence(
+        projectId: 'agent-provider-race-project',
+        requestedCapability: AICapability.textToImage,
+        requestedPrompt: 'A small blue room',
+        targetDocumentId: 'approved-document',
+        targetDocumentIsCurrent: () => true,
+        canSubmitApprovedJob: () async {
+          configNotifier.replace(
+            const BackendConfig(openAiApiKey: 'changed-after-consent'),
+          );
+          return true;
+        },
+        approvedProviderSettingsAreCurrent: () =>
+            container.read(backendConfigProvider).openAiApiKey == 'consented',
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('provider settings'),
+        ),
+      ),
+    );
+
+    expect(engine.state.jobs, isEmpty);
+    expect(container.read(documentNodesProvider), isEmpty);
+  });
+
   test('failed image edits leave the source canvas unchanged', () async {
     final container = ProviderContainer(
       overrides: [aiServiceProvider.overrideWithValue(_FailedImageAIService())],
@@ -681,5 +790,23 @@ class _FixtureAIService extends AIService {
       ),
       updatedAt: DateTime.utc(2026, 9, 13),
     );
+  }
+}
+
+class _SwitchingTargetAIService extends _FixtureAIService {
+  final void Function() _switchTarget;
+
+  _SwitchingTargetAIService(this._switchTarget);
+
+  @override
+  Future<AIJob> executeJob(AIJob job, List<CanvasNode> currentNodes) {
+    _switchTarget();
+    return super.executeJob(job, currentNodes);
+  }
+}
+
+class _TestBackendConfigNotifier extends BackendConfigNotifier {
+  void replace(BackendConfig config) {
+    state = config;
   }
 }

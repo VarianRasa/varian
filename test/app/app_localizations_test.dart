@@ -14,5 +14,15 @@ void main() {
     expect(english.save, 'Save');
     expect(indonesian.save, 'Simpan');
     expect(indonesian.importTitle, 'Impor diagram / dokumen');
+    expect(english.columnCardDueDateSemantics('Today'), 'Due date: Today');
+    expect(
+      indonesian.columnCardDueDateSemantics('Hari ini'),
+      'Tanggal jatuh tempo: Hari ini',
+    );
+    expect(
+      indonesian.columnCardAssigneeSemantics('Ayu'),
+      'Ditugaskan kepada: Ayu',
+    );
+    expect(indonesian.columnCardTagSemantics('riset'), 'Label: riset');
   });
 }

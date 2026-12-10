@@ -1,5 +1,9 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/presentation/notes_folder_dialog.dart';
@@ -33,7 +37,7 @@ class NotesOrganizationPanel extends ConsumerWidget {
     final pins = ref.watch(workspacePinnedNotesProvider(accountId));
 
     Future<void> createFolder(String? parentId) async {
-      final name = await showDialog<String>(
+      final name = await showUiDialog<String>(
         context: context,
         builder: (_) => const NotesFolderDialog(),
       );
@@ -58,54 +62,88 @@ class NotesOrganizationPanel extends ConsumerWidget {
       children: [
         if (projectIds.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: DropdownButtonFormField<String?>(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.xs,
+            ),
+            child: UiSelect<String?>(
               key: const ValueKey('notes-scope-selector'),
-              isExpanded: true,
-              initialValue: selectedProjectId,
-              decoration: const InputDecoration(
-                labelText: 'Note scope',
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                const DropdownMenuItem<String?>(
-                  value: null,
-                  child: Text('Private notes'),
-                ),
+              label: 'Note scope',
+              value: selectedProjectId,
+              items: {
+                'Private notes': null,
                 for (final projectId in projectIds)
-                  DropdownMenuItem<String?>(
-                    value: projectId,
-                    child: Text(
-                      'Shared project · ${_shortProjectId(projectId)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: onProjectSelected,
+                  'Shared project · ${_shortProjectId(projectId)}': projectId,
+              },
+              onChanged: (value) => onProjectSelected(value),
             ),
           ),
-        ListTile(
+        AppInteractiveRow(
           key: const ValueKey('notes-bookmarks'),
-          dense: true,
-          leading: const Icon(Icons.push_pin_outlined),
-          title: const Text('Bookmarks'),
-          subtitle: pins.when(
-            data: (items) => Text('${items.length} bookmarked notes'),
-            loading: () => const Text('Loading bookmarks…'),
-            error: (_, _) => const Text('Bookmarks unavailable.'),
-          ),
           selected: selectedFolderId == notesBookmarksFilterId,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.sm,
+          ),
           onTap: () => onFolderSelected(notesBookmarksFilterId),
+          child: Row(
+            children: [
+              Icon(
+                shadcn.LucideIcons.pin,
+                size: AppIconSize.regular,
+                color: context.appTokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Bookmarks',
+                      style: TextStyle(color: context.appTokens.text),
+                    ),
+                    DefaultTextStyle.merge(
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.appTokens.textMuted,
+                      ),
+                      child: pins.when(
+                        data: (items) =>
+                            Text('${items.length} bookmarked notes'),
+                        loading: () => const Text('Loading bookmarks…'),
+                        error: (_, _) => const Text('Bookmarks unavailable.'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
-        ListTile(
+        AppInteractiveRow(
           key: const ValueKey('notes-all-notes'),
-          dense: true,
-          leading: const Icon(Icons.notes_outlined),
-          title: const Text('All notes'),
           selected: selectedFolderId == null,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.sm,
+          ),
           onTap: () => onFolderSelected(null),
+          child: Row(
+            children: [
+              Icon(
+                shadcn.LucideIcons.alignLeft,
+                size: AppIconSize.regular,
+                color: context.appTokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Text(
+                  'All notes',
+                  style: TextStyle(color: context.appTokens.text),
+                ),
+              ),
+            ],
+          ),
         ),
         folders.when(
           data: (items) => Column(
@@ -114,7 +152,7 @@ class NotesOrganizationPanel extends ConsumerWidget {
             children: [
               if (items.isEmpty)
                 const Padding(
-                  padding: EdgeInsets.all(12),
+                  padding: EdgeInsets.all(AppSpacing.lg),
                   child: Text('No folders in this scope yet.'),
                 ),
               for (final folder in items.where(
@@ -135,26 +173,44 @@ class NotesOrganizationPanel extends ConsumerWidget {
                   ),
                   onCreate: createFolder,
                 ),
-              ListTile(
+              AppInteractiveRow(
                 key: const ValueKey('notes-new-folder'),
-                dense: true,
-                leading: const Icon(Icons.create_new_folder_outlined),
-                title: const Text('New folder'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.sm,
+                ),
                 onTap: () => createFolder(null),
+                child: Row(
+                  children: [
+                    Icon(
+                      shadcn.LucideIcons.folderPlus,
+                      size: AppIconSize.regular,
+                      color: context.appTokens.textMuted,
+                    ),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Text(
+                        'New folder',
+                        style: TextStyle(color: context.appTokens.text),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
           loading: () => const SizedBox(
             height: 72,
-            child: Center(child: CircularProgressIndicator.adaptive()),
+            child: Center(child: UiProgressIndicator()),
           ),
           error: (_, _) => Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(AppSpacing.lg),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text('Could not load folders.'),
-                TextButton(
+                UiButton(
+                  variant: UiButtonVariant.ghost,
                   onPressed: () => ref.invalidate(
                     workspaceScopedNoteFoldersProvider((
                       accountId,
@@ -207,30 +263,56 @@ class _FolderTreeItem extends ConsumerWidget {
 
     return Column(
       children: [
-        ListTile(
+        AppInteractiveRow(
           key: ValueKey('notes-folder-${folder.id}'),
-          dense: true,
-          contentPadding: EdgeInsetsDirectional.only(
-            start: 12 + depth * 16,
-            end: 4,
-          ),
-          leading: const Icon(Icons.folder_outlined),
-          title: Text(
-            folder.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: Text(projectId == null ? 'Private' : 'Shared project'),
           selected: selectedFolderId == folder.id,
+          padding: EdgeInsetsDirectional.only(
+            start: AppSpacing.lg + depth * AppSpacing.xl,
+            end: AppSpacing.xs,
+            top: AppSpacing.xs,
+            bottom: AppSpacing.xs,
+          ),
           onTap: () => onSelect(folder.id),
-          trailing: PopupMenuButton<String>(
-            tooltip: 'Folder actions: ${folder.name}',
-            onSelected: (action) => _handleAction(context, ref, action),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'new', child: Text('New subfolder')),
-              PopupMenuItem(value: 'rename', child: Text('Rename')),
-              PopupMenuItem(value: 'move', child: Text('Move folder')),
-              PopupMenuItem(value: 'delete', child: Text('Delete folder')),
+          child: Row(
+            children: [
+              Icon(
+                shadcn.LucideIcons.folder,
+                size: AppIconSize.regular,
+                color: context.appTokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Tooltip(
+                      message: folder.name,
+                      child: Text(
+                        folder.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: context.appTokens.text),
+                      ),
+                    ),
+                    Text(
+                      projectId == null ? 'Private' : 'Shared project',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.appTokens.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              NotesFolderMenuButton(
+                folder: folder,
+                allFolders: allFolders,
+                accountId: accountId,
+                selectedFolderId: selectedFolderId,
+                onSelect: onSelect,
+                onChanged: onChanged,
+                onCreate: onCreate,
+              ),
             ],
           ),
         ),
@@ -250,6 +332,58 @@ class _FolderTreeItem extends ConsumerWidget {
       ],
     );
   }
+}
+
+class NotesFolderMenuButton extends ConsumerWidget {
+  const NotesFolderMenuButton({
+    required this.folder,
+    required this.allFolders,
+    required this.accountId,
+    required this.selectedFolderId,
+    required this.onSelect,
+    required this.onChanged,
+    required this.onCreate,
+    super.key,
+  });
+
+  final WorkspaceNoteFolder folder;
+  final List<WorkspaceNoteFolder> allFolders;
+  final String accountId;
+  final String? selectedFolderId;
+  final ValueChanged<String?> onSelect;
+  final VoidCallback onChanged;
+  final Future<void> Function(String?) onCreate;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => UiMenuButton<String>(
+    buttonKey: ValueKey('notes-folder-menu-${folder.id}'),
+    tooltip: 'Folder actions: ${folder.name}',
+    icon: shadcn.LucideIcons.ellipsis,
+    items: const [
+      UiMenuAction(
+        value: 'new',
+        label: 'New subfolder',
+        icon: shadcn.LucideIcons.folderPlus,
+      ),
+      UiMenuAction(
+        value: 'rename',
+        label: 'Rename',
+        icon: shadcn.LucideIcons.pencil,
+      ),
+      UiMenuAction(
+        value: 'move',
+        label: 'Move folder',
+        icon: shadcn.LucideIcons.folder,
+      ),
+      UiMenuAction(
+        value: 'delete',
+        label: 'Delete folder',
+        icon: shadcn.LucideIcons.trash2,
+        destructive: true,
+      ),
+    ],
+    onSelected: (action) => _handleAction(context, ref, action),
+  );
 
   Future<void> _handleAction(
     BuildContext context,
@@ -261,7 +395,7 @@ class _FolderTreeItem extends ConsumerWidget {
       return;
     }
     if (action == 'rename') {
-      final name = await showDialog<String>(
+      final name = await showUiDialog<String>(
         context: context,
         builder: (_) => NotesFolderDialog(initialName: folder.name),
       );
@@ -294,23 +428,50 @@ class _FolderTreeItem extends ConsumerWidget {
       return;
     }
     if (action == 'delete') {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await showUiDialog<bool>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Delete folder?'),
-          content: const Text(
-            'Notes and child folders will move to the parent. Note content will be kept.',
+        builder: (routeContext) => UiDialog(
+          semanticsLabel: 'Delete folder',
+          constraints: AppResponsive.dialogConstraints(context, maxWidth: 420),
+          builder: (dialogContext, _) => Padding(
+            padding: AppResponsive.dialogPadding(dialogContext),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AppDialogHeader(
+                  title: 'Delete folder?',
+                  icon: shadcn.LucideIcons.trash2,
+                  closeTooltip: 'Cancel',
+                  onClose: () => Navigator.pop(routeContext, false),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                const Text(
+                  'Notes and child folders will move to the parent. Note content will be kept.',
+                ),
+                const AppDivider(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                ),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  children: [
+                    UiButton(
+                      variant: UiButtonVariant.ghost,
+                      onPressed: () => Navigator.pop(routeContext, false),
+                      child: const Text('Cancel'),
+                    ),
+                    UiButton(
+                      variant: UiButtonVariant.destructive,
+                      onPressed: () => Navigator.pop(routeContext, true),
+                      child: const Text('Delete'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Delete'),
-            ),
-          ],
         ),
       );
       if (confirmed != true || !context.mounted) return;
@@ -324,9 +485,9 @@ class _FolderTreeItem extends ConsumerWidget {
     }
   }
 
-  Future<String?> _chooseParent(BuildContext context) => showDialog<String>(
+  Future<String?> _chooseParent(BuildContext context) => showUiDialog<String>(
     context: context,
-    builder: (dialogContext) {
+    builder: (routeContext) {
       final candidates = allFolders.where((candidate) {
         if (candidate.id == folder.id) return false;
         var current = candidate.parentFolderId;
@@ -340,19 +501,67 @@ class _FolderTreeItem extends ConsumerWidget {
         }
         return true;
       });
-      return SimpleDialog(
-        title: const Text('Move folder'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(dialogContext, ''),
-            child: const Text('Move to root'),
+      return UiDialog(
+        semanticsLabel: 'Move folder',
+        constraints: AppResponsive.dialogConstraints(
+          context,
+          maxWidth: 420,
+          maxHeight: 480,
+        ),
+        builder: (dialogContext, _) => Padding(
+          padding: AppResponsive.dialogPadding(dialogContext),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AppDialogHeader(
+                title: 'Move folder',
+                icon: shadcn.LucideIcons.folder,
+                onClose: () => Navigator.pop(routeContext),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 360),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    UiButton(
+                      mainAxisSize: MainAxisSize.max,
+                      variant: UiButtonVariant.ghost,
+                      onPressed: () => Navigator.pop(routeContext, ''),
+                      child: const Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text('Move to root'),
+                      ),
+                    ),
+                    for (final candidate in candidates)
+                      UiButton(
+                        mainAxisSize: MainAxisSize.max,
+                        variant: UiButtonVariant.ghost,
+                        onPressed: () =>
+                            Navigator.pop(routeContext, candidate.id),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(candidate.name),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const AppDivider(
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: UiButton(
+                  variant: UiButtonVariant.ghost,
+                  onPressed: () => Navigator.pop(routeContext),
+                  child: const Text('Cancel'),
+                ),
+              ),
+            ],
           ),
-          for (final candidate in candidates)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(dialogContext, candidate.id),
-              child: Text(candidate.name),
-            ),
-        ],
+        ),
       );
     },
   );
@@ -373,9 +582,29 @@ class NotesNoteActions extends ConsumerWidget {
   final List<WorkspaceNoteFolder> folders;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => PopupMenuButton<String>(
-    key: ValueKey('notes-actions-$noteId'),
+  Widget build(BuildContext context, WidgetRef ref) => UiMenuButton<String>(
+    buttonKey: ValueKey('notes-actions-$noteId'),
     tooltip: 'Note actions',
+    icon: shadcn.LucideIcons.ellipsisVertical,
+    items: [
+      UiMenuAction(
+        value: 'pin',
+        label: isPinned ? 'Remove from Bookmarks' : 'Add to Bookmarks',
+        icon: isPinned ? shadcn.LucideIcons.pin : shadcn.LucideIcons.pin,
+      ),
+      const UiMenuAction(
+        value: 'root',
+        label: 'Move to top level',
+        icon: shadcn.LucideIcons.folder,
+        separatorBefore: true,
+      ),
+      for (final folder in folders)
+        UiMenuAction(
+          value: folder.id,
+          label: 'Move to ${folder.name}',
+          icon: shadcn.LucideIcons.folder,
+        ),
+    ],
     onSelected: (action) async {
       await _runOrganizationAction(context, () async {
         final repository = ref.read(workspaceNoteRepositoryProvider);
@@ -396,17 +625,6 @@ class NotesNoteActions extends ConsumerWidget {
         }
       });
     },
-    itemBuilder: (_) => [
-      PopupMenuItem(
-        value: 'pin',
-        child: Text(isPinned ? 'Remove from Bookmarks' : 'Add to Bookmarks'),
-      ),
-      const PopupMenuDivider(),
-      const PopupMenuItem(value: 'root', child: Text('Move to top level')),
-      for (final folder in folders)
-        PopupMenuItem(value: folder.id, child: Text('Move to ${folder.name}')),
-    ],
-    icon: const Icon(Icons.more_vert),
   );
 }
 
@@ -418,8 +636,10 @@ Future<void> _runOrganizationAction(
     await action();
   } catch (_) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not update note organization.')),
+      showUiToast(
+        context,
+        'Could not update note organization.',
+        variant: UiToastVariant.error,
       );
     }
   }

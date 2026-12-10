@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:ui' as ui;
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:flutter/material.dart';
@@ -144,11 +145,17 @@ void main() {
       find.text('Drag a chart to the canvas or tap to select it.'),
     );
     expect(
+      find.byWidgetPredicate(
+        (widget) => widget is UiSectionHeader && widget.title == 'CHART TYPES',
+      ),
+      findsOneWidget,
+    );
+    expect(
       header.style,
-      theme.textTheme.labelSmall!.copyWith(
+      theme.textTheme.labelMedium!.copyWith(
         color: tokens.textMuted,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 1.1,
+        fontWeight: FontWeight.w600,
+        letterSpacing: AppTypography.sectionHeaderTracking,
       ),
     );
     expect(
@@ -166,22 +173,35 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Tiles use UiFollowerSafeTooltip (no Material Tooltip widget), so
+      // find.byTooltip('Line') matches nothing. Anchor on the Line tile's
+      // semantics label instead, then find its sized surface.
       final lineTile = find.descendant(
-        of: find.byTooltip('Line'),
+        of: find.bySemanticsLabel('Line'),
         matching: find.byWidgetPredicate(
           (widget) =>
-              widget is SizedBox && widget.width == 101 && widget.height == 64,
+              widget is SizedBox &&
+              widget.width == AppCanvasPaletteSize.chartTileWidth,
         ),
       );
       expect(lineTile, findsOneWidget);
-      expect(tester.getSize(lineTile), const Size(101, 64));
+      expect(
+        tester.getSize(lineTile),
+        Size(
+          AppCanvasPaletteSize.chartTileWidth,
+          AppControlSize.minimumHitTarget + AppSpacing.lg,
+        ),
+      );
 
       final tileSurface = tester.widget<UiSurface>(
         find.descendant(of: lineTile, matching: find.byType(UiSurface)),
       );
       expect(
         tileSurface.padding,
-        const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+        const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xs,
+          vertical: AppSpacing.sm,
+        ),
       );
       expect(tileSurface.borderWidth, AppBorder.thin);
       expect(
@@ -191,10 +211,10 @@ void main() {
       final icon = find.descendant(
         of: lineTile,
         matching: find.byWidgetPredicate(
-          (widget) => widget is Icon && widget.size == 22,
+          (widget) => widget is Icon && widget.size == AppIconSize.large,
         ),
       );
-      expect(tester.getSize(icon), const Size(22, 22));
+      expect(tester.getSize(icon), const Size(20, 20));
       expect(tester.takeException(), isNull);
     },
   );
@@ -206,7 +226,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final tile = find.byTooltip('Line');
+      // UiFollowerSafeTooltip has no Material Tooltip; use the tile text.
+      final tile = find.text('Line');
       final gesture = await tester.startGesture(tester.getCenter(tile));
       await gesture.moveBy(const Offset(0, 24));
       await tester.pump();
@@ -214,7 +235,7 @@ void main() {
       final feedbackIcon = find.byWidgetPredicate(
         (widget) =>
             widget is Icon &&
-            widget.icon == Icons.show_chart &&
+            widget.icon == LucideIcons.chartLine &&
             widget.size == AppControlSize.extraSmall,
       );
       expect(feedbackIcon, findsOneWidget);
@@ -307,11 +328,15 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.byTooltip('Charts (Click to open)'));
+    // Toolbar Chart button activates the chart tool directly (no flyout
+    // palette is rendered from the toolbar; ChartPalette is standalone).
+    // Select the line type via the provider the palette would set, then
+    // verify tap-to-place creates a line chart node.
+    await tester.tap(find.bySemanticsLabel('Chart'));
     await tester.pump();
-    expect(find.byTooltip('Line'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Line'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(container.read(activeToolProvider), CanvasTool.chart);
+    container.read(activeChartTypeProvider.notifier).state = ChartType.line;
     await tester.pump();
     expect(container.read(activeChartTypeProvider), ChartType.line);
     expect(container.read(activeToolProvider), CanvasTool.chart);

@@ -11,6 +11,37 @@ enum CanvasCommandCategory {
   export,
 }
 
+class CanvasMultiStepOption {
+  final String id;
+  final String label;
+  final String? subtitle;
+
+  const CanvasMultiStepOption({
+    required this.id,
+    required this.label,
+    this.subtitle,
+  });
+
+  bool matches(String query) {
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) return true;
+    final haystack = [id, label, ?subtitle].join(' ').toLowerCase();
+    return haystack.contains(normalized);
+  }
+}
+
+class CanvasMultiStepPrompt {
+  final String commandId;
+  final String stepTitle;
+  final List<CanvasMultiStepOption> options;
+
+  const CanvasMultiStepPrompt({
+    required this.commandId,
+    required this.stepTitle,
+    required this.options,
+  });
+}
+
 class CanvasCommandDescriptor {
   final String id;
   final String title;
@@ -65,6 +96,11 @@ class CanvasCommandDescriptor {
 class CanvasCommandCatalog {
   const CanvasCommandCatalog._();
 
+  static const actionSequenceSafeCommandIds = <String>{
+    'canvas.zoom_to_content',
+    'canvas.toggle_focus',
+  };
+
   static List<CanvasCommandDescriptor> core({
     bool readOnly = false,
     bool canUndo = true,
@@ -77,7 +113,7 @@ class CanvasCommandCatalog {
         title: 'Search canvas',
         description: 'Find nodes, assets, comments, and project content.',
         category: CanvasCommandCategory.navigation,
-        shortcut: 'Ctrl/Cmd+F',
+        shortcut: 'Ctrl/Cmd+F or /',
         keywords: ['find', 'locate'],
       ),
       const CanvasCommandDescriptor(
@@ -101,6 +137,25 @@ class CanvasCommandCatalog {
         category: CanvasCommandCategory.view,
         shortcut: 'Ctrl/Cmd+Shift+\\',
         keywords: ['fullscreen', 'distraction free'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'create.bulk_sticky',
+        title: 'Bulk create sticky notes',
+        description: 'Create multiple sticky notes from lines of text.',
+        category: CanvasCommandCategory.create,
+        enabled: !readOnly,
+        requiresEdit: true,
+        keywords: ['bulk', 'sticky', 'notes', 'batch', 'brainstorm'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'ai.run_selected_flow',
+        title: 'Run selected AI Flow node',
+        description:
+            'Execute the selected AI Flow node against connected upstream inputs.',
+        category: CanvasCommandCategory.create,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['ai', 'flow', 'run', 'workflow', 'generate'],
       ),
       CanvasCommandDescriptor(
         id: 'history.undo',
@@ -160,6 +215,75 @@ class CanvasCommandCatalog {
         keywords: ['layout', 'spacing', 'distribute'],
       ),
       CanvasCommandDescriptor(
+        id: 'selection.cluster_keywords',
+        title: 'Cluster selection by keywords',
+        description:
+            'Group selected notes and cards into keyword cluster frames.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['cluster', 'group', 'sticky', 'keywords', 'ai', 'organize'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'selection.cluster_sentiment',
+        title: 'Cluster selection by sentiment',
+        description:
+            'Group selected notes and cards by positive, neutral, or attention sentiment.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['cluster', 'sentiment', 'sticky', 'feedback', 'retro', 'ai'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'arrange.diagram_auto_layout',
+        title: 'Auto-layout diagram',
+        description:
+            'Arrange connected diagram nodes into a clean layered layout.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly,
+        requiresEdit: true,
+        keywords: ['layout', 'diagram', 'flowchart', 'auto', 'layers', 'graph'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'arrange.swap_nodes',
+        title: 'Swap two selected nodes (preserve connectors)',
+        description:
+            'Swap the centers of two selected nodes while preserving all attached connectors.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['swap', 'exchange', 'switch', 'connectors', 'nodes'],
+      ),
+      CanvasCommandDescriptor(
+        id: 'arrange.semantic_move',
+        title: 'Move selection relative to target...',
+        description:
+            'Position the selected node above, below, left, or right of another node.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: [
+          'move',
+          'position',
+          'relative',
+          'semantic',
+          'above',
+          'below',
+          'left',
+          'right',
+        ],
+      ),
+      CanvasCommandDescriptor(
+        id: 'arrange.toggle_kanban_table_view',
+        title: 'Convert Kanban <-> Table view',
+        description:
+            'Convert selected Kanban columns into a table, or a selected table back into Kanban columns.',
+        category: CanvasCommandCategory.arrange,
+        enabled: !readOnly && hasSelection,
+        requiresEdit: true,
+        keywords: ['kanban', 'table', 'view', 'convert', 'columns', 'matrix'],
+      ),
+      CanvasCommandDescriptor(
         id: 'navigation.new_page',
         title: 'Create canvas page',
         description: 'Create an isolated page for the current project.',
@@ -188,8 +312,39 @@ class CanvasCommandCatalog {
         title: 'Keyboard shortcuts',
         description: 'Review keyboard, pointer, touch, and stylus behavior.',
         category: CanvasCommandCategory.view,
-        shortcut: '?',
+        shortcut: 'Shift+?',
         keywords: ['help', 'input', 'discoverability'],
+      ),
+      const CanvasCommandDescriptor(
+        id: 'review.a11y_checker',
+        title: 'Run accessibility checker',
+        description:
+            'Audit board contrast, font legibility, image alt-text, and frame titles.',
+        category: CanvasCommandCategory.review,
+        keywords: ['a11y', 'accessibility', 'wcag', 'contrast', 'audit', 'alt'],
+      ),
+      const CanvasCommandDescriptor(
+        id: 'collab.facilitation_bar',
+        title: 'Toggle facilitation bar',
+        description:
+            'Show or hide the workshop facilitation toolbar (timer, voting, private mode, reactions).',
+        category: CanvasCommandCategory.view,
+        keywords: [
+          'facilitation',
+          'timer',
+          'voting',
+          'private',
+          'reactions',
+          'workshop',
+        ],
+      ),
+      const CanvasCommandDescriptor(
+        id: 'collab.cursor_chat',
+        title: 'Post cursor chat',
+        description:
+            'Post an ephemeral cursor chat bubble at the current viewport center.',
+        category: CanvasCommandCategory.review,
+        keywords: ['cursor', 'chat', 'message', 'workshop'],
       ),
     ];
   }

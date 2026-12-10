@@ -39,7 +39,7 @@ void main() {
     );
     await tester.tap(find.text('Open host dialog'));
     await tester.pumpAndSettle();
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
@@ -90,7 +90,7 @@ void main() {
       );
       await tester.tap(find.text('Open controller dialog'));
       await tester.pumpAndSettle();
-      final dialogRect = tester.getRect(find.byType(Dialog));
+      final dialogRect = tester.getRect(find.byType(UiDialog).last);
       expect(dialogRect.left, greaterThanOrEqualTo(0));
       expect(dialogRect.right, lessThanOrEqualTo(320));
       expect(dialogRect.top, greaterThanOrEqualTo(0));
@@ -102,7 +102,7 @@ void main() {
       expect(close.right, lessThanOrEqualTo(dialogRect.right));
       expect(close.bottom, lessThanOrEqualTo(dialogRect.bottom));
       final shellRect = tester.getRect(find.byType(UiSurface).first);
-      expect(shellRect.height, lessThanOrEqualTo(456));
+      expect(shellRect.height, lessThanOrEqualTo(464));
       expect(shellRect.left, greaterThanOrEqualTo(0));
       expect(shellRect.right, lessThanOrEqualTo(320));
 

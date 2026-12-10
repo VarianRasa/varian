@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'component_payload.dart';
 import 'document_asset.dart';
 import 'drawing_paper_payload.dart';
+import 'durable_asset_reference.dart';
 import 'media_timeline.dart';
 import 'model3d_payload.dart';
 import 'node.dart';
@@ -158,6 +161,8 @@ DocumentAssetDependencyClosure collectDocumentAssetDependencies(
             ),
           );
         }
+      case DocumentPayload():
+        _addDocumentEmbedDependencies(payload.deltaJson, add);
       case ComponentPayload():
         for (final child in payload.templateChildren) {
           visit(child);
@@ -185,6 +190,57 @@ DocumentAssetDependencyClosure collectDocumentAssetDependencies(
     visit(node);
   }
   return DocumentAssetDependencyClosure(List.unmodifiable(dependencies));
+}
+
+void _addDocumentEmbedDependencies(
+  String? deltaJson,
+  void Function({
+    required DocumentAssetKind kind,
+    String? assetId,
+    String? durableReference,
+  })
+  add,
+) {
+  if (deltaJson == null || deltaJson.trim().isEmpty) return;
+  final decoded = _decodeDelta(deltaJson);
+  if (decoded == null) return;
+
+  for (final operation in decoded) {
+    final inserted = operation['insert'];
+    if (inserted is! Map || inserted.isEmpty) continue;
+    final type = inserted.keys.first;
+    final reference = inserted[type];
+    if (reference is! String) continue;
+
+    final kindAndReference = switch (type) {
+      'image' => (
+        DocumentAssetKind.image,
+        validImageArtifactReference(reference),
+      ),
+      'video' => (
+        DocumentAssetKind.video,
+        validVideoArtifactReference(reference),
+      ),
+      _ => (null, null),
+    };
+    final kind = kindAndReference.$1;
+    final validatedReference = kindAndReference.$2;
+    if (kind == null || validatedReference == null) continue;
+    add(kind: kind, assetId: Uri.parse(validatedReference).host);
+  }
+}
+
+List<Map<String, dynamic>>? _decodeDelta(String deltaJson) {
+  try {
+    final decoded = jsonDecode(deltaJson);
+    if (decoded is! List) return null;
+    return [
+      for (final operation in decoded)
+        if (operation is Map) Map<String, dynamic>.from(operation),
+    ];
+  } on FormatException {
+    return null;
+  }
 }
 
 String? _normalized(String? value) {

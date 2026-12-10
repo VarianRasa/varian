@@ -24,6 +24,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('FRAME DEVICE & ARTBOARD PRESETS'), findsOneWidget);
     expect(find.text('iPhone 16 / 15 Pro'), findsOneWidget);
+    expect(find.byTooltip('iPhone 16 / 15 Pro'), findsOneWidget);
   });
   testWidgets('preset labels inherit Material text roles', (tester) async {
     tester.view.physicalSize = const Size(1024, 768);

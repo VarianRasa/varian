@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/component_payload.dart';
+import 'package:varian/domain/models/document_asset.dart';
 import 'package:varian/domain/models/document_asset_dependencies.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/node.dart';
@@ -17,6 +20,56 @@ CanvasNode imageNode(String nodeId, {String? assetId, String? storagePath}) =>
     );
 
 void main() {
+  test('collects durable image and video embeds from document Delta', () {
+    const imageReference =
+        'varian-image://11111111-1111-4111-8111-111111111111';
+    const videoReference =
+        'varian-video://22222222-2222-4222-8222-222222222222';
+    final node = CanvasNode(
+      id: 'document',
+      type: NodeType.document,
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      payload: DocumentPayload(
+        deltaJson: jsonEncode([
+          {
+            'insert': {'image': imageReference},
+          },
+          {
+            'insert': {'video': videoReference},
+          },
+          {
+            'insert': {'image': 'https://example.com/remote.png'},
+          },
+          {'insert': '\n'},
+        ]),
+      ),
+    );
+
+    final dependencies = collectDocumentAssetDependencies([node]);
+
+    expect(
+      dependencies.dependencies.map((dependency) => dependency.assetId),
+      containsAll([
+        '11111111-1111-4111-8111-111111111111',
+        '22222222-2222-4222-8222-222222222222',
+      ]),
+    );
+    expect(
+      dependencies.dependencies.map((dependency) => dependency.kind),
+      containsAll([DocumentAssetKind.image, DocumentAssetKind.video]),
+    );
+    expect(dependencies.dependencies, hasLength(2));
+    expect(
+      dependencies.dependencies.every(
+        (dependency) => dependency.durableReference == null,
+      ),
+      isTrue,
+    );
+  });
+
   test(
     'collects component template, fallback, and slot-content descendants',
     () {

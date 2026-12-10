@@ -145,7 +145,12 @@ void main() {
     );
 
     final image = await _renderCanvas([frame, child]);
-    final insideRotatedFrame = await _pixel(image, 72, 72);
+    // Children of a rotated frame are projected with the frame rotation
+    // (FrameProjection ancestor matrix): the child's world rect
+    // (65,65 20x15) lands as a rotated quad near (47-51, 72-75), so
+    // pixel (72,72) is outside the child. Sample the projected child
+    // interior instead.
+    final insideRotatedFrame = await _pixel(image, 48, 75);
     expect(insideRotatedFrame.r, closeTo(Colors.red.r, 0.05));
     image.dispose();
   });

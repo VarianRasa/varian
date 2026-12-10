@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
@@ -101,8 +102,8 @@ class AssetLibraryCatalogCard extends StatelessWidget {
                         children: [
                           UiIconButton(
                             icon: item.favorite
-                                ? Icons.star
-                                : Icons.star_outline,
+                                ? LucideIcons.star
+                                : LucideIcons.star,
                             iconSize: 14,
                             size: UiButtonSize.xs,
                             tooltip: item.favorite
@@ -112,7 +113,7 @@ class AssetLibraryCatalogCard extends StatelessWidget {
                             selected: item.favorite,
                           ),
                           UiIconButton(
-                            icon: Icons.more_horiz,
+                            icon: LucideIcons.ellipsis,
                             iconSize: 14,
                             size: UiButtonSize.xs,
                             tooltip: 'Edit asset metadata',
@@ -126,35 +127,46 @@ class AssetLibraryCatalogCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.xs),
-          Text(
-            item.name,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: tokens.text,
-              fontWeight: FontWeight.w700,
+          Tooltip(
+            message: item.name,
+            child: Text(
+              item.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: tokens.text,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           const SizedBox(height: AppSpacing.xxs),
-          Text(
-            item.license == null
+          Tooltip(
+            message: item.license == null
                 ? item.source.name
                 : 'License · ${item.license}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(
-              context,
-            ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
-          ),
-          if (provenance?.trim().isNotEmpty == true) ...[
-            const SizedBox(height: AppSpacing.xxs),
-            Text(
-              'By ${provenance!.trim()}',
-              maxLines: 1,
+            child: Text(
+              item.license == null
+                  ? item.source.name
+                  : 'License · ${item.license}',
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(
                 context,
               ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+            ),
+          ),
+          if (provenance?.trim().isNotEmpty == true) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Tooltip(
+              message: 'By ${provenance!.trim()}',
+              child: Text(
+                'By ${provenance.trim()}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+              ),
             ),
           ],
           const SizedBox(height: AppSpacing.xs),
@@ -167,7 +179,9 @@ class AssetLibraryCatalogCard extends StatelessWidget {
                   key: ValueKey('asset-library-insert-${item.id}'),
                   onPressed: canInsert ? onInsert : null,
                   size: UiButtonSize.xs,
-                  prefix: compact ? null : const Icon(Icons.add, size: 14),
+                  prefix: compact
+                      ? null
+                      : const Icon(LucideIcons.plus, size: 14),
                   child: Text(compact ? 'Add' : 'Insert'),
                 );
               },
@@ -188,18 +202,18 @@ class AssetLibraryCatalogIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final icon = switch (item.metadata['icon']) {
-      'crop_square' => Icons.crop_square,
-      'circle_outlined' => Icons.circle_outlined,
-      'change_history_outlined' => Icons.change_history_outlined,
-      'view_in_ar_outlined' => Icons.view_in_ar_outlined,
-      'filter_none_outlined' => Icons.filter_none_outlined,
-      'arrow_forward' => Icons.arrow_forward,
+      'crop_square' => LucideIcons.square,
+      'circle_outlined' => LucideIcons.circle,
+      'change_history_outlined' => LucideIcons.triangle,
+      'view_in_ar_outlined' => LucideIcons.package,
+      'filter_none_outlined' => LucideIcons.copy,
+      'arrow_forward' => LucideIcons.chevronRight,
       _ => switch (item.kind) {
-        AssetLibraryItemKind.video => Icons.videocam_outlined,
-        AssetLibraryItemKind.audio => Icons.audiotrack_outlined,
-        AssetLibraryItemKind.model3d => Icons.view_in_ar_outlined,
-        AssetLibraryItemKind.file => Icons.insert_drive_file_outlined,
-        _ => Icons.image_outlined,
+        AssetLibraryItemKind.video => LucideIcons.video,
+        AssetLibraryItemKind.audio => LucideIcons.music,
+        AssetLibraryItemKind.model3d => LucideIcons.package,
+        AssetLibraryItemKind.file => LucideIcons.file,
+        _ => LucideIcons.image,
       },
     };
     return Icon(icon, color: tokens.textMuted, size: 32);

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
@@ -227,13 +228,13 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
       onChanged: (_) => _syncChanges(),
     );
     final importButton = UiIconButton(
-      icon: Icons.post_add_rounded,
+      icon: LucideIcons.plus,
       tooltip: 'Batch Paste Tasks',
       size: UiButtonSize.sm,
       onPressed: _showBatchImportDialog,
     );
     final closeButton = UiIconButton(
-      icon: Icons.close,
+      icon: LucideIcons.x,
       tooltip: 'Close',
       size: UiButtonSize.sm,
       onPressed: () => Navigator.pop(context),
@@ -261,7 +262,7 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                 builder: (context, constraints) => Row(
                   children: [
                     Icon(
-                      Icons.checklist_rounded,
+                      LucideIcons.squareCheck,
                       color: tokens.success,
                       size: 20,
                     ),
@@ -303,7 +304,8 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                   children: [
                     LayoutBuilder(
                       builder: (context, constraints) =>
-                          constraints.maxWidth < 340
+                          constraints.maxWidth <
+                              AppBreakpoints.compactPanelActions
                           ? Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -382,7 +384,7 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                   ),
                   _buildFilterChip('Done ($completedCount)', 'completed'),
                   UiIconButton(
-                    icon: Icons.more_horiz,
+                    icon: LucideIcons.ellipsis,
                     tooltip: 'Task actions',
                     size: UiButtonSize.sm,
                     onPressed: () {
@@ -462,11 +464,7 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.add_circle_outline_rounded,
-                      color: tokens.success,
-                      size: 18,
-                    ),
+                    Icon(LucideIcons.plus, color: tokens.success, size: 18),
                     const SizedBox(width: AppSpacing.sm + AppSpacing.xxs),
                     Expanded(
                       child: UiTextField(
@@ -476,7 +474,7 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                       ),
                     ),
                     UiIconButton(
-                      icon: Icons.arrow_forward_rounded,
+                      icon: LucideIcons.chevronRight,
                       tooltip: 'Add task',
                       size: UiButtonSize.sm,
                       onPressed: _addNewTask,
@@ -495,7 +493,7 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.task_alt_rounded,
+                              LucideIcons.option,
                               size: 36,
                               color: tokens.textMuted,
                             ),
@@ -504,7 +502,7 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                               'No tasks yet. Add one above!',
                               style: TextStyle(
                                 color: tokens.textMuted,
-                                fontSize: 13,
+                                fontSize: AppTypography.bodySize,
                               ),
                             ),
                           ],
@@ -546,16 +544,27 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
               // Footer Actions
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final reorderHint = Text(
-                    '💡 Drag items to reorder',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+                  final reorderHint = Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        LucideIcons.menu,
+                        size: AppIconSize.compact,
+                        color: tokens.textMuted,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Text(
+                        'Drag items to reorder',
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ],
                   );
                   final doneButton = UiButton(
                     onPressed: () => Navigator.pop(context),
                     variant: UiButtonVariant.primary,
-                    prefix: const Icon(Icons.check, size: 16),
+                    prefix: const Icon(LucideIcons.check, size: 16),
                     child: const Text('Done'),
                   );
                   return constraints.maxWidth < 380
@@ -596,8 +605,11 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
     final tokens = context.appTokens;
     return Container(
       key: ValueKey(item.id),
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.md,
+      ),
       decoration: BoxDecoration(
         color: tokens.panelElevated,
         borderRadius: BorderRadius.circular(tokens.controlRadius),
@@ -607,8 +619,8 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           // Drag Handle
-          Icon(Icons.drag_indicator, size: 16, color: tokens.textMuted),
-          const SizedBox(width: 6),
+          Icon(LucideIcons.menu, size: 16, color: tokens.textMuted),
+          const SizedBox(width: AppSpacing.sm),
 
           // Checkbox
           GestureDetector(
@@ -623,19 +635,19 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                 height: 18,
                 decoration: BoxDecoration(
                   color: item.isDone ? tokens.success : Colors.transparent,
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(AppRadius.control),
                   border: Border.all(
                     color: item.isDone ? tokens.success : tokens.textMuted,
                     width: 1.5,
                   ),
                 ),
                 child: item.isDone
-                    ? Icon(Icons.check, size: 14, color: tokens.handle)
+                    ? Icon(LucideIcons.check, size: 14, color: tokens.handle)
                     : null,
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: AppSpacing.md),
 
           // Text / Inline Edit and responsive task actions
           Expanded(
@@ -646,7 +658,7 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                   item.text,
                   style: TextStyle(
                     color: item.isDone ? tokens.textMuted : tokens.text,
-                    fontSize: 13,
+                    fontSize: AppTypography.bodySize,
                     decoration: item.isDone ? TextDecoration.lineThrough : null,
                   ),
                 ),
@@ -654,23 +666,27 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                     item.assignee != null ||
                     item.priority != TodoPriority.none)
                   Padding(
-                    padding: const EdgeInsets.only(top: 4),
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
                     child: Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.xs,
                       children: [
                         if (item.priority != TodoPriority.none)
                           _buildPriorityBadge(item.priority),
                         if (item.dueDate != null)
                           _buildMetadataTag(
-                            '📅 ${item.dueDate}',
+                            value: item.dueDate!,
+                            tooltip: 'Due date: ${item.dueDate}',
+                            icon: LucideIcons.calendar,
                             key: ValueKey(
                               'todo-editor-metadata-${item.id}-due',
                             ),
                           ),
                         if (item.assignee != null)
                           _buildMetadataTag(
-                            '👤 ${item.assignee}',
+                            value: item.assignee!,
+                            tooltip: 'Assigned to: ${item.assignee}',
+                            icon: LucideIcons.user,
                             key: ValueKey(
                               'todo-editor-metadata-${item.id}-assignee',
                             ),
@@ -678,55 +694,56 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
                       ],
                     ),
                   ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    // Due Date Picker Button
-                    UiButton(
-                      prefix: const Icon(
-                        Icons.calendar_today_rounded,
-                        size: 13,
+                const SizedBox(height: AppSpacing.sm),
+                LayoutBuilder(
+                  builder: (context, constraints) => Wrap(
+                    spacing: AppSpacing.xs,
+                    runSpacing: AppSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      UiButton(
+                        prefix: const Icon(
+                          LucideIcons.calendar,
+                          size: AppIconSize.small,
+                        ),
+                        variant: UiButtonVariant.outline,
+                        size: UiButtonSize.sm,
+                        onPressed: () => _pickDueDate(index),
+                        child: Text(
+                          item.dueDate?.isNotEmpty == true
+                              ? item.dueDate!
+                              : 'Set Date',
+                        ),
                       ),
-                      variant: UiButtonVariant.outline,
-                      size: UiButtonSize.sm,
-                      onPressed: () => _pickDueDate(index),
-                      child: Text(
-                        item.dueDate?.isNotEmpty == true
-                            ? item.dueDate!
-                            : 'Set Date',
+                      SizedBox(
+                        width: (constraints.maxWidth / 2)
+                            .clamp(120.0, 160.0)
+                            .toDouble(),
+                        child: UiSelect<TodoPriority>(
+                          label: 'Priority',
+                          value: item.priority,
+                          items: {
+                            for (final priority in TodoPriority.values)
+                              priority.label: priority,
+                          },
+                          onChanged: (priority) {
+                            if (priority == null) return;
+                            setState(() {
+                              _items[index] = item.copyWith(priority: priority);
+                            });
+                            _syncChanges();
+                          },
+                        ),
                       ),
-                    ),
-                    // Priority selector
-                    SizedBox(
-                      width: 160,
-                      child: UiSelect<TodoPriority>(
-                        label: 'Priority',
-                        value: item.priority,
-                        items: {
-                          for (final priority in TodoPriority.values)
-                            priority.label: priority,
-                        },
-                        onChanged: (priority) {
-                          if (priority == null) return;
-                          setState(() {
-                            _items[index] = item.copyWith(priority: priority);
-                          });
-                          _syncChanges();
-                        },
+                      UiIconButton(
+                        icon: LucideIcons.delete,
+                        tooltip: 'Delete task',
+                        variant: UiButtonVariant.destructive,
+                        size: UiButtonSize.sm,
+                        onPressed: () => _deleteItem(index),
                       ),
-                    ),
-                    // Delete Button
-                    UiIconButton(
-                      icon: Icons.delete_outline_rounded,
-                      tooltip: 'Delete task',
-                      variant: UiButtonVariant.destructive,
-                      size: UiButtonSize.sm,
-                      onPressed: () => _deleteItem(index),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -753,33 +770,64 @@ class _TodoListEditorModalState extends State<TodoListEditorModal> {
   Widget _buildPriorityBadge(TodoPriority p) {
     final color = _getPriorityColor(p);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xs,
+        vertical: AppSpacing.xxs,
+      ),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(3),
+        borderRadius: BorderRadius.circular(AppRadius.control),
       ),
       child: Text(
         p.label.toUpperCase(),
         style: TextStyle(
           color: color,
-          fontSize: 8.5,
+          fontSize: AppTypography.metadataSize,
           fontWeight: FontWeight.bold,
         ),
       ),
     );
   }
 
-  Widget _buildMetadataTag(String text, {required Key key}) {
+  Widget _buildMetadataTag({
+    required String value,
+    required String tooltip,
+    required IconData icon,
+    required Key key,
+  }) {
     final tokens = context.appTokens;
     return Container(
       key: key,
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xs,
+        vertical: AppSpacing.xxs,
+      ),
       decoration: BoxDecoration(
         color: tokens.panelElevated,
-        borderRadius: BorderRadius.circular(3),
+        borderRadius: BorderRadius.circular(AppRadius.control),
         border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
       ),
-      child: Text(text, style: TextStyle(color: tokens.textMuted, fontSize: 9)),
+      child: Tooltip(
+        message: tooltip,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: AppIconSize.small, color: tokens.textMuted),
+            const SizedBox(width: AppSpacing.xxs),
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

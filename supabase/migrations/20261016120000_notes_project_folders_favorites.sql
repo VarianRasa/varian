@@ -87,12 +87,23 @@ create table public.workspace_note_preferences (
   primary key (user_id, note_id)
 );
 
+-- This helper is also recreated by the later auth-hardening migration. Defining
+-- it here keeps fresh database builds safe before project-level RPC hardening.
+create or replace function public.is_non_anonymous_user()
+returns boolean language sql stable set search_path = public
+as $$
+  select (select auth.uid()) is not null
+    and lower(coalesce((select auth.jwt()) ->> 'is_anonymous', 'false')) <> 'true';
+$$;
+revoke all on function public.is_non_anonymous_user() from public, anon;
+grant execute on function public.is_non_anonymous_user() to authenticated, service_role;
+
 create or replace function public.workspace_note_can_read(p_owner uuid, p_project text)
 returns boolean language sql stable security definer set search_path = pg_catalog, public, auth
-as $$ select case when p_project is null then p_owner = auth.uid() else public.can_read_project(p_project) end $$;
+as $$ select public.is_non_anonymous_user() and case when p_project is null then p_owner = auth.uid() else public.can_read_project(p_project) end $$;
 create or replace function public.workspace_note_can_edit(p_owner uuid, p_project text)
 returns boolean language sql stable security definer set search_path = pg_catalog, public, auth
-as $$ select case when p_project is null then p_owner = auth.uid() else public.can_edit_project(p_project) end $$;
+as $$ select public.is_non_anonymous_user() and case when p_project is null then p_owner = auth.uid() else public.can_edit_project(p_project) end $$;
 revoke all on function public.workspace_note_can_read(uuid,text) from public, anon;
 revoke all on function public.workspace_note_can_edit(uuid,text) from public, anon;
 grant execute on function public.workspace_note_can_read(uuid,text), public.workspace_note_can_edit(uuid,text) to authenticated;
@@ -247,14 +258,14 @@ grant execute on function public.rename_workspace_notes_with_links(uuid, integer
 
 alter table public.workspace_note_folders enable row level security;
 create policy workspace_note_folders_select on public.workspace_note_folders for select to authenticated using (public.workspace_note_can_read(owner_user_id, project_id));
-create policy workspace_note_folders_insert on public.workspace_note_folders for insert to authenticated with check ((project_id is null and owner_user_id = auth.uid()) or (project_id is not null and public.can_edit_project(project_id)));
+create policy workspace_note_folders_insert on public.workspace_note_folders for insert to authenticated with check (public.is_non_anonymous_user() and ((project_id is null and owner_user_id = auth.uid()) or (project_id is not null and public.can_edit_project(project_id))));
 create policy workspace_note_folders_update on public.workspace_note_folders for update to authenticated using (public.workspace_note_can_edit(owner_user_id, project_id)) with check (public.workspace_note_can_edit(owner_user_id, project_id));
 create policy workspace_note_folders_delete on public.workspace_note_folders for delete to authenticated using (public.workspace_note_can_edit(owner_user_id, project_id));
 
 alter table public.workspace_note_preferences enable row level security;
-create policy workspace_note_preferences_read on public.workspace_note_preferences for select to authenticated using (user_id = auth.uid() and exists (select 1 from public.workspace_notes n where n.id = note_id and public.workspace_note_can_read(n.owner_user_id, n.project_id)));
-create policy workspace_note_preferences_insert on public.workspace_note_preferences for insert to authenticated with check (user_id = auth.uid() and exists (select 1 from public.workspace_notes n where n.id = note_id and public.workspace_note_can_read(n.owner_user_id, n.project_id)));
-create policy workspace_note_preferences_delete on public.workspace_note_preferences for delete to authenticated using (user_id = auth.uid());
+create policy workspace_note_preferences_read on public.workspace_note_preferences for select to authenticated using (public.is_non_anonymous_user() and user_id = auth.uid() and exists (select 1 from public.workspace_notes n where n.id = note_id and public.workspace_note_can_read(n.owner_user_id, n.project_id)));
+create policy workspace_note_preferences_insert on public.workspace_note_preferences for insert to authenticated with check (public.is_non_anonymous_user() and user_id = auth.uid() and exists (select 1 from public.workspace_notes n where n.id = note_id and public.workspace_note_can_read(n.owner_user_id, n.project_id)));
+create policy workspace_note_preferences_delete on public.workspace_note_preferences for delete to authenticated using (public.is_non_anonymous_user() and user_id = auth.uid());
 grant select, insert, update, delete on public.workspace_note_folders, public.workspace_note_preferences to authenticated;
 revoke all on public.workspace_note_folders, public.workspace_note_preferences from public, anon;
 

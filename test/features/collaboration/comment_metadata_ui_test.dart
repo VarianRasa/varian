@@ -99,4 +99,51 @@ void main() {
 
     expect(updated?.attachments.single.name, 'brief.pdf');
   });
+
+  testWidgets('long assignee and attachment names remain discoverable', (
+    tester,
+  ) async {
+    const assignee =
+        'Morgan with a deliberately long name that exceeds the compact row';
+    const attachmentName = 'quarterly-review-brief-with-a-long-file-name.pdf';
+    final comment = CanvasComment(
+      id: 'comment-long-metadata',
+      authorId: 'author-1',
+      authorName: 'Amber Otter 01',
+      text: 'Review',
+      x: 0,
+      y: 0,
+      createdAt: DateTime.utc(2026, 9, 13),
+      assigneeId: 'reviewer-1',
+      assigneeName: assignee,
+      attachments: [
+        CommentAttachment(
+          id: 'attachment-long',
+          name: attachmentName,
+          mimeType: 'application/pdf',
+          sizeBytes: 2048,
+          createdAt: DateTime.utc(2026, 9, 13),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          SizedBox(
+            width: 280,
+            child: CommentMetadataPanel(
+              comment: comment,
+              readOnly: true,
+              onChanged: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byTooltip(assignee), findsOneWidget);
+    expect(find.byTooltip(attachmentName), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -823,7 +824,7 @@ class _NestedBoardEditorHostState extends State<NestedBoardEditorHost> {
     _descriptionController = TextEditingController(text: _payload.description);
     _panelController = CanvasEditorPanelController(
       initialShowLayers: true,
-      initialShowInspector: true,
+      initialShowInspector: false,
     );
 
     final initialNodes = _payload.subNodes
@@ -1300,7 +1301,7 @@ class _NestedBoardEditorContentState
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               UiIconButton(
-                icon: Icons.arrow_back,
+                icon: LucideIcons.chevronLeft,
                 tooltip: 'Return to Main Canvas',
                 onPressed: widget.onClose,
               ),
@@ -1320,7 +1321,7 @@ class _NestedBoardEditorContentState
               if (panelPreferences.showLayersButton)
                 UiIconButton(
                   key: const ValueKey('nested-toggle-object-tree'),
-                  icon: Icons.layers_outlined,
+                  icon: LucideIcons.layers,
                   iconWidget: SidebarPanelToggleIcon(
                     side: SidebarPanelSide.left,
                     expanded: widget.panelController.showLayers,
@@ -1331,45 +1332,31 @@ class _NestedBoardEditorContentState
                   selected: widget.panelController.showLayers,
                   onPressed: widget.panelController.toggleLayers,
                 ),
-              if (panelPreferences.showInspectorButton)
-                UiIconButton(
-                  key: const ValueKey('nested-toggle-inspector'),
-                  icon: Icons.tune_outlined,
-                  iconWidget: SidebarPanelToggleIcon(
-                    side: SidebarPanelSide.right,
-                    expanded: widget.panelController.showInspector,
-                  ),
-                  tooltip: widget.panelController.showInspector
-                      ? 'Hide Inspector'
-                      : 'Show Inspector',
-                  selected: widget.panelController.showInspector,
-                  onPressed: widget.panelController.toggleInspector,
-                ),
               UiButton(
                 onPressed: widget.onSettings,
                 variant: UiButtonVariant.outline,
                 size: UiButtonSize.sm,
-                prefix: const Icon(Icons.tune, size: 14),
+                prefix: const Icon(LucideIcons.slidersHorizontal, size: 14),
                 child: Text('Tags (${widget.payload.tags.length})'),
               ),
               UiButton(
                 onPressed: () => widget.onImport(ref),
                 variant: UiButtonVariant.outline,
                 size: UiButtonSize.sm,
-                prefix: const Icon(Icons.download_rounded, size: 14),
+                prefix: const Icon(LucideIcons.arrowDownToLine, size: 14),
                 child: const Text('Import JSON'),
               ),
               UiButton(
                 onPressed: widget.onCopy,
                 variant: UiButtonVariant.outline,
                 size: UiButtonSize.sm,
-                prefix: const Icon(Icons.copy_rounded, size: 14),
+                prefix: const Icon(LucideIcons.files, size: 14),
                 child: const Text('Copy JSON'),
               ),
               UiButton(
                 onPressed: widget.onClose,
                 size: UiButtonSize.sm,
-                prefix: const Icon(Icons.check, size: 14),
+                prefix: const Icon(LucideIcons.check, size: 14),
                 child: const Text('Save & Close'),
               ),
             ],

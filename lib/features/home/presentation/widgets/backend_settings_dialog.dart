@@ -1,20 +1,17 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/responsive.dart';
-import 'package:varian/app/supabase_bootstrap.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/data/remote/backend_config.dart';
-import 'package:varian/data/remote/supabase_app_config.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/features/ai/data/comfy_ui_bridge_manager.dart';
 import 'package:varian/features/ai/data/comfy_ui_setup.dart';
 import 'package:varian/features/ai/data/three_d_generation_provider.dart';
 import 'package:varian/features/ai/data/video_provider.dart';
-import 'package:varian/features/canvas/state/autosave_controller.dart';
-import 'package:varian/features/auth/state/auth_provider.dart';
 
 class BackendSettingsDialog extends ConsumerStatefulWidget {
   const BackendSettingsDialog({super.key});
@@ -25,8 +22,6 @@ class BackendSettingsDialog extends ConsumerStatefulWidget {
 }
 
 class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
-  late final TextEditingController _supabaseUrlCtrl;
-  late final TextEditingController _supabaseKeyCtrl;
   late final TextEditingController _openAiKeyCtrl;
   late final TextEditingController _openAiBaseCtrl;
   late final TextEditingController _openAiModelCtrl;
@@ -49,9 +44,6 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
   late String _threeDProvider;
   late final TextEditingController _userNameCtrl;
 
-  bool _isTestingSupabase = false;
-  String? _supabaseTestResult;
-  bool? _supabaseTestSuccess;
   bool _isTestingOpenAi = false;
   String? _openAiTestResult;
   bool? _openAiTestSuccess;
@@ -66,18 +58,15 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
   bool _isTestingThreeD = false;
   String? _threeDTestResult;
   bool? _threeDTestSuccess;
+  List<String> _discoveredChatModels = const [];
   List<String> _discoveredImageModels = const [];
+  String? _saveError;
   bool _configBound = false;
-
-  bool get _canEditSupabase =>
-      kDebugMode || SupabaseAppConfig.allowRuntimeConfiguration;
 
   @override
   void initState() {
     super.initState();
     final cfg = ref.read(backendConfigProvider);
-    _supabaseUrlCtrl = TextEditingController(text: cfg.supabaseUrl);
-    _supabaseKeyCtrl = TextEditingController(text: cfg.supabaseAnonKey);
     _openAiKeyCtrl = TextEditingController(text: cfg.openAiApiKey);
     _openAiBaseCtrl = TextEditingController(text: cfg.openAiBaseUrl);
     _openAiModelCtrl = TextEditingController(text: cfg.openAiModel);
@@ -118,8 +107,6 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
 
   void _bindConfig(BackendConfig cfg) {
     if (_configBound) return;
-    _supabaseUrlCtrl.text = cfg.supabaseUrl;
-    _supabaseKeyCtrl.text = cfg.supabaseAnonKey;
     _openAiKeyCtrl.text = cfg.openAiApiKey;
     _openAiBaseCtrl.text = cfg.openAiBaseUrl;
     _openAiModelCtrl.text = cfg.openAiModel;
@@ -149,8 +136,6 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
   @override
   void dispose() {
     _comfyUiCancellation?.cancel();
-    _supabaseUrlCtrl.dispose();
-    _supabaseKeyCtrl.dispose();
     if (kIsWeb) {
       _openAiKeyCtrl.clear();
       _videoKeyCtrl.clear();
@@ -176,31 +161,12 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
     super.dispose();
   }
 
-  Future<void> _runSupabaseTest() async {
-    setState(() {
-      _isTestingSupabase = true;
-      _supabaseTestResult = null;
-      _supabaseTestSuccess = null;
-    });
-    final (ok, error) = await testSupabaseConnection(
-      url: _supabaseUrlCtrl.text,
-      publishableKey: _supabaseKeyCtrl.text,
-    );
-    if (!mounted) return;
-    setState(() {
-      _isTestingSupabase = false;
-      _supabaseTestSuccess = ok;
-      _supabaseTestResult = ok
-          ? 'Connected successfully'
-          : (error ?? 'Connection failed');
-    });
-  }
-
   Future<void> _runOpenAiTest() async {
     setState(() {
       _isTestingOpenAi = true;
       _openAiTestResult = null;
       _openAiTestSuccess = null;
+      _discoveredChatModels = const [];
       _discoveredImageModels = const [];
     });
     final tempConfig = BackendConfig(
@@ -209,7 +175,7 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
           ? 'https://api.openai.com/v1'
           : _openAiBaseCtrl.text.trim(),
       openAiModel: _openAiModelCtrl.text.trim().isEmpty
-          ? 'gpt-4o-mini'
+          ? 'gpt-6.2-sol'
           : _openAiModelCtrl.text.trim(),
       openAiImageModel: _openAiImageModelCtrl.text.trim().isEmpty
           ? 'gpt-image-2'
@@ -219,19 +185,34 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
     );
 
     final (ok, error) = await tempConfig.testOpenAiConnection();
+    final chatModels = ok
+        ? await tempConfig.discoverChatModels()
+        : const <String>[];
     final imageModels = ok
         ? await tempConfig.discoverImageModels()
         : const <String>[];
     if (!mounted) return;
     setState(() {
       _isTestingOpenAi = false;
+      _discoveredChatModels = chatModels;
       _discoveredImageModels = imageModels;
       _openAiTestSuccess = ok;
-      _openAiTestResult = ok
-          ? imageModels.isEmpty
-                ? 'Chat API connected. The endpoint did not advertise image models; the manual image model name will be used.'
-                : 'Chat API connected. Found ${imageModels.length} advertised image model(s).'
-          : (error ?? 'API test failed');
+      if (!ok) {
+        _openAiTestResult = error ?? 'API test failed';
+      } else {
+        final parts = <String>['Chat API connected.'];
+        if (chatModels.isNotEmpty) {
+          parts.add('Found ${chatModels.length} chat model(s).');
+        }
+        if (imageModels.isNotEmpty) {
+          parts.add('Found ${imageModels.length} image model(s).');
+        } else {
+          parts.add(
+            'The endpoint did not advertise image models; the manual image model name will be used.',
+          );
+        }
+        _openAiTestResult = parts.join(' ');
+      }
     });
   }
 
@@ -502,28 +483,15 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.settings_ethernet,
-                      color: tokens.accent,
-                      size: 20,
-                    ),
-                    const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
-                    Expanded(
-                      child: Text(
-                        'BACKEND & LIVE INTEGRATIONS',
-                        style: style.titleTextStyle,
-                      ),
-                    ),
-                    UiIconButton(
-                      icon: Icons.close,
-                      tooltip: 'Close backend settings',
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
+                AppDialogHeader(
+                  title: 'BACKEND & LIVE INTEGRATIONS',
+                  subtitle:
+                      'Configure AI model providers and collaboration identity.',
+                  icon: LucideIcons.settings,
+                  closeTooltip: 'Close backend settings',
+                  onClose: () => Navigator.pop(context),
                 ),
-                const SizedBox(height: AppSpacing.pageWide),
+                const SizedBox(height: AppSpacing.lg),
                 _buildSectionHeader('COLLABORATION USER IDENTITY'),
                 const SizedBox(height: AppSpacing.sm),
                 _buildField(
@@ -531,42 +499,6 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                   _userNameCtrl,
                   'e.g. Alex Doe',
                 ),
-                const SizedBox(height: AppSpacing.lg),
-                if (_canEditSupabase) ...[
-                  _buildSectionHeaderWithAction(
-                    'SUPABASE BACKEND (REALTIME & CLOUD DB)',
-                    'Test Connection',
-                    _isTestingSupabase ? null : _runSupabaseTest,
-                    _isTestingSupabase,
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  _buildField(
-                    'Supabase Project URL',
-                    _supabaseUrlCtrl,
-                    'https://your-project.supabase.co',
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  _buildField(
-                    'Anon Public Key',
-                    _supabaseKeyCtrl,
-                    'eyJhbGciOi...',
-                    obscure: true,
-                  ),
-                  if (_supabaseTestResult != null) ...[
-                    const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
-                    _buildTestBanner(
-                      _supabaseTestSuccess == true,
-                      _supabaseTestResult!,
-                    ),
-                  ],
-                ] else ...[
-                  Text(
-                    'Supabase connection is managed by this app build. Ask the publisher to update the application configuration.',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
-                  ),
-                ],
                 const SizedBox(height: AppSpacing.lg),
                 if (kIsWeb) ...[
                   const SizedBox(height: AppSpacing.sm),
@@ -608,7 +540,7 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                 _buildField(
                   'Chat Model Identifier',
                   _openAiModelCtrl,
-                  'gpt-4o-mini / llama3.2',
+                  'gpt-6.2-sol / llama3.2',
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 _buildField(
@@ -668,6 +600,35 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                     context,
                   ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
                 ),
+                if (_openAiTestResult != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _buildTestBanner(
+                    _openAiTestSuccess == true,
+                    _openAiTestResult!,
+                  ),
+                ],
+                if (_discoveredChatModels.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  UiSelect<String>(
+                    label: 'Detected Chat Models',
+                    hint: 'Select a detected chat model',
+                    items: {
+                      for (final model in _discoveredChatModels) model: model,
+                    },
+                    value:
+                        _discoveredChatModels.contains(
+                          _openAiModelCtrl.text.trim(),
+                        )
+                        ? _openAiModelCtrl.text.trim()
+                        : null,
+                    onChanged: (model) {
+                      if (model == null) return;
+                      setState(() {
+                        _openAiModelCtrl.text = model;
+                      });
+                    },
+                  ),
+                ],
                 if (_discoveredImageModels.isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.sm),
                   UiSelect<String>(
@@ -840,13 +801,6 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                   const SizedBox(height: AppSpacing.sm - AppSpacing.xxs),
                   _buildTestBanner(false, warning),
                 ],
-                if (_openAiTestResult != null) ...[
-                  const SizedBox(height: AppSpacing.sm - AppSpacing.xxs),
-                  _buildTestBanner(
-                    _openAiTestSuccess == true,
-                    _openAiTestResult!,
-                  ),
-                ],
                 const SizedBox(height: AppSpacing.lg),
                 _buildSectionHeaderWithAction(
                   '3D MODEL GENERATION WORKER',
@@ -858,16 +812,19 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        _threeDEnabled
-                            ? '3D generation enabled'
-                            : '3D generation disabled',
-                        style: Theme.of(
-                          context,
-                        ).textTheme.bodySmall!.copyWith(color: tokens.text),
+                      child: ExcludeSemantics(
+                        child: Text(
+                          _threeDEnabled
+                              ? '3D generation enabled'
+                              : '3D generation disabled',
+                          style: Theme.of(
+                            context,
+                          ).textTheme.bodySmall!.copyWith(color: tokens.text),
+                        ),
                       ),
                     ),
                     UiSwitch(
+                      semanticsLabel: '3D generation',
                       value: _threeDEnabled,
                       onChange: (value) => setState(() {
                         _threeDEnabled = value;
@@ -930,6 +887,10 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                     _threeDTestResult!,
                   ),
                 ],
+                if (_saveError != null) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _buildTestBanner(false, _saveError!),
+                ],
                 const SizedBox(height: AppSpacing.pageWide),
                 Wrap(
                   alignment: WrapAlignment.end,
@@ -945,6 +906,7 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                       onPressed: _isInstallingComfyUi
                           ? null
                           : () async {
+                              setState(() => _saveError = null);
                               try {
                                 await ref
                                     .read(backendConfigProvider.notifier)
@@ -953,12 +915,9 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                                   backendConfigProvider,
                                 );
                                 final updatedConfig = BackendConfig(
-                                  supabaseUrl: _canEditSupabase
-                                      ? _supabaseUrlCtrl.text.trim()
-                                      : currentConfig.supabaseUrl,
-                                  supabaseAnonKey: _canEditSupabase
-                                      ? _supabaseKeyCtrl.text.trim()
-                                      : currentConfig.supabaseAnonKey,
+                                  supabaseUrl: currentConfig.supabaseUrl,
+                                  supabaseAnonKey:
+                                      currentConfig.supabaseAnonKey,
                                   openAiApiKey: _openAiKeyCtrl.text.trim(),
                                   openAiBaseUrl:
                                       _openAiBaseCtrl.text.trim().isEmpty
@@ -966,7 +925,7 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                                       : _openAiBaseCtrl.text.trim(),
                                   openAiModel:
                                       _openAiModelCtrl.text.trim().isEmpty
-                                      ? 'gpt-4o-mini'
+                                      ? 'gpt-6.2-sol'
                                       : _openAiModelCtrl.text.trim(),
                                   openAiImageModel:
                                       _openAiImageModelCtrl.text.trim().isEmpty
@@ -997,25 +956,9 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                                         _userNameCtrl.text,
                                       ),
                                 );
-                                final supabaseConfigChanged =
-                                    _canEditSupabase &&
-                                    (updatedConfig.supabaseUrl !=
-                                            currentConfig.supabaseUrl ||
-                                        updatedConfig.supabaseAnonKey !=
-                                            currentConfig.supabaseAnonKey);
                                 await ref
                                     .read(backendConfigProvider.notifier)
                                     .saveConfig(updatedConfig);
-                                if (supabaseConfigChanged) {
-                                  await initializeSupabaseFromConfig(
-                                    url: updatedConfig.supabaseUrl,
-                                    publishableKey:
-                                        updatedConfig.supabaseAnonKey,
-                                  );
-                                  defaultSupabaseBootstrap.markReady();
-                                  invalidateAuthProviders(ref);
-                                  ref.invalidate(supabaseSyncServiceProvider);
-                                }
                                 if (!context.mounted) return;
 
                                 showUiToast(
@@ -1027,25 +970,22 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                               } on FormatException catch (error) {
                                 if (!context.mounted) return;
                                 setState(() {
-                                  _videoTestSuccess = false;
-                                  _videoTestResult = error.message;
+                                  _saveError = error.message;
                                 });
                               } on StateError catch (error) {
                                 if (!context.mounted) return;
                                 setState(() {
-                                  _videoTestSuccess = false;
-                                  _videoTestResult = error.message;
+                                  _saveError = error.message;
                                 });
                               } catch (_) {
                                 if (!context.mounted) return;
                                 setState(() {
-                                  _videoTestSuccess = false;
-                                  _videoTestResult =
+                                  _saveError =
                                       'Backend configuration could not be applied. Verify the values and try again.';
                                 });
                               }
                             },
-                      prefix: const Icon(Icons.save_outlined),
+                      prefix: const Icon(LucideIcons.save),
                       child: const Text('Save & Apply'),
                     ),
                   ],
@@ -1070,7 +1010,7 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Icon(
-              loading ? Icons.hourglass_top_outlined : Icons.cloud_off_outlined,
+              loading ? LucideIcons.hourglass : LucideIcons.cloud,
               color: loading ? tokens.info : tokens.danger,
               size: 28,
             ),
@@ -1103,7 +1043,7 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                   await ref.read(backendConfigProvider.notifier).reload();
                   ref.invalidate(backendConfigReadyProvider);
                 },
-                prefix: const Icon(Icons.refresh_outlined),
+                prefix: const Icon(LucideIcons.refreshCw),
                 child: const Text('RETRY'),
               ),
             const SizedBox(height: AppSpacing.sm),
@@ -1137,7 +1077,7 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                 height: 12,
                 child: UiProgressIndicator(),
               )
-            : const Icon(Icons.speed_outlined),
+            : const Icon(LucideIcons.gauge),
         child: Text(action),
       );
       if (constraints.maxWidth < 380) {
@@ -1186,7 +1126,7 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
         child: Row(
           children: [
             Icon(
-              success ? Icons.check_circle_outline : Icons.error_outline,
+              success ? LucideIcons.circleCheck : LucideIcons.circleAlert,
               size: 14,
               color: color,
             ),
@@ -1198,7 +1138,6 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                   color: color,
                   fontWeight: FontWeight.w500,
                 ),
-                overflow: TextOverflow.ellipsis,
               ),
             ),
           ],

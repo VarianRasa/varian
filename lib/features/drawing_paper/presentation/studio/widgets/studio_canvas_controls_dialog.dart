@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/responsive.dart';
@@ -36,25 +37,13 @@ class StudioCanvasControlsDialog extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.tune, color: tokens.accent, size: 18),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      'Canvas & View Controls',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close canvas controls',
-                    size: UiButtonSize.sm,
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'Canvas & View Controls',
+                icon: shadcn.LucideIcons.slidersHorizontal,
+                closeTooltip: 'Close canvas controls',
+                onClose: () => Navigator.pop(context),
               ),
-              Divider(color: tokens.panelBorder, thickness: AppBorder.thin),
+              const SizedBox(height: AppSpacing.sm),
               UiSwitch(
                 label: const Text('Show Grid (50px)'),
                 semanticsLabel: 'Show grid',
@@ -82,6 +71,11 @@ class StudioCanvasControlsDialog extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
+              Divider(
+                color: tokens.panelBorder,
+                height: AppSpacing.md,
+                thickness: AppBorder.thin,
+              ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -93,9 +87,11 @@ class StudioCanvasControlsDialog extends ConsumerWidget {
                   ),
                   Text(
                     '${(state.viewRotation * 180 / 3.14159265).toInt()}°',
-                    style: TextStyle(
+                    style: AppTypography.mono(
+                      context,
+                      fontSize: AppTypography.labelSize,
                       color: tokens.text,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ],

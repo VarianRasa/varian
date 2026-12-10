@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 
 import '../../app/responsive.dart';
@@ -181,27 +182,11 @@ class _PrototypeInteractionEditorDialogState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.account_tree_outlined,
-                    color: context.appTokens.accent,
-                  ),
-                  const SizedBox(width: AppSpacing.sm + AppSpacing.xxs),
-                  Expanded(
-                    child: Text(
-                      'Prototype: ${widget.sourceNodeLabel}',
-                      style: style.titleTextStyle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close prototype editor',
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'Prototype: ${widget.sourceNodeLabel}',
+                icon: shadcn.LucideIcons.gitBranch,
+                closeTooltip: 'Close prototype editor',
+                onClose: () => Navigator.of(dialogContext).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
               Flexible(
@@ -214,7 +199,7 @@ class _PrototypeInteractionEditorDialogState
                               controller: _stateController,
                               label: 'Initial state ID',
                               hint: 'default',
-                              prefix: const Icon(Icons.toggle_on_outlined),
+                              prefix: const Icon(shadcn.LucideIcons.copy),
                             ),
                             const SizedBox(height: AppSpacing.md),
                             SizedBox(
@@ -233,7 +218,7 @@ class _PrototypeInteractionEditorDialogState
                             controller: _stateController,
                             label: 'Initial state ID',
                             hint: 'default',
-                            prefix: const Icon(Icons.toggle_on_outlined),
+                            prefix: const Icon(shadcn.LucideIcons.copy),
                           ),
                           const SizedBox(
                             height: AppSpacing.md + AppSpacing.xxs,
@@ -276,7 +261,7 @@ class _PrototypeInteractionEditorDialogState
                   ),
                   UiButton(
                     onPressed: _save,
-                    prefix: const Icon(Icons.save_outlined, size: 16),
+                    prefix: const Icon(shadcn.LucideIcons.save, size: 16),
                     child: const Text('Save prototype'),
                   ),
                 ],
@@ -311,7 +296,7 @@ class _PrototypeInteractionEditorDialogState
                   ),
                 ),
                 UiIconButton(
-                  icon: Icons.add,
+                  icon: shadcn.LucideIcons.plus,
                   tooltip: 'Add interaction',
                   onPressed: _addInteraction,
                 ),
@@ -325,32 +310,52 @@ class _PrototypeInteractionEditorDialogState
               itemBuilder: (context, index) {
                 final interaction = _interactions[index];
                 final selected = index == _selectedIndex;
-                return Material(
-                  type: MaterialType.transparency,
-                  child: ListTile(
-                    dense: true,
-                    selected: selected,
-                    selectedTileColor: tokens.accentSoft,
-                    selectedColor: tokens.text,
-                    onTap: () => _select(index),
-                    title: Text(
-                      interaction.id,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      '${_triggerLabel(interaction.trigger)} · ${_actionLabel(interaction.action)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: tokens.textMuted),
-                    ),
-                    trailing: interaction.enabled
-                        ? null
-                        : Icon(
-                            Icons.pause_circle_outline,
-                            size: 16,
-                            color: tokens.textMuted,
-                          ),
+                return AppInteractiveRow(
+                  selected: selected,
+                  onTap: () => _select(index),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Tooltip(
+                              message: interaction.id,
+                              child: Text(
+                                interaction.id,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: tokens.text),
+                              ),
+                            ),
+                            Tooltip(
+                              message:
+                                  '${_triggerLabel(interaction.trigger)} · ${_actionLabel(interaction.action)}',
+                              child: Text(
+                                '${_triggerLabel(interaction.trigger)} · ${_actionLabel(interaction.action)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: tokens.textMuted),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!interaction.enabled) ...[
+                        const SizedBox(width: AppSpacing.sm),
+                        Icon(
+                          shadcn.LucideIcons.circlePause,
+                          size: 16,
+                          color: tokens.textMuted,
+                        ),
+                      ],
+                    ],
                   ),
                 );
               },
@@ -360,7 +365,7 @@ class _PrototypeInteractionEditorDialogState
           UiButton(
             variant: UiButtonVariant.ghost,
             onPressed: _removeSelected,
-            prefix: const Icon(Icons.delete_outline, size: 16),
+            prefix: const Icon(shadcn.LucideIcons.trash2, size: 16),
             child: const Text('Remove selected'),
           ),
         ],

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:typed_data';
 import 'package:crop_your_image/crop_your_image.dart';
 import 'package:flutter/material.dart';
@@ -33,25 +34,24 @@ class _ImageCropScreenState extends State<ImageCropScreen> {
     return UiPageScaffold(
       title: Text(
         'CROP IMAGE',
-        style: Theme.of(context).textTheme.titleSmall!.copyWith(
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.2,
-        ),
+        style: Theme.of(
+          context,
+        ).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
       ),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         tooltip: 'Back',
         onPressed: () => Navigator.of(context).maybePop(),
       ),
       actions: [
         UiIconButton(
-          icon: Icons.undo,
+          icon: LucideIcons.undo2,
           tooltip: 'Undo',
           onPressed: _controller.undo,
         ),
         UiButton(
           onPressed: _controller.crop,
-          prefix: const Icon(Icons.crop, size: 16),
+          prefix: const Icon(LucideIcons.crop, size: 16),
           child: const Text('CROP'),
         ),
       ],
@@ -81,8 +81,8 @@ class _ImageCropScreenState extends State<ImageCropScreen> {
           }
         },
         baseColor: tokens.canvas,
-        maskColor: Colors.black.withValues(alpha: 0.6),
-        radius: 8,
+        maskColor: Theme.of(context).colorScheme.scrim,
+        radius: AppRadius.control,
         progressIndicator: const UiProgressIndicator(),
       ),
     );

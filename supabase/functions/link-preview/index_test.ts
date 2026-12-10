@@ -164,6 +164,52 @@ Deno.test("link preview rejects credentials and unsafe ports before network call
   }
 });
 
+Deno.test("link preview rejects IPv6 literals that embed or alias private IPv4 space", async () => {
+  let fetches = 0;
+  setLinkPreviewDependenciesForTests({
+    fetcher: async () => {
+      fetches += 1;
+      return new Response("<title>unexpected</title>", {
+        headers: { "content-type": "text/html" },
+      });
+    },
+  });
+  try {
+    for (
+      const url of [
+        "http://[::7f00:1]/",
+        "http://[::ffff:7f00:1]/",
+        "http://[64:ff9b::7f00:1]/",
+        "http://[2002:7f00:1::]/",
+        "http://[2001:db8::1]/",
+        "http://[fe80::1]/",
+        "http://[fd00::1]/",
+      ]
+    ) {
+      const response = await handleLinkPreview(
+        new Request("https://service.test", {
+          method: "POST",
+          body: JSON.stringify({ url }),
+        }),
+      );
+      assert(response.status === 400, `${url} must be rejected`);
+    }
+    assert(fetches === 0, "unsafe IPv6 literals must not be fetched");
+    const publicResponse = await handleLinkPreview(
+      new Request("https://service.test", {
+        method: "POST",
+        body: JSON.stringify({ url: "http://[2606:4700:4700::1111]/" }),
+      }),
+    );
+    assert(
+      publicResponse.status === 200,
+      "public IPv6 literal must still work",
+    );
+  } finally {
+    setLinkPreviewDependenciesForTests(null);
+  }
+});
+
 Deno.test("rate limiter ignores spoofed forwarded IP and bounds the anonymous bucket", () => {
   resetRateLimitForTests();
   const request = new Request("https://service.test", {

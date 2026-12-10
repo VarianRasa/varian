@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/features/canvas/domain/command_palette.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_command_palette.dart';
 
@@ -13,6 +14,7 @@ void main() {
     String? selected;
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Scaffold(
           body: CanvasCommandPalette(
             commands: const [

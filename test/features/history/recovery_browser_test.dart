@@ -47,6 +47,8 @@ void main() {
     );
     expect(find.text('Snapshot one'), findsOneWidget);
     expect(find.text('Snapshot two'), findsOneWidget);
+    expect(find.byTooltip('Snapshot one'), findsOneWidget);
+    expect(find.byTooltip('Snapshot two'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets(

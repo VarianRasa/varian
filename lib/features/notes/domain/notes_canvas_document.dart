@@ -11,11 +11,14 @@ import 'package:varian/features/notes/domain/notes_canvas_operation.dart';
 class NotesCanvasDocument {
   NotesCanvasDocument._({
     required this.boardId,
-    required this._baseCards,
-    required this._edges,
-    required this._textSequences,
-    required this._versionVector,
-  });
+    required Map<String, NotesCanvasCard> baseCards,
+    required Map<String, NotesCanvasEdge> edges,
+    required Map<String, CrdtTextSequence> textSequences,
+    required CrdtVersionVector versionVector,
+  }) : _baseCards = baseCards, // ignore: prefer_initializing_formals
+       _edges = edges, // ignore: prefer_initializing_formals
+       _textSequences = textSequences, // ignore: prefer_initializing_formals
+       _versionVector = versionVector; // ignore: prefer_initializing_formals
 
   static const snapshotSchemaVersion = 2;
   static const maxSnapshotBytes = 20 * 1024 * 1024;
@@ -752,11 +755,12 @@ CrdtVersionVector _readVersionVector(Object? raw) {
   }
   final values = <String, int>{};
   for (final entry in raw.entries) {
+    final key = entry.key;
     final value = entry.value;
-    if (entry.key is! String || value is! int || value < 0) {
+    if (key is! String || value is! int || value < 0) {
       throw const FormatException('Canvas version vector is malformed.');
     }
-    values[entry.key as String] = value;
+    values[key] = value;
   }
   return CrdtVersionVector(values);
 }

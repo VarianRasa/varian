@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/theme.dart';
@@ -146,7 +147,7 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
             style: Theme.of(context).textTheme.labelSmall!.copyWith(
               color: mutedForeground,
               fontWeight: FontWeight.w800,
-              letterSpacing: 1,
+              letterSpacing: AppTypography.menuSectionTracking,
             ),
           ),
           const SizedBox(width: AppSpacing.md),
@@ -156,7 +157,9 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
           child: ListView(
             scrollDirection: Axis.horizontal,
             shrinkWrap: true,
-            padding: EdgeInsets.only(top: titleBarStyle ? AppSpacing.xxs : 5),
+            padding: EdgeInsets.only(
+              top: titleBarStyle ? AppSpacing.xxs : AppSpacing.xs,
+            ),
             children: [
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -297,20 +300,31 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
     final box = context.findRenderObject() as RenderBox?;
     if (box == null) return;
     final origin = box.localToGlobal(Offset.zero);
-    final screen = MediaQuery.sizeOf(context);
-    final action = await showMenu<String>(
+    final action = await showUiContextMenu<String>(
       context: context,
-      position: RelativeRect.fromLTRB(
-        origin.dx,
-        origin.dy + box.size.height,
-        screen.width - origin.dx - box.size.width,
-        screen.height - origin.dy,
-      ),
+      position: Offset(origin.dx, origin.dy + box.size.height),
+      semanticsLabel: 'Create document',
       items: const [
-        PopupMenuItem(value: 'new_canvas', child: Text('New blank Canvas')),
-        PopupMenuItem(value: 'new_note', child: Text('New blank Notes')),
-        PopupMenuItem(value: 'open_canvas', child: Text('Open saved Canvas')),
-        PopupMenuItem(value: 'open_note', child: Text('Open saved Notes')),
+        UiMenuAction(
+          value: 'new_canvas',
+          label: 'New blank Canvas',
+          icon: LucideIcons.plus,
+        ),
+        UiMenuAction(
+          value: 'new_note',
+          label: 'New blank Notes',
+          icon: LucideIcons.files,
+        ),
+        UiMenuAction(
+          value: 'open_canvas',
+          label: 'Open saved Canvas',
+          icon: LucideIcons.folderOpen,
+        ),
+        UiMenuAction(
+          value: 'open_note',
+          label: 'Open saved Notes',
+          icon: LucideIcons.fileText,
+        ),
       ],
     );
     if (!context.mounted || action == null) return;
@@ -330,6 +344,7 @@ class DesktopDocumentTabStrip extends ConsumerWidget {
 class DocumentBreadcrumbSwitcher extends ConsumerWidget {
   const DocumentBreadcrumbSwitcher({
     required this.activeProjectId,
+    this.allowOtherDocuments = true,
     this.onCreateProject,
     this.onSelectDocument,
     this.onCloseDocument,
@@ -343,6 +358,7 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
   });
 
   final String activeProjectId;
+  final bool allowOtherDocuments;
   final Future<void> Function(BuildContext context)? onCreateProject;
   final Future<void> Function(BuildContext context, OpenDocumentTab tab)?
   onSelectDocument;
@@ -370,7 +386,12 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final pageContext = context;
-    final tabs = openDocumentTabsFor(ref);
+    final allTabs = openDocumentTabsFor(ref);
+    final tabs = allowOtherDocuments
+        ? allTabs
+        : allTabs
+              .where((tab) => tab.isCanvas && tab.documentId == activeProjectId)
+              .toList(growable: false);
     final activeTab = ref.watch(activeDocumentTabProvider);
     final tokens = context.appTokens;
     final compact = MediaQuery.sizeOf(context).width < 640;
@@ -387,7 +408,22 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
     return MenuAnchor(
       key: const ValueKey('document-switcher-menu'),
       controller: menuController,
-      alignmentOffset: const Offset(0, 8),
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(tokens.panelElevated),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        side: WidgetStatePropertyAll(
+          BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.panel),
+          ),
+        ),
+        maximumSize: WidgetStatePropertyAll(
+          Size(320, AppOverlaySize.menuMaxHeight),
+        ),
+        minimumSize: const WidgetStatePropertyAll(Size(160, 0)),
+      ),
       menuChildren: [
         for (var index = 0; index < tabs.length; index++)
           MenuItemButton(
@@ -408,9 +444,8 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
                     }
                   }()),
             leadingIcon: Icon(
-              tabs[index].isNote
-                  ? Icons.sticky_note_2_outlined
-                  : Icons.description_outlined,
+              tabs[index].isNote ? LucideIcons.fileText : LucideIcons.fileText,
+              size: 16,
             ),
             trailingIcon: onCloseDocument == null && onCloseTypedTab == null
                 ? null
@@ -418,7 +453,7 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
                     key: ValueKey(
                       'close-document-switcher-${tabs[index].identity}',
                     ),
-                    icon: Icons.close,
+                    icon: LucideIcons.x,
                     tooltip: 'Close ${tabs[index].name}',
                     size: UiButtonSize.xs,
                     onPressed: () => unawaited(() async {
@@ -437,37 +472,40 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
                       );
                     }()),
                   ),
-            child: Text(
-              tabs[index].name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            child: Tooltip(
+              message: tabs[index].name,
+              child: Text(
+                tabs[index].name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ),
         if (onCreateCanvas != null || onCreateProject != null)
           MenuItemButton(
             key: const ValueKey('switcher-create-canvas'),
-            leadingIcon: const Icon(Icons.add),
+            leadingIcon: const Icon(LucideIcons.plus, size: 16),
             onPressed: () => runAction(onCreateCanvas ?? onCreateProject),
             child: const Text('New blank Canvas'),
           ),
-        if (onCreateNote != null)
+        if (allowOtherDocuments && onCreateNote != null)
           MenuItemButton(
             key: const ValueKey('switcher-create-note'),
-            leadingIcon: const Icon(Icons.note_add_outlined),
+            leadingIcon: const Icon(LucideIcons.files, size: 16),
             onPressed: () => runAction(onCreateNote),
             child: const Text('New blank Notes'),
           ),
-        if (onOpenSavedCanvas != null)
+        if (allowOtherDocuments && onOpenSavedCanvas != null)
           MenuItemButton(
             key: const ValueKey('switcher-open-saved-canvas'),
-            leadingIcon: const Icon(Icons.folder_open_outlined),
+            leadingIcon: const Icon(LucideIcons.folderOpen, size: 16),
             onPressed: () => runAction(onOpenSavedCanvas),
             child: const Text('Open saved Canvas'),
           ),
-        if (onOpenSavedNote != null)
+        if (allowOtherDocuments && onOpenSavedNote != null)
           MenuItemButton(
             key: const ValueKey('switcher-open-saved-note'),
-            leadingIcon: const Icon(Icons.sticky_note_2_outlined),
+            leadingIcon: const Icon(LucideIcons.fileText, size: 16),
             onPressed: () => runAction(onOpenSavedNote),
             child: const Text('Open saved Notes'),
           ),
@@ -477,40 +515,40 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
             onOpenSavedCanvas == null &&
             onOpenSavedNote == null)
           MenuItemButton(
-            leadingIcon: const Icon(Icons.add),
+            leadingIcon: const Icon(LucideIcons.plus, size: 16),
             onPressed: () => runAction(onCreateProject),
             child: const Text('New document'),
           ),
       ],
-      builder: (context, controller, child) => UiButton(
-        key: const ValueKey('document-switcher-button'),
-        onPressed: controller.open,
-        variant: UiButtonVariant.ghost,
-        size: UiButtonSize.xs,
-        semanticsLabel: 'Switch document',
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (compact)
-              Icon(
-                Icons.folder_open_outlined,
-                size: 16,
-                color: tokens.textMuted,
-              )
-            else ...[
-              Text(
-                'Documents',
-                style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                  color: tokens.textMuted,
-                  fontWeight: FontWeight.w600,
+      builder: (context, controller, child) {
+        final overlay = UiOverlayHeaderScope.maybeOf(context);
+        final labelColor = overlay?.foregroundMuted ?? tokens.textMuted;
+        return UiButton(
+          key: const ValueKey('document-switcher-button'),
+          onPressed: controller.open,
+          variant: UiButtonVariant.ghost,
+          size: UiButtonSize.xs,
+          semanticsLabel: 'Switch document',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (compact)
+                Icon(LucideIcons.folderOpen, size: 16, color: labelColor)
+              else ...[
+                Text(
+                  'Documents',
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                    color: labelColor,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
-              const SizedBox(width: AppSpacing.xxs),
+                const SizedBox(width: AppSpacing.xxs),
+              ],
+              Icon(LucideIcons.chevronDown, size: 16, color: labelColor),
             ],
-            Icon(Icons.expand_more, size: 16, color: tokens.textMuted),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -532,7 +570,7 @@ class _CreateDocumentButton extends StatelessWidget {
     if (!titleBarStyle) {
       return UiIconButton(
         key: const ValueKey('create-project-tab'),
-        icon: Icons.add,
+        icon: LucideIcons.plus,
         tooltip: legacyCreateUsesNewMenu
             ? 'Create or open document'
             : 'Create new project',
@@ -545,7 +583,7 @@ class _CreateDocumentButton extends StatelessWidget {
       height: AppControlSize.regular,
       child: UiIconButton(
         key: const ValueKey('create-project-tab'),
-        icon: Icons.add,
+        icon: LucideIcons.plus,
         iconSize: 15,
         tooltip: legacyCreateUsesNewMenu
             ? 'Create or open document'
@@ -579,6 +617,8 @@ class _DocumentTab extends StatefulWidget {
 }
 
 class _DocumentTabState extends State<_DocumentTab> {
+  bool _hovered = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -611,124 +651,138 @@ class _DocumentTabState extends State<_DocumentTab> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final foreground = widget.titleBarStyle || widget.active
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final foreground = widget.active
         ? tokens.text
-        : tokens.textMuted;
-    final background = tokens.panelElevated;
-    final border = widget.titleBarStyle || widget.active
-        ? tokens.panelBorder
+        : (_hovered ? tokens.text : tokens.textMuted);
+    final background = widget.active
+        ? tokens.panelElevated
+        : _hovered
+        ? tokens.accentSoft.withValues(alpha: 0.7)
         : Colors.transparent;
+    final border = widget.active ? tokens.panelBorder : Colors.transparent;
 
-    return Padding(
-      padding: EdgeInsets.only(
-        right: widget.titleBarStyle ? AppSpacing.xxs : AppSpacing.xs,
-      ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: widget.active ? background : Colors.transparent,
-          border: Border.all(color: border),
-          borderRadius: BorderRadius.circular(
-            widget.titleBarStyle ? 2 : AppRadius.control,
-          ),
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Padding(
+        padding: EdgeInsets.only(
+          right: widget.titleBarStyle ? AppSpacing.xxs : AppSpacing.xs,
+          bottom: widget.titleBarStyle ? AppSpacing.xxs : 4,
         ),
-        child: Stack(
-          children: [
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                minWidth: widget.titleBarStyle
-                    ? widget.onClosePressed == null
-                          ? 104
-                          : 126
-                    : widget.onClosePressed == null
-                    ? 132
-                    : 164,
-                maxWidth: widget.titleBarStyle ? 190 : 220,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: widget.onPressed,
-                        child: Semantics(
-                          key: ValueKey('document-tab-${widget.tab.identity}'),
-                          label:
-                              'Open ${widget.tab.isNote ? 'note' : 'document'} ${widget.tab.name}',
-                          button: true,
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: widget.titleBarStyle ? 8 : 11,
-                              vertical: widget.titleBarStyle ? 4 : 6,
+        child: AnimatedContainer(
+          duration: AppMotion.durationFor(context, AppMotion.hover),
+          curve: AppMotion.smoothCurve,
+          decoration: BoxDecoration(
+            color: background,
+            border: Border.all(color: border, width: AppBorder.thin),
+            borderRadius: BorderRadius.circular(
+              widget.titleBarStyle ? 6 : AppRadius.control,
+            ),
+            boxShadow: widget.active
+                ? AppShadows.secondaryControl(tokens, dark: isDark)
+                : const [],
+          ),
+          child: Stack(
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: widget.titleBarStyle
+                      ? widget.onClosePressed == null
+                            ? 104
+                            : 126
+                      : widget.onClosePressed == null
+                      ? 132
+                      : 164,
+                  maxWidth: widget.titleBarStyle ? 190 : 220,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Material(
+                        color: Colors.transparent,
+                        child: UiPressable(
+                          onTap: widget.onPressed,
+                          borderRadius: BorderRadius.circular(
+                            widget.titleBarStyle ? 6 : AppRadius.control,
+                          ),
+                          splashColor: Colors.transparent,
+                          highlightColor: Colors.transparent,
+                          hoverColor: Colors.transparent,
+                          child: Semantics(
+                            key: ValueKey(
+                              'document-tab-${widget.tab.identity}',
                             ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  widget.active
-                                      ? Icons.description
-                                      : Icons.description_outlined,
-                                  size: widget.titleBarStyle ? 12 : 14,
-                                  color: foreground,
-                                ),
-                                SizedBox(width: widget.titleBarStyle ? 5 : 7),
-                                Expanded(
-                                  child: Text(
-                                    widget.tab.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall!
-                                        .copyWith(
-                                          color: foreground,
-                                          fontWeight: widget.active
-                                              ? FontWeight.w700
-                                              : FontWeight.w600,
-                                        ),
+                            label:
+                                'Open ${widget.tab.isNote ? 'note' : 'document'} ${widget.tab.name}',
+                            button: true,
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: widget.titleBarStyle ? 8 : 11,
+                                vertical: widget.titleBarStyle ? 4 : 6,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    widget.tab.isNote
+                                        ? LucideIcons.fileText
+                                        : (widget.active
+                                              ? LucideIcons.fileText
+                                              : LucideIcons.fileText),
+                                    size: widget.titleBarStyle ? 13 : 14,
+                                    color: foreground,
                                   ),
-                                ),
-                              ],
+                                  SizedBox(width: widget.titleBarStyle ? 5 : 7),
+                                  Expanded(
+                                    child: Tooltip(
+                                      message: widget.tab.name,
+                                      child: Text(
+                                        widget.tab.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall!
+                                            .copyWith(
+                                              color: foreground,
+                                              fontWeight: widget.active
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w500,
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  if (widget.onClosePressed != null)
-                    widget.titleBarStyle
-                        ? _TitleBarIconButton(
-                            key: ValueKey(
-                              'close-document-tab-${widget.tab.identity}',
+                    if (widget.onClosePressed != null)
+                      widget.titleBarStyle
+                          ? _TitleBarIconButton(
+                              key: ValueKey(
+                                'close-document-tab-${widget.tab.identity}',
+                              ),
+                              icon: LucideIcons.x,
+                              tooltip: 'Close ${widget.tab.name}',
+                              onPressed: widget.onClosePressed,
+                            )
+                          : UiIconButton(
+                              key: ValueKey(
+                                'close-document-tab-${widget.tab.identity}',
+                              ),
+                              icon: LucideIcons.x,
+                              tooltip: 'Close ${widget.tab.name}',
+                              size: UiButtonSize.sm,
+                              onPressed: widget.onClosePressed,
                             ),
-                            icon: Icons.close,
-                            tooltip: 'Close ${widget.tab.name}',
-                            onPressed: widget.onClosePressed,
-                          )
-                        : UiIconButton(
-                            key: ValueKey(
-                              'close-document-tab-${widget.tab.identity}',
-                            ),
-                            icon: Icons.close,
-                            tooltip: 'Close ${widget.tab.name}',
-                            size: UiButtonSize.sm,
-                            onPressed: widget.onClosePressed,
-                          ),
-                ],
-              ),
-            ),
-            if (widget.active)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: Container(
-                    height: widget.titleBarStyle ? 1 : 2,
-                    color: tokens.accent,
-                  ),
+                  ],
                 ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );

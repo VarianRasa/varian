@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -308,5 +309,243 @@ void main() {
       expect(updatedPayload.points.last.point.dx, 200.0);
       expect(updatedPayload.points.last.point.dy, 200.0);
     });
+
+    test(
+      'CanvasHitTester detects full-length border edges and preserves corner priority',
+      () {
+        final node = CanvasNode(
+          id: 'edge_node',
+          type: NodeType.rectangle,
+          x: 100,
+          y: 100,
+          width: 200,
+          height: 150,
+          payload: ShapePayload(),
+        );
+        final nodes = [node];
+        final selected = {node.id};
+
+        // Off-center points along each border edge (not just midpoints).
+        expect(
+          CanvasHitTester.hitTestHandle(
+            nodes,
+            selected,
+            const Offset(140, 100),
+            1.0,
+          )?.$2,
+          ResizeHandle.topCenter,
+        );
+        expect(
+          CanvasHitTester.hitTestHandle(
+            nodes,
+            selected,
+            const Offset(260, 250),
+            1.0,
+          )?.$2,
+          ResizeHandle.bottomCenter,
+        );
+        expect(
+          CanvasHitTester.hitTestHandle(
+            nodes,
+            selected,
+            const Offset(100, 130),
+            1.0,
+          )?.$2,
+          ResizeHandle.centerLeft,
+        );
+        expect(
+          CanvasHitTester.hitTestHandle(
+            nodes,
+            selected,
+            const Offset(300, 220),
+            1.0,
+          )?.$2,
+          ResizeHandle.centerRight,
+        );
+
+        // Corners must take priority over adjacent edges.
+        expect(
+          CanvasHitTester.hitTestHandle(
+            nodes,
+            selected,
+            const Offset(102, 102),
+            1.0,
+          )?.$2,
+          ResizeHandle.topLeft,
+        );
+        expect(
+          CanvasHitTester.hitTestHandle(
+            nodes,
+            selected,
+            const Offset(298, 248),
+            1.0,
+          )?.$2,
+          ResizeHandle.bottomRight,
+        );
+
+        // Interior center does not hit any edge.
+        expect(
+          CanvasHitTester.hitTestHandle(
+            nodes,
+            selected,
+            const Offset(200, 175),
+            1.0,
+          ),
+          isNull,
+        );
+
+        // Rotated node (90 degrees): top edge in local space is now on the right in world space.
+        final rotatedNode = node.copyWith(rotation: math.pi / 2);
+        // Center is (200, 175); local top edge (x=100, y=0) -> offset (0, -75) rotated +90deg -> (+75, 0) -> world (275, 175)
+        expect(
+          CanvasHitTester.hitTestHandle(
+            [rotatedNode],
+            selected,
+            const Offset(275, 175),
+            1.0,
+          )?.$2,
+          ResizeHandle.topCenter,
+        );
+      },
+    );
+
+    test(
+      'CanvasHitTester.cursorForResizeHandle maps edges, corners, and rotation accurately',
+      () {
+        expect(
+          CanvasHitTester.cursorForResizeHandle(ResizeHandle.topCenter),
+          SystemMouseCursors.resizeUpDown,
+        );
+        expect(
+          CanvasHitTester.cursorForResizeHandle(ResizeHandle.bottomCenter),
+          SystemMouseCursors.resizeUpDown,
+        );
+        expect(
+          CanvasHitTester.cursorForResizeHandle(ResizeHandle.centerLeft),
+          SystemMouseCursors.resizeLeftRight,
+        );
+        expect(
+          CanvasHitTester.cursorForResizeHandle(ResizeHandle.centerRight),
+          SystemMouseCursors.resizeLeftRight,
+        );
+        expect(
+          CanvasHitTester.cursorForResizeHandle(ResizeHandle.topLeft),
+          SystemMouseCursors.resizeUpLeftDownRight,
+        );
+        expect(
+          CanvasHitTester.cursorForResizeHandle(ResizeHandle.bottomRight),
+          SystemMouseCursors.resizeUpLeftDownRight,
+        );
+        expect(
+          CanvasHitTester.cursorForResizeHandle(ResizeHandle.topRight),
+          SystemMouseCursors.resizeUpRightDownLeft,
+        );
+        expect(
+          CanvasHitTester.cursorForResizeHandle(ResizeHandle.bottomLeft),
+          SystemMouseCursors.resizeUpRightDownLeft,
+        );
+        // 90-degree rotation swaps vertical and horizontal resize cursors.
+        expect(
+          CanvasHitTester.cursorForResizeHandle(
+            ResizeHandle.topCenter,
+            rotationRadians: math.pi / 2,
+          ),
+          SystemMouseCursors.resizeLeftRight,
+        );
+        expect(
+          CanvasHitTester.cursorForResizeHandle(
+            ResizeHandle.centerLeft,
+            rotationRadians: math.pi / 2,
+          ),
+          SystemMouseCursors.resizeUpDown,
+        );
+      },
+    );
+
+    testWidgets(
+      'hovering over selected node edges updates canvas MouseRegion cursor to matching resize cursor',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final node = CanvasNode(
+          id: 'hover_resize_node',
+          type: NodeType.rectangle,
+          x: 200,
+          y: 200,
+          width: 240,
+          height: 160,
+          payload: ShapePayload(),
+        );
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final panelController = CanvasEditorPanelController(
+          initialShowLayers: false,
+          initialShowInspector: false,
+        );
+        addTearDown(panelController.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              CanvasEditorSurface(
+                projectId: 'resize-cursor-test',
+                panelController: panelController,
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        container.read(documentNodesProvider.notifier).addNode(node);
+        container.read(selectionProvider.notifier).select(node.id);
+        container.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+        await tester.pump();
+
+        final surfaceTopLeft = tester.getTopLeft(
+          find.byKey(const ValueKey('canvas-pointer-surface')),
+        );
+        final viewportNotifier = container.read(viewportProvider.notifier);
+        Offset toGlobal(Offset world) =>
+            surfaceTopLeft + viewportNotifier.toScreen(world);
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: toGlobal(const Offset(50, 50)));
+        addTearDown(mouse.removePointer);
+        await tester.pump();
+
+        MouseRegion currentRegion() => tester.widget<MouseRegion>(
+          find.byKey(const ValueKey('canvas-mouse-region')),
+        );
+
+        expect(currentRegion().cursor, MouseCursor.defer);
+
+        // Hover top edge (off-center) -> vertical resize cursor
+        await mouse.moveTo(toGlobal(const Offset(260, 200)));
+        await tester.pump();
+        expect(currentRegion().cursor, SystemMouseCursors.resizeUpDown);
+
+        // Hover right edge (off-center) -> horizontal resize cursor
+        await mouse.moveTo(toGlobal(const Offset(440, 320)));
+        await tester.pump();
+        expect(currentRegion().cursor, SystemMouseCursors.resizeLeftRight);
+
+        // Hover top-left corner -> diagonal resize cursor
+        await mouse.moveTo(toGlobal(const Offset(200, 200)));
+        await tester.pump();
+        expect(
+          currentRegion().cursor,
+          SystemMouseCursors.resizeUpLeftDownRight,
+        );
+
+        // Hover empty canvas -> default cursor
+        await mouse.moveTo(toGlobal(const Offset(50, 50)));
+        await tester.pump();
+        expect(currentRegion().cursor, MouseCursor.defer);
+      },
+    );
   });
 }

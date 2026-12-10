@@ -49,12 +49,6 @@ class _WindowsComfyUiSetupService implements ComfyUiSetupService {
     ComfyUiSetupCancellation? cancellation,
     void Function(double progress)? onProgress,
   }) async {
-    if (!Platform.isWindows) {
-      throw const VideoProviderException(
-        'VIDEO_CONFIGURATION_ERROR',
-        'ComfyUI setup is supported only on Windows.',
-      );
-    }
     if (!confirmed) {
       throw const VideoProviderException(
         'VIDEO_SETUP_CONFIRMATION_REQUIRED',
@@ -63,7 +57,16 @@ class _WindowsComfyUiSetupService implements ComfyUiSetupService {
     }
     final cancellationToken = cancellation ?? ComfyUiSetupCancellation();
     _throwIfAlreadyCancelled(cancellationToken);
+    // Destination validation runs before the platform gate so invalid
+    // input is rejected identically on every platform (empty/blank and
+    // drive-root destinations surface VIDEO_SETUP_ERROR everywhere).
     final installPath = _normalizeDestination(destination);
+    if (!Platform.isWindows) {
+      throw const VideoProviderException(
+        'VIDEO_CONFIGURATION_ERROR',
+        'ComfyUI setup is supported only on Windows.',
+      );
+    }
     final existingType = await FileSystemEntity.type(
       installPath,
       followLinks: false,

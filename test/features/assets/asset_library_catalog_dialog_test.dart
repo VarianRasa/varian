@@ -80,6 +80,21 @@ class _FakeLibrary implements AssetLibraryRepository {
   }) async {}
 }
 
+class _FailingAssetService extends AssetService {
+  final String errorMessage;
+
+  _FailingAssetService(this.errorMessage);
+
+  @override
+  Future<List<AssetPickerResult>> pickAnyFiles({
+    String? projectId,
+    String storageFolder = 'library',
+    void Function(int completed, int total)? onProgress,
+  }) async => [
+    AssetPickerResult(name: 'brand.png', errorMessage: errorMessage),
+  ];
+}
+
 void main() {
   testWidgets('renders reusable cards and inserts a catalog item', (
     tester,
@@ -118,6 +133,40 @@ void main() {
     expect(inserted?.id, 'upload-1');
   });
 
+  testWidgets('keeps the full upload failure available in a tooltip', (
+    tester,
+  ) async {
+    final item = AssetLibraryItem(
+      id: 'upload-failure',
+      scopeId: 'project-1',
+      kind: AssetLibraryItemKind.image,
+      source: AssetLibrarySource.upload,
+      name: 'Brand hero',
+      localPath: r'C:\assets\hero.png',
+      createdAt: DateTime.utc(2026, 9, 15),
+      updatedAt: DateTime.utc(2026, 9, 15),
+    );
+    final errorMessage = 'permission denied. ' * 16;
+    final completeDetails = 'brand.png: $errorMessage';
+
+    await tester.pumpWidget(
+      testApp(
+        AssetLibraryDialog(
+          nodes: const [],
+          library: _FakeLibrary(item),
+          assetService: _FailingAssetService(errorMessage),
+          scopeId: 'project-1',
+          onInsertAsset: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('asset-library-upload')));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip(completeDetails), findsOneWidget);
+  });
+
   testWidgets('saves and confirms deletion of a catalog asset', (tester) async {
     final item = AssetLibraryItem(
       id: 'upload-crud',
@@ -153,9 +202,10 @@ void main() {
       of: find.text('Edit library asset'),
       matching: find.byType(UiDialog),
     );
+    // Edit dialog fields are UiTextField (shadcn), not Material TextFormField.
     final fields = find.descendant(
       of: editorDialog,
-      matching: find.byType(TextFormField),
+      matching: find.byType(UiTextField),
     );
     final nameField = fields.at(0);
     final tagsField = fields.at(1);

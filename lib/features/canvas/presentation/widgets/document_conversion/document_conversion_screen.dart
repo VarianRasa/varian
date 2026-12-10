@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
@@ -19,6 +20,7 @@ class DocumentConversionScreen extends StatefulWidget {
     this.sourceResolver = const TransientFileSourceResolver(),
     this.fileArtifactStore,
     this.onAnnotationsChanged,
+    this.onClose,
   });
 
   final FilePayload payload;
@@ -26,6 +28,7 @@ class DocumentConversionScreen extends StatefulWidget {
   final TransientFileSourceResolver sourceResolver;
   final FileArtifactStore? fileArtifactStore;
   final ValueChanged<PdfAnnotationData>? onAnnotationsChanged;
+  final VoidCallback? onClose;
 
   @override
   State<DocumentConversionScreen> createState() =>
@@ -124,9 +127,9 @@ class _DocumentConversionScreenState extends State<DocumentConversionScreen> {
     return UiPageScaffold(
       title: Text(widget.payload.fileName),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         tooltip: 'Back',
-        onPressed: () => Navigator.of(context).maybePop(),
+        onPressed: widget.onClose ?? () => Navigator.of(context).maybePop(),
       ),
       child: Center(
         child: Padding(
@@ -146,7 +149,7 @@ class _DocumentConversionScreenState extends State<DocumentConversionScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      Icons.description_outlined,
+                      LucideIcons.fileText,
                       size: 64,
                       color: tokens.textMuted,
                     ),
@@ -167,13 +170,13 @@ class _DocumentConversionScreenState extends State<DocumentConversionScreen> {
                       children: [
                         UiButton(
                           onPressed: _convert,
-                          prefix: const Icon(Icons.refresh),
+                          prefix: const Icon(LucideIcons.refreshCw),
                           child: const Text('RETRY'),
                         ),
                         UiButton(
                           onPressed: _openExternal,
                           variant: UiButtonVariant.outline,
-                          prefix: const Icon(Icons.open_in_new),
+                          prefix: const Icon(LucideIcons.externalLink),
                           child: const Text('OPEN EXTERNALLY'),
                         ),
                       ],

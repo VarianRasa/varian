@@ -6,6 +6,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import '../../../domain/models/connector_edge.dart';
+import '../../../domain/models/component_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../mermaid/data/mermaid_renderer.dart';
@@ -316,14 +317,20 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
       if (oldParent == null || newParent == null) continue;
 
       for (final child in state.where((node) => node.parentId == parentId)) {
-        if (child.constraints == null || oldById.containsKey(child.id)) {
-          continue;
+        if (oldById.containsKey(child.id)) continue;
+        final CanvasNode resolved;
+        if (child.constraints != null) {
+          resolved = CanvasConstraintEngine.resolve(
+            child,
+            oldParent: oldParent.bounds,
+            newParent: newParent.bounds,
+          );
+        } else {
+          final dx = newParent.x - oldParent.x;
+          final dy = newParent.y - oldParent.y;
+          if (dx == 0 && dy == 0) continue;
+          resolved = child.copyWith(x: child.x + dx, y: child.y + dy);
         }
-        final resolved = CanvasConstraintEngine.resolve(
-          child,
-          oldParent: oldParent.bounds,
-          newParent: newParent.bounds,
-        );
         if (resolved.toJson().toString() == child.toJson().toString()) continue;
         oldById[child.id] = child;
         newById[child.id] = resolved;
@@ -368,6 +375,35 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         );
       }
     }
+    final updatedComponent = updated.payload;
+    if (updated.type == NodeType.component &&
+        updatedComponent is ComponentPayload &&
+        updatedComponent.isMaster) {
+      final availableMasters = [
+        ...state.where((node) => node.id != updated.id),
+        updated,
+      ];
+      final masterId = ComponentInstanceFactory.componentId(updated);
+      for (final instance in state) {
+        final instancePayload = instance.payload;
+        if (instance.id == updated.id ||
+            instance.type != NodeType.component ||
+            instancePayload is! ComponentPayload ||
+            instancePayload.isMaster ||
+            instancePayload.masterComponentId != masterId) {
+          continue;
+        }
+        final synchronized = ComponentInstanceFactory.synchronizeInstance(
+          instance,
+          master: updated,
+          availableMasters: availableMasters,
+        );
+        if (synchronized.toJson().toString() == instance.toJson().toString()) {
+          continue;
+        }
+        setAdditionalNode(instance, synchronized);
+      }
+    }
     _ref.read(nodeHistoryProvider.notifier).recordSnapshot(oldNode);
     for (final node in additionalOldNodes) {
       _ref.read(nodeHistoryProvider.notifier).recordSnapshot(node);
@@ -378,6 +414,139 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         newNode: updated,
         additionalOldNodes: additionalOldNodes,
         additionalNewNodes: additionalNewNodes,
+      ),
+    );
+  }
+
+  CanvasNode? createComponentInstance(String masterNodeId, {Offset? origin}) {
+    final master = state.where((node) => node.id == masterNodeId).firstOrNull;
+    final payload = master?.payload;
+    if (master == null ||
+        master.type != NodeType.component ||
+        payload is! ComponentPayload ||
+        !payload.isMaster) {
+      return null;
+    }
+    final nextOrigin = origin ?? Offset(master.x + master.width + 32, master.y);
+    final instance = ComponentInstanceFactory.createInstance(
+      master,
+      origin: nextOrigin,
+    );
+    executeCommand(CreateNodesCommand(nodes: [instance]));
+    return instance;
+  }
+
+  void pushComponentInstanceChangesToMaster(String instanceNodeId) {
+    final instance = state
+        .where((node) => node.id == instanceNodeId)
+        .firstOrNull;
+    final instancePayload = instance?.payload;
+    if (instance == null ||
+        instance.type != NodeType.component ||
+        instancePayload is! ComponentPayload ||
+        instancePayload.isMaster) {
+      return;
+    }
+    final master = state
+        .where(
+          (node) =>
+              node.type == NodeType.component &&
+              node.payload is ComponentPayload &&
+              (node.payload as ComponentPayload).isMaster &&
+              (node.id == instancePayload.masterComponentId ||
+                  ComponentInstanceFactory.componentId(node) ==
+                      instancePayload.masterComponentId),
+        )
+        .firstOrNull;
+    if (master == null) return;
+
+    final pushed = ComponentInstanceFactory.pushChangesToMaster(
+      instance: instance,
+      master: master,
+      availableMasters: state,
+    );
+    final availableMasters = [
+      ...state.where((node) => node.id != master.id),
+      pushed.master,
+    ];
+    final masterId = ComponentInstanceFactory.componentId(pushed.master);
+    final additionalOldNodes = <CanvasNode>[];
+    final additionalNewNodes = <CanvasNode>[];
+    if (pushed.instance.toJson().toString() != instance.toJson().toString()) {
+      additionalOldNodes.add(instance);
+      additionalNewNodes.add(pushed.instance);
+    }
+    for (final sibling in state) {
+      final siblingPayload = sibling.payload;
+      if (sibling.id == master.id ||
+          sibling.id == instance.id ||
+          sibling.type != NodeType.component ||
+          siblingPayload is! ComponentPayload ||
+          siblingPayload.isMaster ||
+          siblingPayload.masterComponentId != masterId) {
+        continue;
+      }
+      final rebased = ComponentInstanceFactory.rebaseNestedInstanceOverrides(
+        sibling,
+        previousMaster: master,
+        nextMaster: pushed.master,
+      );
+      final synchronized = ComponentInstanceFactory.synchronizeInstance(
+        rebased,
+        master: pushed.master,
+        availableMasters: availableMasters,
+      );
+      if (synchronized.toJson().toString() == sibling.toJson().toString()) {
+        continue;
+      }
+      additionalOldNodes.add(sibling);
+      additionalNewNodes.add(synchronized);
+    }
+    _ref.read(nodeHistoryProvider.notifier).recordSnapshot(master);
+    for (final node in additionalOldNodes) {
+      _ref.read(nodeHistoryProvider.notifier).recordSnapshot(node);
+    }
+    executeCommand(
+      UpdateNodeCommand(
+        oldNode: master,
+        newNode: pushed.master,
+        additionalOldNodes: additionalOldNodes,
+        additionalNewNodes: additionalNewNodes,
+      ),
+    );
+  }
+
+  void detachComponentInstance(String nodeId) {
+    final instance = state.where((node) => node.id == nodeId).firstOrNull;
+    final payload = instance?.payload;
+    if (instance == null ||
+        instance.type != NodeType.component ||
+        payload is! ComponentPayload ||
+        payload.isMaster) {
+      return;
+    }
+
+    final frame = instance.copyWith(
+      type: NodeType.frame,
+      payload: FramePayload(
+        name: payload.componentName,
+        background: payload.backgroundColor,
+        cornerRadius: payload.cornerRadius,
+        borderColor: payload.borderColor,
+        borderWidth: payload.borderWidth,
+        clipContent: payload.clipContent,
+      ),
+    );
+    final children = ComponentInstanceFactory.materializedChildren(instance);
+    final commands = <EditorCommand>[
+      UpdateNodeCommand(oldNode: instance, newNode: frame),
+      if (children.isNotEmpty) CreateNodesCommand(nodes: children),
+    ];
+    _ref.read(nodeHistoryProvider.notifier).recordSnapshot(instance);
+    executeCommand(
+      CompositeEditorCommand(
+        label: 'Detach component instance',
+        commands: commands,
       ),
     );
   }
@@ -1071,14 +1240,58 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         ? nodeWithTopZ.copyWith(pageId: _activePageId)
         : nodeWithTopZ;
     final resolved = _resolveContainingParent(pageScopedNode);
+
+    if (resolved.type == NodeType.frame) {
+      final existingParentIds = CanvasSelectionMath.effectiveParentIds(state);
+      final containedNodes = state
+          .where((candidate) {
+            if (candidate.id == resolved.id ||
+                existingParentIds[candidate.id] != resolved.parentId ||
+                (candidate.pageId != null &&
+                    resolved.pageId != null &&
+                    candidate.pageId != resolved.pageId)) {
+              return false;
+            }
+            return CanvasSelectionMath.frameContainsPoint(
+              resolved,
+              candidate.bounds.center,
+            );
+          })
+          .toList(growable: false);
+
+      if (containedNodes.isNotEmpty) {
+        executeCommand(
+          CompositeEditorCommand(
+            label: 'Create Frame',
+            commands: [
+              CreateNodeCommand(resolved),
+              ReassignParentCommand(
+                childrenWithOldParent: containedNodes,
+                childrenWithNewParent: containedNodes
+                    .map((child) => child.copyWith(parentId: resolved.id))
+                    .toList(growable: false),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+    }
+
     executeCommand(CreateNodeCommand(resolved));
   }
 
   void reparentNodes() {
     final changedOld = <CanvasNode>[];
     final changedNew = <CanvasNode>[];
+    final nodesById = {for (final node in state) node.id: node};
     for (final node in state) {
-      if (node.type == NodeType.frame) continue;
+      final currentParent = node.parentId == null
+          ? null
+          : nodesById[node.parentId];
+      if (currentParent != null && currentParent.type != NodeType.frame) {
+        continue;
+      }
       final parentId = _containingFrameId(node);
       if (parentId != node.parentId) {
         changedOld.add(node);
@@ -1227,7 +1440,7 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         final payload = node.payload;
         return node.type == NodeType.frame &&
             payload is FramePayload &&
-            payload.layoutDirection != AutoLayoutDirection.none;
+            payload.effectiveFlow != FrameFlow.freeform;
       }).toList();
       frames.sort(
         (a, b) => CanvasSelectionMath.depthOf(
@@ -1262,7 +1475,6 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
   }
 
   CanvasNode _resolveContainingParent(CanvasNode node) {
-    if (node.type == NodeType.frame) return node;
     final parentId = _containingFrameId(node);
     if (parentId == null) return node;
     if (node.parentId != null) return node;
@@ -1272,14 +1484,22 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
   String? _containingFrameId(CanvasNode node) {
     String? closest;
     double closestArea = double.infinity;
+    int? closestZIndex;
     for (final f in state) {
-      if (f.type != NodeType.frame || !f.visible) continue;
-      final frameRect = Rect.fromLTWH(f.x, f.y, f.width, f.height);
-      final center = Offset(node.x + node.width / 2, node.y + node.height / 2);
-      if (frameRect.contains(center)) {
-        final area = f.width * f.height;
-        if (area < closestArea) {
+      if (f.id == node.id || f.type != NodeType.frame || !f.visible) continue;
+      if (node.pageId != null && f.pageId != null && node.pageId != f.pageId) {
+        continue;
+      }
+      final area = f.width * f.height;
+      if (node.type == NodeType.frame && area <= node.width * node.height) {
+        continue;
+      }
+      if (CanvasSelectionMath.frameContainsPoint(f, node.bounds.center)) {
+        if (area < closestArea ||
+            (area == closestArea &&
+                (closestZIndex == null || f.zIndex > closestZIndex))) {
           closestArea = area;
+          closestZIndex = f.zIndex;
           closest = f.id;
         }
       }
@@ -1287,7 +1507,7 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     return closest;
   }
 
-  void deleteNodes(List<String> ids) {
+  void deleteNodes(List<String> ids, {bool deleteComments = true}) {
     final deletedIds = CanvasSelectionMath.safeDeleteIds(ids, state);
     if (deletedIds.isEmpty) return;
     for (final node in state) {
@@ -1374,9 +1594,11 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         originalUpdatedNodes: originalSources,
       ),
     );
-    _ref
-        .read(commentsProvider.notifier)
-        .deleteForNodes(toDelete.map((node) => node.id).toList());
+    if (deleteComments) {
+      _ref
+          .read(commentsProvider.notifier)
+          .deleteForNodes(toDelete.map((node) => node.id).toList());
+    }
   }
 
   void deleteEdges(List<String> ids) {
@@ -1425,7 +1647,13 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
 
   void moveNodes(List<String> ids, double dx, double dy) {
     if (dx == 0 && dy == 0) return;
-    final idsWithChildren = _expandWithDescendants(ids);
+    final pinnedIds = state
+        .where((node) => node.isPinnedFileCard)
+        .map((node) => node.id)
+        .toSet();
+    final movableIds = ids.where((id) => !pinnedIds.contains(id)).toList();
+    if (movableIds.isEmpty) return;
+    final idsWithChildren = _expandWithDescendants(movableIds);
     executeCommand(MoveNodeCommand(nodeIds: idsWithChildren, dx: dx, dy: dy));
   }
 
@@ -1447,7 +1675,7 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     bool fromCenter = false,
   }) {
     final node = state.where((candidate) => candidate.id == id).firstOrNull;
-    if (node == null || node.locked) return;
+    if (node == null || node.locked || node.isPinnedFileCard) return;
     final rect = CanvasTransformEngine.resizeRect(
       original: node.bounds,
       handle: handle,
@@ -1630,7 +1858,9 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
   }
 
   void alignNodes(List<String> ids, AlignmentType alignment) {
-    final targets = state.where((n) => ids.contains(n.id)).toList();
+    final targets = state
+        .where((n) => ids.contains(n.id) && !n.locked && !n.isPinnedFileCard)
+        .toList();
     if (targets.length <= 1) return;
 
     final aligned = AlignEngine.align(targets, alignment);
@@ -1640,7 +1870,9 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
   }
 
   void distributeNodes(List<String> ids, DistributionType type) {
-    final targets = state.where((n) => ids.contains(n.id)).toList();
+    final targets = state
+        .where((n) => ids.contains(n.id) && !n.locked && !n.isPinnedFileCard)
+        .toList();
     if (targets.length <= 2) return;
 
     final distributed = AlignEngine.distribute(targets, type);

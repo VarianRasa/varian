@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/responsive.dart';
@@ -28,23 +29,22 @@ class CloudProjectDeletionConfirmationDialog extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Icon(Icons.cloud_off_outlined, color: context.appTokens.danger),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    copy.homeProjectDeleteFromCloudTitle,
-                    style: style.titleTextStyle,
-                  ),
-                ),
-              ],
+            AppDialogHeader(
+              title: copy.homeProjectDeleteFromCloudTitle,
+              subtitle: '“$projectName”',
+              icon: LucideIcons.cloud,
             ),
             const SizedBox(height: AppSpacing.md),
-            Text('“$projectName”'),
-            const SizedBox(height: AppSpacing.sm),
-            Text(copy.homeProjectDeleteFromCloudDescription(projectName)),
-            const SizedBox(height: AppSpacing.lg),
+            Text(
+              copy.homeProjectDeleteFromCloudDescription(projectName),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appTokens.textMuted,
+                height: 1.45,
+              ),
+            ),
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            ),
             Wrap(
               alignment: WrapAlignment.end,
               spacing: AppSpacing.sm,
@@ -58,7 +58,7 @@ class CloudProjectDeletionConfirmationDialog extends StatelessWidget {
                 UiButton(
                   onPressed: onConfirm,
                   variant: UiButtonVariant.destructive,
-                  prefix: const Icon(Icons.cloud_off_outlined),
+                  prefix: const Icon(LucideIcons.cloud),
                   child: Text(copy.homeProjectDeleteFromCloudConfirm),
                 ),
               ],
@@ -164,72 +164,92 @@ class _CloudProjectDeletionStatusDialogState
       CloudProjectDeletionStatus.complete => context.appTokens.accent,
       _ => Theme.of(context).colorScheme.primary,
     };
-    return AlertDialog(
-      title: Text(copy.homeProjectCloudDeletionTitle),
-      content: SizedBox(
-        width: 440,
+    return UiDialog(
+      semanticsLabel: copy.homeProjectCloudDeletionTitle,
+      constraints: AppResponsive.dialogConstraints(context, maxWidth: 460),
+      builder: (context, _) => Padding(
+        padding: AppResponsive.dialogPadding(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Icon(
-                  _result.status == CloudProjectDeletionStatus.failed
-                      ? Icons.error_outline
-                      : _result.status == CloudProjectDeletionStatus.complete
-                      ? Icons.cloud_done_outlined
-                      : Icons.cloud_sync_outlined,
-                  color: statusColor,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    copy.homeProjectCloudDeletionLabel(_result.status.name),
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: statusColor,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
+            AppDialogHeader(
+              title: copy.homeProjectCloudDeletionTitle,
+              icon: _result.status == CloudProjectDeletionStatus.failed
+                  ? LucideIcons.circleAlert
+                  : _result.status == CloudProjectDeletionStatus.complete
+                  ? LucideIcons.cloud
+                  : LucideIcons.cloud,
             ),
             const SizedBox(height: AppSpacing.md),
-            Text(copy.homeProjectCloudDeletionMessage(_result.status.name)),
+            Text(
+              copy.homeProjectCloudDeletionLabel(_result.status.name),
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                color: statusColor,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              copy.homeProjectCloudDeletionMessage(_result.status.name),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: context.appTokens.textMuted,
+              ),
+            ),
             if (_result.attemptCount > 0) ...[
-              const SizedBox(height: AppSpacing.sm),
-              Text(copy.homeProjectCloudDeletionAttempts(_result.attemptCount)),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                copy.homeProjectCloudDeletionAttempts(_result.attemptCount),
+                style: AppTypography.bodySmall(
+                  context,
+                  color: context.appTokens.textMuted,
+                ),
+              ),
             ],
             if (_error != null) ...[
               const SizedBox(height: AppSpacing.sm),
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              UiAlert(
+                title: _error!,
+                icon: LucideIcons.circleAlert,
+                variant: UiAlertVariant.destructive,
+                liveRegion: true,
               ),
             ],
             if (_working) ...[
               const SizedBox(height: AppSpacing.md),
-              const LinearProgressIndicator(),
+              const UiLinearProgressIndicator(),
             ],
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.sm,
+              children: [
+                UiButton(
+                  onPressed: _working ? null : () => _refresh(),
+                  variant: UiButtonVariant.ghost,
+                  child: Text(copy.homeProjectCloudDeletionRefresh),
+                ),
+                if (_result.status == CloudProjectDeletionStatus.failed &&
+                    _result.jobId != null)
+                  UiButton(
+                    onPressed: _working ? null : _retry,
+                    child: Text(copy.homeProjectCloudDeletionRetry),
+                  ),
+                UiButton(
+                  onPressed: _working
+                      ? null
+                      : () => Navigator.of(context).pop(),
+                  variant: UiButtonVariant.outline,
+                  child: Text(copy.close),
+                ),
+              ],
+            ),
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _working ? null : () => _refresh(),
-          child: Text(copy.homeProjectCloudDeletionRefresh),
-        ),
-        if (_result.status == CloudProjectDeletionStatus.failed &&
-            _result.jobId != null)
-          FilledButton(
-            onPressed: _working ? null : _retry,
-            child: Text(copy.homeProjectCloudDeletionRetry),
-          ),
-        TextButton(
-          onPressed: _working ? null : () => Navigator.of(context).pop(),
-          child: Text(copy.close),
-        ),
-      ],
     );
   }
 }

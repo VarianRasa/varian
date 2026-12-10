@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:http/http.dart' as http;
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/charts/data/chart_source_loader.dart';
@@ -32,6 +33,7 @@ Future<void> _pumpChart(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      theme: AppTheme.darkTheme,
       home: Scaffold(
         body: SizedBox(
           width: 360,

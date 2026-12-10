@@ -33,10 +33,10 @@ void main() {
 
     expect(find.text('Join workspace'), findsOneWidget);
     expect(find.text('SIGN IN TO JOIN'), findsOneWidget);
-    final roomCodeField = tester.widget<TextFormField>(
-      find.byType(TextFormField).first,
+    final roomCodeField = tester.widget<EditableText>(
+      find.byType(EditableText).first,
     );
-    expect(roomCodeField.controller?.text, '123456');
+    expect(roomCodeField.controller.text, '123456');
     expect(tester.takeException(), isNull);
   });
 }

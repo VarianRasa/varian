@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -206,7 +207,7 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.movie_outlined, color: context.appTokens.accent),
+                  Icon(LucideIcons.film, color: context.appTokens.accent),
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
                     child: Text(
@@ -215,7 +216,7 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
                     ),
                   ),
                   UiIconButton(
-                    icon: Icons.close,
+                    icon: LucideIcons.x,
                     tooltip: 'Close media timeline',
                     onPressed: () => Navigator.of(dialogContext).pop(),
                   ),
@@ -258,7 +259,7 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
                   UiButton(
                     onPressed: () =>
                         Navigator.of(dialogContext).pop(_timeline.normalized()),
-                    prefix: const Icon(Icons.check, size: 16),
+                    prefix: const Icon(LucideIcons.check, size: 16),
                     child: const Text('Apply timeline'),
                   ),
                 ],
@@ -288,6 +289,8 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
                 samples: _timeline.waveformSamples,
                 markers: _timeline.markers,
                 sourceDurationMs: _timeline.sourceDurationMs,
+                waveformColor: context.appTokens.info,
+                markerColor: context.appTokens.warning,
               ),
             ),
           ),
@@ -341,7 +344,7 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
           const Text('No enabled clips. Apply trim or reset the timeline.'),
         for (final clip in _timeline.normalizedClips)
           _timelineRow(
-            leading: const Icon(Icons.video_file_outlined, size: 18),
+            leading: const Icon(LucideIcons.video, size: 18),
             title: Text(
               '${formatMediaDurationMs(clip.startMs)} – ${formatMediaDurationMs(clip.endMs)}',
             ),
@@ -349,7 +352,7 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
               '${formatMediaDurationMs(clip.durationMs)} · ${clip.id}',
             ),
             trailing: UiIconButton(
-              icon: Icons.delete_outline,
+              icon: LucideIcons.trash2,
               tooltip: 'Remove clip',
               onPressed: _timeline.normalizedClips.length <= 1
                   ? null
@@ -364,7 +367,7 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
             variant: UiButtonVariant.ghost,
             onPressed: () =>
                 setState(() => _timeline = _timeline.copyWith(clips: const [])),
-            prefix: const Icon(Icons.restart_alt, size: 16),
+            prefix: const Icon(LucideIcons.rotateCcw, size: 16),
             child: const Text('Reset full source'),
           ),
         ),
@@ -473,7 +476,7 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
           for (final marker in _timeline.markers)
             _timelineRow(
               leading: Icon(
-                Icons.flag,
+                LucideIcons.flag,
                 size: 18,
                 color: marker.colorArgb == null
                     ? theme.colorScheme.primary
@@ -485,7 +488,7 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
               subtitle: Text(formatMediaDurationMs(marker.positionMs)),
               trailing: UiIconButton(
                 tooltip: 'Remove marker',
-                icon: Icons.delete_outline,
+                icon: LucideIcons.trash2,
                 onPressed: () => setState(
                   () => _timeline = _timeline.removeMarker(marker.id),
                 ),
@@ -544,14 +547,14 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
         else
           for (final cue in _selectedTrack!.cues)
             _timelineRow(
-              leading: const Icon(Icons.closed_caption_outlined, size: 18),
+              leading: const Icon(LucideIcons.captions, size: 18),
               title: Text(cue.text),
               subtitle: Text(
                 '${formatMediaDurationMs(cue.startMs)} – ${formatMediaDurationMs(cue.endMs)}',
               ),
               trailing: UiIconButton(
                 tooltip: 'Remove cue',
-                icon: Icons.delete_outline,
+                icon: LucideIcons.trash2,
                 onPressed: () {
                   final track = _selectedTrack;
                   if (track == null) return;
@@ -615,20 +618,28 @@ class _MediaTimelineEditorDialogState extends State<MediaTimelineEditorDialog> {
               return _timelineRow(
                 leading: Icon(
                   artifact == null
-                      ? Icons.radio_button_unchecked
-                      : Icons.check_circle_outline,
+                      ? LucideIcons.circle
+                      : LucideIcons.circleCheck,
                   size: 18,
                   color: artifact == null
                       ? theme.colorScheme.onSurfaceVariant
                       : theme.colorScheme.primary,
                 ),
                 title: Text(kind.name),
-                subtitle: Text(
-                  artifact == null
-                      ? 'Not generated'
-                      : artifact.url ?? artifact.path ?? 'Available',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                subtitle: Builder(
+                  builder: (context) {
+                    final location = artifact == null
+                        ? 'Not generated'
+                        : artifact.url ?? artifact.path ?? 'Available';
+                    return Tooltip(
+                      message: location,
+                      child: Text(
+                        location,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    );
+                  },
                 ),
               );
             },
@@ -744,20 +755,24 @@ class _WaveformPainter extends CustomPainter {
   final List<double> samples;
   final List<MediaMarker> markers;
   final int sourceDurationMs;
+  final Color waveformColor;
+  final Color markerColor;
 
   const _WaveformPainter({
     required this.samples,
     required this.markers,
     required this.sourceDurationMs,
+    required this.waveformColor,
+    required this.markerColor,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final linePaint = Paint()
-      ..color = Colors.blueAccent
+      ..color = waveformColor
       ..strokeWidth = 2;
     final markerPaint = Paint()
-      ..color = Colors.orangeAccent
+      ..color = markerColor
       ..strokeWidth = 1.5;
     if (samples.isEmpty) {
       canvas.drawLine(
@@ -789,5 +804,7 @@ class _WaveformPainter extends CustomPainter {
   bool shouldRepaint(covariant _WaveformPainter oldDelegate) =>
       oldDelegate.samples != samples ||
       oldDelegate.markers != markers ||
-      oldDelegate.sourceDurationMs != sourceDurationMs;
+      oldDelegate.sourceDurationMs != sourceDurationMs ||
+      oldDelegate.waveformColor != waveformColor ||
+      oldDelegate.markerColor != markerColor;
 }

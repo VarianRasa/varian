@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 import '../../../app/responsive.dart';
@@ -232,20 +233,11 @@ class _AIGovernancePolicyDialogState extends State<AIGovernancePolicyDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'AI Governance Policy',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close AI governance policy',
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'AI Governance Policy',
+                icon: LucideIcons.fileSearch,
+                closeTooltip: 'Close AI governance policy',
+                onClose: () => Navigator.of(dialogContext).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
               Flexible(
@@ -362,7 +354,7 @@ class _AIGovernancePolicyDialogState extends State<AIGovernancePolicyDialog> {
                           alignment: Alignment.centerLeft,
                           child: UiButton(
                             onPressed: _busy ? null : _addProvider,
-                            prefix: const Icon(Icons.add, size: 16),
+                            prefix: const Icon(LucideIcons.plus, size: 16),
                             child: const Text('Add provider'),
                           ),
                         ),
@@ -438,7 +430,7 @@ class _AIGovernancePolicyDialogState extends State<AIGovernancePolicyDialog> {
                   UiButton(
                     key: const ValueKey('ai-governance-save-button'),
                     onPressed: _busy ? null : _save,
-                    prefix: const Icon(Icons.save_outlined, size: 16),
+                    prefix: const Icon(LucideIcons.save, size: 16),
                     child: Text(_busy ? 'Saving...' : 'Save policy'),
                   ),
                 ],
@@ -508,7 +500,7 @@ class _ProviderPolicyEditorState extends State<_ProviderPolicyEditor> {
   Widget build(BuildContext context) {
     final policy = widget.policy;
     return UiSurface(
-      padding: const EdgeInsets.all(AppSpacing.sm + AppSpacing.xs / 2),
+      padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -523,7 +515,7 @@ class _ProviderPolicyEditorState extends State<_ProviderPolicyEditor> {
                 ),
               ),
               UiIconButton(
-                icon: Icons.delete_outline,
+                icon: LucideIcons.trash2,
                 tooltip: 'Remove provider policy',
                 onPressed: widget.enabled ? widget.onRemove : null,
               ),

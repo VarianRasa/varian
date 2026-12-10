@@ -1,6 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 
 import '../data/notes_key_manager.dart';
 
@@ -80,52 +84,80 @@ class _NotesRecoveryDialogState extends State<NotesRecoveryDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(_isSetup ? 'Set up Notes recovery' : 'Unlock Notes'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          _isSetup
-              ? 'Choose a recovery passphrase. Without it or this device key, encrypted offline Notes cannot be recovered.'
-              : 'Enter your recovery passphrase to unlock encrypted Notes on this device.',
+  Widget build(BuildContext context) {
+    final title = _isSetup ? 'Set up Notes recovery' : 'Unlock Notes';
+    final subtitle = _isSetup
+        ? 'Choose a recovery passphrase. Without it or this device key, encrypted offline Notes cannot be recovered.'
+        : 'Enter your recovery passphrase to unlock encrypted Notes on this device.';
+    return UiDialog(
+      semanticsLabel: title,
+      constraints: AppResponsive.dialogConstraints(context, maxWidth: 440),
+      builder: (context, _) => SingleChildScrollView(
+        padding: AppResponsive.dialogPadding(context),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AppDialogHeader(
+              title: title,
+              subtitle: subtitle,
+              icon: _isSetup
+                  ? shadcn.LucideIcons.lock
+                  : shadcn.LucideIcons.lockOpen,
+              onClose: _busy ? null : () => Navigator.of(context).pop(false),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              controller: _passphrase,
+              obscureText: true,
+              label: 'Recovery passphrase',
+            ),
+            if (_isSetup) ...[
+              const SizedBox(height: AppSpacing.sm),
+              UiTextField(
+                controller: _confirmation,
+                obscureText: true,
+                label: 'Confirm passphrase',
+              ),
+            ],
+            if (_error case final error?) ...[
+              const SizedBox(height: AppSpacing.md),
+              UiAlert(
+                title: error,
+                icon: shadcn.LucideIcons.circleAlert,
+                variant: UiAlertVariant.destructive,
+                liveRegion: true,
+              ),
+            ],
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              children: [
+                UiButton(
+                  variant: UiButtonVariant.ghost,
+                  onPressed: _busy
+                      ? null
+                      : () => Navigator.of(context).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                UiButton(
+                  onPressed: _busy ? null : _submit,
+                  child: Text(
+                    _busy
+                        ? 'Working…'
+                        : _isSetup
+                        ? 'Set up'
+                        : 'Unlock',
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _passphrase,
-          obscureText: true,
-          decoration: const InputDecoration(labelText: 'Recovery passphrase'),
-        ),
-        if (_isSetup)
-          TextField(
-            controller: _confirmation,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Confirm passphrase'),
-          ),
-        if (_error case final error?) ...[
-          const SizedBox(height: 12),
-          Text(
-            error,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        ],
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-        child: const Text('Cancel'),
       ),
-      FilledButton(
-        onPressed: _busy ? null : _submit,
-        child: Text(
-          _busy
-              ? 'Working…'
-              : _isSetup
-              ? 'Set up'
-              : 'Unlock',
-        ),
-      ),
-    ],
-  );
+    );
+  }
 }

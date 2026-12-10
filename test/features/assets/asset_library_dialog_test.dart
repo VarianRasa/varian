@@ -194,9 +194,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    expect(dialog.constraints!.maxWidth, 296);
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    expect(dialog.constraints!.maxWidth, 320 - AppSpacing.md * 2);
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));

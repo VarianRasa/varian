@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 import 'package:varian/app/responsive.dart';
@@ -68,26 +69,23 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Text('EXPORT CENTER', style: style.titleTextStyle),
+                child: AppPageHeader(
+                  title: 'EXPORT CENTER',
+                  subtitle: 'Choose what to export and how to format it.',
+                ),
               ),
               UiIconButton(
-                icon: Icons.close,
+                icon: LucideIcons.x,
                 tooltip: 'Close export center',
                 onPressed: _isSaving ? null : () => Navigator.pop(context),
               ),
             ],
           ),
-          const SizedBox(height: AppSpacing.sm),
-          const Text('Choose what to export and how to format it.'),
-          const SizedBox(height: AppSpacing.pageWide),
-          Text(
-            'Export target',
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
-          ),
+          const SizedBox(height: AppSpacing.lg),
+          const UiSectionHeader(title: 'Export target'),
           const SizedBox(height: AppSpacing.sm),
           _TargetOption(
             target: ExportTarget.currentCanvas,
@@ -158,7 +156,7 @@ class _ExportCenterDialogState extends State<ExportCenterDialog> {
                 onPressed: _isSaving ? null : _handleExport,
                 prefix: _isSaving
                     ? const UiProgressIndicator(semanticsLabel: 'Saving export')
-                    : const Icon(Icons.save_outlined),
+                    : const Icon(LucideIcons.save),
                 semanticsLabel: _isSaving ? 'Saving export' : 'Save export',
                 child: Text(_isSaving ? 'Saving...' : 'Save'),
               ),

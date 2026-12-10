@@ -5,40 +5,38 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/media/map_location_preview.dart';
 
 void main() {
-  testWidgets('map preview uses the standard control clipping radius', (
-    tester,
-  ) async {
-    ClipRRect? preview;
-    final payload = MapPayload(
-      locationTitle: 'Fixture location',
-      address: 'Fixture address',
-    );
-
+  testWidgets('map preview shows location with themed surface', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: Builder(
-          builder: (context) {
-            preview =
-                MapLocationPreview(payload: payload).build(context)
-                    as ClipRRect;
-            return const SizedBox.shrink();
-          },
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 300,
+            child: MapLocationPreview(
+              payload: MapPayload(
+                locationTitle: 'Fixture location',
+                address: 'Fixture address',
+              ),
+            ),
+          ),
         ),
       ),
     );
-
-    expect(preview, isNotNull);
-    expect(preview!.borderRadius, BorderRadius.circular(AppRadius.control));
-    final labelPositioned = (preview!.child as Stack).children[1] as Positioned;
-    final labelBox = labelPositioned.child as DecoratedBox;
-    final labelPadding = labelBox.child as Padding;
-    expect(
-      labelPadding.padding,
-      const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: AppSpacing.xs + AppSpacing.xxs / 2,
-      ),
+    final preview = tester.widget<ClipRRect>(
+      find
+          .descendant(
+            of: find.byType(MapLocationPreview),
+            matching: find.byType(ClipRRect),
+          )
+          .first,
     );
-    expect(tester.takeException(), isNull);
+    expect(preview.borderRadius, BorderRadius.circular(AppRadius.control));
+    expect(find.byTooltip('Fixture location'), findsOneWidget);
+    final label = tester.widget<Text>(find.text('Fixture location'));
+    expect(label.style?.color, AppTheme.darkTheme.extension<AppTokens>()!.text);
+    expect(find.byTooltip('Pan & zoom map'), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

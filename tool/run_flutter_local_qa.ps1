@@ -1,3 +1,8 @@
+param(
+    [ValidateRange(1024, 65535)]
+    [int]$WebPort = 20131
+)
+
 $ErrorActionPreference = 'Stop'
 
 $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -9,6 +14,15 @@ try {
     if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
         throw 'Flutter is required. Install it before running this local QA path.'
     }
+
+    $portProbe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $WebPort)
+    try {
+        $portProbe.Start()
+    }
+    catch {
+        throw "Local QA port 127.0.0.1:$WebPort is already in use. Retry with -WebPort and an available port."
+    }
+    $portProbe.Stop()
 
     Write-Host 'Starting the local Supabase stack without resetting its database.'
     # The CLI writes informational warnings to stderr on PowerShell 5.1.
@@ -40,7 +54,7 @@ try {
     }
 
     Write-Host "Launching Flutter against local Supabase at $apiUrl."
-    Write-Host 'Open http://127.0.0.1:20131 in an isolated Chrome profile for local QA.'
+    Write-Host "Open http://127.0.0.1:$WebPort in an isolated Chrome profile for local QA."
     Write-Host 'Use Sign up to create a disposable local account; confirm it in the local Mailpit inbox, then sign in and create a sample workspace/project.'
     Write-Host 'Mailpit: http://127.0.0.1:54333. No production credentials or auth bypass are used.'
 
@@ -48,7 +62,7 @@ try {
         'run',
         '-d', 'web-server',
         '--web-hostname=127.0.0.1',
-        '--web-port=20131',
+        "--web-port=$WebPort",
         "--dart-define=SUPABASE_URL=$apiUrl",
         "--dart-define=SUPABASE_PUBLISHABLE_KEY=$publishableKey"
     )

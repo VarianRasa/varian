@@ -1,4 +1,6 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
+
 import '../../../../app/theme.dart';
 
 import '../../../../app/widgets/ui_primitives.dart';
@@ -48,7 +50,7 @@ class ParticipantTile extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: Material(
             color: Colors.transparent,
-            child: InkWell(
+            child: UiPressable(
               onTap: onTap,
               child: Stack(
                 fit: StackFit.expand,
@@ -77,14 +79,19 @@ class ParticipantTile extends StatelessWidget {
                       child: Row(
                         children: [
                           Expanded(
-                            child: Text(
-                              participant.displayName.isEmpty
+                            child: Tooltip(
+                              message: participant.displayName.isEmpty
                                   ? participant.identity
                                   : participant.displayName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelLarge
-                                  ?.copyWith(color: tokens.text),
+                              child: Text(
+                                participant.displayName.isEmpty
+                                    ? participant.identity
+                                    : participant.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelLarge
+                                    ?.copyWith(color: tokens.text),
+                              ),
                             ),
                           ),
                           if (!participant.microphoneEnabled)
@@ -93,7 +100,7 @@ class ParticipantTile extends StatelessWidget {
                                 left: AppSpacing.xs + AppSpacing.xxs,
                               ),
                               child: Icon(
-                                Icons.mic_off_outlined,
+                                LucideIcons.micOff,
                                 size: 18,
                                 color: tokens.text,
                               ),
@@ -124,7 +131,7 @@ class ParticipantTile extends StatelessWidget {
                     const Positioned(
                       bottom: 42,
                       right: AppSpacing.sm + AppSpacing.xxs,
-                      child: Icon(Icons.push_pin_outlined, size: 18),
+                      child: Icon(LucideIcons.pin, size: 18),
                     ),
                 ],
               ),

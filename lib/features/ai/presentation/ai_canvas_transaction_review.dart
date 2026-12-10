@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,13 +10,17 @@ import '../state/ai_canvas_transaction_provider.dart';
 
 class AICanvasTransactionReview extends ConsumerWidget {
   final String projectId;
+  final bool Function()? canEditCanvas;
 
-  const AICanvasTransactionReview({super.key, required this.projectId});
+  const AICanvasTransactionReview({
+    super.key,
+    required this.projectId,
+    this.canEditCanvas,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(aiCanvasTransactionProvider(projectId));
-    final tokens = context.appTokens;
     if (state.isLoading) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
@@ -32,16 +37,7 @@ class AICanvasTransactionReview extends ConsumerWidget {
         .take(5)
         .toList(growable: false);
     if (visibleEntries.isEmpty && state.error == null) {
-      return UiSurface(
-        padding: const EdgeInsets.all(AppSpacing.md),
-        color: tokens.panelElevated,
-        child: Text(
-          'No pending canvas transactions.',
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
-        ),
-      );
+      return const SizedBox.shrink();
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -52,7 +48,7 @@ class AICanvasTransactionReview extends ConsumerWidget {
             child: UiAlert(
               title: 'Transaction review issue',
               description: state.error!,
-              icon: Icons.error_outline,
+              icon: LucideIcons.circleAlert,
               variant: UiAlertVariant.destructive,
             ),
           ),
@@ -62,15 +58,16 @@ class AICanvasTransactionReview extends ConsumerWidget {
             child: AICanvasTransactionCard(
               entry: entry,
               busy: state.isExecuting,
+              canEditCanvas: canEditCanvas,
               onApply: () => ref
                   .read(aiCanvasTransactionProvider(projectId).notifier)
-                  .apply(entry.id),
+                  .apply(entry.id, canEditCanvas: canEditCanvas),
               onInsert: () => ref
                   .read(aiCanvasTransactionProvider(projectId).notifier)
-                  .insert(entry.id),
+                  .insert(entry.id, canEditCanvas: canEditCanvas),
               onReplace: () => ref
                   .read(aiCanvasTransactionProvider(projectId).notifier)
-                  .replace(entry.id),
+                  .replace(entry.id, canEditCanvas: canEditCanvas),
               onReject: () => ref
                   .read(aiCanvasTransactionProvider(projectId).notifier)
                   .reject(entry.id),
@@ -93,6 +90,7 @@ class AICanvasTransactionReview extends ConsumerWidget {
 class AICanvasTransactionCard extends StatelessWidget {
   final AICanvasTransactionEntry entry;
   final bool busy;
+  final bool Function()? canEditCanvas;
   final VoidCallback? onApply;
   final VoidCallback? onInsert;
   final VoidCallback? onReplace;
@@ -105,6 +103,7 @@ class AICanvasTransactionCard extends StatelessWidget {
     super.key,
     required this.entry,
     this.busy = false,
+    this.canEditCanvas,
     this.onApply,
     this.onInsert,
     this.onReplace,
@@ -118,6 +117,14 @@ class AICanvasTransactionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final preview = entry.preview;
+    final supportsOutputPlacement =
+        entry.action.type == AICanvasActionType.placeGeneratedOutput;
+    var canEdit = true;
+    try {
+      canEdit = canEditCanvas?.call() ?? true;
+    } catch (_) {
+      canEdit = false;
+    }
     final summary = preview?.text ?? entry.text ?? entry.message ?? '';
     final isFailure = entry.phase == AICanvasTransactionPhase.failed;
     return Semantics(
@@ -135,7 +142,7 @@ class AICanvasTransactionCard extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  isFailure ? Icons.error_outline : Icons.auto_awesome_outlined,
+                  isFailure ? LucideIcons.circleAlert : LucideIcons.sparkles,
                   size: 15,
                   color: isFailure ? tokens.danger : tokens.accent,
                 ),
@@ -160,7 +167,7 @@ class AICanvasTransactionCard extends StatelessWidget {
             ),
             if (summary.trim().isNotEmpty) ...[
               const SizedBox(height: AppSpacing.xs + AppSpacing.xxs / 2),
-              Text(summary, maxLines: 3, overflow: TextOverflow.ellipsis),
+              Text(summary),
             ],
             if (preview != null &&
                 (preview.plannedNodes.isNotEmpty ||
@@ -182,21 +189,21 @@ class AICanvasTransactionCard extends StatelessWidget {
                 if (entry.canApply) ...[
                   UiButton(
                     size: UiButtonSize.sm,
-                    onPressed: busy ? null : onApply,
+                    onPressed: busy || !canEdit ? null : onApply,
                     child: const Text('Apply'),
                   ),
-                  if (entry.action.isMutation)
+                  if (supportsOutputPlacement)
                     UiButton(
                       size: UiButtonSize.sm,
                       variant: UiButtonVariant.ghost,
-                      onPressed: busy ? null : onInsert,
+                      onPressed: busy || !canEdit ? null : onInsert,
                       child: const Text('Insert'),
                     ),
-                  if (entry.action.isMutation)
+                  if (supportsOutputPlacement)
                     UiButton(
                       size: UiButtonSize.sm,
                       variant: UiButtonVariant.ghost,
-                      onPressed: busy ? null : onReplace,
+                      onPressed: busy || !canEdit ? null : onReplace,
                       child: const Text('Replace'),
                     ),
                   UiButton(
@@ -210,7 +217,7 @@ class AICanvasTransactionCard extends StatelessWidget {
                   UiButton(
                     size: UiButtonSize.sm,
                     onPressed: busy ? null : onRetry,
-                    prefix: const Icon(Icons.refresh, size: 14),
+                    prefix: const Icon(LucideIcons.refreshCw, size: 14),
                     child: const Text('Retry'),
                   ),
                 if (entry.canCancel)
@@ -225,7 +232,7 @@ class AICanvasTransactionCard extends StatelessWidget {
                     size: UiButtonSize.sm,
                     variant: UiButtonVariant.ghost,
                     onPressed: busy ? null : onUndo,
-                    prefix: const Icon(Icons.undo, size: 14),
+                    prefix: const Icon(LucideIcons.undo2, size: 14),
                     child: const Text('Undo'),
                   ),
               ],

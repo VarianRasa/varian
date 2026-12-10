@@ -251,4 +251,13 @@ Deno.test("resolves configured CORS origins without allowing arbitrary origins",
   if (resolveAllowedOrigin(null, "https://app.example") !== null) {
     throw new Error("null origin should not receive configured CORS");
   }
+  // Fail closed when nothing (or a wildcard) is configured.
+  for (const configured of [undefined, "", "   ", "*"]) {
+    if (resolveAllowedOrigin("https://app.example", configured) !== null) {
+      throw new Error(`empty/wildcard allowlist accepted an origin: ${configured}`);
+    }
+    if (resolveAllowedOrigin(null, configured) !== null) {
+      throw new Error(`empty/wildcard allowlist returned an origin for null: ${configured}`);
+    }
+  }
 });

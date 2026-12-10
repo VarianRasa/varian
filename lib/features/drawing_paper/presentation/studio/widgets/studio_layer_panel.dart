@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,7 +43,7 @@ class StudioLayerPanel extends ConsumerWidget {
         ),
       ),
       child: UiSurface(
-        color: tokens.panel,
+        color: tokens.canvas,
         padding: EdgeInsets.zero,
         borderRadius: BorderRadius.zero,
         bordered: false,
@@ -59,7 +60,7 @@ class StudioLayerPanel extends ConsumerWidget {
                 ),
               ),
               child: UiSurface(
-                color: tokens.panel,
+                color: tokens.canvas,
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.md,
                   vertical: AppSpacing.sm,
@@ -68,25 +69,29 @@ class StudioLayerPanel extends ConsumerWidget {
                 bordered: false,
                 child: Row(
                   children: [
-                    Icon(Icons.layers_outlined, size: 16, color: tokens.accent),
+                    Icon(
+                      shadcn.LucideIcons.layers,
+                      size: 16,
+                      color: tokens.text,
+                    ),
                     const SizedBox(width: AppSpacing.sm),
                     Text(
                       'Layers',
-                      style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                      style: Theme.of(context).textTheme.labelMedium!.copyWith(
                         color: tokens.text,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     const Spacer(),
                     UiIconButton(
-                      icon: Icons.create_new_folder_outlined,
+                      icon: shadcn.LucideIcons.folderPlus,
                       tooltip: 'Add Folder Group',
                       size: UiButtonSize.sm,
                       onPressed: () => notifier.addFolderLayer(),
                     ),
                     const SizedBox(width: AppSpacing.xs),
                     UiIconButton(
-                      icon: Icons.add,
+                      icon: shadcn.LucideIcons.plus,
                       tooltip: 'Add New Layer',
                       size: UiButtonSize.sm,
                       onPressed: () => notifier.addLayer(),
@@ -251,8 +256,8 @@ class StudioLayerPanel extends ConsumerWidget {
                             children: [
                               UiIconButton(
                                 icon: layer.visible
-                                    ? Icons.visibility
-                                    : Icons.visibility_off,
+                                    ? shadcn.LucideIcons.eye
+                                    : shadcn.LucideIcons.eyeOff,
                                 tooltip: layer.visible
                                     ? 'Hide layer'
                                     : 'Show layer',
@@ -267,8 +272,8 @@ class StudioLayerPanel extends ConsumerWidget {
                               const SizedBox(width: AppSpacing.sm),
                               Icon(
                                 layer.type == LayerType.folder
-                                    ? Icons.folder_outlined
-                                    : Icons.layers_outlined,
+                                    ? shadcn.LucideIcons.folder
+                                    : shadcn.LucideIcons.layers,
                                 size: 15,
                                 color: isSelected
                                     ? tokens.accent
@@ -293,26 +298,26 @@ class StudioLayerPanel extends ConsumerWidget {
                               ),
                               UiMenuButton<String>(
                                 tooltip: 'Layer actions',
-                                icon: Icons.more_vert,
+                                icon: shadcn.LucideIcons.ellipsisVertical,
                                 items: const [
                                   UiMenuAction(
                                     value: 'duplicate',
-                                    icon: Icons.copy_outlined,
+                                    icon: shadcn.LucideIcons.copy,
                                     label: 'Duplicate Layer',
                                   ),
                                   UiMenuAction(
                                     value: 'merge',
-                                    icon: Icons.merge_type,
+                                    icon: shadcn.LucideIcons.gitMerge,
                                     label: 'Merge Down',
                                   ),
                                   UiMenuAction(
                                     value: 'clear',
-                                    icon: Icons.layers_clear_outlined,
+                                    icon: shadcn.LucideIcons.layers,
                                     label: 'Clear Contents',
                                   ),
                                   UiMenuAction(
                                     value: 'delete',
-                                    icon: Icons.delete_outline,
+                                    icon: shadcn.LucideIcons.trash2,
                                     label: 'Delete Layer',
                                     destructive: true,
                                   ),

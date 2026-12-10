@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -487,6 +488,7 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
   Widget _buildCatalogActions() {
     if (!_hasCatalog) return const SizedBox.shrink();
     final narrow = AppResponsive.isNarrow(context);
+    final uploadFailureDetails = _uploadFailures.join('\n');
     return Wrap(
       spacing: AppSpacing.sm,
       runSpacing: AppSpacing.sm,
@@ -501,18 +503,21 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
           UiButton(
             key: const ValueKey('asset-library-upload'),
             onPressed: _uploading ? null : _uploadToCatalog,
-            prefix: const Icon(Icons.upload_outlined, size: 16),
+            prefix: const Icon(LucideIcons.arrowUpToLine, size: 16),
             child: const Text('Upload'),
           ),
         if (!_uploading && _uploadFailures.isNotEmpty)
           SizedBox(
             width: double.infinity,
-            child: Text(
-              _uploadFailures.join('\n'),
-              maxLines: 4,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: context.appTokens.warning,
+            child: Tooltip(
+              message: uploadFailureDetails,
+              child: Text(
+                uploadFailureDetails,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: context.appTokens.warning,
+                ),
               ),
             ),
           ),
@@ -525,7 +530,7 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
             setState(() => _searchOpenverse = !_searchOpenverse);
             _scheduleCatalogLoad();
           },
-          prefix: const Icon(Icons.public, size: 16),
+          prefix: const Icon(LucideIcons.globe, size: 16),
           child: Text(
             _searchOpenverse
                 ? 'Openverse on'
@@ -543,7 +548,7 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
             setState(() => _favoritesOnly = !_favoritesOnly);
             _scheduleCatalogLoad();
           },
-          prefix: const Icon(Icons.star_outline, size: 16),
+          prefix: const Icon(LucideIcons.star, size: 16),
           child: const Text('Favorites'),
         ),
         SizedBox(
@@ -642,7 +647,7 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
         if (canCreate)
           UiIconButton(
             key: const ValueKey('asset-library-new-folder'),
-            icon: Icons.create_new_folder_outlined,
+            icon: LucideIcons.folderPlus,
             iconSize: 16,
             size: UiButtonSize.xs,
             tooltip: 'New folder',
@@ -876,7 +881,6 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.appTokens;
     final assets = _visibleCanvasAssets;
     final manifestAssets = _manifestAssets;
     final compact = AppResponsive.isNarrow(context);
@@ -907,17 +911,10 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        Icon(Icons.perm_media_outlined, color: tokens.accent),
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            'ASSET LIBRARY',
-                            style: style.titleTextStyle,
-                          ),
-                        ),
-                      ],
+                    AppDialogHeader(
+                      title: 'ASSET LIBRARY',
+                      icon: LucideIcons.images,
+                      showRule: false,
                     ),
                     const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
                     Align(
@@ -929,17 +926,12 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
                   ],
                 )
               else
-                Row(
-                  children: [
-                    Icon(Icons.perm_media_outlined, color: tokens.accent),
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(
-                      child: Text('ASSET LIBRARY', style: style.titleTextStyle),
-                    ),
-                    UiBadge(
-                      '${_catalogItems.length} library · ${assets.length} canvas · ${manifestAssets.length} manifest',
-                    ),
-                  ],
+                AppDialogHeader(
+                  title: 'ASSET LIBRARY',
+                  icon: LucideIcons.images,
+                  trailing: UiBadge(
+                    '${_catalogItems.length} library · ${assets.length} canvas · ${manifestAssets.length} manifest',
+                  ),
                 ),
               const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
               if (compact)
@@ -1044,7 +1036,7 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
                           manifestAssets.isEmpty &&
                           assets.isEmpty)
                         const UiEmptyState(
-                          icon: Icons.perm_media_outlined,
+                          icon: LucideIcons.images,
                           title: 'NO ASSETS FOUND',
                           message:
                               'Place an image, file, 3D model, video, or audio asset on the canvas first.',
@@ -1056,7 +1048,7 @@ class _AssetLibraryDialogState extends State<AssetLibraryDialog> {
                           manifestAssets.isEmpty &&
                           assets.isEmpty)
                         const UiEmptyState(
-                          icon: Icons.perm_media_outlined,
+                          icon: LucideIcons.images,
                           title: 'NO ASSETS FOUND',
                           message:
                               'Upload an asset or search Openverse to populate this library.',
@@ -1105,8 +1097,8 @@ class _DocumentAssetRow extends StatelessWidget {
         children: [
           Icon(
             asset.hasDurableReference
-                ? Icons.inventory_2_outlined
-                : Icons.warning_amber_outlined,
+                ? LucideIcons.archive
+                : LucideIcons.triangleAlert,
             color: asset.hasDurableReference ? tokens.accent : tokens.warning,
           ),
           const SizedBox(width: AppSpacing.sm + AppSpacing.xxs),
@@ -1116,8 +1108,6 @@ class _DocumentAssetRow extends StatelessWidget {
               children: [
                 Text(
                   asset.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: tokens.text,
                     fontWeight: FontWeight.w600,
@@ -1126,8 +1116,6 @@ class _DocumentAssetRow extends StatelessWidget {
                 const SizedBox(height: AppSpacing.xxs),
                 Text(
                   '$location · v${asset.version} · ${linked ? 'Linked' : 'Local only'}${asset.tags.isEmpty ? '' : ' · ${asset.tags.join(', ')}'}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(
                     context,
                   ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
@@ -1175,8 +1163,6 @@ class _AssetLibraryRow extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: tokens.text,
                     fontWeight: FontWeight.w600,
@@ -1196,7 +1182,7 @@ class _AssetLibraryRow extends StatelessWidget {
             UiButton(
               key: ValueKey('asset-insert-${node.id}'),
               onPressed: onInsert,
-              prefix: const Icon(Icons.add, size: 16),
+              prefix: const Icon(LucideIcons.plus, size: 16),
               child: const Text('Insert'),
             ),
         ],
@@ -1292,11 +1278,11 @@ class _AssetThumbnailState extends State<_AssetThumbnail> {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final icon = switch (widget.node.type) {
-      NodeType.image => Icons.image_outlined,
-      NodeType.model3d => Icons.view_in_ar_outlined,
-      NodeType.videoCard => Icons.videocam_outlined,
-      NodeType.audioCard => Icons.audiotrack_outlined,
-      _ => Icons.insert_drive_file_outlined,
+      NodeType.image => LucideIcons.image,
+      NodeType.model3d => LucideIcons.package,
+      NodeType.videoCard => LucideIcons.video,
+      NodeType.audioCard => LucideIcons.music,
+      _ => LucideIcons.file,
     };
     return Container(
       key: ValueKey('asset-library-thumbnail-${widget.node.id}'),

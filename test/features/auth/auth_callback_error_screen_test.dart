@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:varian/app/theme.dart';
@@ -70,7 +71,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<Icon>(find.byIcon(Icons.link_off_outlined)).size,
+      tester.widget<Icon>(find.byIcon(LucideIcons.link)).size,
       AppControlSize.compact,
     );
     expect(find.text('Authentication link unavailable'), findsOneWidget);

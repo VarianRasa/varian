@@ -113,6 +113,11 @@ class AICreativeParams {
   final bool generatePreview;
   final Map<String, dynamic> extraConfig;
 
+  /// Recent assistant chat turns included only for the active provider call.
+  /// This is deliberately omitted from persistence because the source turns
+  /// already live in the job history.
+  final List<Map<String, String>> conversationHistory;
+
   const AICreativeParams({
     this.negativePrompt,
     this.stylePreset,
@@ -144,6 +149,7 @@ class AICreativeParams {
     this.triangleBudget = 100000,
     this.generatePreview = true,
     this.extraConfig = const {},
+    this.conversationHistory = const [],
   });
 
   Map<String, dynamic> toJson() => {
@@ -177,6 +183,7 @@ class AICreativeParams {
     'triangleBudget': triangleBudget,
     'generatePreview': generatePreview,
     'extraConfig': extraConfig,
+    'conversationHistory': conversationHistory,
   };
 
   /// Serializes only metadata that is safe to retain in job history, action
@@ -259,6 +266,7 @@ class AICreativeParams {
     triangleBudget: triangleBudget,
     generatePreview: generatePreview,
     extraConfig: extraConfig,
+    conversationHistory: conversationHistory,
   );
 
   static Map<String, dynamic>? _safeMap(Map<String, dynamic>? value) {
@@ -373,7 +381,32 @@ class AICreativeParams {
     triangleBudget: (json['triangleBudget'] as num?)?.toInt() ?? 100000,
     generatePreview: json['generatePreview'] as bool? ?? true,
     extraConfig: json['extraConfig'] as Map<String, dynamic>? ?? const {},
+    conversationHistory: _conversationHistoryFromJson(
+      json['conversationHistory'],
+    ),
   );
+
+  static List<Map<String, String>> _conversationHistoryFromJson(Object? raw) {
+    if (raw is! List) return const [];
+    final history = <Map<String, String>>[];
+    for (final entry in raw.take(16)) {
+      if (entry is! Map) continue;
+      final role = entry['role'];
+      final content = entry['content'];
+      if ((role != 'user' && role != 'assistant') || content is! String) {
+        continue;
+      }
+      final normalized = content.trim();
+      if (normalized.isEmpty) continue;
+      history.add({
+        'role': role as String,
+        'content': normalized.length <= 4000
+            ? normalized
+            : normalized.substring(0, 4000),
+      });
+    }
+    return List.unmodifiable(history);
+  }
 }
 
 class AIAssistantAction {

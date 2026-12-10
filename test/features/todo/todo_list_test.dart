@@ -1,7 +1,61 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/features/canvas/presentation/widgets/todo_list_editor_modal.dart';
+
+import '../../test_app.dart';
 
 void main() {
+  testWidgets('todo editor metadata follows the compact type scale', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 720);
+    addTearDown(tester.view.reset);
+
+    final node = CanvasNode(
+      id: 'todo-editor',
+      type: NodeType.todoList,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 420,
+      payload: TodoListPayload(
+        items: [
+          TodoItem(
+            id: 'task-1',
+            text: 'Review visual audit',
+            priority: TodoPriority.high,
+            dueDate: '2026-11-30',
+            assignee: 'Ari',
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(
+      testApp(
+        Center(
+          child: TodoListEditorModal(node: node, onUpdate: (_) {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final priorityLabel = tester.widget<Text>(find.text('HIGH'));
+    final metadataTag = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('todo-editor-metadata-task-1-assignee')),
+        matching: find.byType(Text),
+      ),
+    );
+    expect(priorityLabel.style?.fontSize, AppTypography.metadataSize);
+    expect(metadataTag.style?.fontSize, AppTypography.metadataSize);
+    expect(tester.takeException(), isNull);
+  });
+
   group('Enhanced TodoList Feature Suite', () {
     test('TodoItem serializes and deserializes priority and tags', () {
       final item = TodoItem(

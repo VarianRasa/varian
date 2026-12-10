@@ -5,7 +5,7 @@ class CanvasEditorPanelController extends ChangeNotifier {
   CanvasEditorPanelController({
     bool initialShowLayers = false,
     bool initialShowInspector = true,
-    bool initialShowWorkspace = true,
+    bool initialShowWorkspace = false,
   }) : _showLayers = initialShowLayers,
        _showInspector = initialShowInspector,
        _showWorkspace = initialShowWorkspace;

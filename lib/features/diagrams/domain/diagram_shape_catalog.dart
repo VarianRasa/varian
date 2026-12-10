@@ -104,7 +104,9 @@ class DiagramShapeDefinition {
   };
 
   Size get defaultSize =>
-      id == 'circle' ? const Size.square(100) : const Size(160, 100);
+      id == 'circle' || id == 'polygon' || id.startsWith('star')
+      ? const Size.square(100)
+      : const Size(160, 100);
 
   double get defaultCornerRadius =>
       DiagramShapeCatalog._intrinsicRoundedIds.contains(id) ? 12.0 : 0.0;
@@ -136,7 +138,11 @@ class DiagramShapeCatalog {
     ),
     _shape('ellipse', 'Ellipse', DiagramShapeCategory.basic, _ellipse),
     _shape('circle', 'Circle', DiagramShapeCategory.basic, _circle),
+    _shape('polygon', 'Polygon', DiagramShapeCategory.basic, _polygonSix),
     _shape('triangle', 'Triangle', DiagramShapeCategory.basic, _triangle),
+    _shape('star', 'Star', DiagramShapeCategory.basic, _starFive),
+    _shape('star4', 'Four-point star', DiagramShapeCategory.basic, _starFour),
+    _shape('star6', 'Six-point star', DiagramShapeCategory.basic, _starSix),
     _shape(
       'invertedTriangle',
       'Inverted triangle',
@@ -152,7 +158,17 @@ class DiagramShapeCatalog {
       DiagramShapeCategory.basic,
       _parallelogram,
     ),
+    _shape(
+      'rhombusLeft',
+      'Rhombus left',
+      DiagramShapeCategory.basic,
+      _rhombusLeft,
+    ),
     _shape('trapezoid', 'Trapezoid', DiagramShapeCategory.basic, _trapezoid),
+    _shape('oval', 'Oval (Pill)', DiagramShapeCategory.basic, _oval),
+    _shape('heart', 'Heart', DiagramShapeCategory.basic, _heart),
+    _shape('xBox', 'X-Box', DiagramShapeCategory.basic, _xBox),
+    _shape('checkBox', 'Check box', DiagramShapeCategory.basic, _checkBox),
     _shape(
       'rightTriangle',
       'Right triangle',
@@ -416,7 +432,26 @@ class DiagramShapeCatalog {
     _shape('swimlane', 'Swimlane', DiagramShapeCategory.container, _pool),
     _shape('folder', 'Folder', DiagramShapeCategory.container, _folder),
     _shape('package', 'Package', DiagramShapeCategory.container, _umlPackage),
-    _shape('arrow', 'Arrow', DiagramShapeCategory.arrows, _arrow),
+    _shape('arrow', 'Arrow right', DiagramShapeCategory.arrows, _arrow),
+    _shape(
+      'arrowRight',
+      'Block arrow right',
+      DiagramShapeCategory.arrows,
+      _arrow,
+    ),
+    _shape(
+      'arrowLeft',
+      'Block arrow left',
+      DiagramShapeCategory.arrows,
+      _arrowLeft,
+    ),
+    _shape('arrowUp', 'Block arrow up', DiagramShapeCategory.arrows, _arrowUp),
+    _shape(
+      'arrowDown',
+      'Block arrow down',
+      DiagramShapeCategory.arrows,
+      _arrowDown,
+    ),
     _shape(
       'doubleArrow',
       'Double arrow',
@@ -550,6 +585,27 @@ class DiagramShapeCatalog {
   }
 
   static DiagramShapeDefinition resolve(String? id) => byId(id) ?? fallback;
+
+  static Path buildEditablePath(
+    String id,
+    Size size, {
+    double cornerRadius = 0.0,
+    int polygonSides = 6,
+    int starPointCount = 5,
+    double starInnerRadiusRatio = 0.46,
+  }) {
+    if (id == 'polygon') {
+      return _polygon(size, polygonSides.clamp(3, 12).toInt());
+    }
+    if (id == 'star') {
+      return _star(
+        size,
+        starPointCount.clamp(3, 16).toInt(),
+        innerRadiusRatio: starInnerRadiusRatio.clamp(0.1, 0.9).toDouble(),
+      );
+    }
+    return resolve(id).buildPath(size, cornerRadius: cornerRadius);
+  }
 
   static Rect normalizeCreationRect(String? id, Rect rect) {
     if (id != 'circle') return rect;
@@ -828,20 +884,73 @@ class DiagramShapeCatalog {
     return path..close();
   }
 
+  static List<Offset> _fitPointsToSize(List<Offset> points, Size size) {
+    if (points.isEmpty) return points;
+    var minX = points.first.dx;
+    var maxX = points.first.dx;
+    var minY = points.first.dy;
+    var maxY = points.first.dy;
+    for (var index = 1; index < points.length; index++) {
+      final point = points[index];
+      if (point.dx < minX) minX = point.dx;
+      if (point.dx > maxX) maxX = point.dx;
+      if (point.dy < minY) minY = point.dy;
+      if (point.dy > maxY) maxY = point.dy;
+    }
+    final spanX = math.max(1e-6, maxX - minX);
+    final spanY = math.max(1e-6, maxY - minY);
+    return [
+      for (final point in points)
+        Offset(
+          (point.dx - minX) / spanX * size.width,
+          (point.dy - minY) / spanY * size.height,
+        ),
+    ];
+  }
+
+  static Path _polygonPathFromPoints(List<Offset> points) {
+    final path = Path();
+    for (var index = 0; index < points.length; index++) {
+      final point = points[index];
+      if (index == 0) {
+        path.moveTo(point.dx, point.dy);
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+    return path..close();
+  }
+
   static List<Offset> _polygonPoints(
     Size size,
     int count, {
     double rotation = -math.pi / 2,
   }) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) / 2;
-    return [
+    final unitPoints = [
       for (var index = 0; index < count; index++)
         Offset(
-          center.dx + math.cos(rotation + index * math.pi * 2 / count) * radius,
-          center.dy + math.sin(rotation + index * math.pi * 2 / count) * radius,
+          math.cos(rotation + index * math.pi * 2 / count),
+          math.sin(rotation + index * math.pi * 2 / count),
         ),
     ];
+    return _fitPointsToSize(unitPoints, size);
+  }
+
+  static List<Offset> _starPoints(
+    Size size,
+    int points, {
+    double innerRadiusRatio = 0.46,
+  }) {
+    final unitPoints = [
+      for (var index = 0; index < points * 2; index++)
+        Offset(
+          math.cos(-math.pi / 2 + index * math.pi / points) *
+              (index.isEven ? 1.0 : innerRadiusRatio),
+          math.sin(-math.pi / 2 + index * math.pi / points) *
+              (index.isEven ? 1.0 : innerRadiusRatio),
+        ),
+    ];
+    return _fitPointsToSize(unitPoints, size);
   }
 
   static List<Offset> _arrowPoints(Size size) => [
@@ -1027,24 +1136,24 @@ class DiagramShapeCatalog {
     return Path()..addOval(offset & Size.square(diameter));
   }
 
-  static Path _polygon(Size size, int count, {double rotation = -math.pi / 2}) {
-    final path = Path();
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) / 2;
-    for (var index = 0; index < count; index++) {
-      final angle = rotation + index * math.pi * 2 / count;
-      final point = Offset(
-        center.dx + math.cos(angle) * radius,
-        center.dy + math.sin(angle) * radius,
+  static Path _polygon(
+    Size size,
+    int count, {
+    double rotation = -math.pi / 2,
+  }) => _polygonPathFromPoints(_polygonPoints(size, count, rotation: rotation));
+
+  static Path _starFive(Size size) => _star(size, 5);
+
+  static Path _starFour(Size size) => _star(size, 4, innerRadiusRatio: 0.34);
+
+  static Path _starSix(Size size) => _star(size, 6, innerRadiusRatio: 0.54);
+
+  static Path _polygonSix(Size size) => _polygon(size, 6);
+
+  static Path _star(Size size, int points, {double innerRadiusRatio = 0.46}) =>
+      _polygonPathFromPoints(
+        _starPoints(size, points, innerRadiusRatio: innerRadiusRatio),
       );
-      if (index == 0) {
-        path.moveTo(point.dx, point.dy);
-      } else {
-        path.lineTo(point.dx, point.dy);
-      }
-    }
-    return path..close();
-  }
 
   static Path _triangle(Size size) => _polygon(size, 3);
 
@@ -1419,4 +1528,80 @@ class DiagramShapeCatalog {
 
   static Path _upDownArrow(Size size) =>
       _doubleArrow(Size(size.height, size.width));
+
+  static Path _oval(Size size) => Path()
+    ..addRRect(
+      RRect.fromRectAndRadius(
+        Offset.zero & size,
+        Radius.circular(math.min(size.width, size.height) / 2),
+      ),
+    );
+
+  static Path _rhombusLeft(Size size) => Path()
+    ..moveTo(0, 0)
+    ..lineTo(size.width * 0.8, 0)
+    ..lineTo(size.width, size.height)
+    ..lineTo(size.width * 0.2, size.height)
+    ..close();
+
+  static Path _heart(Size size) {
+    final w = size.width;
+    final h = size.height;
+    return Path()
+      ..moveTo(w * 0.5, h * 0.92)
+      ..cubicTo(w * 0.12, h * 0.68, 0, h * 0.42, 0, h * 0.27)
+      ..cubicTo(0, h * 0.08, w * 0.22, 0, w * 0.36, h * 0.08)
+      ..cubicTo(w * 0.44, h * 0.12, w * 0.48, h * 0.2, w * 0.5, h * 0.24)
+      ..cubicTo(w * 0.52, h * 0.2, w * 0.56, h * 0.12, w * 0.64, h * 0.08)
+      ..cubicTo(w * 0.78, 0, w, h * 0.08, w, h * 0.27)
+      ..cubicTo(w, h * 0.42, w * 0.88, h * 0.68, w * 0.5, h * 0.92)
+      ..close();
+  }
+
+  static Path _xBox(Size size) => Path()
+    ..addRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(6)),
+    )
+    ..moveTo(size.width * 0.14, size.height * 0.14)
+    ..lineTo(size.width * 0.86, size.height * 0.86)
+    ..moveTo(size.width * 0.86, size.height * 0.14)
+    ..lineTo(size.width * 0.14, size.height * 0.86);
+
+  static Path _checkBox(Size size) => Path()
+    ..addRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(6)),
+    )
+    ..moveTo(size.width * 0.22, size.height * 0.54)
+    ..lineTo(size.width * 0.43, size.height * 0.74)
+    ..lineTo(size.width * 0.78, size.height * 0.28);
+
+  static Path _arrowLeft(Size size) => Path()
+    ..moveTo(size.width, size.height * 0.3)
+    ..lineTo(size.width * 0.38, size.height * 0.3)
+    ..lineTo(size.width * 0.38, 0)
+    ..lineTo(0, size.height / 2)
+    ..lineTo(size.width * 0.38, size.height)
+    ..lineTo(size.width * 0.38, size.height * 0.7)
+    ..lineTo(size.width, size.height * 0.7)
+    ..close();
+
+  static Path _arrowUp(Size size) => Path()
+    ..moveTo(size.width * 0.3, size.height)
+    ..lineTo(size.width * 0.3, size.height * 0.38)
+    ..lineTo(0, size.height * 0.38)
+    ..lineTo(size.width / 2, 0)
+    ..lineTo(size.width, size.height * 0.38)
+    ..lineTo(size.width * 0.7, size.height * 0.38)
+    ..lineTo(size.width * 0.7, size.height)
+    ..close();
+
+  static Path _arrowDown(Size size) => Path()
+    ..moveTo(size.width * 0.3, 0)
+    ..lineTo(size.width * 0.3, size.height * 0.62)
+    ..lineTo(0, size.height * 0.62)
+    ..lineTo(size.width / 2, size.height)
+    ..lineTo(size.width, size.height * 0.62)
+    ..lineTo(size.width * 0.7, size.height * 0.62)
+    ..lineTo(size.width * 0.7, 0)
+    ..close();
 }

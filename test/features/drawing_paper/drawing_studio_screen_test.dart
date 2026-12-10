@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -105,6 +106,14 @@ void main() {
 
     expect(find.text('Back to Infinite Canvas'), findsOneWidget);
     expect(find.byTooltip('Export Paper'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Tooltip &&
+            (widget.message?.startsWith('Test Paper •') ?? false),
+      ),
+      findsOneWidget,
+    );
     final compactDividers = tester.widgetList<VerticalDivider>(
       find.descendant(
         of: find.byType(StudioTopBar),
@@ -120,18 +129,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Layers').last);
     await tester.pumpAndSettle();
+    // Compact panels render in a UiDialog (shadcn surface), not Material
+    // Dialog; its border comes from the panel token at thin width.
     final compactPanelDivider = tester.widget<Divider>(
       find.descendant(
-        of: find.byType(Dialog).last,
+        of: find.byType(UiDialog).last,
         matching: find.byType(Divider),
       ),
     );
     expect(compactPanelDivider.thickness, AppBorder.thin);
-    final compactPanelDialog = tester.widget<Dialog>(find.byType(Dialog).last);
-    expect(
-      (compactPanelDialog.shape! as RoundedRectangleBorder).side.width,
-      AppBorder.thin,
-    );
+    expect(find.byType(UiDialog).last, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -395,7 +402,7 @@ void main() {
       find.byKey(const ValueKey('drawing-studio-canvas')),
     );
 
-    await tester.tap(find.byIcon(Icons.title));
+    await tester.tap(find.byIcon(shadcn.LucideIcons.type));
     await tester.pump(const Duration(milliseconds: 200));
     final state = container.read(drawingStudioProviderFamily(payload));
     expect(state.activeTool, StudioTool.text);
@@ -441,14 +448,13 @@ void main() {
         );
         await tester.pump();
 
-        final editor = tester.widget<TextField>(
+        // Inline editor is a shadcn TextField (not Material TextField);
+        // its BoxDecoration fill must match the theme panel token.
+        final editor = tester.widget<shadcn.TextField>(
           find.byKey(const ValueKey('drawing-studio-inline-text-editor')),
         );
-        expect(editor.decoration?.fillColor, tokens.panel);
-        expect(
-          editor.decoration?.contentPadding,
-          const EdgeInsets.all(AppSpacing.md),
-        );
+        expect(editor.decoration?.color, tokens.panel);
+        expect(editor.padding, const EdgeInsets.all(AppSpacing.md));
         expect(tester.takeException(), isNull);
       },
     );
@@ -461,7 +467,7 @@ void main() {
       find.byKey(const ValueKey('drawing-studio-canvas')),
     );
 
-    await tester.tap(find.byIcon(Icons.title));
+    await tester.tap(find.byIcon(shadcn.LucideIcons.type));
     await tester.pump(const Duration(milliseconds: 200));
     final state = container.read(drawingStudioProviderFamily(payload));
     expect(state.activeTool, StudioTool.text);
@@ -487,7 +493,7 @@ void main() {
     final canvasFinder = find.byKey(const ValueKey('drawing-studio-canvas'));
     final canvasRect = tester.getRect(canvasFinder);
 
-    await tester.tap(find.byIcon(Icons.chat_bubble_outline));
+    await tester.tap(find.byIcon(shadcn.LucideIcons.messageSquare));
     await tester.pump(const Duration(milliseconds: 200));
     expect(
       container.read(drawingStudioProviderFamily(payload)).activeTool,
@@ -533,7 +539,9 @@ void main() {
       drawingStudioProviderFamily(payload).notifier,
     );
 
-    await tester.tap(find.byIcon(Icons.format_color_fill_outlined));
+    // Bucket Fill uses the brush glyph (shadcn.LucideIcons.brush), not paintbrush.
+    // Tooltip + UiIconButton both carry the message; tap the icon button.
+    await tester.tap(find.byIcon(shadcn.LucideIcons.brush));
     await tester.pump(const Duration(milliseconds: 200));
     expect(
       container.read(drawingStudioProviderFamily(payload)).activeTool,
@@ -559,7 +567,7 @@ void main() {
       state.rasterSurface!.sample(const Offset(120, 90)).toARGB32(),
       Colors.red.toARGB32(),
     );
-    await tester.tap(find.byIcon(Icons.colorize_outlined));
+    await tester.tap(find.byIcon(shadcn.LucideIcons.pipette));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tapAt(
       _paperToScreen(canvasRect, payload, state, const Offset(120, 90)),

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
@@ -50,29 +51,22 @@ class VersionDiffDialog extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('VERSION DIFF', style: style.titleTextStyle),
-                    ),
-                    UiBadge(
-                      diff.isEmpty
-                          ? 'No changes'
-                          : '${diff.totalChanges} changes',
-                      variant: diff.isEmpty
-                          ? UiBadgeVariant.secondary
-                          : UiBadgeVariant.primary,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
-                Text(
-                  snapshot.description.trim().isEmpty
+                AppDialogHeader(
+                  title: 'VERSION DIFF',
+                  subtitle: snapshot.description.trim().isEmpty
                       ? 'Untitled snapshot'
                       : snapshot.description.trim(),
-                  style: style.bodyTextStyle,
+                  icon: LucideIcons.arrowLeftRight,
+                  trailing: UiBadge(
+                    diff.isEmpty
+                        ? 'No changes'
+                        : '${diff.totalChanges} changes',
+                    variant: diff.isEmpty
+                        ? UiBadgeVariant.secondary
+                        : UiBadgeVariant.primary,
+                  ),
                 ),
-                const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
+                const SizedBox(height: AppSpacing.md),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 300),
                   child: diff.isEmpty
@@ -91,7 +85,7 @@ class VersionDiffDialog extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Icon(
-                                Icons.change_history_outlined,
+                                LucideIcons.triangle,
                                 size: 15,
                                 color: context.appTokens.accent,
                               ),

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -63,91 +64,116 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen> {
         padding: AppResponsive.pagePadding(context),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: UiSurface(
-              padding: EdgeInsets.all(
-                AppResponsive.isCompact(context)
-                    ? AppSpacing.md
-                    : AppSpacing.xl,
-              ),
-              child: Semantics(
-                container: true,
-                label: 'Video meeting pre-join',
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.video_call_outlined, color: tokens.accent),
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            'Ready to join?',
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: AppStaggeredEntrance(
+              child: UiSurface(
+                padding: EdgeInsets.all(
+                  AppResponsive.isCompact(context)
+                      ? AppSpacing.md
+                      : AppSpacing.xl,
+                ),
+                child: Semantics(
+                  container: true,
+                  label: 'Video meeting pre-join',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: tokens.panel,
+                              borderRadius: BorderRadius.circular(
+                                tokens.panelRadius,
+                              ),
+                              border: Border.all(
+                                color: tokens.panelBorder,
+                                width: AppBorder.thin,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              LucideIcons.video,
+                              size: 18,
+                              color: tokens.text,
+                            ),
                           ),
+                          const SizedBox(width: AppSpacing.md),
+                          Expanded(
+                            child: Text(
+                              'Ready to join?',
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                          UiBadge(
+                            connected ? 'Connected' : 'Ready',
+                            variant: connected
+                                ? UiBadgeVariant.success
+                                : UiBadgeVariant.info,
+                          ),
+                        ],
+                      ),
+                      const AppDivider(
+                        variant: AppDividerVariant.small,
+                        padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                      ),
+                      Text(
+                        status == MeetingStatus.connected
+                            ? 'You are connected to this meeting.'
+                            : 'Check your access before joining. Your camera and microphone stay off until you join.',
+                        style: AppTypography.body(
+                          context,
+                          color: tokens.textMuted,
                         ),
-                        UiBadge(
-                          connected ? 'Connected' : 'Ready',
-                          variant: connected
-                              ? UiBadgeVariant.success
-                              : UiBadgeVariant.info,
+                      ),
+                      if (errorCode != null) ...[
+                        const SizedBox(height: AppSpacing.lg),
+                        UiAlert(
+                          key: const Key('meeting-error'),
+                          title: 'Unable to join meeting',
+                          description: MeetingErrorMessage.forCode(errorCode),
+                          icon: LucideIcons.circleAlert,
+                          variant: UiAlertVariant.destructive,
+                          liveRegion: true,
                         ),
                       ],
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    Text(
-                      status == MeetingStatus.connected
-                          ? 'You are connected to this meeting.'
-                          : 'Check your access before joining. Your camera and microphone stay off until you join.',
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodyMedium?.copyWith(color: tokens.textMuted),
-                    ),
-                    if (errorCode != null) ...[
-                      const SizedBox(height: AppSpacing.lg),
-                      UiAlert(
-                        key: const Key('meeting-error'),
-                        title: 'Unable to join meeting',
-                        description: MeetingErrorMessage.forCode(errorCode),
-                        icon: Icons.error_outline,
-                        variant: UiAlertVariant.destructive,
-                        liveRegion: true,
+                      const SizedBox(height: AppSpacing.xl),
+                      UiButton(
+                        key: connected
+                            ? const Key('meeting-open-stage-button')
+                            : const Key('meeting-join-button'),
+                        onPressed: _joining
+                            ? null
+                            : connected
+                            ? () => context.push(
+                                '/meeting/${Uri.encodeComponent(meetingId)}/stage?projectId=${Uri.encodeQueryComponent(projectId)}',
+                              )
+                            : () => _join(controller, meetingId),
+                        mainAxisSize: MainAxisSize.max,
+                        prefix: _joining
+                            ? const UiProgressIndicator(
+                                semanticsLabel: 'Joining meeting',
+                                size: 16,
+                              )
+                            : Icon(
+                                connected
+                                    ? LucideIcons.users
+                                    : LucideIcons.video,
+                                size: 16,
+                              ),
+                        child: Text(
+                          _joining
+                              ? 'Joining…'
+                              : connected
+                              ? 'Open stage'
+                              : 'Join meeting',
+                        ),
                       ),
                     ],
-                    const SizedBox(height: AppSpacing.xl),
-                    UiButton(
-                      key: connected
-                          ? const Key('meeting-open-stage-button')
-                          : const Key('meeting-join-button'),
-                      onPressed: _joining
-                          ? null
-                          : connected
-                          ? () => context.push(
-                              '/meeting/${Uri.encodeComponent(meetingId)}/stage?projectId=${Uri.encodeQueryComponent(projectId)}',
-                            )
-                          : () => _join(controller, meetingId),
-                      mainAxisSize: MainAxisSize.max,
-                      prefix: _joining
-                          ? const UiProgressIndicator(
-                              semanticsLabel: 'Joining meeting',
-                              size: 16,
-                            )
-                          : Icon(
-                              connected
-                                  ? Icons.meeting_room_outlined
-                                  : Icons.video_call_outlined,
-                              size: 16,
-                            ),
-                      child: Text(
-                        _joining
-                            ? 'Joining…'
-                            : connected
-                            ? 'Open stage'
-                            : 'Join meeting',
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -223,7 +249,7 @@ class _UnavailableView extends StatelessWidget {
               key: const Key('meeting-unavailable'),
               title: 'Video meeting unavailable',
               description: MeetingErrorMessage.forCode(code),
-              icon: Icons.error_outline,
+              icon: LucideIcons.circleAlert,
               variant: UiAlertVariant.destructive,
               liveRegion: true,
             ),

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -33,13 +34,13 @@ class RecoveryBrowser extends StatelessWidget {
   Widget build(BuildContext context) {
     return versions.when(
       loading: () => const _RecoveryState(
-        icon: Icons.hourglass_top_rounded,
+        icon: LucideIcons.hourglass,
         title: 'Loading recovery history',
         message: 'Reading saved versions from local storage…',
         progress: true,
       ),
       error: (error, _) => _RecoveryState(
-        icon: Icons.error_outline_rounded,
+        icon: LucideIcons.pencil,
         title: 'Recovery history unavailable',
         message: error.toString(),
         isError: true,
@@ -142,7 +143,7 @@ class _RecoveryData extends StatelessWidget {
   Widget build(BuildContext context) {
     if (records.isEmpty) {
       return const UiEmptyState(
-        icon: Icons.restore_rounded,
+        icon: LucideIcons.rotateCcw,
         title: 'No saved versions',
         message: 'Saved recovery snapshots will appear here.',
       );
@@ -172,8 +173,8 @@ class _RecoveryData extends StatelessWidget {
                   Expanded(
                     child: Text(
                       title,
-                      style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                        fontWeight: FontWeight.w700,
+                      style: Theme.of(context).textTheme.titleSmall!.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -181,7 +182,8 @@ class _RecoveryData extends StatelessWidget {
                     '${records.length}/$maxVersions saved',
                     semanticsLabel:
                         '${records.length} of $maxVersions recovery versions saved',
-                    style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                    style: AppTypography.bodySmall(
+                      context,
                       color: context.appTokens.textMuted,
                     ),
                   ),
@@ -239,19 +241,22 @@ class _RecoveryRecordTile extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.history_rounded, size: 18, color: tokens.textMuted),
+          Icon(LucideIcons.clock, size: 18, color: tokens.textMuted),
           const SizedBox(width: AppSpacing.md),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  description,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                    color: tokens.text,
-                    fontWeight: FontWeight.w600,
+                Tooltip(
+                  message: description,
+                  child: Text(
+                    description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                      color: tokens.text,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
@@ -266,7 +271,7 @@ class _RecoveryRecordTile extends StatelessWidget {
           ),
           if (onRestore != null)
             UiIconButton(
-              icon: Icons.restore_rounded,
+              icon: LucideIcons.rotateCcw,
               tooltip: 'Restore $description',
               onPressed: () => onRestore!(snapshot),
               variant: UiButtonVariant.outline,
@@ -274,7 +279,7 @@ class _RecoveryRecordTile extends StatelessWidget {
             ),
           if (onDelete != null)
             UiIconButton(
-              icon: Icons.delete_outline_rounded,
+              icon: LucideIcons.trash2,
               tooltip: 'Delete $description',
               onPressed: () => onDelete!(snapshot),
               variant: UiButtonVariant.destructive,

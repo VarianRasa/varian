@@ -1,4 +1,5 @@
 import 'dart:ui' as ui;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -76,7 +77,7 @@ void main() {
         .first;
     expect(
       tester.getSize(button).height,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      AppCanvasPaletteSize.diagramShapeItemHeight,
     );
     semantics.dispose();
   });
@@ -123,10 +124,10 @@ void main() {
     final tokens = theme.extension<AppTokens>()!;
     expect(
       tester.widget<Text>(header).style,
-      theme.textTheme.labelSmall!.copyWith(
+      theme.textTheme.labelMedium!.copyWith(
         color: tokens.textMuted,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 1.1,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.15,
       ),
     );
     expect(tester.takeException(), isNull);
@@ -209,6 +210,8 @@ void main() {
         final shape = find
             .ancestor(of: find.text('Hexagon'), matching: find.byType(UiButton))
             .first;
+        await tester.ensureVisible(shape);
+        await tester.pump();
         final shapeRect = tester.getRect(shape);
         expect(shapeRect.left, greaterThanOrEqualTo(panel.left));
         expect(shapeRect.right, lessThanOrEqualTo(panel.right));
@@ -218,8 +221,66 @@ void main() {
       }
 
       addTearDown(tester.view.reset);
-      await verifyBounds(const Size(320, 480), 224);
-      await verifyBounds(const Size(1200, 900), 330);
+      await verifyBounds(const Size(320, 480), 232);
+      await verifyBounds(
+        const Size(1200, 900),
+        AppCanvasPaletteSize.diagramFlyoutMaxWidth,
+      );
+    },
+  );
+
+  testWidgets(
+    'hovering shape tooltip inside CompositedTransformFollower does not throw',
+    (tester) async {
+      final link = LayerLink();
+      await tester.pumpWidget(
+        ProviderScope(
+          child: testApp(
+            Stack(
+              children: [
+                Positioned(
+                  left: 100,
+                  top: 600,
+                  child: CompositedTransformTarget(
+                    link: link,
+                    child: const SizedBox(width: 80, height: 32),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  child: CompositedTransformFollower(
+                    link: link,
+                    showWhenUnlinked: false,
+                    targetAnchor: Alignment.topCenter,
+                    followerAnchor: Alignment.bottomCenter,
+                    offset: const Offset(0, -4),
+                    child: const SizedBox(
+                      width: 342,
+                      height: 354,
+                      child: DiagramShapePalette(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+
+      final rectButton = find
+          .ancestor(of: find.text('Rectangle'), matching: find.byType(UiButton))
+          .first;
+      await gesture.moveTo(tester.getCenter(rectButton));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
     },
   );
 }

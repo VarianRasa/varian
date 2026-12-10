@@ -2,9 +2,12 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "app_links/app_links_plugin_c_api.h"
+#include "agent_cli_pipe.h"
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -71,8 +74,23 @@ void RegisterAuthProtocol() {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
-  if (SendAppLinkToInstance()) {
+  std::vector<std::string> command_line_arguments =
+      GetCommandLineArguments();
+  const bool agent_host_requested =
+      std::find(command_line_arguments.begin(), command_line_arguments.end(),
+                "--varian-agent-host") != command_line_arguments.end();
+  if (!agent_host_requested && SendAppLinkToInstance()) {
     return EXIT_SUCCESS;
+  }
+
+  HANDLE instance_lock = nullptr;
+  const AgentCliInstanceLockResult lock_result =
+      TryAcquireCurrentUserInstanceLock(&instance_lock);
+  if (lock_result == AgentCliInstanceLockResult::kAlreadyRunning) {
+    return EXIT_SUCCESS;
+  }
+  if (lock_result != AgentCliInstanceLockResult::kAcquired) {
+    return EXIT_FAILURE;
   }
 
   RegisterAuthProtocol();
@@ -89,15 +107,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
-  std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
-
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"varian", origin, size)) {
+    ::CloseHandle(instance_lock);
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
@@ -109,5 +125,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   ::CoUninitialize();
+  ::CloseHandle(instance_lock);
   return EXIT_SUCCESS;
 }

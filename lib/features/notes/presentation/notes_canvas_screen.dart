@@ -1,10 +1,15 @@
 import 'dart:async';
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_canvas_repository.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/notes_canvas_repository.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board_state.dart';
@@ -66,45 +71,60 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     }
   }
 
+  String? _resolveAccountId() {
+    final user = ref.read(authUserProvider).asData?.value;
+    final isLocalVault =
+        ref.read(notesCanvasRepositoryProvider) is LocalNotesCanvasRepository;
+    if (isLocalVault) {
+      return localNotesAccountIdForUser(user);
+    }
+    return user != null && !user.isAnonymous ? user.id : null;
+  }
+
   Future<void> _loadBoard() async {
     final boardId = widget.boardId;
     final projectId = widget.projectId;
-    final accountId = ref.read(authUserProvider).valueOrNull?.id;
+    final accountId = _resolveAccountId();
     if (boardId == null || accountId == null) return;
+    final repository = ref.read(notesCanvasRepositoryProvider);
+    final isLocalVault = repository is LocalNotesCanvasRepository;
     setState(() {
       _accountId = accountId;
-      _canvasReplicaId = null;
-      _hasEncryptionKey = false;
+      _canvasReplicaId = isLocalVault ? accountId : null;
+      _hasEncryptionKey = isLocalVault;
       _loadingBoard = true;
       _error = null;
     });
     try {
-      final board = await ref
-          .read(notesCanvasRepositoryProvider)
-          .getBoard(boardId: boardId, expectedAccountId: accountId);
+      final board = await repository.getBoard(
+        boardId: boardId,
+        expectedAccountId: accountId,
+      );
       if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
       if (board.projectId != projectId) {
         throw const NotesCanvasUnavailableException();
       }
       var document = NotesCanvasDocument.fromSnapshot(board.crdtSnapshot);
-      final offline = ref.read(notesOfflineServiceProvider);
-      String? replicaId;
-      var hasEncryptionKey = false;
+      String? replicaId = isLocalVault ? accountId : null;
+      var hasEncryptionKey = isLocalVault;
       Object? localStorageError;
-      if (offline != null) {
-        try {
-          final key = await offline.keyForAccount(accountId);
-          replicaId = await offline.store.loadOrCreateCanvasReplicaId(
-            accountId: accountId,
-          );
-          hasEncryptionKey = key?.length == 32 && replicaId != null;
-          if (key?.length == 32 && replicaId == null) {
-            localStorageError = StateError(
-              'Encrypted Notes storage is unavailable.',
+      if (!isLocalVault) {
+        final offline = ref.read(notesOfflineServiceProvider);
+        if (offline != null) {
+          try {
+            final key = await offline.keyForAccount(accountId);
+            replicaId = await offline.store.loadOrCreateCanvasReplicaId(
+              accountId: accountId,
             );
+            hasEncryptionKey = key?.length == 32 && replicaId != null;
+            if (key?.length == 32 && replicaId == null) {
+              localStorageError = StateError(
+                'Encrypted Notes storage is unavailable.',
+              );
+            }
+          } catch (error) {
+            localStorageError = error;
           }
-        } catch (error) {
-          localStorageError = error;
         }
       }
       if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
@@ -115,7 +135,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         _error = localStorageError;
       });
 
-      if (hasEncryptionKey) {
+      if (!isLocalVault && hasEncryptionKey) {
         final sync = ref.read(notesCanvasSyncRepositoryProvider);
         if (sync != null) {
           try {
@@ -156,7 +176,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   }
 
   bool _isCurrent(String accountId) =>
-      mounted && ref.read(authUserProvider).valueOrNull?.id == accountId;
+      mounted && _resolveAccountId() == accountId;
 
   bool _isCurrentBoardRequest(
     String accountId,
@@ -176,7 +196,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   }
 
   Future<void> _createBoard() async {
-    final accountId = ref.read(authUserProvider).valueOrNull?.id;
+    final accountId = _resolveAccountId();
     if (accountId == null) return;
     final title = await _requestText(
       title: 'New Notes Canvas',
@@ -215,28 +235,46 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   }) async {
     final controller = TextEditingController(text: initialValue);
     try {
-      return await showDialog<String>(
+      return await showUiDialog<String>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(title),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            maxLength: 120,
-            decoration: InputDecoration(labelText: label),
-            onSubmitted: (_) =>
-                Navigator.of(dialogContext).pop(controller.text),
+        builder: (dialogContext) => UiDialog(
+          constraints: const BoxConstraints(maxWidth: 520),
+          builder: (context, style) => Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(title, style: style.titleTextStyle),
+                const SizedBox(height: AppSpacing.md),
+                UiTextField(
+                  controller: controller,
+                  label: label,
+                  autofocus: true,
+                  maxLength: 120,
+                  onSubmitted: (_) =>
+                      Navigator.of(dialogContext).pop(controller.text),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    UiButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      variant: UiButtonVariant.secondary,
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    UiButton(
+                      onPressed: () =>
+                          Navigator.of(dialogContext).pop(controller.text),
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-              child: const Text('Save'),
-            ),
-          ],
         ),
       );
     } finally {
@@ -282,31 +320,76 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
       _showMessage('No readable notes are available in this scope.');
       return;
     }
-    final note = await showDialog<WorkspaceNote>(
+    final note = await showUiDialog<WorkspaceNote>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Link a note'),
-        content: SizedBox(
-          width: 480,
-          height: 360,
-          child: ListView.builder(
-            itemCount: notes.length,
-            itemBuilder: (context, index) {
-              final item = notes[index];
-              return ListTile(
-                title: Text(item.title),
-                subtitle: Text(item.id),
-                onTap: () => Navigator.of(dialogContext).pop(item),
-              );
-            },
+      builder: (dialogContext) => UiDialog(
+        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 540),
+        builder: (context, style) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Link a note', style: style.titleTextStyle),
+              const SizedBox(height: AppSpacing.md),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: notes.length,
+                  itemBuilder: (context, index) {
+                    final item = notes[index];
+                    return AppInteractiveRow(
+                      onTap: () => Navigator.of(dialogContext).pop(item),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  item.title,
+                                  style: TextStyle(
+                                    color: context.appTokens.text,
+                                  ),
+                                ),
+                                Text(
+                                  item.id,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: context.appTokens.textMuted,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            shadcn.LucideIcons.chevronRight,
+                            size: AppIconSize.regular,
+                            color: context.appTokens.textMuted,
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: UiButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  variant: UiButtonVariant.secondary,
+                  child: const Text('Cancel'),
+                ),
+              ),
+            ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
-          ),
-        ],
       ),
     );
     if (!mounted || note == null || !_isCurrent(accountId)) return;
@@ -383,23 +466,42 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         .firstOrNull;
     final accountId = _accountId;
     if (card == null || accountId == null) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showUiDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Remove card?'),
-        content: const Text(
-          'This removes the card from this board. The linked note remains unchanged.',
+      builder: (dialogContext) => UiDialog(
+        constraints: const BoxConstraints(maxWidth: 480),
+        builder: (context, style) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Remove card?', style: style.titleTextStyle),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                'This removes the card from this board. The linked note remains unchanged.',
+                style: style.bodyTextStyle,
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  UiButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    variant: UiButtonVariant.secondary,
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  UiButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    variant: UiButtonVariant.destructive,
+                    child: const Text('Remove card'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Remove card'),
-          ),
-        ],
       ),
     );
     if (confirmed != true || !mounted || !_isCurrent(accountId)) return;
@@ -500,6 +602,30 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         _saving = true;
         _error = null;
       });
+      final repository = ref.read(notesCanvasRepositoryProvider);
+      if (repository is LocalNotesCanvasRepository) {
+        var nextSequence = board.snapshotServerSequence;
+        for (final operation in operations) {
+          nextSequence = await repository.appendOperation(
+            boardId: board.id,
+            operation: operation,
+            expectedAccountId: accountId,
+          );
+        }
+        final saved = await repository.materializeSnapshot(
+          boardId: board.id,
+          expectedRevision: board.revision + operations.length,
+          throughServerSequence: nextSequence,
+          document: before,
+          expectedAccountId: accountId,
+        );
+        if (!_isCurrentBoardRequest(accountId, board.id, projectId)) return;
+        setState(() {
+          _board = saved;
+          _document = NotesCanvasDocument.fromSnapshot(saved.crdtSnapshot);
+        });
+        return;
+      }
       final sync = ref.read(notesCanvasSyncRepositoryProvider);
       if (sync == null) {
         throw StateError('Encrypted Notes storage is unavailable.');
@@ -572,46 +698,48 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showUiToast(context, message);
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(authUserProvider).valueOrNull;
-    if (user?.id == null || user!.isAnonymous) {
-      return const Scaffold(
-        body: Center(child: Text('Sign in to access Notes Canvas.')),
+    final user = ref.watch(authUserProvider).asData?.value;
+    final isLocalVault =
+        ref.watch(notesCanvasRepositoryProvider) is LocalNotesCanvasRepository;
+    final accountId = isLocalVault
+        ? localNotesAccountIdForUser(user)
+        : (user != null && !user.isAnonymous ? user.id : null);
+    if (accountId == null) {
+      return const UiPageScaffold(
+        title: Text('Notes Canvas'),
+        child: Center(child: Text('Sign in to access Notes Canvas.')),
       );
     }
-    if (widget.boardId == null) return _buildBoardLibrary(user.id);
-    return _buildBoardEditor(user.id);
+    if (widget.boardId == null) return _buildBoardLibrary(accountId);
+    return _buildBoardEditor(accountId);
   }
 
   Widget _buildBoardLibrary(String accountId) {
     final boards = ref.watch(
       notesCanvasBoardsProvider((accountId, widget.projectId)),
     );
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Notes Canvas'),
-        leading: IconButton(
-          tooltip: 'Back to Notes',
-          onPressed: () => context.go('/notes'),
-          icon: const Icon(Icons.arrow_back),
-        ),
-        actions: [
-          IconButton(
-            key: const ValueKey('notes-canvas-create-board'),
-            tooltip: 'Create board',
-            onPressed: _createBoard,
-            icon: const Icon(Icons.add),
-          ),
-        ],
+    return UiPageScaffold(
+      title: const Text('Notes Canvas'),
+      leading: UiIconButton(
+        tooltip: 'Back to Notes',
+        onPressed: () => context.go('/notes'),
+        icon: shadcn.LucideIcons.chevronLeft,
       ),
-      body: boards.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+      actions: [
+        UiIconButton(
+          key: const ValueKey('notes-canvas-create-board'),
+          tooltip: 'Create board',
+          onPressed: _createBoard,
+          icon: shadcn.LucideIcons.plus,
+        ),
+      ],
+      child: boards.when(
+        loading: () => const UiLoadingState(label: 'Loading boards'),
         error: (error, _) => _CanvasErrorState(
           message: _failureMessage(error),
           onRetry: () => ref.invalidate(
@@ -625,50 +753,77 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.dashboard_customize_outlined, size: 48),
-                      const SizedBox(height: 12),
+                      const Icon(shadcn.LucideIcons.layoutGrid, size: 48),
+                      const SizedBox(height: AppSpacing.lg),
                       Text(
                         widget.projectId == null
                             ? 'No private boards yet.'
                             : 'No boards in this project yet.',
                       ),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
+                      const SizedBox(height: AppSpacing.lg),
+                      UiButton(
                         onPressed: _createBoard,
-                        icon: const Icon(Icons.add),
-                        label: const Text('Create board'),
+                        prefix: const Icon(shadcn.LucideIcons.plus),
+                        child: const Text('Create board'),
                       ),
                     ],
                   ),
                 ),
               )
             : ListView.builder(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(AppSpacing.xl),
                 itemCount: items.length,
                 itemBuilder: (context, index) {
                   final board = items[index];
-                  return Card(
-                    child: ListTile(
+                  return UiSurface(
+                    child: AppInteractiveRow(
                       key: ValueKey('notes-canvas-board-${board.id}'),
-                      leading: const Icon(Icons.dashboard_outlined),
-                      title: Text(board.title),
-                      subtitle: Text(
-                        '${board.state.cards.length} cards · revision ${board.revision}',
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
                       ),
-                      trailing: const Icon(Icons.chevron_right),
                       onTap: () => _goToBoard(board.id),
+                      child: Row(
+                        children: [
+                          Icon(
+                            shadcn.LucideIcons.layoutGrid,
+                            size: AppIconSize.regular,
+                            color: context.appTokens.textMuted,
+                          ),
+                          const SizedBox(width: AppSpacing.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  board.title,
+                                  style: TextStyle(
+                                    color: context.appTokens.text,
+                                  ),
+                                ),
+                                Text(
+                                  '${board.state.cards.length} cards · revision ${board.revision}',
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: context.appTokens.textMuted,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            shadcn.LucideIcons.chevronRight,
+                            size: AppIconSize.regular,
+                            color: context.appTokens.textMuted,
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 },
               ),
       ),
-      floatingActionButton: boards.valueOrNull?.isNotEmpty == true
-          ? FloatingActionButton.extended(
-              onPressed: _createBoard,
-              icon: const Icon(Icons.add),
-              label: const Text('New board'),
-            )
-          : null,
     );
   }
 
@@ -678,15 +833,18 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) => _loadBoard());
       }
       if (_error != null && !_loadingBoard) {
-        return Scaffold(
-          appBar: AppBar(title: const Text('Notes Canvas')),
-          body: _CanvasErrorState(
+        return UiPageScaffold(
+          title: const Text('Notes Canvas'),
+          child: _CanvasErrorState(
             message: _failureMessage(_error!),
             onRetry: _loadBoard,
           ),
         );
       }
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const UiPageScaffold(
+        title: Text('Notes Canvas'),
+        child: UiLoadingState(label: 'Loading board'),
+      );
     }
     final document = _document!;
     final board = _board;
@@ -698,74 +856,87 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     final hasKey = _hasEncryptionKey && _canvasReplicaId != null;
     final selected = _selectedCardIds;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(board?.title ?? 'Notes Canvas'),
-        leading: IconButton(
-          tooltip: 'Boards',
-          onPressed: () => context.go(
-            Uri(
-              path: '/notes/canvas',
-              queryParameters: widget.projectId == null
-                  ? null
-                  : {'projectId': widget.projectId},
-            ).toString(),
-          ),
-          icon: const Icon(Icons.arrow_back),
+    return UiPageScaffold(
+      title: Text(board?.title ?? 'Notes Canvas'),
+      leading: UiIconButton(
+        tooltip: 'Boards',
+        onPressed: () => context.go(
+          Uri(
+            path: '/notes/canvas',
+            queryParameters: widget.projectId == null
+                ? null
+                : {'projectId': widget.projectId},
+          ).toString(),
         ),
-        actions: [
-          IconButton(
-            key: const ValueKey('notes-canvas-add-note'),
-            tooltip: 'Add note card',
-            onPressed: _saving || !hasKey ? null : _addNoteCard,
-            icon: const Icon(Icons.note_add_outlined),
-          ),
-          IconButton(
-            key: const ValueKey('notes-canvas-add-text'),
-            tooltip: 'Add text card',
-            onPressed: _saving || !hasKey ? null : _addTextCard,
-            icon: const Icon(Icons.text_fields),
-          ),
-          IconButton(
-            key: const ValueKey('notes-canvas-connect-cards'),
-            tooltip: 'Connect selected cards',
-            onPressed: _saving || !hasKey || selected.length != 2
-                ? null
-                : _connectSelectedCards,
-            icon: const Icon(Icons.device_hub_outlined),
-          ),
-          IconButton(
-            key: const ValueKey('notes-canvas-undo-delete'),
-            tooltip: 'Restore last removed card as a new card',
-            onPressed: _saving || !hasKey || _lastDeletedCard == null
-                ? null
-                : _restoreLastCard,
-            icon: const Icon(Icons.undo),
-          ),
-        ],
+        icon: shadcn.LucideIcons.chevronLeft,
       ),
-      body: Column(
+      actions: [
+        UiIconButton(
+          key: const ValueKey('notes-canvas-add-note'),
+          tooltip: 'Add note card',
+          onPressed: _saving || !hasKey ? null : _addNoteCard,
+          icon: shadcn.LucideIcons.copy,
+        ),
+        UiIconButton(
+          key: const ValueKey('notes-canvas-add-text'),
+          tooltip: 'Add text card',
+          onPressed: _saving || !hasKey ? null : _addTextCard,
+          icon: shadcn.LucideIcons.type,
+        ),
+        UiIconButton(
+          key: const ValueKey('notes-canvas-connect-cards'),
+          tooltip: 'Connect selected cards',
+          onPressed: _saving || !hasKey || selected.length != 2
+              ? null
+              : _connectSelectedCards,
+          icon: shadcn.LucideIcons.gitBranch,
+        ),
+        UiIconButton(
+          key: const ValueKey('notes-canvas-undo-delete'),
+          tooltip: 'Restore last removed card as a new card',
+          onPressed: _saving || !hasKey || _lastDeletedCard == null
+              ? null
+              : _restoreLastCard,
+          icon: shadcn.LucideIcons.undo,
+        ),
+      ],
+      child: Column(
         children: [
           if (!hasKey)
-            MaterialBanner(
-              content: const Text(
-                'Set up or unlock encrypted Notes storage to edit and sync this board.',
-              ),
-              leading: const Icon(Icons.lock_outline),
-              actions: [
-                TextButton(
+            Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: UiAlert(
+                title: 'Encrypted Notes is locked',
+                description:
+                    'Set up or unlock encrypted Notes storage to edit and sync this board.',
+                icon: shadcn.LucideIcons.lock,
+                variant: UiAlertVariant.warning,
+                trailing: UiButton(
                   onPressed: () => context.go('/notes'),
+                  variant: UiButtonVariant.secondary,
                   child: const Text('Open Notes setup'),
                 ),
-              ],
+              ),
             ),
           if (_error != null)
-            MaterialBanner(
-              content: Text(_failureMessage(_error!)),
-              leading: const Icon(Icons.sync_problem_outlined),
-              actions: [
-                TextButton(onPressed: _loadBoard, child: const Text('Retry')),
-              ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                0,
+                AppSpacing.md,
+                AppSpacing.md,
+              ),
+              child: UiAlert(
+                title: 'Board sync needs attention',
+                description: _failureMessage(_error!),
+                icon: shadcn.LucideIcons.triangleAlert,
+                variant: UiAlertVariant.destructive,
+                trailing: UiButton(
+                  onPressed: _loadBoard,
+                  variant: UiButtonVariant.secondary,
+                  child: const Text('Retry'),
+                ),
+              ),
             ),
           Expanded(
             child: Stack(
@@ -810,12 +981,19 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
                   const Positioned(
                     top: 12,
                     right: 12,
-                    child: Chip(
-                      avatar: SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                    child: UiSurface(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xs,
                       ),
-                      label: Text('Saving'),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          UiProgressIndicator(size: 16),
+                          SizedBox(width: AppSpacing.xs),
+                          Text('Saving'),
+                        ],
+                      ),
                     ),
                   ),
               ],
@@ -836,58 +1014,68 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
       NotesCanvasNoteCard() => _buildNoteCard(card, notes),
       NotesCanvasTextCard() => _buildTextCard(card),
     };
-    return Card(
-      clipBehavior: Clip.antiAlias,
+    return UiSurface(
       color: selected ? Theme.of(context).colorScheme.secondaryContainer : null,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => _toggleSelection(card.id),
-            onPanUpdate: hasKey
-                ? (details) => setState(() {
-                    final previous = _dragOffsets[card.id] ?? Offset.zero;
-                    _dragOffsets[card.id] = previous + details.delta;
-                  })
-                : null,
-            onPanEnd: hasKey
-                ? (_) {
-                    final delta = _dragOffsets.remove(card.id) ?? Offset.zero;
-                    setState(() {});
-                    unawaited(_moveCard(card.id, delta));
-                  }
-                : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(
-                children: [
-                  Icon(
-                    card is NotesCanvasNoteCard
-                        ? Icons.note_outlined
-                        : Icons.text_snippet_outlined,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      card is NotesCanvasNoteCard ? 'Note' : 'Text',
-                      style: Theme.of(context).textTheme.labelLarge,
+      padding: EdgeInsets.zero,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(context.appTokens.panelRadius),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _toggleSelection(card.id),
+              onPanUpdate: hasKey
+                  ? (details) => setState(() {
+                      final previous = _dragOffsets[card.id] ?? Offset.zero;
+                      _dragOffsets[card.id] = previous + details.delta;
+                    })
+                  : null,
+              onPanEnd: hasKey
+                  ? (_) {
+                      final delta = _dragOffsets.remove(card.id) ?? Offset.zero;
+                      setState(() {});
+                      unawaited(_moveCard(card.id, delta));
+                    }
+                  : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.sm,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      card is NotesCanvasNoteCard
+                          ? shadcn.LucideIcons.fileText
+                          : shadcn.LucideIcons.fileText,
+                      size: 18,
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Remove card',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: hasKey ? () => _deleteCard(card.id) : null,
-                    icon: const Icon(Icons.close, size: 18),
-                  ),
-                ],
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Text(
+                        card is NotesCanvasNoteCard ? 'Note' : 'Text',
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                    ),
+                    UiIconButton(
+                      tooltip: 'Remove card',
+                      onPressed: hasKey ? () => _deleteCard(card.id) : null,
+                      icon: shadcn.LucideIcons.x,
+                      iconSize: 18,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          const Divider(height: 1),
-          Expanded(child: content),
-        ],
+            Container(
+              height: AppBorder.thin,
+              color: context.appTokens.panelBorder,
+            ),
+            Expanded(child: content),
+          ],
+        ),
       ),
     );
   }
@@ -895,35 +1083,42 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   Widget _buildNoteCard(NotesCanvasNoteCard card, List<WorkspaceNote> notes) {
     final note = notes.where((item) => item.id == card.noteId).firstOrNull;
     return Padding(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             child: Align(
               alignment: Alignment.topLeft,
-              child: Text(
-                note?.title ?? 'Unavailable note',
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium,
+              child: Tooltip(
+                message: note?.title ?? 'Unavailable note',
+                child: Text(
+                  note?.title ?? 'Unavailable note',
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
             ),
           ),
-          Text(
-            note?.id ?? card.noteId,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall,
+          Tooltip(
+            message: note?.id ?? card.noteId,
+            child: Text(
+              note?.id ?? card.noteId,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ),
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton.icon(
+            child: UiButton(
               onPressed: note == null
                   ? null
                   : () => context.go('/notes/${Uri.encodeComponent(note.id)}'),
-              icon: const Icon(Icons.open_in_new, size: 16),
-              label: const Text('Open note'),
+              prefix: const Icon(shadcn.LucideIcons.externalLink, size: 16),
+              variant: UiButtonVariant.ghost,
+              child: const Text('Open note'),
             ),
           ),
         ],
@@ -932,7 +1127,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   }
 
   Widget _buildTextCard(NotesCanvasTextCard card) => Padding(
-    padding: const EdgeInsets.all(10),
+    padding: const EdgeInsets.all(AppSpacing.md),
     child: Stack(
       children: [
         Positioned.fill(
@@ -945,12 +1140,13 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         ),
         Align(
           alignment: Alignment.topRight,
-          child: IconButton(
+          child: UiIconButton(
             tooltip: 'Edit Markdown',
             onPressed: !_hasEncryptionKey || _canvasReplicaId == null
                 ? null
                 : () => _editTextCard(card),
-            icon: const Icon(Icons.edit_outlined, size: 18),
+            icon: shadcn.LucideIcons.pencil,
+            iconSize: 18,
           ),
         ),
       ],
@@ -987,14 +1183,14 @@ class _CanvasErrorState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.error_outline, size: 40),
-          const SizedBox(height: 12),
+          const Icon(shadcn.LucideIcons.circleAlert, size: 40),
+          const SizedBox(height: AppSpacing.lg),
           Text(message, textAlign: TextAlign.center),
-          const SizedBox(height: 12),
-          FilledButton.icon(
+          const SizedBox(height: AppSpacing.lg),
+          UiButton(
             onPressed: onRetry,
-            icon: const Icon(Icons.refresh),
-            label: const Text('Retry'),
+            prefix: const Icon(shadcn.LucideIcons.refreshCw),
+            child: const Text('Retry'),
           ),
         ],
       ),

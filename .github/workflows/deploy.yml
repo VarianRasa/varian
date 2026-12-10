@@ -1,0 +1,115 @@
+name: Deploy
+
+# Manual, owner-dispatched production deployment. Never runs automatically:
+# workflow_dispatch only, from the branch/tag chosen by the dispatcher.
+# Required repository secrets (set once by the owner, never committed):
+#   FIREBASE_SERVICE_ACCOUNT          - Firebase service-account JSON for varian-web-prod hosting deploy
+#   SUPABASE_ACCESS_TOKEN             - Supabase CLI token for db push + functions deploy
+#   ANDROID_KEYSTORE_BASE64           - base64 of the upload keystore (varian-upload.jks)
+#   ANDROID_KEYSTORE_PASSWORD         - keystore password
+#   ANDROID_KEY_ALIAS                 - varian-upload
+#   ANDROID_KEY_PASSWORD              - key password
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to deploy
+        type: choice
+        options:
+          - web
+          - functions
+          - migrations
+          - all
+        default: web
+      confirm_production:
+        description: Type PRODUCTION to confirm a hosted deploy
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Confirm production intent
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require explicit confirmation
+        run: |
+          if [ "${{ inputs.confirm_production }}" != "PRODUCTION" ]; then
+            echo "Refusing to deploy: confirm_production must be exactly 'PRODUCTION'."
+            exit 1
+          fi
+
+  quality:
+    name: Quality gate
+    needs: guard
+    uses: ./.github/workflows/quality.yml
+
+  deploy:
+    name: Deploy ${{ inputs.target }}
+    needs: quality
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Flutter
+        if: inputs.target == 'web' || inputs.target == 'all'
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.44.8'
+          cache: true
+
+      - name: Build web release (explicit production defines, meeting OFF)
+        if: inputs.target == 'web' || inputs.target == 'all'
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build web --release --no-pub \
+            --dart-define=SUPABASE_URL=https://jnpxpylzzskaukgwhuzg.supabase.co
+
+      - name: Deploy web to Firebase Hosting (varian-web-prod)
+        if: inputs.target == 'web' || inputs.target == 'all'
+        uses: FirebaseExtended/action-hosting-deploy@500ac625ca2dd40cbd15f7659af953801858032a # v0.11.0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          channelId: live
+          projectId: varian-web-prod
+
+      - name: Set up Supabase CLI
+        if: inputs.target == 'migrations' || inputs.target == 'functions' || inputs.target == 'all'
+        uses: supabase/setup-cli@3fad79ab52764fef25c5518c91680958191b172d # v1.1.4
+        with:
+          version: '2.116.0'
+
+      - name: Push migrations to hosted project
+        if: inputs.target == 'migrations' || inputs.target == 'all'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase db push --linked --yes
+
+      - name: Deploy Edge Functions (config.toml verify_jwt per function)
+        if: inputs.target == 'functions' || inputs.target == 'all'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          for fn in asset-library link-preview workspace-health billing-webhook workspace-retention notes-attachment-rehome meeting-token meeting-remove-participant ai-video ai-3d; do
+            echo "Deploying $fn"
+            supabase functions deploy "$fn" --project-ref jnpxpylzzskaukgwhuzg --use-api
+          done
+
+      - name: Upload deploy record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deploy-record-${{ inputs.target }}
+          path: |
+            build/web/version.json
+          if-no-files-found: ignore

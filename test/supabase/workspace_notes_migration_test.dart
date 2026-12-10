@@ -6,7 +6,7 @@ void main() {
   test('workspace notes are private to authenticated owners', () {
     final migration = File(
       'supabase/migrations/20261010000000_private_workspace_notes.sql',
-    ).readAsStringSync().toLowerCase();
+    ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
 
     expect(
       migration,
@@ -41,7 +41,7 @@ void main() {
   test('workspace notes grants only owner-scoped CRUD to authenticated', () {
     final migration = File(
       'supabase/migrations/20261014000000_harden_private_workspace_notes_privileges.sql',
-    ).readAsStringSync().toLowerCase();
+    ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
 
     expect(
       migration,
@@ -63,7 +63,7 @@ void main() {
   test('rename RPC is invoker-scoped and shares a pre-row-lock owner lock', () {
     final migration = File(
       'supabase/migrations/20261016105349_rename_workspace_notes_with_links.sql',
-    ).readAsStringSync().toLowerCase();
+    ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
     final functionStart = migration.indexOf(
       'create or replace function public.rename_workspace_notes_with_links',
     );

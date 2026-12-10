@@ -56,13 +56,11 @@ if (import.meta.main) Deno.serve(async (request) => {
   try {
     const body = await readJson(request);
     if (body.action === "process_rehome_jobs") {
-      if (!isAuthorizedWorkerRequest(
-        request,
-        Deno.env.get("NOTES_ATTACHMENT_WORKER_SECRET") ?? "",
-      )) {
+      const serviceClient = createServiceClient();
+      if (!await isAuthorizedWorkerRequestFromVault(serviceClient, request)) {
         return jsonResponse({ error: "UNAUTHORIZED" }, 401, request);
       }
-      const result = await processAvailableJobs(createServiceClient());
+      const result = await processAvailableJobs(serviceClient);
       return jsonResponse(result, 200, request);
     }
     if (body.action === "finalize_upload") {
@@ -88,6 +86,20 @@ if (import.meta.main) Deno.serve(async (request) => {
     return jsonResponse({ error: "ATTACHMENT_OPERATION_FAILED" }, status, request);
   }
 });
+
+async function isAuthorizedWorkerRequestFromVault(
+  client: SupabaseClient,
+  request: Request,
+): Promise<boolean> {
+  const providedSecret = request.headers
+    .get("x-notes-attachment-worker-secret")?.trim() ?? "";
+  if (providedSecret.length < 16 || providedSecret.length > 256) return false;
+  const { data, error } = await client.rpc(
+    "get_notes_attachment_worker_secret",
+  );
+  return error === null && typeof data === "string" &&
+    isAuthorizedWorkerRequest(request, data);
+}
 
 async function finalizeUpload(
   client: SupabaseClient,

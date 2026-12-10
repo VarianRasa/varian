@@ -7,6 +7,20 @@ class LinkUrlValidationException implements Exception {
   String toString() => message;
 }
 
+/// Non-throwing variant of [normalizeLinkUrl] for stored/collaborator
+/// URLs. Returns null when the value is not a safe absolute http(s) URL
+/// (private/localhost literals, userinfo, or other schemes). Callers
+/// rendering stored payloads must treat null as "do not load", never as
+/// "load the raw string".
+Uri? tryNormalizeLinkUrl(String? input) {
+  if (input == null) return null;
+  try {
+    return normalizeLinkUrl(input);
+  } on LinkUrlValidationException {
+    return null;
+  }
+}
+
 Uri normalizeLinkUrl(String input) {
   final trimmed = input.trim();
   final uri = Uri.tryParse(trimmed);
@@ -41,6 +55,34 @@ bool isDirectImageUrl(String? value) {
   return RegExp(
     r'\.(?:apng|avif|gif|jpe?g|png|webp)$',
   ).hasMatch(uri.path.toLowerCase());
+}
+
+bool isDirectVideoUrl(String? value) {
+  final uri = Uri.tryParse(value?.trim() ?? '');
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return false;
+  }
+  return RegExp(
+    r'\.(?:avi|m4v|mkv|mov|mp4|ogv|webm)$',
+  ).hasMatch(uri.path.toLowerCase());
+}
+
+bool isDirectAudioUrl(String? value) {
+  final uri = Uri.tryParse(value?.trim() ?? '');
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return false;
+  }
+  return RegExp(
+    r'\.(?:aac|flac|m4a|mp3|ogg|opus|wav)$',
+  ).hasMatch(uri.path.toLowerCase());
+}
+
+bool isDirectPdfUrl(String? value) {
+  final uri = Uri.tryParse(value?.trim() ?? '');
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return false;
+  }
+  return uri.path.toLowerCase().endsWith('.pdf');
 }
 
 bool isPrivateLiteralHost(String host) {

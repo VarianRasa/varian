@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
@@ -50,7 +51,7 @@ class AssetLibraryCatalogPanel extends StatelessWidget {
           const UiAlert(
             title: 'Offline',
             description: 'Showing saved project assets.',
-            icon: Icons.cloud_off_outlined,
+            icon: LucideIcons.cloud,
             variant: UiAlertVariant.info,
           ),
         ],
@@ -60,7 +61,7 @@ class AssetLibraryCatalogPanel extends StatelessWidget {
           const SizedBox(height: AppSpacing.sm),
           UiAlert(
             title: error!,
-            icon: Icons.error_outline,
+            icon: LucideIcons.circleAlert,
             variant: UiAlertVariant.warning,
             liveRegion: true,
           ),
@@ -86,7 +87,7 @@ class AssetLibraryCatalogPanel extends StatelessWidget {
             color: tokens.panelElevated,
             padding: const EdgeInsets.all(AppSpacing.md),
             child: const UiEmptyState(
-              icon: Icons.collections_outlined,
+              icon: LucideIcons.images,
               title: 'NO LIBRARY ASSETS',
               message:
                   'Upload an asset or search Openverse for reusable media.',
@@ -111,6 +112,14 @@ class AssetLibraryCatalogPanel extends StatelessWidget {
                   ? 3
                   : 2;
               final aspectRatio = columns == 1 ? 0.86 : 0.7;
+              final tileWidth =
+                  (constraints.maxWidth - AppSpacing.sm * (columns - 1)) /
+                  columns;
+              final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+              final scaledTextExtra = textScale > 1
+                  ? (textScale - 1) * 104
+                  : 0.0;
+              final tileHeight = tileWidth / aspectRatio + scaledTextExtra;
               return GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
@@ -119,7 +128,7 @@ class AssetLibraryCatalogPanel extends StatelessWidget {
                   crossAxisCount: columns,
                   crossAxisSpacing: AppSpacing.sm,
                   mainAxisSpacing: AppSpacing.sm,
-                  childAspectRatio: aspectRatio,
+                  mainAxisExtent: tileHeight,
                 ),
                 itemBuilder: (context, index) {
                   final item = items[index];
@@ -142,7 +151,9 @@ class AssetLibraryCatalogPanel extends StatelessWidget {
             child: UiButton(
               onPressed: loading ? null : onLoadMore,
               variant: UiButtonVariant.outline,
-              prefix: loading ? null : const Icon(Icons.expand_more, size: 16),
+              prefix: loading
+                  ? null
+                  : const Icon(LucideIcons.chevronDown, size: 16),
               child: Text(loading ? 'Loading...' : 'Load more assets'),
             ),
           ),

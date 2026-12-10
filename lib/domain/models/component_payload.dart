@@ -5,7 +5,7 @@ import 'design_tokens.dart';
 import 'node.dart';
 import 'node_payload.dart';
 
-enum ComponentPropType { text, boolean, variant }
+enum ComponentPropType { text, boolean, variant, instanceSwap }
 
 class ComponentProperty {
   final String id;
@@ -13,7 +13,9 @@ class ComponentProperty {
   final ComponentPropType type;
   final dynamic defaultValue;
   final List<String> options;
+  final List<String> preferredValues;
   final String? tokenId;
+  final String? targetNodeId;
 
   const ComponentProperty({
     required this.id,
@@ -21,7 +23,9 @@ class ComponentProperty {
     required this.type,
     required this.defaultValue,
     this.options = const [],
+    this.preferredValues = const [],
     this.tokenId,
+    this.targetNodeId,
   });
 
   factory ComponentProperty.fromJson(Map<String, dynamic> json) {
@@ -29,6 +33,7 @@ class ComponentProperty {
     final propType = switch (typeStr) {
       'boolean' => ComponentPropType.boolean,
       'variant' => ComponentPropType.variant,
+      'instanceSwap' => ComponentPropType.instanceSwap,
       _ => ComponentPropType.text,
     };
 
@@ -42,7 +47,13 @@ class ComponentProperty {
               ?.map((value) => value.toString())
               .toList(growable: false) ??
           const [],
+      preferredValues:
+          (json['preferredValues'] as List<dynamic>?)
+              ?.map((value) => value.toString())
+              .toList(growable: false) ??
+          const [],
       tokenId: json['tokenId'] as String?,
+      targetNodeId: json['targetNodeId'] as String?,
     );
   }
 
@@ -52,7 +63,9 @@ class ComponentProperty {
     'type': type.name,
     'defaultValue': defaultValue,
     'options': options,
+    if (preferredValues.isNotEmpty) 'preferredValues': preferredValues,
     if (tokenId != null) 'tokenId': tokenId,
+    if (targetNodeId != null) 'targetNodeId': targetNodeId,
   };
 
   ComponentProperty copyWith({
@@ -61,7 +74,9 @@ class ComponentProperty {
     ComponentPropType? type,
     Object? defaultValue = _sentinel,
     List<String>? options,
+    List<String>? preferredValues,
     Object? tokenId = _sentinel,
+    Object? targetNodeId = _sentinel,
   }) {
     return ComponentProperty(
       id: id ?? this.id,
@@ -71,7 +86,11 @@ class ComponentProperty {
           ? this.defaultValue
           : defaultValue,
       options: options ?? this.options,
+      preferredValues: preferredValues ?? this.preferredValues,
       tokenId: tokenId == _sentinel ? this.tokenId : tokenId as String?,
+      targetNodeId: targetNodeId == _sentinel
+          ? this.targetNodeId
+          : targetNodeId as String?,
     );
   }
 
@@ -227,6 +246,10 @@ class ComponentPayload extends NodePayload {
   final String masterComponentId;
   final String componentName;
   final String description;
+  final String documentationUrl;
+  final bool readyForDev;
+  final bool exposeNestedInstances;
+  final bool clipContent;
   final bool isMaster;
   final Map<String, dynamic> overrides;
   final List<ComponentProperty> properties;
@@ -248,6 +271,10 @@ class ComponentPayload extends NodePayload {
     required this.masterComponentId,
     required this.componentName,
     this.description = '',
+    this.documentationUrl = '',
+    this.readyForDev = false,
+    this.exposeNestedInstances = false,
+    this.clipContent = true,
     this.isMaster = false,
     this.overrides = const {},
     this.properties = const [],
@@ -328,6 +355,10 @@ class ComponentPayload extends NodePayload {
       masterComponentId: json['masterComponentId'] as String? ?? '',
       componentName: json['componentName'] as String? ?? 'Component',
       description: json['description'] as String? ?? '',
+      documentationUrl: json['documentationUrl'] as String? ?? '',
+      readyForDev: json['readyForDev'] as bool? ?? false,
+      exposeNestedInstances: json['exposeNestedInstances'] as bool? ?? false,
+      clipContent: json['clipContent'] as bool? ?? true,
       isMaster: json['isMaster'] as bool? ?? false,
       overrides: rawOverrides is Map
           ? Map<String, dynamic>.from(rawOverrides)
@@ -366,6 +397,10 @@ class ComponentPayload extends NodePayload {
     'masterComponentId': masterComponentId,
     'componentName': componentName,
     'description': description,
+    if (documentationUrl.isNotEmpty) 'documentationUrl': documentationUrl,
+    if (readyForDev) 'readyForDev': readyForDev,
+    if (exposeNestedInstances) 'exposeNestedInstances': exposeNestedInstances,
+    if (!clipContent) 'clipContent': clipContent,
     'isMaster': isMaster,
     'overrides': overrides,
     'properties': properties.map((property) => property.toJson()).toList(),
@@ -394,6 +429,10 @@ class ComponentPayload extends NodePayload {
     'masterComponentId': masterComponentId,
     'componentName': componentName,
     'description': description,
+    if (documentationUrl.isNotEmpty) 'documentationUrl': documentationUrl,
+    if (readyForDev) 'readyForDev': readyForDev,
+    if (exposeNestedInstances) 'exposeNestedInstances': exposeNestedInstances,
+    if (!clipContent) 'clipContent': clipContent,
     'isMaster': isMaster,
     'overrides': overrides,
     'properties': properties.map((property) => property.toJson()).toList(),
@@ -473,6 +512,10 @@ class ComponentPayload extends NodePayload {
     String? masterComponentId,
     String? componentName,
     String? description,
+    String? documentationUrl,
+    bool? readyForDev,
+    bool? exposeNestedInstances,
+    bool? clipContent,
     bool? isMaster,
     Map<String, dynamic>? overrides,
     List<ComponentProperty>? properties,
@@ -493,6 +536,10 @@ class ComponentPayload extends NodePayload {
     masterComponentId: masterComponentId ?? this.masterComponentId,
     componentName: componentName ?? this.componentName,
     description: description ?? this.description,
+    documentationUrl: documentationUrl ?? this.documentationUrl,
+    readyForDev: readyForDev ?? this.readyForDev,
+    exposeNestedInstances: exposeNestedInstances ?? this.exposeNestedInstances,
+    clipContent: clipContent ?? this.clipContent,
     isMaster: isMaster ?? this.isMaster,
     overrides: overrides ?? this.overrides,
     properties: properties ?? this.properties,
@@ -669,6 +716,12 @@ class ComponentPayload extends NodePayload {
                 definition.options.contains(stringValue)
             ? stringValue
             : definition.defaultValue;
+      case ComponentPropType.instanceSwap:
+        final componentId = value.toString();
+        return definition.options.isEmpty ||
+                definition.options.contains(componentId)
+            ? componentId
+            : definition.defaultValue;
       case ComponentPropType.text:
         return value.toString();
     }
@@ -709,8 +762,20 @@ class ComponentInstanceFactory {
       }
     }
     final nextPayload = payload.copyWith(
+      masterComponentId: payload.masterComponentId.isEmpty
+          ? master.id
+          : payload.masterComponentId,
       isMaster: false,
       overrides: const {},
+      properties: payload.properties
+          .map(
+            (property) => property.copyWith(
+              targetNodeId: property.targetNodeId == null
+                  ? null
+                  : childIds[property.targetNodeId!] ?? property.targetNodeId,
+            ),
+          )
+          .toList(growable: false),
       propertyValues: {
         for (final property in payload.properties)
           property.id: payload.resolvedPropertyValue(property.id),
@@ -797,6 +862,616 @@ class ComponentInstanceFactory {
     String? variantId,
   ) => payload.copyWith(variantId: variantId);
 
+  static ComponentPayload setVariantPropertyValue(
+    ComponentPayload payload,
+    String propertyIdOrName,
+    Object? value,
+  ) {
+    final property = payload.property(propertyIdOrName);
+    if (property == null || property.type != ComponentPropType.variant) {
+      throw ArgumentError.value(propertyIdOrName, 'propertyIdOrName');
+    }
+
+    final selectedVariant = _variantForPropertyValue(payload, property, value);
+    if (selectedVariant == null) {
+      return setOverride(payload, property.id, value);
+    }
+
+    final overrides = Map<String, dynamic>.from(payload.overrides)
+      ..remove(property.id)
+      ..remove(property.name);
+    return payload.copyWith(
+      variantId: selectedVariant.id,
+      overrides: overrides,
+    );
+  }
+
+  static ComponentVariant? _variantForPropertyValue(
+    ComponentPayload payload,
+    ComponentProperty property,
+    Object? value, {
+    ComponentVariant? preferredVariant,
+  }) {
+    if (value == null) return null;
+    final matchingVariants = payload.variants
+        .where(
+          (variant) =>
+              _variantPropertyValue(variant, property) == value.toString(),
+        )
+        .toList();
+    if (matchingVariants.isEmpty) return null;
+
+    final currentVariant = preferredVariant ?? payload.resolveVariant();
+    final otherVariantProperties = payload.properties.where(
+      (candidate) =>
+          candidate.type == ComponentPropType.variant &&
+          candidate.id != property.id,
+    );
+    matchingVariants.sort((left, right) {
+      int score(ComponentVariant variant) {
+        var result = 0;
+        for (final other in otherVariantProperties) {
+          final currentValue = currentVariant == null
+              ? null
+              : _variantPropertyValue(currentVariant, other);
+          if (currentValue != null &&
+              _variantPropertyValue(variant, other) == currentValue) {
+            result++;
+          }
+        }
+        return result;
+      }
+
+      final scoreDifference = score(right).compareTo(score(left));
+      if (scoreDifference != 0) return scoreDifference;
+      if (left.id == currentVariant?.id) return -1;
+      if (right.id == currentVariant?.id) return 1;
+      if (left.isDefault != right.isDefault) {
+        return left.isDefault ? -1 : 1;
+      }
+      return 0;
+    });
+    return matchingVariants.first;
+  }
+
+  static List<CanvasNode> _preserveNestedOverrides(
+    List<CanvasNode> next,
+    List<CanvasNode> previous,
+  ) {
+    return next
+        .map((node) {
+          final old = previous
+              .where((candidate) => candidate.id == node.id)
+              .firstOrNull;
+          final payload = node.payload;
+          final oldPayload = old?.payload;
+          if (payload is! ComponentPayload ||
+              oldPayload is! ComponentPayload ||
+              payload.masterComponentId != oldPayload.masterComponentId) {
+            return node;
+          }
+          final children = _preserveNestedOverrides(
+            payload.templateChildren,
+            oldPayload.templateChildren,
+          );
+          final slots = payload.slots
+              .map((slot) {
+                final oldSlot = oldPayload.slots
+                    .where((candidate) => candidate.id == slot.id)
+                    .firstOrNull;
+                return slot.copyWith(
+                  fallbackChildren: _preserveNestedOverrides(
+                    slot.fallbackChildren,
+                    oldSlot?.fallbackChildren ?? const [],
+                  ),
+                );
+              })
+              .toList(growable: false);
+          return node.copyWith(
+            payload: payload.copyWith(
+              templateChildren: children,
+              slots: slots,
+              overrides: {
+                ...payload.overrides,
+                ..._preservedOverrides(oldPayload, payload.properties),
+              },
+              variantId: oldPayload.variantId,
+              slotContent: {
+                for (final entry in oldPayload.slotContent.entries)
+                  if (slots.any((slot) => slot.id == entry.key))
+                    entry.key: entry.value,
+              },
+            ),
+          );
+        })
+        .toList(growable: false);
+  }
+
+  static CanvasNode synchronizeInstance(
+    CanvasNode instance, {
+    required CanvasNode master,
+    Iterable<CanvasNode> availableMasters = const [],
+    String Function()? idFactory,
+  }) {
+    final instancePayload = instance.payload;
+    final masterPayload = master.payload;
+    if (instance.type != NodeType.component ||
+        instancePayload is! ComponentPayload ||
+        master.type != NodeType.component ||
+        masterPayload is! ComponentPayload ||
+        instance.id == master.id) {
+      return instance;
+    }
+
+    final makeId = idFactory ?? () => const Uuid().v4();
+    final childIds = <String, String>{};
+    _reserveStableChildIds(
+      masterPayload.templateChildren,
+      instancePayload.templateChildren,
+      childIds,
+      makeId,
+    );
+    for (final slot in masterPayload.slots) {
+      final previousSlot = instancePayload.slots
+          .where((candidate) => candidate.id == slot.id)
+          .firstOrNull;
+      _reserveStableChildIds(
+        slot.fallbackChildren,
+        previousSlot?.fallbackChildren ?? const [],
+        childIds,
+        makeId,
+      );
+    }
+
+    final properties = _remapPropertyTargets(
+      masterPayload.properties,
+      childIds,
+    );
+    final overrides = _preservedOverrides(instancePayload, properties);
+    final previousVariant = instancePayload.variantId == null
+        ? null
+        : instancePayload.resolveVariant();
+    final variantId = previousVariant == null
+        ? null
+        : masterPayload.variants
+              .where(
+                (variant) =>
+                    variant.id == instancePayload.variantId ||
+                    variant.name == previousVariant.name,
+              )
+              .firstOrNull
+              ?.id;
+    final slotIds = masterPayload.slots.map((slot) => slot.id).toSet();
+    final nextPayload = masterPayload.copyWith(
+      masterComponentId: masterPayload.masterComponentId.isEmpty
+          ? master.id
+          : masterPayload.masterComponentId,
+      isMaster: false,
+      properties: properties,
+      propertyValues: {
+        for (final property in masterPayload.properties)
+          property.id:
+              masterPayload.propertyValues[property.id] ??
+              masterPayload.propertyValues[property.name] ??
+              property.defaultValue,
+      },
+      overrides: overrides,
+      variantId: variantId,
+      templateChildren: _preserveNestedOverrides(
+        masterPayload.templateChildren
+            .map((child) => _remapChild(child, childIds))
+            .toList(growable: false),
+        instancePayload.templateChildren,
+      ),
+      slots: masterPayload.slots
+          .map(
+            (slot) => slot.copyWith(
+              fallbackChildren: _preserveNestedOverrides(
+                slot.fallbackChildren
+                    .map((child) => _remapChild(child, childIds))
+                    .toList(growable: false),
+                instancePayload.slots
+                        .where((previous) => previous.id == slot.id)
+                        .firstOrNull
+                        ?.fallbackChildren ??
+                    const [],
+              ),
+            ),
+          )
+          .toList(growable: false),
+      slotContent: {
+        for (final entry in instancePayload.slotContent.entries)
+          if (slotIds.contains(entry.key))
+            entry.key: entry.value
+                .map(ComponentPayload._cloneNodeTree)
+                .toList(growable: false),
+      },
+    );
+
+    var resolvedPayload = nextPayload;
+    for (final property in properties.where(
+      (property) => property.type == ComponentPropType.instanceSwap,
+    )) {
+      final selectedId = resolvedPayload
+          .resolvedPropertyValue(property.id)
+          ?.toString();
+      if (selectedId == null || property.targetNodeId == null) continue;
+      final replacement = _masterForId(availableMasters, selectedId);
+      if (replacement == null) continue;
+      final currentTarget = _findTemplateNode(
+        resolvedPayload,
+        property.targetNodeId!,
+      );
+      final currentPayload = currentTarget?.payload;
+      if (currentPayload is ComponentPayload &&
+          currentPayload.masterComponentId == componentId(replacement)) {
+        continue;
+      }
+      final previousTarget = _findTemplateNode(
+        instancePayload,
+        property.targetNodeId!,
+      );
+      final previousPayload = previousTarget?.payload;
+      if (previousTarget != null &&
+          previousPayload is ComponentPayload &&
+          !previousPayload.isMaster &&
+          previousPayload.masterComponentId == componentId(replacement)) {
+        resolvedPayload = _replaceTemplateNode(
+          resolvedPayload,
+          property.targetNodeId!,
+          synchronizeInstance(
+            previousTarget,
+            master: replacement,
+            availableMasters: availableMasters,
+            idFactory: makeId,
+          ),
+        );
+      } else {
+        resolvedPayload = replaceNestedComponent(
+          resolvedPayload,
+          targetNodeId: property.targetNodeId!,
+          master: replacement,
+        );
+      }
+    }
+
+    return master.copyWith(
+      id: instance.id,
+      x: instance.x,
+      y: instance.y,
+      width: instance.width,
+      height: instance.height,
+      rotation: instance.rotation,
+      opacity: instance.opacity,
+      zIndex: instance.zIndex,
+      visible: instance.visible,
+      locked: instance.locked,
+      layerColor: instance.layerColor,
+      parentId: instance.parentId,
+      pageId: instance.pageId,
+      name: masterPayload.componentName,
+      pins: instance.pins,
+      constraints: instance.constraints,
+      payload: resolvedPayload,
+    );
+  }
+
+  static CanvasNode swapInstance(
+    CanvasNode instance, {
+    required CanvasNode master,
+    Iterable<CanvasNode> availableMasters = const [],
+  }) {
+    final previousPayload = instance.payload;
+    final masterPayload = master.payload;
+    if (instance.type != NodeType.component ||
+        previousPayload is! ComponentPayload ||
+        master.type != NodeType.component ||
+        masterPayload is! ComponentPayload ||
+        !masterPayload.isMaster) {
+      return instance;
+    }
+
+    final swapped = createInstance(
+      master,
+      origin: Offset(instance.x, instance.y),
+      instanceId: instance.id,
+    );
+    final swappedPayload = swapped.payload as ComponentPayload;
+    final overrides = <String, dynamic>{};
+    for (final property in swappedPayload.properties) {
+      final previousProperty =
+          previousPayload.property(property.id) ??
+          previousPayload.properties
+              .where(
+                (candidate) =>
+                    candidate.name.trim().toLowerCase() ==
+                    property.name.trim().toLowerCase(),
+              )
+              .firstOrNull;
+      if (previousProperty == null || previousProperty.type != property.type) {
+        continue;
+      }
+      final previousOverride = ComponentPayload._readValue(
+        previousPayload.overrides,
+        previousProperty,
+      );
+      if (!previousOverride.present) continue;
+      final value = ComponentPayload._coerceValue(
+        property,
+        previousOverride.value,
+      );
+      if (value != null) overrides[property.id] = value;
+    }
+
+    var nextPayload = swappedPayload.copyWith(
+      overrides: overrides,
+      variantId: _matchingVariantId(previousPayload, swappedPayload),
+    );
+    for (final property in nextPayload.properties.where(
+      (property) => property.type == ComponentPropType.instanceSwap,
+    )) {
+      final selectedId = nextPayload
+          .resolvedPropertyValue(property.id)
+          ?.toString();
+      if (selectedId == null || property.targetNodeId == null) continue;
+      final replacement = _masterForId(availableMasters, selectedId);
+      if (replacement == null) continue;
+      nextPayload = replaceNestedComponent(
+        nextPayload,
+        targetNodeId: property.targetNodeId!,
+        master: replacement,
+      );
+    }
+
+    return swapped.copyWith(
+      rotation: instance.rotation,
+      opacity: instance.opacity,
+      zIndex: instance.zIndex,
+      visible: instance.visible,
+      locked: instance.locked,
+      layerColor: instance.layerColor,
+      parentId: instance.parentId,
+      pageId: instance.pageId,
+      pins: instance.pins,
+      constraints: instance.constraints,
+      payload: nextPayload,
+    );
+  }
+
+  static CanvasNode resetInstance(
+    CanvasNode instance, {
+    required CanvasNode master,
+    Iterable<CanvasNode> availableMasters = const [],
+  }) {
+    final payload = instance.payload;
+    if (payload is! ComponentPayload) return instance;
+    final clearedInstance = instance.copyWith(
+      payload: payload.copyWith(
+        overrides: const {},
+        variantId: null,
+        slotContent: const {},
+      ),
+    );
+    return synchronizeInstance(
+      clearedInstance,
+      master: master,
+      availableMasters: availableMasters,
+    );
+  }
+
+  static CanvasNode resetInstanceProperty(
+    CanvasNode instance, {
+    required CanvasNode master,
+    required String propertyIdOrName,
+    Iterable<CanvasNode> availableMasters = const [],
+  }) {
+    final payload = instance.payload;
+    if (payload is! ComponentPayload) return instance;
+    final property = payload.property(propertyIdOrName);
+    if (property == null) return instance;
+    final nextOverrides = Map<String, dynamic>.from(payload.overrides)
+      ..remove(property.id)
+      ..remove(property.name);
+    var nextPayload = payload.copyWith(overrides: nextOverrides);
+    if (property.type == ComponentPropType.variant &&
+        master.payload is ComponentPayload) {
+      final masterPayload = master.payload as ComponentPayload;
+      final selectedVariant = _variantForPropertyValue(
+        masterPayload,
+        property,
+        masterPayload.resolvedPropertyValue(property.id),
+        preferredVariant: payload.resolveVariant(),
+      );
+      nextPayload = nextPayload.copyWith(
+        variantId: selectedVariant?.id ?? masterPayload.resolveVariant()?.id,
+      );
+    }
+    final clearedInstance = instance.copyWith(payload: nextPayload);
+    return synchronizeInstance(
+      clearedInstance,
+      master: master,
+      availableMasters: availableMasters,
+    );
+  }
+
+  static ComponentPayload replaceNestedComponent(
+    ComponentPayload payload, {
+    required String targetNodeId,
+    required CanvasNode master,
+  }) {
+    final target = _findTemplateNode(payload, targetNodeId);
+    if (target == null ||
+        target.type != NodeType.component ||
+        target.payload is! ComponentPayload) {
+      return payload;
+    }
+    final replacement =
+        createInstance(
+          master,
+          origin: Offset(target.x, target.y),
+          instanceId: target.id,
+        ).copyWith(
+          zIndex: target.zIndex,
+          parentId: target.parentId,
+          pageId: target.pageId,
+          name: (master.payload as ComponentPayload).componentName,
+        );
+    return _replaceTemplateNode(payload, target.id, replacement);
+  }
+
+  static List<CanvasNode> materializedChildren(CanvasNode instance) {
+    final payload = instance.payload;
+    if (payload is! ComponentPayload) return const [];
+    final children = <CanvasNode>[];
+    var zIndex = instance.zIndex + 1;
+
+    void materializeGroup(List<CanvasNode> source, Offset origin) {
+      final sourceIds = source.map((child) => child.id).toSet();
+      for (final child in source) {
+        final parentId = child.parentId;
+        children.add(
+          resolveChildForRendering(child, payload).copyWith(
+            x: origin.dx + child.x,
+            y: origin.dy + child.y,
+            zIndex: zIndex++,
+            parentId: parentId != null && sourceIds.contains(parentId)
+                ? parentId
+                : instance.id,
+            pageId: instance.pageId,
+          ),
+        );
+      }
+    }
+
+    materializeGroup(payload.templateChildren, Offset(instance.x, instance.y));
+    for (final slot in payload.slots) {
+      materializeGroup(
+        payload.resolvedSlotChildren(slot.id),
+        Offset(instance.x + slot.x, instance.y + slot.y),
+      );
+    }
+    return children;
+  }
+
+  static String? _variantPropertyValue(
+    ComponentVariant variant,
+    ComponentProperty property,
+  ) {
+    final value = variant.propertyValues.containsKey(property.id)
+        ? variant.propertyValues[property.id]
+        : variant.propertyValues[property.name];
+    return value?.toString();
+  }
+
+  static CanvasNode resolveChildForRendering(
+    CanvasNode child,
+    ComponentPayload component, {
+    DesignTokenSet? designTokens,
+  }) {
+    var resolvedNode = child;
+    final childPayload = child.payload;
+    if (childPayload is TextPayload) {
+      final targets = <String>{
+        child.id.toLowerCase(),
+        if (child.name != null) child.name!.toLowerCase(),
+        'label',
+        'text',
+        'content',
+      };
+      final property = component.properties
+          .where(
+            (candidate) =>
+                candidate.type == ComponentPropType.text &&
+                (candidate.targetNodeId == child.id ||
+                    (candidate.targetNodeId == null &&
+                        (targets.contains(candidate.id.toLowerCase()) ||
+                            targets.contains(candidate.name.toLowerCase())))),
+          )
+          .firstOrNull;
+      if (property != null) {
+        final value = component.resolvedPropertyValue(
+          property.id,
+          designTokens: designTokens,
+        );
+        if (value != null) {
+          resolvedNode = resolvedNode.copyWith(
+            payload: childPayload.copyWith(text: value.toString()),
+          );
+        }
+      }
+      final color = _componentColor(
+        component.resolvedTargetValue(
+          '${child.id}.color',
+          designTokens: designTokens,
+        ),
+      );
+      if (color != null && resolvedNode.payload is TextPayload) {
+        resolvedNode = resolvedNode.copyWith(
+          payload: (resolvedNode.payload as TextPayload).copyWith(color: color),
+        );
+      }
+    } else if (childPayload is ShapePayload) {
+      final fill = _componentColor(
+        component.resolvedTargetValue(
+          '${child.id}.fill',
+          designTokens: designTokens,
+        ),
+      );
+      final stroke = _componentColor(
+        component.resolvedTargetValue(
+          '${child.id}.stroke',
+          designTokens: designTokens,
+        ),
+      );
+      final label = component.resolvedTargetValue(
+        '${child.id}.label',
+        designTokens: designTokens,
+      );
+      resolvedNode = resolvedNode.copyWith(
+        payload: childPayload.copyWith(
+          fill: fill,
+          stroke: stroke,
+          label: label?.toString(),
+        ),
+      );
+    }
+
+    final visibilityProperty = component.properties
+        .where(
+          (property) =>
+              property.type == ComponentPropType.boolean &&
+              property.targetNodeId == child.id,
+        )
+        .firstOrNull;
+    final propertyVisibility = visibilityProperty == null
+        ? null
+        : component.resolvedPropertyValue(
+            visibilityProperty.id,
+            designTokens: designTokens,
+          );
+    final visible = propertyVisibility is bool
+        ? propertyVisibility
+        : _componentBool(
+            component.resolvedTargetValue(
+              '${child.id}.visible',
+              designTokens: designTokens,
+            ),
+          );
+    final opacity = _componentNumber(
+      component.resolvedTargetValue(
+        '${child.id}.opacity',
+        designTokens: designTokens,
+      ),
+    );
+    if (opacity != null || visible != null) {
+      resolvedNode = resolvedNode.copyWith(
+        opacity: opacity?.clamp(0.0, 1.0),
+        visible: visible,
+      );
+    }
+    return resolvedNode;
+  }
+
   static ComponentPayload setTokenBinding(
     ComponentPayload payload,
     String target,
@@ -853,6 +1528,641 @@ class ComponentInstanceFactory {
     return payload.copyWith(slotContent: content);
   }
 
+  static void _reserveStableChildIds(
+    List<CanvasNode> sourceChildren,
+    List<CanvasNode> previousChildren,
+    Map<String, String> childIds,
+    String Function() makeId,
+  ) {
+    final usedIds = <String>{};
+    for (final sourceChild in sourceChildren) {
+      final sourceName = sourceChild.name?.trim().toLowerCase() ?? '';
+      final previousChild = previousChildren
+          .where(
+            (candidate) =>
+                !usedIds.contains(candidate.id) &&
+                candidate.type == sourceChild.type &&
+                (sourceName.isEmpty ||
+                    candidate.name?.trim().toLowerCase() == sourceName),
+          )
+          .firstOrNull;
+      if (previousChild != null) usedIds.add(previousChild.id);
+      childIds[sourceChild.id] = previousChild?.id ?? makeId();
+
+      final sourcePayload = sourceChild.payload;
+      if (sourcePayload is! ComponentPayload) continue;
+      final previousPayload = previousChild?.payload;
+      final previousComponent = previousPayload is ComponentPayload
+          ? previousPayload
+          : null;
+      _reserveStableChildIds(
+        sourcePayload.templateChildren,
+        previousComponent?.templateChildren ?? const [],
+        childIds,
+        makeId,
+      );
+      for (final slot in sourcePayload.slots) {
+        final previousSlot = previousComponent?.slots
+            .where((candidate) => candidate.id == slot.id)
+            .firstOrNull;
+        _reserveStableChildIds(
+          slot.fallbackChildren,
+          previousSlot?.fallbackChildren ?? const [],
+          childIds,
+          makeId,
+        );
+      }
+    }
+  }
+
+  static List<ComponentProperty> _remapPropertyTargets(
+    List<ComponentProperty> properties,
+    Map<String, String> childIds,
+  ) => properties
+      .map(
+        (property) => property.copyWith(
+          targetNodeId: property.targetNodeId == null
+              ? null
+              : childIds[property.targetNodeId!] ?? property.targetNodeId,
+        ),
+      )
+      .toList(growable: false);
+
+  static Map<String, dynamic> _preservedOverrides(
+    ComponentPayload previous,
+    List<ComponentProperty> nextProperties,
+  ) {
+    final propertyKeys = <String>{
+      for (final property in previous.properties) property.id,
+      for (final property in previous.properties) property.name,
+    };
+    final result = <String, dynamic>{
+      for (final entry in previous.overrides.entries)
+        if (!propertyKeys.contains(entry.key)) entry.key: entry.value,
+    };
+    for (final property in nextProperties) {
+      final previousProperty =
+          previous.property(property.id) ??
+          previous.properties
+              .where(
+                (candidate) =>
+                    candidate.name.trim().toLowerCase() ==
+                    property.name.trim().toLowerCase(),
+              )
+              .firstOrNull;
+      if (previousProperty == null || previousProperty.type != property.type) {
+        continue;
+      }
+      final override = ComponentPayload._readValue(
+        previous.overrides,
+        previousProperty,
+      );
+      if (!override.present) continue;
+      final value = ComponentPayload._coerceValue(property, override.value);
+      if (value != null) result[property.id] = value;
+    }
+    return result;
+  }
+
+  static String? _matchingVariantId(
+    ComponentPayload previous,
+    ComponentPayload next,
+  ) {
+    final selectedId = previous.variantId;
+    if (selectedId == null) return null;
+    final previousVariant = previous.resolveVariant();
+    return next.variants
+        .where(
+          (variant) =>
+              variant.id == selectedId ||
+              (previousVariant != null && variant.name == previousVariant.name),
+        )
+        .firstOrNull
+        ?.id;
+  }
+
+  static String componentId(CanvasNode node) {
+    final payload = node.payload;
+    if (payload is ComponentPayload &&
+        payload.masterComponentId.trim().isNotEmpty) {
+      return payload.masterComponentId;
+    }
+    return node.id;
+  }
+
+  static CanvasNode? _masterForId(
+    Iterable<CanvasNode> masters,
+    String componentId,
+  ) => masters
+      .where(
+        (node) =>
+            node.type == NodeType.component &&
+            node.payload is ComponentPayload &&
+            (node.payload as ComponentPayload).isMaster &&
+            (node.id == componentId ||
+                ComponentInstanceFactory.componentId(node) == componentId),
+      )
+      .firstOrNull;
+
+  static CanvasNode? _findTemplateNode(
+    ComponentPayload payload,
+    String nodeId,
+  ) {
+    final candidates = <CanvasNode>[
+      ...payload.templateChildren,
+      for (final slot in payload.slots) ...slot.fallbackChildren,
+      for (final children in payload.slotContent.values) ...children,
+    ];
+    for (final candidate in candidates) {
+      final found = _findNestedNode(candidate, nodeId);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  static CanvasNode? _findNestedNode(CanvasNode node, String nodeId) {
+    if (node.id == nodeId) return node;
+    final payload = node.payload;
+    if (payload is! ComponentPayload) return null;
+    for (final child in payload.templateChildren) {
+      final found = _findNestedNode(child, nodeId);
+      if (found != null) return found;
+    }
+    for (final slot in payload.slots) {
+      for (final child in slot.fallbackChildren) {
+        final found = _findNestedNode(child, nodeId);
+        if (found != null) return found;
+      }
+    }
+    for (final children in payload.slotContent.values) {
+      for (final child in children) {
+        final found = _findNestedNode(child, nodeId);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  static ComponentPayload _replaceTemplateNode(
+    ComponentPayload payload,
+    String nodeId,
+    CanvasNode replacement,
+  ) {
+    List<CanvasNode> replaceChildren(List<CanvasNode> children) => children
+        .map((child) {
+          if (child.id == nodeId) return replacement;
+          final childPayload = child.payload;
+          if (childPayload is! ComponentPayload) return child;
+          return child.copyWith(
+            payload: _replaceTemplateNode(childPayload, nodeId, replacement),
+          );
+        })
+        .toList(growable: false);
+
+    return payload.copyWith(
+      templateChildren: replaceChildren(payload.templateChildren),
+      slots: payload.slots
+          .map(
+            (slot) => slot.copyWith(
+              fallbackChildren: replaceChildren(slot.fallbackChildren),
+            ),
+          )
+          .toList(growable: false),
+      slotContent: {
+        for (final entry in payload.slotContent.entries)
+          entry.key: replaceChildren(entry.value),
+      },
+    );
+  }
+
+  static Map<String, Map<String, Object?>> _nestedPropertyChanges(
+    ComponentPayload instance,
+    ComponentPayload master,
+  ) {
+    if (!master.exposeNestedInstances || !instance.exposeNestedInstances) {
+      return {};
+    }
+    final ids = <String, String>{};
+    _reserveStableChildIds(
+      master.templateChildren,
+      instance.templateChildren,
+      ids,
+      () => '',
+    );
+    for (final slot in master.slots) {
+      final previous = instance.slots
+          .where((candidate) => candidate.id == slot.id)
+          .firstOrNull;
+      _reserveStableChildIds(
+        slot.fallbackChildren,
+        previous?.fallbackChildren ?? const [],
+        ids,
+        () => '',
+      );
+    }
+    final result = <String, Map<String, Object?>>{};
+    for (final source in exposedNestedInstances(master)) {
+      final sourcePayload = source.payload as ComponentPayload;
+      final instanceId = ids[source.id];
+      if (instanceId == null || instanceId.isEmpty) continue;
+      final nested = _findTemplateNode(instance, instanceId);
+      final payload = nested?.payload;
+      if (payload is! ComponentPayload ||
+          payload.masterComponentId != sourcePayload.masterComponentId) {
+        continue;
+      }
+      for (final property in sourcePayload.properties) {
+        final instanceProperty = payload.property(property.id);
+        if (instanceProperty == null ||
+            instanceProperty.type != property.type) {
+          continue;
+        }
+        final value = payload.resolvedPropertyValue(property.id);
+        if (value != sourcePayload.resolvedPropertyValue(property.id) &&
+            value != null) {
+          result.putIfAbsent(source.id, () => {})[property.id] = value;
+        }
+      }
+    }
+    return result;
+  }
+
+  static bool hasNestedInstanceChanges(
+    ComponentPayload instance,
+    ComponentPayload master,
+  ) => _nestedPropertyChanges(instance, master).isNotEmpty;
+
+  static CanvasNode rebaseNestedInstanceOverrides(
+    CanvasNode instance, {
+    required CanvasNode previousMaster,
+    required CanvasNode nextMaster,
+  }) {
+    final originalPayload = instance.payload;
+    final oldMaster = previousMaster.payload;
+    final newMaster = nextMaster.payload;
+    if (originalPayload is! ComponentPayload ||
+        oldMaster is! ComponentPayload ||
+        newMaster is! ComponentPayload ||
+        !oldMaster.exposeNestedInstances) {
+      return instance;
+    }
+    var instancePayload = originalPayload;
+    final ids = <String, String>{};
+    _reserveStableChildIds(
+      oldMaster.templateChildren,
+      instancePayload.templateChildren,
+      ids,
+      () => '',
+    );
+    for (final slot in oldMaster.slots) {
+      final previous = instancePayload.slots
+          .where((candidate) => candidate.id == slot.id)
+          .firstOrNull;
+      _reserveStableChildIds(
+        slot.fallbackChildren,
+        previous?.fallbackChildren ?? const [],
+        ids,
+        () => '',
+      );
+    }
+    for (final source in exposedNestedInstances(oldMaster)) {
+      final old = source.payload as ComponentPayload;
+      final next = _findTemplateNode(newMaster, source.id)?.payload;
+      final node = _findTemplateNode(instancePayload, ids[source.id] ?? '');
+      final current = node?.payload;
+      if (next is! ComponentPayload ||
+          node == null ||
+          current is! ComponentPayload ||
+          current.masterComponentId != old.masterComponentId ||
+          next.masterComponentId != old.masterComponentId) {
+        continue;
+      }
+      var updated = current;
+      for (final property in old.properties) {
+        final nextProperty = next.property(property.id);
+        if (nextProperty == null ||
+            current.property(property.id)?.type != property.type ||
+            nextProperty.type != property.type) {
+          continue;
+        }
+        if (current.resolvedPropertyValue(property.id) ==
+            old.resolvedPropertyValue(property.id)) {
+          updated = resetOverride(updated, property.id);
+          if (property.type == ComponentPropType.variant) {
+            updated = updated.copyWith(variantId: next.variantId);
+          }
+        }
+      }
+      instancePayload = _replaceTemplateNode(
+        instancePayload,
+        node.id,
+        node.copyWith(payload: updated),
+      );
+    }
+    return instance.copyWith(payload: instancePayload);
+  }
+
+  static ({CanvasNode master, CanvasNode instance}) pushChangesToMaster({
+    required CanvasNode instance,
+    required CanvasNode master,
+    Iterable<CanvasNode> availableMasters = const [],
+  }) {
+    final instancePayload = instance.payload;
+    final masterPayload = master.payload;
+    if (instance.type != NodeType.component ||
+        instancePayload is! ComponentPayload ||
+        instancePayload.isMaster ||
+        master.type != NodeType.component ||
+        masterPayload is! ComponentPayload ||
+        !masterPayload.isMaster) {
+      return (master: master, instance: instance);
+    }
+
+    final nextPropertyValues = Map<String, dynamic>.from(
+      masterPayload.propertyValues,
+    );
+    for (final property in masterPayload.properties) {
+      final resolved = instancePayload.resolvedPropertyValue(property.id);
+      if (resolved != null) {
+        nextPropertyValues
+          ..remove(property.name)
+          ..[property.id] = resolved;
+      }
+    }
+
+    final activeVariant = instancePayload.resolveVariant();
+    final nextVariants = masterPayload.variants
+        .map((variant) {
+          if (activeVariant == null || variant.id != activeVariant.id) {
+            return variant;
+          }
+          final mergedVariantValues = Map<String, dynamic>.from(
+            variant.propertyValues,
+          );
+          for (final property in masterPayload.properties) {
+            final override = ComponentPayload._readValue(
+              instancePayload.overrides,
+              property,
+            );
+            if (override.present) {
+              mergedVariantValues
+                ..remove(property.name)
+                ..[property.id] = override.value;
+            }
+          }
+          return variant.copyWith(propertyValues: mergedVariantValues);
+        })
+        .toList(growable: false);
+
+    var nextMasterPayload = masterPayload.copyWith(
+      propertyValues: nextPropertyValues,
+      variants: nextVariants,
+      slots: masterPayload.slots
+          .map((slot) {
+            final content = instancePayload.slotContent[slot.id];
+            return content == null
+                ? slot
+                : slot.copyWith(
+                    fallbackChildren: content
+                        .map(ComponentPayload._cloneNodeTree)
+                        .toList(growable: false),
+                  );
+          })
+          .toList(growable: false),
+    );
+
+    for (final property in nextMasterPayload.properties.where(
+      (candidate) => candidate.type == ComponentPropType.instanceSwap,
+    )) {
+      final selectedId = nextMasterPayload
+          .resolvedPropertyValue(property.id)
+          ?.toString();
+      if (selectedId == null || property.targetNodeId == null) continue;
+      final swapMaster = _masterForId(availableMasters, selectedId);
+      if (swapMaster == null) continue;
+      final existing = _findTemplateNode(
+        nextMasterPayload,
+        property.targetNodeId!,
+      );
+      if (existing?.payload is ComponentPayload &&
+          componentId(existing!) == componentId(swapMaster)) {
+        continue;
+      }
+      nextMasterPayload = replaceNestedComponent(
+        nextMasterPayload,
+        targetNodeId: property.targetNodeId!,
+        master: swapMaster,
+      );
+    }
+
+    final nestedChanges = _nestedPropertyChanges(
+      instancePayload,
+      nextMasterPayload,
+    );
+    final childIds = <String, String>{};
+    _reserveStableChildIds(
+      nextMasterPayload.templateChildren,
+      instancePayload.templateChildren,
+      childIds,
+      () => '',
+    );
+    for (final slot in nextMasterPayload.slots) {
+      final previous = instancePayload.slots
+          .where((candidate) => candidate.id == slot.id)
+          .firstOrNull;
+      _reserveStableChildIds(
+        slot.fallbackChildren,
+        previous?.fallbackChildren ?? const [],
+        childIds,
+        () => '',
+      );
+    }
+    var clearedPayload = instancePayload.copyWith(
+      overrides: const {},
+      slotContent: const {},
+    );
+    for (final entry in nestedChanges.entries) {
+      final masterNode = _findTemplateNode(nextMasterPayload, entry.key);
+      final instanceNode = _findTemplateNode(
+        clearedPayload,
+        childIds[entry.key] ?? '',
+      );
+      if (masterNode == null || instanceNode == null) continue;
+      var masterNested = masterNode.payload as ComponentPayload;
+      var instanceNested = instanceNode.payload as ComponentPayload;
+      for (final change in entry.value.entries) {
+        final property = masterNested.property(change.key)!;
+        masterNested = property.type == ComponentPropType.variant
+            ? setVariantPropertyValue(masterNested, property.id, change.value)
+            : setOverride(masterNested, property.id, change.value);
+        instanceNested = resetOverride(instanceNested, property.id);
+        if (property.type == ComponentPropType.variant) {
+          instanceNested = instanceNested.copyWith(
+            variantId: masterNested.variantId,
+          );
+        }
+      }
+      for (final swap in masterNested.properties.where(
+        (property) => property.type == ComponentPropType.instanceSwap,
+      )) {
+        final selectedId = masterNested
+            .resolvedPropertyValue(swap.id)
+            ?.toString();
+        final targetId = swap.targetNodeId;
+        if (selectedId == null || targetId == null) continue;
+        final replacement = _masterForId(availableMasters, selectedId);
+        final target = _findTemplateNode(masterNested, targetId);
+        if (replacement != null &&
+            (target == null ||
+                componentId(target) != componentId(replacement))) {
+          masterNested = replaceNestedComponent(
+            masterNested,
+            targetNodeId: targetId,
+            master: replacement,
+          );
+        }
+      }
+      nextMasterPayload = _replaceTemplateNode(
+        nextMasterPayload,
+        masterNode.id,
+        masterNode.copyWith(payload: masterNested),
+      );
+      clearedPayload = _replaceTemplateNode(
+        clearedPayload,
+        instanceNode.id,
+        instanceNode.copyWith(payload: instanceNested),
+      );
+    }
+    final updatedMaster = master.copyWith(payload: nextMasterPayload);
+    final clearedInstance = instance.copyWith(payload: clearedPayload);
+    final syncedInstance = synchronizeInstance(
+      clearedInstance,
+      master: updatedMaster,
+      availableMasters: availableMasters,
+    );
+    return (master: updatedMaster, instance: syncedInstance);
+  }
+
+  static List<CanvasNode> exposedNestedInstances(ComponentPayload payload) {
+    if (!payload.exposeNestedInstances) return const [];
+    final result = <CanvasNode>[];
+    final visited = <String>{};
+    void visit(CanvasNode node) {
+      if (!visited.add(node.id)) return;
+      final nodePayload = node.payload;
+      if (node.type == NodeType.component && nodePayload is ComponentPayload) {
+        result.add(node);
+        if (nodePayload.exposeNestedInstances) {
+          for (final child in nodePayload.templateChildren) {
+            visit(child);
+          }
+        }
+      }
+    }
+
+    for (final child in payload.templateChildren) {
+      visit(child);
+    }
+    for (final slot in payload.slots) {
+      for (final child in payload.resolvedSlotChildren(slot.id)) {
+        visit(child);
+      }
+    }
+    return result;
+  }
+
+  static ComponentPayload updateNestedInstanceProperty(
+    ComponentPayload payload, {
+    required String nestedNodeId,
+    required String propertyIdOrName,
+    required Object? value,
+    Iterable<CanvasNode> availableMasters = const [],
+  }) {
+    final nested = _findTemplateNode(payload, nestedNodeId);
+    final nestedPayload = nested?.payload;
+    if (nested == null ||
+        nested.type != NodeType.component ||
+        nestedPayload is! ComponentPayload) {
+      return payload;
+    }
+    final property = nestedPayload.property(propertyIdOrName);
+    if (property == null) return payload;
+    var updatedNestedPayload = property.type == ComponentPropType.variant
+        ? setVariantPropertyValue(nestedPayload, property.id, value)
+        : setOverride(nestedPayload, property.id, value);
+    if (property.type == ComponentPropType.instanceSwap &&
+        property.targetNodeId != null &&
+        value != null) {
+      final swapMaster = _masterForId(availableMasters, value.toString());
+      if (swapMaster != null) {
+        updatedNestedPayload = replaceNestedComponent(
+          updatedNestedPayload,
+          targetNodeId: property.targetNodeId!,
+          master: swapMaster,
+        );
+      }
+    }
+    return _replaceTemplateNode(
+      payload,
+      nested.id,
+      nested.copyWith(payload: updatedNestedPayload),
+    );
+  }
+
+  static ComponentPayload resetNestedInstanceProperty(
+    ComponentPayload payload, {
+    required String nestedNodeId,
+    required String propertyIdOrName,
+    Iterable<CanvasNode> availableMasters = const [],
+  }) {
+    final nested = _findTemplateNode(payload, nestedNodeId);
+    final nestedPayload = nested?.payload;
+    if (nested == null ||
+        nested.type != NodeType.component ||
+        nestedPayload is! ComponentPayload) {
+      return payload;
+    }
+    final nestedMaster = _masterForId(
+      availableMasters,
+      nestedPayload.masterComponentId,
+    );
+    final updatedNested = nestedMaster != null
+        ? resetInstanceProperty(
+            nested,
+            master: nestedMaster,
+            propertyIdOrName: propertyIdOrName,
+            availableMasters: availableMasters,
+          )
+        : nested.copyWith(
+            payload: resetOverride(nestedPayload, propertyIdOrName),
+          );
+    return _replaceTemplateNode(payload, nested.id, updatedNested);
+  }
+
+  static Color? _componentColor(Object? value) {
+    if (value is Color) return value;
+    if (value is num) return Color(value.toInt());
+    if (value is! String) return null;
+    var hex = value.trim().replaceFirst('#', '');
+    if (hex.length == 6) hex = 'FF$hex';
+    final parsed = int.tryParse(hex, radix: 16);
+    return parsed == null ? null : Color(parsed);
+  }
+
+  static bool? _componentBool(Object? value) {
+    if (value is bool) return value;
+    if (value is String) {
+      if (value.toLowerCase() == 'true') return true;
+      if (value.toLowerCase() == 'false') return false;
+    }
+    return null;
+  }
+
+  static double? _componentNumber(Object? value) {
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '');
+  }
+
   static void _reserveChildIds(
     CanvasNode child,
     Map<String, String> childIds,
@@ -879,6 +2189,16 @@ class ComponentInstanceFactory {
     final childPayload = child.payload;
     final remappedPayload = childPayload is ComponentPayload
         ? childPayload.copyWith(
+            properties: childPayload.properties
+                .map(
+                  (property) => property.copyWith(
+                    targetNodeId: property.targetNodeId == null
+                        ? null
+                        : childIds[property.targetNodeId!] ??
+                              property.targetNodeId,
+                  ),
+                )
+                .toList(growable: false),
             templateChildren: childPayload.templateChildren
                 .map((nested) => _remapChild(nested, childIds))
                 .toList(growable: false),

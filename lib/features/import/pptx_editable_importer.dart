@@ -11,6 +11,7 @@ import '../../domain/models/document_asset.dart';
 import '../../domain/models/document_package_archive.dart';
 import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
+import 'bounded_zip.dart';
 import 'import_loss_report.dart';
 
 class PptxEditableImportResult {
@@ -33,9 +34,11 @@ class PptxEditableImporter {
   static const double _defaultSlideWidth = 1280.0;
   static const double _defaultSlideHeight = 720.0;
 
+  static const int _maxSlides = 256;
+
   static PptxEditableImportResult? tryImport(Uint8List bytes) {
     try {
-      final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+      final archive = BoundedZip.decode(bytes);
       final entries = <String, ArchiveFile>{
         for (final file in archive)
           if (file.isFile && _isSafeEntry(file.name)) file.name: file,
@@ -47,7 +50,7 @@ class PptxEditableImporter {
               )
               .toList()
             ..sort(_slideNameCompare);
-      if (slideNames.isEmpty) return null;
+      if (slideNames.isEmpty || slideNames.length > _maxSlides) return null;
 
       final presentation = _parseDocument(entries['ppt/presentation.xml']);
       final slideSize = _slideSize(presentation);
@@ -374,6 +377,11 @@ class PptxEditableImporter {
       unsupported.add('PPTX image format .$extension is not supported.');
       return null;
     }
+    final imageBytes = BoundedZip.readEntry(file);
+    if (imageBytes == null) {
+      unsupported.add('PPTX image $targetPath failed size verification.');
+      return null;
+    }
     final transform = _descendant(picture, 'xfrm');
     final offset = _descendant(transform, 'off');
     final extent = _descendant(transform, 'ext');
@@ -384,7 +392,7 @@ class PptxEditableImporter {
       targetPath: targetPath,
       name: name,
       mimeType: mimeType,
-      bytes: Uint8List.fromList(List<int>.from(file.content)),
+      bytes: imageBytes,
       pixelWidth: _number(_attributeByLocalName(extent, 'cx'))?.round() ?? 1,
       pixelHeight: _number(_attributeByLocalName(extent, 'cy'))?.round() ?? 1,
       x: _emuToPixels(_number(_attributeByLocalName(offset, 'x')) ?? 0),
@@ -442,8 +450,8 @@ class PptxEditableImporter {
 
   static XmlDocument? _parseDocument(ArchiveFile? file) {
     if (file == null) return null;
-    final bytes = List<int>.from(file.content);
-    if (bytes.isEmpty) return null;
+    final bytes = BoundedZip.readEntry(file);
+    if (bytes == null || bytes.isEmpty) return null;
     return XmlDocument.parse(utf8.decode(bytes, allowMalformed: true));
   }
 

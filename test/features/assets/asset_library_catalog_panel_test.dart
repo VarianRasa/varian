@@ -105,6 +105,41 @@ void main() {
     expect(cardRects[3].left - cardRects[2].right, AppSpacing.sm);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('catalog cards reflow for large text without overflowing', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final item = AssetLibraryItem(
+      id: 'large-text',
+      scopeId: 'local-scope',
+      kind: AssetLibraryItemKind.image,
+      source: AssetLibrarySource.bundled,
+      name: 'A detailed reusable illustration asset title',
+      creator: 'A maker with a long display name',
+      license: 'Creative Commons Attribution Share Alike 4.0 International',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    );
+    await tester.pumpWidget(
+      testApp(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: SizedBox(width: 760, child: panel([item])),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final grid = tester.widget<GridView>(find.byType(GridView));
+    final delegate =
+        grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+    expect(delegate.mainAxisExtent, greaterThan(300));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('catalog card uses app chrome tokens around local asset data', (
     tester,
   ) async {

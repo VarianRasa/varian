@@ -1,11 +1,14 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
+import 'package:varian/features/media/embed_url_service.dart';
+import 'package:varian/features/media/inline_embed_frame.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class EmbedWebviewScreen extends StatefulWidget {
@@ -28,6 +31,19 @@ class _EmbedWebviewScreenState extends State<EmbedWebviewScreen> {
           defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.macOS);
 
+  /// Embed launch URL, or null when the stored URL does not normalize.
+  /// Stored collaborator URLs must never fall back to the raw string:
+  /// an unparsable value is shown as invalid instead of being loaded.
+  String? get _resolvedLaunchUrl {
+    try {
+      return parseEmbedUrl(widget.url).launchUrl.toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Uri? get _safeInitialUri => tryNormalizeLinkUrl(widget.url);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -37,94 +53,71 @@ class _EmbedWebviewScreenState extends State<EmbedWebviewScreen> {
       unawaited(existingController.setBackgroundColor(backgroundColor));
       return;
     }
-    if (!_hasEmbeddedWebView) return;
+    final initialUri = _safeInitialUri;
+    if (!_hasEmbeddedWebView || initialUri == null) return;
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(backgroundColor)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (request) {
+            // Stored page content may link anywhere; only allow
+            // navigations to normalized public http(s) destinations.
+            return tryNormalizeLinkUrl(request.url) != null
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent;
+          },
           onPageStarted: (_) => setState(() => _loading = true),
           onPageFinished: (_) => setState(() => _loading = false),
           onWebResourceError: (_) => setState(() => _loading = false),
         ),
       )
-      ..loadRequest(Uri.parse(widget.url));
+      ..loadRequest(initialUri);
   }
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.appTokens;
     return UiPageScaffold(
       title: Text(
         widget.title.toUpperCase(),
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.2,
-        ),
+        style: Theme.of(
+          context,
+        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
       ),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         onPressed: () => Navigator.of(context).maybePop(),
         tooltip: 'Back',
       ),
       actions: [
         if (_controller != null) ...[
           UiIconButton(
-            icon: Icons.arrow_back,
+            icon: LucideIcons.chevronLeft,
             onPressed: () => _controller!.goBack(),
             tooltip: 'Back in page',
           ),
           UiIconButton(
-            icon: Icons.arrow_forward,
+            icon: LucideIcons.chevronRight,
             onPressed: () => _controller!.goForward(),
             tooltip: 'Forward in page',
           ),
           UiIconButton(
-            icon: Icons.refresh,
+            icon: LucideIcons.refreshCw,
             onPressed: () => _controller!.reload(),
             tooltip: 'Reload page',
           ),
         ],
-        UiIconButton(
-          icon: Icons.open_in_new,
-          onPressed: () => launchUrl(Uri.parse(widget.url)),
-          tooltip: 'Open in new browser tab',
-        ),
+        if (_resolvedLaunchUrl != null)
+          UiIconButton(
+            icon: LucideIcons.externalLink,
+            onPressed: () => launchUrl(Uri.parse(_resolvedLaunchUrl!)),
+            tooltip: 'Open in new browser tab',
+          ),
       ],
-      child: !_hasEmbeddedWebView
-          ? Center(
-              child: Padding(
-                padding: AppResponsive.pagePadding(context),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.language, size: 64, color: tokens.accent),
-                    const SizedBox(height: AppSpacing.lg),
-                    Text(
-                      widget.title,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      widget.url,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: AppSpacing.xl),
-                    UiButton(
-                      onPressed: () => launchUrl(Uri.parse(widget.url)),
-                      prefix: const Icon(Icons.open_in_new, size: 16),
-                      child: const Text('OPEN EXTERNAL LINK'),
-                    ),
-                  ],
-                ),
-              ),
-            )
+      child: kIsWeb || !_hasEmbeddedWebView
+          ? (_resolvedLaunchUrl == null
+                ? const Center(child: Text('Invalid embed URL'))
+                : InlineEmbedFrame(url: _resolvedLaunchUrl!))
           : Stack(
               children: [
                 if (_controller != null)

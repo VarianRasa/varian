@@ -48,8 +48,8 @@ void main() {
     await tester.tap(find.text('Open precision settings'));
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    final dialogBounds = tester.getRect(find.byType(Dialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(dialogBounds.left, greaterThanOrEqualTo(0));
     expect(dialogBounds.top, greaterThanOrEqualTo(0));
     expect(dialogBounds.right, lessThanOrEqualTo(390));
@@ -115,7 +115,8 @@ void main() {
     await tester.tap(addGuide);
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField).last, '48.5');
+    // Guide position field is a UiTextField (shadcn), not Material TextField.
+    await tester.enterText(find.byType(UiTextField).last, '48.5');
     await tester.tap(find.text('Add').last);
     await tester.pumpAndSettle();
 
@@ -123,6 +124,58 @@ void main() {
     expect(guides, hasLength(1));
     expect(guides.single.axis, CanvasGuideAxis.vertical);
     expect(guides.single.position, 48.5);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('long guide labels remain available from the compact row', (
+    tester,
+  ) async {
+    const projectId = 'precision-guide-tooltip-fixture';
+    const guideLabel =
+        'Alignment guide for the multi-panel creative workspace composition';
+    tester.view.physicalSize = const Size(390, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await container.read(canvasPrecisionProvider(projectId).notifier).ready;
+    container
+        .read(canvasPrecisionProvider(projectId).notifier)
+        .addGuide(
+          const CanvasGuide(
+            id: 'long-label-guide',
+            axis: CanvasGuideAxis.vertical,
+            position: 48.5,
+            label: guideLabel,
+          ),
+        );
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          Builder(
+            builder: (context) => Scaffold(
+              body: UiButton(
+                onPressed: () => showUiDialog<void>(
+                  context: context,
+                  builder: (_) => CanvasPrecisionDialog(projectId: projectId),
+                ),
+                child: const Text('Open precision settings'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open precision settings'));
+    await tester.pumpAndSettle();
+
+    final label = find.byTooltip(guideLabel);
+    expect(label, findsOneWidget);
+    await tester.ensureVisible(label);
+    expect(tester.getRect(label).width, lessThan(guideLabel.length * 8));
     expect(tester.takeException(), isNull);
   });
 
@@ -155,7 +208,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<UiDialog>(find.byType(UiDialog)).constraints!.maxWidth,
+      tester.widget<UiDialog>(find.byType(UiDialog).last).constraints!.maxWidth,
       560,
     );
     expect(find.text('Precision settings'), findsOneWidget);

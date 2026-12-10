@@ -1,6 +1,10 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:go_router/go_router.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
@@ -52,7 +56,7 @@ WorkspaceNote _note(
 Widget _standalone(WorkspaceNotesState state) => ProviderScope(
   key: UniqueKey(),
   overrides: [workspaceNotesProvider.overrideWith((ref) => _FakeNotes(state))],
-  child: const MaterialApp(home: NotesLibraryScreen()),
+  child: MaterialApp(theme: AppTheme.darkTheme, home: NotesLibraryScreen()),
 );
 
 void main() {
@@ -146,7 +150,10 @@ void main() {
       ProviderScope(
         key: UniqueKey(),
         overrides: [workspaceNotesProvider.overrideWith((ref) => failed)],
-        child: const MaterialApp(home: NotesLibraryScreen()),
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: NotesLibraryScreen(),
+        ),
       ),
     );
     expect(find.text('Retry'), findsOneWidget);
@@ -180,7 +187,10 @@ void main() {
             (ref) => _FakeTabController(ref),
           ),
         ],
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -195,6 +205,34 @@ void main() {
       OpenDocumentTab.note(saved),
     );
     router.dispose();
+  });
+
+  testWidgets('note open and organization actions expose separate controls', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final note = _note('n1', 'A note', 'body', 1);
+    await tester.pumpWidget(
+      _standalone(WorkspaceNotesState(accountId: 'u', notes: [note])),
+    );
+    await tester.pumpAndSettle();
+
+    final openAction = tester.getSemantics(
+      find.byKey(const ValueKey('note-n1')),
+    );
+    expect(openAction.getSemanticsData().flagsCollection.isButton, isTrue);
+    expect(
+      openAction.getSemanticsData().hasAction(ui.SemanticsAction.tap),
+      isTrue,
+    );
+    final organizationAction = tester.getSemantics(
+      find.byKey(const ValueKey('notes-actions-n1')),
+    );
+    expect(
+      organizationAction.getSemanticsData().hasAction(ui.SemanticsAction.tap),
+      isTrue,
+    );
+    semantics.dispose();
   });
 
   testWidgets('account switch clears prior titles and active search matches', (
@@ -212,7 +250,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(home: NotesLibraryScreen()),
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: NotesLibraryScreen(),
+        ),
       ),
     );
     await tester.enterText(
@@ -227,7 +268,9 @@ void main() {
     expect(find.text('No Notes match your search.'), findsNothing);
     expect(
       tester
-          .widget<TextField>(find.byKey(const ValueKey('notes-library-search')))
+          .widget<UiTextField>(
+            find.byKey(const ValueKey('notes-library-search')),
+          )
           .controller!
           .text,
       isEmpty,

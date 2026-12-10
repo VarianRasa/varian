@@ -90,8 +90,56 @@ void main() {
       preset: CanvasLayoutPreset.grid,
     );
     expect(grid.framePayload.layoutDirection, AutoLayoutDirection.none);
+    expect(grid.framePayload.flow, FrameFlow.grid);
     expect(grid.children.map((node) => node.id), ['a', 'b', 'c']);
     expect(grid.children.every((node) => node.x >= 10 && node.y >= 20), isTrue);
+  });
+
+  test('persistent Grid flow reflows on settings changes and is undoable', () {
+    final frame = frameNode(
+      'persistent-grid',
+      width: 400,
+      height: 300,
+      payload: FramePayload(
+        flow: FrameFlow.grid,
+        gridColumnCount: 2,
+        paddingLeft: 20,
+        paddingTop: 30,
+        itemSpacing: 10,
+      ),
+    );
+    final children = [
+      rectangleNode(
+        'a',
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 50,
+        parentId: frame.id,
+      ),
+      rectangleNode('b', x: 0, y: 0, width: 60, height: 40, parentId: frame.id),
+      rectangleNode('c', x: 0, y: 0, width: 40, height: 30, parentId: frame.id),
+    ];
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(documentNodesProvider.notifier);
+    notifier.setNodes([frame, ...children]);
+
+    final beforeHistory = container.read(historyProvider).undoStack.length;
+    notifier.updateFrameLayout(
+      frame.id,
+      (frame.payload as FramePayload).copyWith(itemSpacing: 15),
+    );
+
+    final updated = container.read(documentNodesProvider);
+    expect(updated.firstWhere((node) => node.id == 'b').x, 155);
+    expect(updated.firstWhere((node) => node.id == 'c').y, 105);
+    expect(container.read(historyProvider).undoStack.length, beforeHistory + 1);
+
+    notifier.undo();
+    final restored = container.read(documentNodesProvider);
+    expect(restored.firstWhere((node) => node.id == 'b').x, 0);
+    expect(restored.firstWhere((node) => node.id == 'c').y, 0);
   });
 
   test('nested layout reflow is one undoable command', () {

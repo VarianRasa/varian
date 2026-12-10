@@ -9,10 +9,12 @@ enum AppWindowClass { compact, medium, expanded, wide }
 
 abstract final class AppBreakpoints {
   static const compact = 600.0;
+  static const compactViewportHeight = 620.0;
   static const medium = 840.0;
   static const expanded = 1180.0;
   static const wide = 1440.0;
   static const ultraWide = 1600.0;
+  static const compactPanelActions = 360.0;
   static const compactStatusTabs = 420.0;
 
   const AppBreakpoints._();

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -34,7 +35,8 @@ void main() {
         isSpeaking: true,
       );
       await tester.pumpWidget(
-        const MaterialApp(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
           home: SizedBox(
             height: 220,
             child: ParticipantTile(participant: participant, pinned: true),
@@ -44,8 +46,9 @@ void main() {
 
       expect(find.text('Screen share'), findsOneWidget);
       expect(find.text('Camera off'), findsOneWidget);
-      expect(find.byIcon(Icons.mic_off_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.push_pin_outlined), findsOneWidget);
+      expect(find.byIcon(LucideIcons.micOff), findsOneWidget);
+      expect(find.byIcon(LucideIcons.pin), findsOneWidget);
+      expect(find.byTooltip('Ada Lovelace'), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(ParticipantTile),
@@ -67,7 +70,8 @@ void main() {
       screenShareEnabled: true,
     );
     await tester.pumpWidget(
-      const MaterialApp(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
         home: SizedBox(
           width: 320,
           height: 220,
@@ -119,7 +123,7 @@ void main() {
     final media = FakeMedia();
     await tester.pumpWidget(
       MaterialApp(
-        theme: ThemeData.dark(),
+        theme: AppTheme.darkTheme,
         home: SizedBox(
           height: 220,
           child: ParticipantTile(
@@ -140,9 +144,10 @@ void main() {
     final text = tester.widget<Text>(find.text('Visible over video'));
     final foreground = text.style!.color!;
     final background = labelPanel.color!;
+    final darkTokens = AppTheme.darkTheme.appTokens;
     expect(labelPanel.bordered, isTrue);
-    expect(background, AppTokens.dark.panelElevated);
-    expect(foreground, AppTokens.dark.text);
+    expect(background, darkTokens.panelElevated);
+    expect(foreground, darkTokens.text);
 
     final lighter =
         foreground.computeLuminance() > background.computeLuminance()
@@ -179,6 +184,7 @@ void main() {
       var end = 0;
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: MeetingToolbar(
             state: state,
             onToggleMicrophone: () => mic++,
@@ -198,6 +204,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: MeetingToolbar(
             state: state.copyWith(isHost: false),
             canPublish: false,
@@ -223,6 +230,7 @@ void main() {
     var calls = 0;
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: MeetingToolbar(
           state: state,
           onToggleMicrophone: () => calls++,
@@ -267,6 +275,7 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: Scaffold(
             body: MeetingToolbar(
               state: state,
@@ -338,6 +347,7 @@ void main() {
       var removed = '';
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: MeetingParticipantsPanel(
             state: state,
             onRemoveParticipant: (identity) async => removed = identity,
@@ -366,6 +376,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: MeetingParticipantsPanel(
             state: state.copyWith(isHost: false),
             onRemoveParticipant: (_) async {},
@@ -394,6 +405,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: SizedBox(
           height: 180,
           child: MeetingParticipantsPanel(
@@ -487,6 +499,59 @@ void main() {
       await controller.disposeAsync();
     },
   );
+  testWidgets('meeting screen remains operable in RTL at 200% text scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final media = FakeMedia();
+    final controller = MeetingController(
+      projectId: projectId,
+      repository: FakeRepository(),
+      media: media,
+      configuration: enabledConfiguration,
+    );
+    await controller.startMeeting();
+    await tester.pumpWidget(
+      scope(
+        controller,
+        media: media,
+        textDirection: TextDirection.rtl,
+        textScaler: const TextScaler.linear(2),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final screen = find.byType(MeetingScreen);
+    final screenBounds = tester.getRect(screen);
+    expect(Directionality.of(tester.element(screen)), TextDirection.rtl);
+    expect(MediaQuery.textScalerOf(tester.element(screen)).scale(14), 28);
+
+    final toolbar = tester.getRect(find.byType(MeetingToolbar));
+    expect(toolbar.left, greaterThanOrEqualTo(screenBounds.left));
+    expect(toolbar.right, lessThanOrEqualTo(screenBounds.right));
+    expect(toolbar.top, greaterThanOrEqualTo(screenBounds.top));
+    expect(toolbar.bottom, lessThanOrEqualTo(screenBounds.bottom));
+    expect(find.byTooltip('Show participants'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('Show participants'));
+    await tester.pumpAndSettle();
+    final participants = tester.getRect(
+      find.byType(MeetingParticipantsPanel).last,
+    );
+    expect(participants.left, greaterThanOrEqualTo(0));
+    expect(participants.right, lessThanOrEqualTo(320));
+    expect(participants.top, greaterThanOrEqualTo(0));
+    expect(participants.bottom, lessThanOrEqualTo(568));
+    expect(find.text('You'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await controller.disposeAsync();
+  });
   testWidgets('participant grid follows available-width breakpoints', (
     tester,
   ) async {
@@ -541,7 +606,7 @@ void main() {
     final gridAtBreakpoint = tester.getRect(
       find.byKey(const Key('meeting-participant-grid')),
     );
-    expect(panel.width, 264);
+    expect(panel.width, 280 - AppSpacing.lg);
     expect(gridAtBreakpoint.right, lessThanOrEqualTo(panel.left));
     expect(panel.bottom, lessThanOrEqualTo(800));
     expect(columns(), 1);
@@ -619,18 +684,40 @@ final token = MeetingMediaCredentials.fromProviderValues(
   identity: creatorId,
 );
 
-Widget scope(MeetingController controller, {MeetingMediaPort? media}) =>
-    ProviderScope(
-      overrides: [
-        meetingConfigurationProvider.overrideWithValue(enabledConfiguration),
-        meetingControllerProvider(projectId).overrideWith((ref) => controller),
-        if (media != null)
-          meetingMediaPortProvider(projectId).overrideWithValue(media),
-      ],
-      child: const MaterialApp(
-        home: MeetingScreen(meetingId: meetingId, projectId: projectId),
-      ),
-    );
+Widget scope(
+  MeetingController controller, {
+  MeetingMediaPort? media,
+  TextDirection? textDirection,
+  TextScaler? textScaler,
+}) => ProviderScope(
+  overrides: [
+    meetingConfigurationProvider.overrideWithValue(enabledConfiguration),
+    meetingControllerProvider(projectId).overrideWith((ref) => controller),
+    if (media != null)
+      meetingMediaPortProvider(projectId).overrideWithValue(media),
+  ],
+  child: MaterialApp(
+    theme: AppTheme.darkTheme,
+    home: Builder(
+      builder: (context) {
+        Widget child = MeetingScreen(
+          meetingId: meetingId,
+          projectId: projectId,
+        );
+        if (textDirection != null) {
+          child = Directionality(textDirection: textDirection, child: child);
+        }
+        if (textScaler != null) {
+          child = MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+            child: child,
+          );
+        }
+        return child;
+      },
+    ),
+  ),
+);
 
 class FakeRepository extends MeetingRepository {
   FakeRepository() : super(null);

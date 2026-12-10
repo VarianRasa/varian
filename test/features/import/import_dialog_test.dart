@@ -91,10 +91,10 @@ void main() {
     await tester.tap(find.text('Open import dialog'));
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    expect(dialog.constraints!.maxWidth, 336);
-    expect(dialog.constraints!.maxHeight, 456);
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    expect(dialog.constraints!.maxWidth, 344);
+    expect(dialog.constraints!.maxHeight, 464);
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(360));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
@@ -103,6 +103,62 @@ void main() {
     expect(preview.left, greaterThanOrEqualTo(dialogRect.left));
     expect(preview.right, lessThanOrEqualTo(dialogRect.right));
     expect(preview.bottom, lessThanOrEqualTo(dialogRect.bottom));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('long import diagnostics wrap at large text scales', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 700);
+    addTearDown(tester.view.reset);
+    final missingParentId = List<String>.filled(12, 'missing parent').join(' ');
+    final rawJson = CanvasDocumentPackage(
+      document: CanvasDocument(
+        projectId: 'large-import-diagnostic-test',
+        nodes: [
+          CanvasNode(
+            id: 'child-node',
+            type: NodeType.rectangle,
+            x: 0,
+            y: 0,
+            width: 120,
+            height: 80,
+            parentId: missingParentId,
+            payload: ShapePayload(),
+          ),
+        ],
+        updatedAt: DateTime.utc(2026, 11, 26),
+      ),
+    ).encode();
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(const _DialogLauncher(textScale: 2)),
+      ),
+    );
+    await tester.tap(find.text('Open import dialog'));
+    await tester.pumpAndSettle();
+    final canvasJsonTab = find.text('CANVAS JSON');
+    await tester.ensureVisible(canvasJsonTab);
+    await tester.pumpAndSettle();
+    await tester.tap(canvasJsonTab);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(UiTextField).last, rawJson);
+    await tester.tap(find.text('Preview Import'));
+    await tester.pumpAndSettle();
+
+    final issue = find.byWidgetPredicate(
+      (widget) =>
+          widget is Text && widget.data?.contains(missingParentId) == true,
+    );
+    expect(issue, findsOneWidget);
+    expect(tester.widget<Text>(issue).maxLines, isNull);
+    expect(tester.widget<Text>(issue).overflow, isNull);
+    expect(tester.getSize(issue).height, greaterThan(48));
     expect(tester.takeException(), isNull);
   });
 
@@ -134,7 +190,7 @@ void main() {
     await tester.tap(canvasJsonTab);
     await tester.pumpAndSettle();
 
-    final editor = find.byType(TextField).last;
+    final editor = find.byType(UiTextField).last;
     await tester.enterText(editor, rawJson);
     await tester.tap(find.text('Preview Import'));
     await tester.pumpAndSettle();
@@ -242,7 +298,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(canvasJsonTab);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, rawJson);
+    await tester.enterText(find.byType(UiTextField).last, rawJson);
     await tester.tap(find.text('Preview Import'));
     await tester.pumpAndSettle();
 
@@ -279,7 +335,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(canvasJsonTab);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, rawJson);
+    await tester.enterText(find.byType(UiTextField).last, rawJson);
     await tester.tap(find.text('Preview Import'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Import Nodes'));
@@ -356,7 +412,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(canvasJsonTab);
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).last, rawJson);
+      await tester.enterText(find.byType(UiTextField).last, rawJson);
       await tester.tap(find.text('Preview Import'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Import Nodes'));
@@ -441,53 +497,64 @@ final class _FakeImportFile extends PlatformFile {
 }
 
 class _DialogLauncher extends StatelessWidget {
-  const _DialogLauncher({this.readOnly = false});
+  const _DialogLauncher({this.readOnly = false, this.textScale});
 
   final bool readOnly;
+  final double? textScale;
 
   @override
   Widget build(BuildContext context) => UiButton(
     onPressed: () => showUiDialog<void>(
       context: context,
-      builder: (_) => ImportDialog(
-        projectId: 'import-dialog-test',
-        readOnly: readOnly,
-        onImport: (result) async {
-          final currentNodes = ProviderScope.containerOf(
-            context,
-            listen: false,
-          ).read(documentNodesProvider);
-          final currentEdges = ProviderScope.containerOf(
-            context,
-            listen: false,
-          ).read(documentEdgesProvider);
-          final currentAssets = ProviderScope.containerOf(
-            context,
-            listen: false,
-          ).read(documentAssetsProvider);
-          final plan = ImportMergePlanner.plan(
-            importedNodes: result.nodes,
-            importedEdges: result.edges,
-            existingNodeIds: currentNodes.map((node) => node.id),
-            existingEdgeIds: currentEdges.map((edge) => edge.id),
-            existingAssets: currentAssets,
-            importedAssets: result.assets,
-            collisionPrefix: 'test-import',
-          );
-          final container = ProviderScope.containerOf(context, listen: false);
-          container.read(documentNodesProvider.notifier).setNodes([
-            ...currentNodes,
-            ...plan.nodes,
-          ]);
-          container.read(documentEdgesProvider.notifier).setEdges([
-            ...currentEdges,
-            ...plan.edges,
-          ]);
-          container
-              .read(documentAssetsProvider.notifier)
-              .setManifest(plan.assets);
-        },
-      ),
+      builder: (dialogContext) {
+        final dialog = ImportDialog(
+          projectId: 'import-dialog-test',
+          readOnly: readOnly,
+          onImport: (result) async {
+            final currentNodes = ProviderScope.containerOf(
+              context,
+              listen: false,
+            ).read(documentNodesProvider);
+            final currentEdges = ProviderScope.containerOf(
+              context,
+              listen: false,
+            ).read(documentEdgesProvider);
+            final currentAssets = ProviderScope.containerOf(
+              context,
+              listen: false,
+            ).read(documentAssetsProvider);
+            final plan = ImportMergePlanner.plan(
+              importedNodes: result.nodes,
+              importedEdges: result.edges,
+              existingNodeIds: currentNodes.map((node) => node.id),
+              existingEdgeIds: currentEdges.map((edge) => edge.id),
+              existingAssets: currentAssets,
+              importedAssets: result.assets,
+              collisionPrefix: 'test-import',
+            );
+            final container = ProviderScope.containerOf(context, listen: false);
+            container.read(documentNodesProvider.notifier).setNodes([
+              ...currentNodes,
+              ...plan.nodes,
+            ]);
+            container.read(documentEdgesProvider.notifier).setEdges([
+              ...currentEdges,
+              ...plan.edges,
+            ]);
+            container
+                .read(documentAssetsProvider.notifier)
+                .setManifest(plan.assets);
+          },
+        );
+        final textScale = this.textScale;
+        if (textScale == null) return dialog;
+        return MediaQuery(
+          data: MediaQuery.of(
+            dialogContext,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: dialog,
+        );
+      },
     ),
     child: const Text('Open import dialog'),
   );

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -25,12 +26,14 @@ class FilePreviewScreen extends StatefulWidget {
     required this.previewType,
     this.sourceResolver = const TransientFileSourceResolver(),
     this.openExternal,
+    this.onClose,
   });
 
   final FilePayload payload;
   final FilePreviewType previewType;
   final TransientFileSourceResolver sourceResolver;
   final Future<bool> Function(Uint8List bytes, String fileName)? openExternal;
+  final VoidCallback? onClose;
 
   @override
   State<FilePreviewScreen> createState() => _FilePreviewScreenState();
@@ -146,7 +149,13 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.payload.fileName, overflow: TextOverflow.ellipsis),
+          Tooltip(
+            message: widget.payload.fileName,
+            child: Text(
+              widget.payload.fileName,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           Text(
             '${widget.payload.fileExtension.toUpperCase()} • ${widget.payload.fileSizeText}',
             style: Theme.of(
@@ -156,19 +165,19 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
         ],
       ),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         tooltip: 'Back',
-        onPressed: () => Navigator.of(context).maybePop(),
+        onPressed: widget.onClose ?? () => Navigator.of(context).maybePop(),
       ),
       actions: widget.previewType == FilePreviewType.text && _text != null
           ? [
               UiIconButton(
-                icon: Icons.search,
+                icon: LucideIcons.search,
                 tooltip: 'Search text',
                 onPressed: () => setState(() => _searching = !_searching),
               ),
               UiIconButton(
-                icon: Icons.copy,
+                icon: LucideIcons.files,
                 tooltip: 'Copy text',
                 onPressed: () => Clipboard.setData(ClipboardData(text: _text!)),
               ),
@@ -244,7 +253,7 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
             separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
             itemBuilder: (_, index) => SelectableText(
               sections[index],
-              style: const TextStyle(fontSize: 15, height: 1.5),
+              style: AppTypography.body(context).copyWith(height: 1.5),
             ),
           ),
         ),
@@ -255,7 +264,7 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
             child: UiButton(
               onPressed: _openExternal,
               variant: UiButtonVariant.outline,
-              prefix: const Icon(Icons.open_in_new),
+              prefix: const Icon(LucideIcons.externalLink),
               child: const Text('OPEN EXTERNALLY'),
             ),
           ),
@@ -285,7 +294,7 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
             child: UiAlert(
               title: 'Preview limited',
               description: 'Preview limited to the first 1 MB.',
-              icon: Icons.info_outline,
+              icon: LucideIcons.info,
               variant: UiAlertVariant.info,
               trailing: UiButton(
                 onPressed: _openExternal,
@@ -354,11 +363,7 @@ class _Fallback extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.insert_drive_file_outlined,
-              size: 56,
-              color: tokens.textMuted,
-            ),
+            Icon(LucideIcons.file, size: 56, color: tokens.textMuted),
             const SizedBox(height: AppSpacing.lg),
             Text(
               'Preview unavailable',
@@ -376,7 +381,7 @@ class _Fallback extends StatelessWidget {
               UiButton(
                 onPressed: onOpen,
                 variant: UiButtonVariant.primary,
-                prefix: const Icon(Icons.open_in_new),
+                prefix: const Icon(LucideIcons.externalLink),
                 child: const Text('OPEN EXTERNALLY'),
               ),
             ],
@@ -473,7 +478,7 @@ class _AudioPreviewState extends State<_AudioPreview> {
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.audiotrack, size: 64),
+              const Icon(LucideIcons.music, size: 64),
               StreamBuilder<Duration>(
                 stream: _player.positionStream,
                 builder: (context, position) {
@@ -493,7 +498,9 @@ class _AudioPreviewState extends State<_AudioPreview> {
                 },
               ),
               UiIconButton(
-                icon: playing ? Icons.pause_circle : Icons.play_circle,
+                icon: playing
+                    ? LucideIcons.circlePause
+                    : LucideIcons.circlePlay,
                 tooltip: playing ? 'Pause' : 'Play',
                 size: UiButtonSize.lg,
                 onPressed: playing ? _player.pause : _player.play,
@@ -612,7 +619,9 @@ class _VideoPreviewState extends State<_VideoPreview> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             UiIconButton(
-              icon: controller.value.isPlaying ? Icons.pause : Icons.play_arrow,
+              icon: controller.value.isPlaying
+                  ? LucideIcons.pause
+                  : LucideIcons.play,
               tooltip: controller.value.isPlaying ? 'Pause' : 'Play',
               onPressed: () async {
                 controller.value.isPlaying
@@ -621,7 +630,7 @@ class _VideoPreviewState extends State<_VideoPreview> {
                 if (mounted) setState(() {});
               },
             ),
-            const Icon(Icons.volume_down),
+            const Icon(LucideIcons.volume1),
             SizedBox(
               width: sliderWidth,
               child: UiSlider(

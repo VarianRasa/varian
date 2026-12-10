@@ -97,6 +97,7 @@ const _onePixelPngBytes = <int>[
 class _BlockingAIService extends AIService {
   final Completer<void> gate;
   final Completer<void> started = Completer<void>();
+  final Completer<AIJob> cancelRequested = Completer<AIJob>();
 
   _BlockingAIService(this.gate);
 
@@ -114,6 +115,35 @@ class _BlockingAIService extends AIService {
       updatedAt: DateTime.utc(2026, 9, 26),
     );
   }
+
+  @override
+  Future<void> cancelJob(AIJob job) async {
+    if (!cancelRequested.isCompleted) cancelRequested.complete(job);
+  }
+}
+
+class _BlockingRetryAIService extends AIService {
+  final Completer<void> gate;
+  final Completer<void> started = Completer<void>();
+  final Completer<AIJob> cancelRequested = Completer<AIJob>();
+  final List<String> completedJobs = [];
+
+  _BlockingRetryAIService(this.gate);
+
+  @override
+  Future<AIJob> retryJob(AIJob job, List<CanvasNode> currentNodes) async {
+    started.complete();
+    await gate.future;
+    return job.copyWith(status: AIJobStatus.completed);
+  }
+
+  @override
+  Future<void> cancelJob(AIJob job) async {
+    if (!cancelRequested.isCompleted) cancelRequested.complete(job);
+  }
+
+  @override
+  void completeJob(String jobId) => completedJobs.add(jobId);
 }
 
 void main() {
@@ -397,6 +427,67 @@ void main() {
     },
   );
 
+  test('cancel waits for the active provider request to settle', () async {
+    final gate = Completer<void>();
+    final service = _BlockingAIService(gate);
+    final container = ProviderContainer(
+      overrides: [aiServiceProvider.overrideWithValue(service)],
+    );
+    addTearDown(container.dispose);
+
+    final notifier = container.read(aiCreativeEngineProvider.notifier);
+    final pending = notifier.executeSequence(projectId: 'cancel-project');
+    await service.started.future;
+    final activeJob = container.read(aiCreativeEngineProvider).activeJob!;
+    final cancel = notifier.cancelJob(activeJob.id);
+    expect(await service.cancelRequested.future, same(activeJob));
+    expect(container.read(aiCreativeEngineProvider).isProcessing, isTrue);
+    expect(
+      container.read(aiCreativeEngineProvider).activeJob?.status,
+      AIJobStatus.canceled,
+    );
+
+    gate.complete();
+    final result = await pending;
+    await cancel;
+
+    expect(result.status, AIJobStatus.canceled);
+    expect(container.read(aiCreativeEngineProvider).isProcessing, isFalse);
+  });
+
+  test('canceling a retry clears cancellation state for that job', () async {
+    final gate = Completer<void>();
+    final service = _BlockingRetryAIService(gate);
+    final container = ProviderContainer(
+      overrides: [aiServiceProvider.overrideWithValue(service)],
+    );
+    addTearDown(container.dispose);
+    final job = AIJob(
+      id: 'retry-cancel-job',
+      projectId: 'retry-cancel-project',
+      capability: AICapability.textTo3D,
+      prompt: 'Make a model',
+      status: AIJobStatus.failed,
+      createdAt: _now(),
+      updatedAt: _now(),
+    );
+
+    final notifier = container.read(aiCreativeEngineProvider.notifier);
+    final pending = notifier.retryJob(job: job);
+    await service.started.future;
+    final cancel = notifier.cancelJob(job.id);
+    expect((await service.cancelRequested.future).id, job.id);
+    expect(container.read(aiCreativeEngineProvider).isProcessing, isTrue);
+
+    gate.complete();
+    final result = await pending;
+    await cancel;
+
+    expect(result.status, AIJobStatus.canceled);
+    expect(service.completedJobs, [job.id]);
+    expect(container.read(aiCreativeEngineProvider).isProcessing, isFalse);
+  });
+
   group('AI executeSequence placement', () {
     test('text-to-image works on an empty canvas', () async {
       final container = ProviderContainer(
@@ -409,6 +500,7 @@ void main() {
       addTearDown(container.dispose);
 
       final notifier = container.read(aiCreativeEngineProvider.notifier);
+      notifier.setCapability(AICapability.textToImage);
       notifier.setPrompt('a photorealistic jet');
       final job = await notifier.executeSequence(projectId: 'p1');
       expect(job.capability, AICapability.textToImage);
@@ -438,6 +530,7 @@ void main() {
 
       CanvasNode? createdNode;
       final notifier = container.read(aiCreativeEngineProvider.notifier);
+      notifier.setCapability(AICapability.textToImage);
       final job = await notifier.executeSequence(
         projectId: 'p1',
         onNodeCreated: (node) => createdNode = node,
@@ -479,6 +572,7 @@ void main() {
           );
 
       final notifier = container.read(aiCreativeEngineProvider.notifier);
+      notifier.setCapability(AICapability.textToImage);
       final job = await notifier.executeSequence(
         projectId: 'p1',
         sourceImageUrl: 'https://cdn.example.com/source.jpg',

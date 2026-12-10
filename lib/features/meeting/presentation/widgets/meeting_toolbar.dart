@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 import 'package:flutter/material.dart';
 
@@ -40,8 +41,11 @@ class MeetingToolbar extends StatelessWidget {
         state.status == MeetingStatus.connected && !busy && canPublish;
     final canLeave = controlsActive && onLeave != null;
     final canEnd = controlsActive && state.isHost && onEnd != null;
-    return UiSurface(
-      padding: const EdgeInsets.all(AppSpacing.sm),
+    return AppFloatingBar(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
       child: Semantics(
         container: true,
         label: 'Meeting controls',
@@ -56,8 +60,8 @@ class MeetingToolbar extends StatelessWidget {
                   ? 'Mute microphone'
                   : 'Unmute microphone',
               icon: state.localMicrophoneEnabled
-                  ? Icons.mic
-                  : Icons.mic_off_outlined,
+                  ? LucideIcons.mic
+                  : LucideIcons.micOff,
               onPressed: mediaControlsActive ? onToggleMicrophone : null,
             ),
             _control(
@@ -66,8 +70,8 @@ class MeetingToolbar extends StatelessWidget {
                   ? 'Turn camera off'
                   : 'Turn camera on',
               icon: state.localCameraEnabled
-                  ? Icons.videocam
-                  : Icons.videocam_off_outlined,
+                  ? LucideIcons.video
+                  : LucideIcons.video,
               onPressed: mediaControlsActive ? onToggleCamera : null,
             ),
             _control(
@@ -76,20 +80,20 @@ class MeetingToolbar extends StatelessWidget {
                   ? 'Stop screen sharing'
                   : 'Start screen sharing',
               icon: state.localScreenShareEnabled
-                  ? Icons.stop_screen_share_outlined
-                  : Icons.screen_share_outlined,
+                  ? LucideIcons.copy
+                  : LucideIcons.copy,
               onPressed: mediaControlsActive ? onToggleScreenShare : null,
             ),
             _control(
               context,
               label: 'Show participants',
-              icon: Icons.people_outline,
+              icon: LucideIcons.users,
               onPressed: controlsActive ? onParticipants : null,
             ),
             _control(
               context,
               label: 'Leave meeting',
-              icon: Icons.call_end_outlined,
+              icon: LucideIcons.phoneOff,
               onPressed: canLeave ? onLeave : null,
               color: Theme.of(context).colorScheme.error,
             ),
@@ -97,7 +101,7 @@ class MeetingToolbar extends StatelessWidget {
               _control(
                 context,
                 label: 'End meeting for everyone',
-                icon: Icons.stop_circle_outlined,
+                icon: LucideIcons.circleStop,
                 onPressed: canEnd ? onEnd : null,
                 color: Theme.of(context).colorScheme.error,
               ),

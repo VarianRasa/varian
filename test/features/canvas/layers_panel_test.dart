@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +25,13 @@ void main() {
       height: 80,
       name: 'A long object name',
       payload: ShapePayload(),
+      pins: [
+        ImageAnnotationPin(
+          id: 'pin-1',
+          position: Offset.zero,
+          text: 'Review this area',
+        ),
+      ],
     );
     final container = ProviderContainer();
     addTearDown(container.dispose);
@@ -50,6 +58,15 @@ void main() {
 
     expect(find.byTooltip('Object actions'), findsOneWidget);
     expect(find.text('A long object name'), findsOneWidget);
+    expect(find.byIcon(LucideIcons.pin), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == '1 pinned annotations',
+      ),
+      findsOneWidget,
+    );
 
     Future<void> openMenu() async {
       await tester.tap(find.byTooltip('Object actions'));
@@ -270,6 +287,66 @@ void main() {
     semantics.dispose();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('long locked layer labels wrap at 2x text scale', (tester) async {
+    const layerName =
+        'A long layer name that stays readable when text is enlarged';
+    final node = CanvasNode(
+      id: 'large-text-layer',
+      type: NodeType.rectangle,
+      x: 0,
+      y: 0,
+      width: 120,
+      height: 80,
+      name: layerName,
+      locked: true,
+      payload: ShapePayload(),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([node]);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(250, 320),
+              devicePixelRatio: 1,
+              textScaler: TextScaler.linear(2),
+            ),
+            child: const Scaffold(
+              body: SizedBox(width: 250, height: 320, child: LayersPanel()),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final layerText = find.byWidgetPredicate(
+      (widget) => widget is Text && widget.data == layerName,
+    );
+    expect(layerText, findsOneWidget);
+    expect(tester.widget<Text>(layerText).maxLines, isNull);
+    expect(tester.widget<Text>(layerText).overflow, isNull);
+    expect(tester.takeException(), isNull);
+
+    expect(find.byTooltip('Locked layer'), findsOneWidget);
+    final semanticsLabel = tester.widget<Text>(layerText).semanticsLabel!;
+    expect(semanticsLabel, contains(layerName));
+    expect(semanticsLabel, contains('locked'));
+    expect(
+      tester
+          .getSize(
+            find.byKey(const ValueKey('layer-selection-large-text-layer')),
+          )
+          .height,
+      greaterThan(AppControlSize.minimumHitTarget),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('single-layer rename updates only the selected node', (
     tester,
   ) async {

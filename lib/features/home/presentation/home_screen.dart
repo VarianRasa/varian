@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -97,6 +98,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         : const AsyncValue<List<LocalProjectMetadata>>.loading();
     final selectedStatus = ref.watch(homeProjectStatusProvider);
     final user = ref.watch(authUserProvider).asData?.value;
+    final signedIn = isSignedInUser(user);
     if (_cloudDeletionStatusAccountId != user?.id) {
       _cloudDeletionStatusAccountId = user?.id;
       _cloudDeletionStatuses.clear();
@@ -121,8 +123,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall!.copyWith(
                         color: tokens.text,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: AppTypography.desktopBrandTracking,
                       ),
                     ),
                   ),
@@ -131,7 +133,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       actions: [
         UiIconButton(
-          icon: Icons.refresh,
+          icon: LucideIcons.refreshCw,
           tooltip: localizations.homeRefreshProjects,
           onPressed: () =>
               ref.read(homeProjectsProvider.notifier).loadProjects(),
@@ -142,45 +144,46 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           UiMenuButton<String>(
             buttonKey: const ValueKey('home-more-actions'),
             tooltip: localizations.homeMoreActions,
-            icon: Icons.more_horiz,
+            icon: LucideIcons.ellipsis,
             items: [
-              UiMenuAction<String>(
-                value: 'join',
-                label: localizations.homeJoinCollaborationRoom,
-                icon: Icons.meeting_room_outlined,
-              ),
+              if (signedIn)
+                UiMenuAction<String>(
+                  value: 'join',
+                  label: localizations.homeJoinCollaborationRoom,
+                  icon: LucideIcons.users,
+                ),
               UiMenuAction<String>(
                 value: 'backend',
                 label: localizations.homeBackendIntegrations,
-                icon: Icons.settings_ethernet,
+                icon: LucideIcons.settings,
               ),
-              if (user != null)
+              if (signedIn)
                 UiMenuAction<String>(
                   value: 'profile',
                   label: localizations.homeEditCollaborationProfile,
-                  icon: Icons.account_circle_outlined,
+                  icon: LucideIcons.circleUser,
                 ),
               UiMenuAction<String>(
                 value: 'auth',
-                label: user == null
+                label: !signedIn
                     ? localizations.homeSignInToCollaborate
                     : localizations.homeSignOut,
-                icon: user == null ? Icons.login : Icons.logout,
+                icon: !signedIn ? LucideIcons.logOut : LucideIcons.logOut,
               ),
             ],
             onSelected: (action) {
               switch (action) {
                 case 'join':
-                  _joinRoom(context);
+                  if (signedIn) _joinRoom(context);
                 case 'backend':
                   showUiDialog(
                     context: context,
                     builder: (_) => const BackendSettingsDialog(),
                   );
                 case 'profile':
-                  showCollaborationProfileDialog(context);
+                  if (signedIn) showCollaborationProfileDialog(context);
                 case 'auth':
-                  if (user == null) {
+                  if (!signedIn) {
                     context.push('/auth');
                   } else {
                     unawaited(_signOut(context));
@@ -189,31 +192,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             },
           )
         else ...[
+          if (signedIn)
+            UiIconButton(
+              icon: LucideIcons.users,
+              tooltip: localizations.homeJoinCollaborationRoom,
+              onPressed: () => _joinRoom(context),
+            ),
           UiIconButton(
-            icon: Icons.meeting_room_outlined,
-            tooltip: localizations.homeJoinCollaborationRoom,
-            onPressed: () => _joinRoom(context),
-          ),
-          UiIconButton(
-            icon: Icons.settings_ethernet,
+            icon: LucideIcons.settings,
             tooltip: localizations.homeBackendIntegrations,
             onPressed: () => showUiDialog(
               context: context,
               builder: (_) => const BackendSettingsDialog(),
             ),
           ),
-          if (user != null)
+          if (signedIn)
             UiIconButton(
-              icon: Icons.account_circle_outlined,
+              icon: LucideIcons.circleUser,
               tooltip: localizations.homeEditCollaborationProfile,
               onPressed: () => showCollaborationProfileDialog(context),
             ),
           UiIconButton(
-            icon: user == null ? Icons.login : Icons.logout,
-            tooltip: user == null
+            icon: !signedIn ? LucideIcons.logOut : LucideIcons.logOut,
+            tooltip: !signedIn
                 ? localizations.homeSignInToCollaborate
                 : localizations.homeSignOut,
-            onPressed: user == null
+            onPressed: !signedIn
                 ? () => context.push('/auth')
                 : () => unawaited(_signOut(context)),
           ),
@@ -232,39 +236,54 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final tokens = context.appTokens;
     final copy = CreativeStudioLocalizations.of(context);
     return Center(
-      child: UiSurface(
-        padding: const EdgeInsets.all(AppSpacing.xl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.cloud_off_outlined,
-              color: tokens.danger,
-              size: AppControlSize.compact,
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              copy.projectLibraryUnavailable,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              copy.projectLibraryUnavailableDescription,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            UiButton(
-              onPressed: () =>
-                  ref.read(homeProjectsProvider.notifier).loadProjects(),
-              prefix: const Icon(Icons.refresh_outlined),
-              child: Text(copy.retry),
-            ),
-          ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: UiSurface(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: tokens.danger.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  LucideIcons.cloud,
+                  color: tokens.danger,
+                  size: AppControlSize.compact,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                copy.projectLibraryUnavailable,
+                textAlign: TextAlign.center,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                copy.projectLibraryUnavailableDescription,
+                style: AppTypography.body(context, color: tokens.textMuted),
+                textAlign: TextAlign.center,
+              ),
+              const AppDivider(
+                variant: AppDividerVariant.small,
+                alignment: Alignment.center,
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+              ),
+              UiButton(
+                onPressed: () =>
+                    ref.read(homeProjectsProvider.notifier).loadProjects(),
+                prefix: const Icon(LucideIcons.refreshCw),
+                child: Text(copy.retry),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -280,22 +299,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       builder: (context, constraints) {
         final compact = constraints.maxWidth < AppBreakpoints.medium;
         final pagePadding = AppResponsive.pagePadding(context);
-        return SingleChildScrollView(
-          padding: pagePadding.copyWith(bottom: AppSpacing.lg),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: AppBreakpoints.wide),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const CaptureInboxPanel(initiallyExpanded: false),
-                  const SizedBox(height: AppSpacing.md),
-                  _buildIntro(context, compact),
-                  const SizedBox(height: AppSpacing.md),
-                  _buildToolbar(context, compact),
-                  const SizedBox(height: AppSpacing.sm),
-                  _buildStatusTabs(context, projects, selectedStatus, user),
-                ],
+        return AppScrollFade(
+          child: SingleChildScrollView(
+            padding: pagePadding.copyWith(bottom: AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: AppBreakpoints.wide,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const AppStaggeredEntrance(
+                      index: 0,
+                      child: CaptureInboxPanel(initiallyExpanded: false),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    AppStaggeredEntrance(
+                      index: 1,
+                      child: _buildIntro(context, compact),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    AppStaggeredEntrance(
+                      index: 2,
+                      child: _buildToolbar(context, compact),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    AppStaggeredEntrance(
+                      index: 3,
+                      child: _buildStatusTabs(
+                        context,
+                        projects,
+                        selectedStatus,
+                        user,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -313,17 +353,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           CreativeStudioLocalizations.of(context).homeProjectLibraryTitle,
           style: Theme.of(context).textTheme.headlineSmall!.copyWith(
             color: tokens.text,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.2,
+            fontWeight: FontWeight.w600,
           ),
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
           CreativeStudioLocalizations.of(context).homeProjectLibraryDescription,
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+          style: AppTypography.body(context, color: tokens.textMuted),
         ),
+        const SizedBox(height: AppSpacing.md),
+        const AppDivider(variant: AppDividerVariant.small),
       ],
     );
 
@@ -336,7 +375,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           onPressed: () => _showTemplatePicker(context),
           variant: UiButtonVariant.outline,
           size: UiButtonSize.sm,
-          prefix: const Icon(Icons.account_tree_outlined),
+          prefix: const Icon(LucideIcons.gitBranch),
           child: Text(
             CreativeStudioLocalizations.of(context).homeTemplateAction,
           ),
@@ -344,7 +383,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         UiButton(
           onPressed: () => _createNewProject(context),
           size: UiButtonSize.sm,
-          prefix: const Icon(Icons.add),
+          prefix: const Icon(LucideIcons.plus),
           child: Text(
             CreativeStudioLocalizations.of(context).homeNewDocumentAction,
           ),
@@ -379,7 +418,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       controller: _searchController,
       label: CreativeStudioLocalizations.of(context).homeSearchLabel,
       hint: CreativeStudioLocalizations.of(context).homeSearchHint,
-      prefix: const Icon(Icons.search_outlined),
+      prefix: const Icon(LucideIcons.search),
       clearable: true,
       onChanged: (value) => setState(() => _query = value),
     );
@@ -403,7 +442,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       onPressed: _clearFilters,
       variant: UiButtonVariant.ghost,
       size: UiButtonSize.sm,
-      prefix: const Icon(Icons.filter_alt_off_outlined),
+      prefix: const Icon(LucideIcons.listFilter),
       child: Text(CreativeStudioLocalizations.of(context).homeClearFilters),
     );
 
@@ -495,9 +534,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             _confirmBulkAction(context, statusProjects, permanent: permanent),
         variant: UiButtonVariant.destructive,
         size: UiButtonSize.sm,
-        prefix: Icon(
-          permanent ? Icons.delete_forever_outlined : Icons.delete_outline,
-        ),
+        prefix: Icon(permanent ? LucideIcons.trash : LucideIcons.trash2),
         child: Text(
           permanent
               ? CreativeStudioLocalizations.of(context).homeEmptyTrashAction
@@ -595,7 +632,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           client?.auth.currentSession?.user.id;
                       Navigator.of(dialogContext).pop(true);
                     },
-                    prefix: const Icon(Icons.cloud_upload_outlined),
+                    prefix: const Icon(LucideIcons.cloudUpload),
                     child: Text(copy.homeProjectAdoptConfirm),
                   ),
                 ],
@@ -794,7 +831,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 260),
           child: UiEmptyState(
-            icon: Icons.search_off_outlined,
+            icon: LucideIcons.search,
             title: CreativeStudioLocalizations.of(context).homeNoMatchesTitle,
             message: CreativeStudioLocalizations.of(
               context,
@@ -802,7 +839,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             action: UiButton(
               onPressed: _clearSearch,
               variant: UiButtonVariant.outline,
-              prefix: const Icon(Icons.close),
+              prefix: const Icon(LucideIcons.x),
               child: Text(
                 CreativeStudioLocalizations.of(context).homeClearSearch,
               ),
@@ -822,9 +859,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (!hasUsableProjectGridWidth(availableWidth)) {
           return const SizedBox.shrink();
         }
-        final cardHeight = availableWidth < AppBreakpoints.compact
+        final baseCardHeight = availableWidth < AppBreakpoints.compact
             ? 196.0
             : 214.0;
+        final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final scaledTextExtra = textScale > 1 ? (textScale - 1) * 60 : 0.0;
+        final cardHeight = baseCardHeight + scaledTextExtra;
         return GridView.builder(
           key: ValueKey('project-grid-${status.name}'),
           shrinkWrap: true,
@@ -943,7 +983,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           children: [
             UiButton(
               onPressed: () => _createNewProject(context),
-              prefix: const Icon(Icons.add),
+              prefix: const Icon(LucideIcons.plus),
               child: Text(
                 CreativeStudioLocalizations.of(context).homeNewDocumentAction,
               ),
@@ -951,7 +991,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             UiButton(
               onPressed: () => _createFlowchartProject(context),
               variant: UiButtonVariant.outline,
-              prefix: const Icon(Icons.account_tree_outlined),
+              prefix: const Icon(LucideIcons.gitBranch),
               child: Text(
                 CreativeStudioLocalizations.of(context).homeUseTemplateAction,
               ),
@@ -962,7 +1002,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         action = UiButton(
           onPressed: () => _setStatus(ProjectStatus.active),
           variant: UiButtonVariant.outline,
-          prefix: const Icon(Icons.folder_open_outlined),
+          prefix: const Icon(LucideIcons.folderOpen),
           child: Text(
             CreativeStudioLocalizations.of(
               context,
@@ -973,7 +1013,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         action = UiButton(
           onPressed: () => _setStatus(ProjectStatus.active),
           variant: UiButtonVariant.outline,
-          prefix: const Icon(Icons.arrow_back_outlined),
+          prefix: const Icon(LucideIcons.chevronLeft),
           child: Text(
             CreativeStudioLocalizations.of(context).homeBackToLibraryAction,
           ),
@@ -1045,9 +1085,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   IconData _statusIcon(ProjectStatus status) => switch (status) {
-    ProjectStatus.active => Icons.dashboard_customize_outlined,
-    ProjectStatus.archived => Icons.archive_outlined,
-    ProjectStatus.trashed => Icons.delete_outline,
+    ProjectStatus.active => LucideIcons.layoutGrid,
+    ProjectStatus.archived => LucideIcons.archive,
+    ProjectStatus.trashed => LucideIcons.trash2,
   };
 
   String _emptyTitle(ProjectStatus status) {

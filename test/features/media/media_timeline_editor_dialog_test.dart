@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/media_timeline.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/media/media_timeline_editor_dialog.dart';
 
 import '../../test_app.dart';
@@ -39,7 +40,7 @@ void main() {
       );
       await tester.tap(find.text('Open timeline'));
       await tester.pumpAndSettle();
-      final dialog = tester.getRect(find.byType(Dialog));
+      final dialog = tester.getRect(find.byType(UiDialog).last);
       expect(dialog.left, greaterThanOrEqualTo(0));
       expect(dialog.right, lessThanOrEqualTo(320));
       expect(dialog.top, greaterThanOrEqualTo(0));
@@ -117,6 +118,52 @@ void main() {
     expect(appliedTimeline!.clips, hasLength(1));
     expect(appliedTimeline!.clips.single.startMs, 10000);
     expect(appliedTimeline!.clips.single.endMs, 60000);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('artifact location exposes its full value in a tooltip', (
+    tester,
+  ) async {
+    const artifactLocation =
+        'https://media.example.test/workspaces/workspace-123/projects/project-456/'
+        'artifacts/preview/2026-11-27/rendered-video-preview.webm';
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      testApp(
+        Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => const MediaTimelineEditorDialog(
+                    initialTimeline: MediaTimeline(
+                      sourceDurationMs: 90000,
+                      artifacts: MediaArtifactManifest(
+                        items: [
+                          MediaArtifact(
+                            kind: MediaArtifactKind.preview,
+                            url: artifactLocation,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('Open timeline'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open timeline'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip(artifactLocation), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

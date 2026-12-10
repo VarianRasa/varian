@@ -133,7 +133,7 @@ class DrawingStudioState {
     this.transformMode = StudioTransformMode.free,
     this.transformBounds,
     this.transformRotation = 0.0,
-    this.shapeFillColor = const Color(0x00000000),
+    this.shapeFillColor = const Color(0xFFFFFFFF),
     this.shapeStrokeColor = const Color(0xFF000000),
     this.shapeStrokeWidth = 3.0,
     this.activeFontFamily = 'Roboto',

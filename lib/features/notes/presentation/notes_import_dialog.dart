@@ -1,4 +1,8 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/data/notes_import_service.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 
@@ -81,80 +85,137 @@ class _NotesImportDialogState extends State<NotesImportDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Import notes'),
-      content: SizedBox(
-        width: 520,
-        child: ListView(
-          shrinkWrap: true,
+    final tokens = context.appTokens;
+    return UiDialog(
+      semanticsLabel: 'Import notes',
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 540,
+        maxHeight: 620,
+      ),
+      builder: (context, _) => Padding(
+        padding: AppResponsive.dialogPadding(context),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Destination: ${widget.projectId == null ? 'Private notes' : 'Selected project'}',
+            AppDialogHeader(
+              title: 'Import notes',
+              subtitle:
+                  'Destination: ${widget.projectId == null ? 'Private notes' : 'Selected project'}',
+              icon: shadcn.LucideIcons.arrowUpToLine,
+              onClose: _saving ? null : () => Navigator.of(context).pop(),
             ),
-            const SizedBox(height: 8),
-            for (final note in widget.preview.notes)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(note.sourcePath),
-                      if (note.folderPath != null)
-                        Text('Folder: ${note.folderPath}'),
-                      if (note.duplicateTitle) ...[
-                        Text(
-                          'Title “${note.title}” already exists. Rename or skip.',
-                        ),
-                        if (_skipped.contains(note.newId))
-                          const Text('Will skip this note.')
-                        else
-                          TextField(
-                            key: ValueKey('import-rename-${note.newId}'),
-                            controller: _titles.putIfAbsent(
-                              note.newId,
-                              TextEditingController.new,
+            const SizedBox(height: AppSpacing.md),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final note in widget.preview.notes)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                      child: UiSurface(
+                        color: tokens.panel,
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              note.sourcePath,
+                              style: AppTypography.mono(
+                                context,
+                                color: tokens.textMuted,
+                              ),
                             ),
-                            decoration: const InputDecoration(
-                              labelText: 'New title',
-                            ),
-                          ),
-                        TextButton(
-                          onPressed: () => setState(() {
-                            if (!_skipped.add(note.newId)) {
-                              _skipped.remove(note.newId);
-                            }
-                          }),
-                          child: Text(
-                            _skipped.contains(note.newId)
-                                ? 'Choose rename instead'
-                                : 'Skip',
-                          ),
+                            if (note.folderPath != null) ...[
+                              const SizedBox(height: AppSpacing.xxs),
+                              Text(
+                                'Folder: ${note.folderPath}',
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(color: tokens.textMuted),
+                              ),
+                            ],
+                            const SizedBox(height: AppSpacing.xs),
+                            if (note.duplicateTitle) ...[
+                              Text(
+                                'Title “${note.title}” already exists. Rename or skip.',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: tokens.warning),
+                              ),
+                              const SizedBox(height: AppSpacing.xs),
+                              if (_skipped.contains(note.newId))
+                                Text(
+                                  'Will skip this note.',
+                                  style: AppTypography.bodySmall(
+                                    context,
+                                    color: tokens.textMuted,
+                                  ),
+                                )
+                              else
+                                UiTextField(
+                                  key: ValueKey('import-rename-${note.newId}'),
+                                  controller: _titles.putIfAbsent(
+                                    note.newId,
+                                    TextEditingController.new,
+                                  ),
+                                  label: 'New title',
+                                ),
+                              const SizedBox(height: AppSpacing.xs),
+                              UiButton(
+                                variant: UiButtonVariant.ghost,
+                                size: UiButtonSize.xs,
+                                onPressed: () => setState(() {
+                                  if (!_skipped.add(note.newId)) {
+                                    _skipped.remove(note.newId);
+                                  }
+                                }),
+                                child: Text(
+                                  _skipped.contains(note.newId)
+                                      ? 'Choose rename instead'
+                                      : 'Skip',
+                                ),
+                              ),
+                            ] else
+                              Text(
+                                note.title,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(fontWeight: FontWeight.w500),
+                              ),
+                          ],
                         ),
-                      ] else
-                        Text(note.title),
-                    ],
-                  ),
+                      ),
+                    ),
+                  if (_error != null)
+                    UiAlert(
+                      title: _error!,
+                      icon: shadcn.LucideIcons.circleAlert,
+                      variant: UiAlertVariant.destructive,
+                      liveRegion: true,
+                    ),
+                ],
+              ),
+            ),
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              children: [
+                UiButton(
+                  variant: UiButtonVariant.ghost,
+                  onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
                 ),
-              ),
-            if (_error != null)
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+                UiButton(
+                  onPressed: _saving ? null : _confirm,
+                  child: Text(_saving ? 'Importing…' : 'Import'),
+                ),
+              ],
+            ),
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _confirm,
-          child: Text(_saving ? 'Importing…' : 'Import'),
-        ),
-      ],
     );
   }
 }

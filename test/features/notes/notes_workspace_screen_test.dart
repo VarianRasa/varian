@@ -1,19 +1,32 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:go_router/go_router.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
+import 'package:varian/features/notes/domain/notes_settings.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_note_project_scope.dart';
 import 'package:varian/features/notes/domain/workspace_note_scope_change_job.dart';
 import 'package:varian/features/notes/presentation/notes_graph_screen.dart';
 import 'package:varian/features/notes/presentation/notes_workspace_screen.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_left_sidebar.dart';
+import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/state/notes_preferences_provider.dart';
+import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
+import 'package:varian/features/settings/domain/settings_models.dart';
+import 'package:varian/features/settings/state/settings_controller.dart';
 
 class _Notes extends WorkspaceNotesNotifier {
   _Notes(WorkspaceNotesState initial) : super(null, null) {
@@ -91,6 +104,7 @@ class _OrganizationRepository implements WorkspaceNoteRepository {
   final Map<String, String?> movedFolders = {};
   WorkspaceNoteScopeChangeJob? scopeChangeStatus;
   int scopeChangeRetries = 0;
+  final List<WorkspaceNoteBookmark> bookmarks = [];
 
   @override
   Future<List<WorkspaceNoteFolder>> listFolders({
@@ -257,6 +271,40 @@ class _OrganizationRepository implements WorkspaceNoteRepository {
   }
 
   @override
+  Future<List<WorkspaceNoteBookmark>> listBookmarks({
+    String? expectedAccountId,
+  }) async => bookmarks
+      .where(
+        (bookmark) =>
+            bookmark.noteId == null ||
+            notes.any(
+              (note) => note.id == bookmark.noteId && note.deletedAt == null,
+            ),
+      )
+      .toList(growable: false);
+
+  @override
+  Future<WorkspaceNoteBookmark> setBookmark({
+    required WorkspaceNoteBookmark bookmark,
+    String? expectedAccountId,
+  }) async {
+    if (!bookmark.isValid) {
+      throw ArgumentError.value(bookmark, 'bookmark', 'Invalid bookmark.');
+    }
+    bookmarks.removeWhere((item) => item.identityKey == bookmark.identityKey);
+    bookmarks.add(bookmark);
+    return bookmark;
+  }
+
+  @override
+  Future<void> removeBookmark({
+    required String bookmarkId,
+    String? expectedAccountId,
+  }) async {
+    bookmarks.removeWhere((item) => item.id == bookmarkId);
+  }
+
+  @override
   Future<void> setPinned({
     required String noteId,
     required bool pinned,
@@ -326,6 +374,93 @@ GoRouter _router({String initialLocation = '/notes'}) => GoRouter(
 );
 
 void main() {
+  testWidgets(
+    'hydrates stored sidebar defaults but keeps the current session unchanged',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final repository = SettingsRepository(preferences: preferences);
+      await repository.update<NotesSettings>(
+        scope: SettingsScope.user,
+        subjectId: 'owner-a',
+        fallback: NotesSettings.defaults,
+        codec: const NotesSettingsCodec(),
+        change: (_) => const NotesSettings(
+          startWithLeftSidebarOpen: false,
+          startWithRightSidebarOpen: false,
+        ),
+        setting: 'notes',
+      );
+      final note = _note(id: 'note-a', title: 'First note');
+      final router = _router(initialLocation: '/notes/note-a');
+      addTearDown(router.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          settingsRepositoryProvider.overrideWithValue(repository),
+          authUserProvider.overrideWith(
+            (ref) => Stream.value(
+              User(
+                id: 'owner-a',
+                appMetadata: const {},
+                userMetadata: const {},
+                aud: 'authenticated',
+                createdAt: '2026-10-01T00:00:00Z',
+                isAnonymous: false,
+              ),
+            ),
+          ),
+          workspaceNotesProvider.overrideWith(
+            (ref) => _Notes(
+              WorkspaceNotesState(accountId: 'owner-a', notes: [note]),
+            ),
+          ),
+          workspaceScopedNoteFoldersProvider.overrideWith(
+            (ref, scope) async => const <WorkspaceNoteFolder>[],
+          ),
+          workspacePinnedNotesProvider.overrideWith(
+            (ref, accountId) async => const <WorkspaceNote>[],
+          ),
+          workspaceBookmarksProvider.overrideWith(
+            (ref, accountId) async => const <WorkspaceNoteBookmark>[],
+          ),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await container.read(notesSettingsProvider.notifier).ready;
+      await tester.pumpAndSettle();
+      final settings = container.read(notesSettingsProvider);
+      expect(settings.startWithLeftSidebarOpen, isFalse);
+      expect(settings.startWithRightSidebarOpen, isFalse);
+
+      final workspaceState = container.read(obsidianWorkspaceProvider);
+      expect(workspaceState.leftSidebarOpen, isFalse);
+      expect(workspaceState.rightSidebarOpen, isFalse);
+      expect(find.byKey(const ValueKey('obsidian-left-sidebar')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('obsidian-right-sidebar')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('folder panel shows loading, empty, and error states', (
     tester,
   ) async {
@@ -358,7 +493,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pump();
@@ -419,7 +557,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -488,7 +629,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -571,7 +715,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -656,7 +803,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -665,12 +815,12 @@ void main() {
       find.byKey(const ValueKey('notes-folder-literature')),
       findsOneWidget,
     );
+    expect(find.byTooltip('Research'), findsOneWidget);
+    expect(find.byTooltip('Literature'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('notes-folder-literature')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('workspace-note-note-1')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('notes-all-notes')));
-    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('notes-actions-note-1')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Move to Research'));
@@ -685,13 +835,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('notes-bookmarks')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('workspace-note-note-1')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('notes-all-notes')));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('Folder actions: Research'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Rename'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, 'Studies');
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.enterText(find.byType(UiTextField).last, 'Studies');
+    await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();
     expect(repository.renamedFolders['research'], 'Studies');
 
@@ -710,8 +862,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('notes-new-folder')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, 'Field notes');
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.enterText(find.byType(UiTextField).last, 'Field notes');
+    await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();
     expect(
       repository.folders.any((folder) => folder.name == 'Field notes'),
@@ -728,7 +880,7 @@ void main() {
     await tester.tap(find.text('Delete folder'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Note content will be kept'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.tap(find.text('Delete').last);
     await tester.pumpAndSettle();
     expect(repository.deletedFolders, {'research'});
     expect(repository.notes.single.markdownContent, '# Keep this content');
@@ -746,7 +898,7 @@ void main() {
     final note = _note(
       id: 'note-a',
       title: 'Planning note',
-      markdown: '---\nproject: atlas-roadmap\ntags: [research]\n---\n# Ideas',
+      markdown: '---\nproject: atlas-roadmap\ntags: [Research]\n---\n# Ideas',
     );
     final otherNote = _note(
       id: 'note-b',
@@ -767,13 +919,20 @@ void main() {
             ),
           ),
         ],
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
 
     expect(find.text('Planning note'), findsOneWidget);
-    expect(find.text('#research'), findsOneWidget);
+    expect(find.text('#Research'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('notes-bookmark-search-action')),
+      findsNothing,
+    );
     await tester.enterText(
       find.byKey(const ValueKey('notes-workspace-search')),
       'atlas-roadmap',
@@ -781,13 +940,37 @@ void main() {
     await tester.pump();
     expect(find.text('Planning note'), findsOneWidget);
     expect(find.text('Other note'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('notes-bookmark-search-action')),
+      findsOneWidget,
+    );
 
     await tester.enterText(
       find.byKey(const ValueKey('notes-workspace-search')),
       '',
     );
     await tester.pump();
-    await tester.tap(find.text('#research'));
+    await tester.tap(find.text('#Research'));
+    await tester.pump();
+    expect(find.text('Planning note'), findsOneWidget);
+    expect(find.text('Other note'), findsNothing);
+
+    final bookmark = WorkspaceNoteBookmark(
+      id: 'saved-search-id',
+      type: WorkspaceNoteBookmarkType.search,
+      label: 'atlas-roadmap',
+      searchQuery: 'file:planning tag:Research [project:atlas-roadmap]',
+    );
+    final sidebar = tester.widget<ObsidianLeftSidebar>(
+      find.byType(ObsidianLeftSidebar),
+    );
+    sidebar.onRestoreSearchBookmark(bookmark);
+    await tester.pump();
+    expect(find.text('Search… (path: file: tag: [property])'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('notes-workspace-search')),
+      'file:planning tag:Research [project:atlas-roadmap]',
+    );
     await tester.pump();
     expect(find.text('Planning note'), findsOneWidget);
     expect(find.text('Other note'), findsNothing);
@@ -821,7 +1004,10 @@ void main() {
                 _Notes(WorkspaceNotesState(accountId: 'owner-a', notes: notes)),
           ),
         ],
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -833,7 +1019,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.byTooltip('Export notes'), findsOneWidget);
-    expect(find.text('All notes'), findsNWidgets(2));
+    expect(find.text('All notes'), findsWidgets);
     expect(find.byKey(const ValueKey('workspace-note-note-6')), findsOneWidget);
     expect(find.byKey(const ValueKey('workspace-note-note-2')), findsOneWidget);
     expect(find.byKey(const ValueKey('workspace-note-note-1')), findsOneWidget);
@@ -854,7 +1040,8 @@ void main() {
       id: targetId,
       title: 'Target note',
       markdown:
-          '---\nstatus: active\ntags: [research]\n---\n# Main idea\n## Detail',
+          '---\nstatus: active\ntags: [research]\n---\n# Main idea\n## Detail\n'
+          '[[Source note]]<!--varian-note-id:$sourceId-->',
     );
     final source = _note(
       id: sourceId,
@@ -874,21 +1061,260 @@ void main() {
               ),
             ),
           ),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
         ],
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Backlinks (1)'), findsOneWidget);
+    expect(find.text('Linked mentions (1)'), findsOneWidget);
+    expect(find.text('Unlinked mentions (0)'), findsOneWidget);
     expect(find.text('Source note'), findsWidgets);
-    expect(find.text('Properties'), findsOneWidget);
+    expect(find.text('Outgoing links (0)'), findsNothing);
+    final outgoingTab = find.byKey(
+      const ValueKey('obsidian-right-tab-outgoing'),
+    );
+    await tester.tap(outgoingTab);
+    await tester.pumpAndSettle();
+    expect(find.text('Outgoing links (1)'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('obsidian-outgoing-$sourceId')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-tags')));
+    await tester.pumpAndSettle();
+    expect(find.text('Properties'), findsWidgets);
+    await tester.tap(outgoingTab);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('obsidian-outgoing-$sourceId')));
+    await tester.pumpAndSettle();
+    expect(find.text('Target note'), findsWidgets);
+    expect(find.text('Source note'), findsWidgets);
+    expect(find.text('Outgoing links (1)'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('obsidian-outgoing-$targetId')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-tab-$targetId')));
+    await tester.pumpAndSettle();
+    expect(find.text('Target note'), findsWidgets);
+    await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-tags')));
+    await tester.pumpAndSettle();
+    expect(find.text('Properties'), findsWidgets);
     expect(find.text('status'), findsOneWidget);
-    expect(find.text('active'), findsOneWidget);
+    expect(find.text('active'), findsWidgets);
     expect(find.text('research'), findsWidgets);
-    expect(find.text('Outline'), findsOneWidget);
-    expect(find.text('Main idea'), findsNWidgets(2));
-    expect(find.text('Detail'), findsNWidgets(2));
+    await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-outline')));
+    await tester.pumpAndSettle();
+    expect(find.text('Main idea'), findsWidgets);
+    expect(find.text('Detail'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<GoRouter> pumpObsidian(
+    WidgetTester tester, {
+    required String initialLocation,
+  }) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final noteA = _note(id: 'note-a', title: 'Alpha note');
+    final noteB = _note(id: 'note-b', title: 'Beta note');
+    final router = _router(initialLocation: initialLocation);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workspaceNotesProvider.overrideWith(
+            (ref) => _Notes(
+              WorkspaceNotesState(accountId: 'owner-a', notes: [noteA, noteB]),
+            ),
+          ),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return router;
+  }
+
+  testWidgets('Obsidian tabs, history, and close work', (tester) async {
+    final router = await pumpObsidian(tester, initialLocation: '/notes/note-a');
+    expect(find.byKey(const ValueKey('obsidian-tab-note-a')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-quick-switcher-btn')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('obsidian-quick-switcher-input')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('quick-switcher-note-note-b')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
+    expect(find.byKey(const ValueKey('obsidian-tab-note-b')), findsOneWidget);
+    expect(find.byKey(const ValueKey('obsidian-tab-note-a')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-history-back')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-a');
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-history-forward')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-close-tab-note-b')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('obsidian-tab-note-b')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Obsidian keyboard shortcuts open switcher and palette', (
+    tester,
+  ) async {
+    await pumpObsidian(tester, initialLocation: '/notes/note-a');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('obsidian-quick-switcher-input')),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('obsidian-command-palette-input')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('command palette lists pane, tab, and settings commands', (
+    tester,
+  ) async {
+    await pumpObsidian(tester, initialLocation: '/notes/note-a');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    // Palette rows build lazily in a ListView; filter by a word from each
+    // label so the expected row is built.
+    const queriesById = {
+      'close-tab': 'Close current tab',
+      'view-editing': 'Editing view',
+      'go-back': 'Go back in tab history',
+      'go-forward': 'Go forward in tab history',
+      'open-files': 'File Explorer pane',
+      'open-search': 'Search pane',
+      'open-bookmarks': 'Bookmarks pane',
+      'open-outgoing': 'Outgoing links pane',
+      'bookmark-heading': 'Bookmark heading under cursor',
+      'open-backlinks': 'Backlinks pane',
+      'open-outline': 'Outline pane',
+      'open-tags': 'Tags & Properties pane',
+      'new-folder': 'Create new folder',
+      'toggle-sort': 'Toggle note sort order',
+      'collapse-all-folders': 'Collapse all folders',
+      'open-settings': 'Open Settings',
+    };
+    for (final entry in queriesById.entries) {
+      await tester.enterText(
+        find.byKey(const ValueKey('obsidian-command-palette-input')),
+        entry.value,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(ValueKey('command-palette-${entry.key}')),
+        findsOneWidget,
+        reason: entry.key,
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Ctrl+Tab cycles tabs and Ctrl+W closes the active tab', (
+    tester,
+  ) async {
+    final router = await pumpObsidian(tester, initialLocation: '/notes/note-a');
+
+    // Open note-b in a second tab via the quick switcher.
+    await tester.tap(find.byKey(const ValueKey('obsidian-quick-switcher-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('quick-switcher-note-note-b')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-a');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyW);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('obsidian-tab-note-a')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('command palette fuzzy-matches subsequence queries', (
+    tester,
+  ) async {
+    await pumpObsidian(tester, initialLocation: '/notes/note-a');
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('obsidian-command-palette-input')),
+      'hdleft',
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('command-palette-toggle-left')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Obsidian toggles between editing and reading', (tester) async {
+    await pumpObsidian(tester, initialLocation: '/notes/note-a');
+    expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
+    expect(find.byKey(const ValueKey('note-markdown-preview')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('note-source-preview-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('note-markdown-preview')), findsOneWidget);
+    expect(find.byKey(const ValueKey('note-markdown-editor')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('note-source-preview-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -911,7 +1337,10 @@ void main() {
             ),
           ),
         ],
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -932,7 +1361,8 @@ void main() {
     await tester.tap(find.byTooltip('More Notes actions'));
     await tester.pumpAndSettle();
     expect(find.text('Manage templates'), findsOneWidget);
-    expect(find.text('Offline recovery'), findsOneWidget);
+    expect(find.text('Notes Canvas'), findsOneWidget);
+    expect(find.text('Offline recovery'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -990,7 +1420,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -1062,7 +1495,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -1119,7 +1555,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -1157,7 +1596,10 @@ void main() {
                 _Notes(WorkspaceNotesState(accountId: 'owner-a', notes: notes)),
           ),
         ],
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -1212,7 +1654,10 @@ void main() {
                 _Notes(WorkspaceNotesState(accountId: 'owner-a', notes: notes)),
           ),
         ],
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.pumpAndSettle();

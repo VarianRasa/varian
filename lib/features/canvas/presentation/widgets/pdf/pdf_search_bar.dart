@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:varian/app/theme.dart';
@@ -115,7 +116,7 @@ class _PdfSearchBarState extends State<PdfSearchBar> {
                 .toDouble();
             return Row(
               children: [
-                Icon(Icons.search, size: 18, color: tokens.textMuted),
+                Icon(LucideIcons.search, size: 18, color: tokens.textMuted),
                 const SizedBox(width: AppSpacing.sm),
                 SizedBox(
                   width: fieldWidth,
@@ -184,18 +185,18 @@ class _PdfSearchBarState extends State<PdfSearchBar> {
                           child: const Text('Aa'),
                         ),
                         UiIconButton(
-                          icon: Icons.keyboard_arrow_up,
+                          icon: LucideIcons.chevronUp,
                           tooltip: 'Previous Match (Shift+Enter)',
                           onPressed: totalMatches > 0 ? _goToPrev : null,
                         ),
                         UiIconButton(
-                          icon: Icons.keyboard_arrow_down,
+                          icon: LucideIcons.chevronDown,
                           tooltip: 'Next Match (Enter)',
                           onPressed: totalMatches > 0 ? _goToNext : null,
                         ),
                         const SizedBox(width: AppSpacing.xs),
                         UiIconButton(
-                          icon: Icons.close,
+                          icon: LucideIcons.x,
                           tooltip: 'Close Search (Esc)',
                           onPressed: widget.onClose,
                         ),

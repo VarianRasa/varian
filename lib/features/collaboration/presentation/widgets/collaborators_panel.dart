@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -449,8 +450,8 @@ class CollaboratorsPanel extends ConsumerWidget {
                                 icon:
                                     collaboration.syncStatus ==
                                         CollaborationSyncStatus.conflicted
-                                    ? Icons.warning_amber_outlined
-                                    : Icons.cloud_outlined,
+                                    ? shadcn.LucideIcons.triangleAlert
+                                    : shadcn.LucideIcons.cloud,
                                 variant: switch (collaboration.syncStatus) {
                                   CollaborationSyncStatus.failed =>
                                     UiAlertVariant.destructive,
@@ -564,16 +565,20 @@ class CollaboratorsPanel extends ConsumerWidget {
                               ),
                               Text(
                                 'Local edits are still on this device. Remote edits came from another collaborator. Choose which value to keep, or merge them before retrying sync.',
-                                style: Theme.of(
+                                style: AppTypography.bodySmall(
                                   context,
-                                ).textTheme.bodySmall!.copyWith(fontSize: 11),
+                                  color: tokens.text,
+                                ),
                               ),
                               const SizedBox(height: AppSpacing.sm),
                               for (final conflict
                                   in collaboration.conflicts) ...[
                                 Text(
                                   conflict.description,
-                                  style: const TextStyle(fontSize: 11),
+                                  style: AppTypography.bodySmall(
+                                    context,
+                                    color: tokens.text,
+                                  ),
                                 ),
                                 const SizedBox(
                                   height: AppSpacing.xs + AppSpacing.xxs,
@@ -617,7 +622,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                           padding: const EdgeInsets.all(AppSpacing.md),
                           child: Row(
                             children: [
-                              const Icon(Icons.visibility_outlined, size: 18),
+                              const Icon(shadcn.LucideIcons.eye, size: 18),
                               const SizedBox(width: AppSpacing.sm),
                               Expanded(
                                 child: Text(
@@ -626,7 +631,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                                 ),
                               ),
                               UiIconButton(
-                                icon: Icons.check,
+                                icon: shadcn.LucideIcons.check,
                                 tooltip: 'Approve follow',
                                 onPressed: () => _respondToFollow(
                                   context,
@@ -636,7 +641,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                                 ),
                               ),
                               UiIconButton(
-                                icon: Icons.close,
+                                icon: shadcn.LucideIcons.x,
                                 tooltip: 'Reject follow',
                                 onPressed: () => _respondToFollow(
                                   context,
@@ -661,7 +666,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                           ),
                           child: Row(
                             children: [
-                              const Icon(Icons.visibility_outlined, size: 16),
+                              const Icon(shadcn.LucideIcons.eye, size: 16),
                               const SizedBox(width: AppSpacing.sm),
                               Expanded(
                                 child: Text(
@@ -695,7 +700,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                           padding: const EdgeInsets.all(AppSpacing.md),
                           child: Row(
                             children: [
-                              const Icon(Icons.screen_share_outlined, size: 18),
+                              const Icon(shadcn.LucideIcons.copy, size: 18),
                               const SizedBox(width: AppSpacing.sm),
                               Expanded(
                                 child: Text(
@@ -704,7 +709,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                                 ),
                               ),
                               UiIconButton(
-                                icon: Icons.check,
+                                icon: shadcn.LucideIcons.check,
                                 tooltip: 'Allow screen tracking',
                                 onPressed: () => _respondToScreenShare(
                                   context,
@@ -714,7 +719,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                                 ),
                               ),
                               UiIconButton(
-                                icon: Icons.close,
+                                icon: shadcn.LucideIcons.x,
                                 tooltip: 'Reject screen tracking',
                                 onPressed: () => _respondToScreenShare(
                                   context,
@@ -750,10 +755,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                             children: [
                               Row(
                                 children: [
-                                  const Icon(
-                                    Icons.screen_share_outlined,
-                                    size: 16,
-                                  ),
+                                  const Icon(shadcn.LucideIcons.copy, size: 16),
                                   const SizedBox(width: AppSpacing.sm),
                                   Expanded(
                                     child: Text(
@@ -889,13 +891,17 @@ class CollaboratorsPanel extends ConsumerWidget {
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.start,
                                               children: [
-                                                Text(
-                                                  _displayName(member),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w700,
+                                                Tooltip(
+                                                  message: _displayName(member),
+                                                  child: Text(
+                                                    _displayName(member),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
                                                   ),
                                                 ),
                                                 const SizedBox(
@@ -921,7 +927,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                                         if (isSelf)
                                           UiIconButton(
                                             tooltip: 'Edit display name',
-                                            icon: Icons.edit_outlined,
+                                            icon: shadcn.LucideIcons.pencil,
                                             onPressed: () => _editDisplayName(
                                               context,
                                               ref,
@@ -968,7 +974,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                                         if (canManage)
                                           UiIconButton(
                                             tooltip: 'Remove member',
-                                            icon: Icons.person_remove_outlined,
+                                            icon: shadcn.LucideIcons.userMinus,
                                             onPressed: () => _removeMember(
                                               context,
                                               ref,
@@ -985,8 +991,8 @@ class CollaboratorsPanel extends ConsumerWidget {
                                             icon:
                                                 collaboration.followingUserId ==
                                                     member.userId
-                                                ? Icons.visibility_off_outlined
-                                                : Icons.visibility_outlined,
+                                                ? shadcn.LucideIcons.eyeOff
+                                                : shadcn.LucideIcons.eye,
                                             onPressed: () =>
                                                 collaboration.followingUserId ==
                                                     member.userId
@@ -1006,7 +1012,7 @@ class CollaboratorsPanel extends ConsumerWidget {
                                         if (!isSelf && member.online)
                                           UiIconButton(
                                             tooltip: 'Request screen tracking',
-                                            icon: Icons.screen_share_outlined,
+                                            icon: shadcn.LucideIcons.copy,
                                             onPressed: () =>
                                                 _requestScreenShare(
                                                   context,

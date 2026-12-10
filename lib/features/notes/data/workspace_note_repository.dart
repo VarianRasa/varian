@@ -5,10 +5,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:varian/data/remote/supabase_service.dart';
+import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_note_project_scope.dart';
 import 'package:varian/features/notes/data/notes_import_service.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
 import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/domain/workspace_note_version.dart';
@@ -18,6 +21,17 @@ import 'package:varian/features/notes/domain/workspace_notes_index.dart';
 final workspaceNoteRepositoryProvider = Provider<WorkspaceNoteRepository>((
   ref,
 ) {
+  if (ref.watch(notesLocalOnlyModeProvider)) {
+    return LocalNotesVaultRepository(
+      resolveAccountId: () {
+        final user =
+            ref.read(authUserProvider).asData?.value ??
+            ref.read(supabaseClientProvider)?.auth.currentSession?.user ??
+            ref.read(supabaseClientProvider)?.auth.currentUser;
+        return localNotesAccountIdForUser(user);
+      },
+    );
+  }
   final client = ref.watch(supabaseClientProvider);
   if (client == null) throw StateError('Notes require a configured account.');
   return WorkspaceNoteRepository(client);
@@ -60,10 +74,17 @@ class WorkspaceNoteRepository {
 
   static const _columns =
       'id, owner_user_id, title, markdown_content, created_at, updated_at, revision, deleted_at, project_id, folder_id, created_by, daily_note_date';
+  // List surfaces (library, trash, pins) render title, timestamps, scope,
+  // and a locally derived excerpt only. Bodies are fetched on open via
+  // `get`, so list queries must not transfer every note's markdown.
+  static const _summaryColumns =
+      'id, owner_user_id, title, created_at, updated_at, revision, deleted_at, project_id, folder_id, created_by, daily_note_date';
   static const _folderColumns =
       'id, owner_user_id, project_id, parent_folder_id, name, sort_order, created_at, updated_at';
   static const _templateColumns =
       'id, owner_user_id, created_by, project_id, title, markdown_content, revision, created_at, updated_at';
+  static const _bookmarkColumns =
+      'id, note_id, bookmark_type, fragment, block_id, label, search_query, created_at';
   final SupabaseClient _client;
 
   String _requireAccount(String? expectedAccountId) {
@@ -83,12 +104,12 @@ class WorkspaceNoteRepository {
     final accountId = _requireAccount(expectedAccountId);
     final rows = await _client
         .from('workspace_notes')
-        .select(_columns)
+        .select(_summaryColumns)
         .isFilter('deleted_at', null)
         .order('updated_at', ascending: false);
     _requireAccount(accountId);
     return rows
-        .map((row) => WorkspaceNote.fromJson(row))
+        .map((row) => WorkspaceNote.fromSummaryJson(row))
         .toList(growable: false);
   }
 
@@ -106,12 +127,12 @@ class WorkspaceNoteRepository {
     final accountId = _requireAccount(expectedAccountId);
     final rows = await _client
         .from('workspace_notes')
-        .select(_columns)
+        .select(_summaryColumns)
         .not('deleted_at', 'is', null)
         .order('deleted_at', ascending: false);
     _requireAccount(accountId);
     return rows
-        .map((row) => WorkspaceNote.fromJson(row))
+        .map((row) => WorkspaceNote.fromSummaryJson(row))
         .toList(growable: false);
   }
 
@@ -1003,17 +1024,108 @@ class WorkspaceNoteRepository {
     final accountId = _requireAccount(expectedAccountId);
     final rows = await _client
         .from('workspace_note_preferences')
-        .select('note:workspace_notes($_columns)')
+        .select('note:workspace_notes($_summaryColumns)')
         .eq('user_id', accountId);
     _requireAccount(accountId);
     return rows
         .map(
-          (row) => WorkspaceNote.fromJson(
+          (row) => WorkspaceNote.fromSummaryJson(
             Map<String, dynamic>.from(row['note'] as Map),
           ),
         )
         .toList(growable: false);
   }
+
+  Future<List<WorkspaceNoteBookmark>> listBookmarks({
+    String? expectedAccountId,
+  }) async {
+    final accountId = _requireAccount(expectedAccountId);
+    final rows = await _client
+        .from('workspace_note_bookmarks')
+        .select(_bookmarkColumns)
+        .eq('user_id', accountId)
+        .order('created_at', ascending: true);
+    _requireAccount(accountId);
+    return rows
+        .map((row) => _bookmarkFromRow(row))
+        .whereType<WorkspaceNoteBookmark>()
+        .toList(growable: false);
+  }
+
+  Future<WorkspaceNoteBookmark> setBookmark({
+    required WorkspaceNoteBookmark bookmark,
+    String? expectedAccountId,
+  }) async {
+    final accountId = _requireAccount(expectedAccountId);
+    if (!bookmark.isValid) {
+      throw ArgumentError.value(bookmark, 'bookmark', 'Invalid bookmark.');
+    }
+    final noteId = bookmark.noteId;
+    if (noteId != null) {
+      final note = await _client
+          .from('workspace_notes')
+          .select('id')
+          .eq('id', noteId)
+          .isFilter('deleted_at', null)
+          .maybeSingle();
+      _requireAccount(accountId);
+      if (note == null) throw StateError('The bookmarked note is unavailable.');
+    }
+    final row = await _client
+        .from('workspace_note_bookmarks')
+        .upsert({
+          'id': bookmark.id,
+          'user_id': accountId,
+          'note_id': noteId,
+          'bookmark_type': bookmark.type.name,
+          'fragment': bookmark.type == WorkspaceNoteBookmarkType.heading
+              ? bookmark.fragment
+              : null,
+          'block_id': bookmark.type == WorkspaceNoteBookmarkType.block
+              ? bookmark.blockId
+              : null,
+          'label': bookmark.label,
+          'search_query': bookmark.type == WorkspaceNoteBookmarkType.search
+              ? bookmark.searchQuery
+              : null,
+          'identity_key': bookmark.identityKey,
+          if (bookmark.createdAt != null)
+            'created_at': bookmark.createdAt!.toUtc().toIso8601String(),
+        }, onConflict: 'user_id,identity_key')
+        .select(_bookmarkColumns)
+        .single();
+    _requireAccount(accountId);
+    final stored = _bookmarkFromRow(row);
+    if (stored == null || stored.identityKey != bookmark.identityKey) {
+      throw StateError('The bookmark could not be saved.');
+    }
+    return stored;
+  }
+
+  Future<void> removeBookmark({
+    required String bookmarkId,
+    String? expectedAccountId,
+  }) async {
+    final accountId = _requireAccount(expectedAccountId);
+    await _client
+        .from('workspace_note_bookmarks')
+        .delete()
+        .eq('user_id', accountId)
+        .eq('id', bookmarkId);
+    _requireAccount(accountId);
+  }
+
+  WorkspaceNoteBookmark? _bookmarkFromRow(Map<String, dynamic> row) =>
+      WorkspaceNoteBookmark.tryFromJson({
+        'id': row['id'],
+        'type': row['bookmark_type'],
+        'noteId': row['note_id'],
+        'fragment': row['fragment'],
+        'blockId': row['block_id'],
+        'label': row['label'],
+        'searchQuery': row['search_query'],
+        'createdAt': row['created_at'],
+      });
 
   Future<String?> setNoteProject({
     required String noteId,

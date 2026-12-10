@@ -72,9 +72,9 @@ function response(
     "cache-control": "no-store",
     ...extra,
   });
-  if (allowCors) {
-    headers.set("access-control-allow-origin", origin ?? "*");
-    if (origin !== null && origin !== "*") headers.set("vary", "Origin");
+  if (allowCors && origin !== null) {
+    headers.set("access-control-allow-origin", origin);
+    headers.set("vary", "Origin");
   }
   headers.set("access-control-allow-methods", "GET, OPTIONS");
   headers.set(

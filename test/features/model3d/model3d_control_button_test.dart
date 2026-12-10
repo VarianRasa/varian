@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,7 +23,7 @@ void main() {
                 height: 44,
                 child: Model3DControlButton(
                   key: const ValueKey('model3d-control-orbit-left'),
-                  icon: Icons.rotate_left,
+                  icon: LucideIcons.rotateCcw,
                   tooltip: 'Orbit left',
                   onPressed: () => activations++,
                 ),
@@ -47,7 +48,7 @@ void main() {
     );
     final icon = find.descendant(
       of: control,
-      matching: find.byIcon(Icons.rotate_left),
+      matching: find.byIcon(LucideIcons.rotateCcw),
     );
     expect(tester.getSize(icon), const Size(14, 14));
     await tester.tapAt(tester.getRect(button).bottomRight - const Offset(2, 2));

@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:varian/app/localization/app_localizations.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_project_scope.dart';
@@ -172,52 +176,82 @@ class _WorkspaceNoteScopeChangeDialogState
   @override
   Widget build(BuildContext context) {
     final copy = CreativeStudioLocalizations.of(context);
-    return AlertDialog(
-      title: Text(copy.notesMoveScopeTitle),
-      content: SizedBox(
-        width: 440,
-        child: _checkingStatus
-            ? const Center(child: CircularProgressIndicator())
-            : _job != null
-            ? _statusContent(copy, _job!)
-            : _error != null
-            ? _statusError(copy)
-            : _scopePicker(copy),
+    final actions = _checkingStatus
+        ? [
+            UiButton(
+              variant: UiButtonVariant.ghost,
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(copy.close),
+            ),
+          ]
+        : _job != null
+        ? _statusActions(copy, _job!)
+        : _error != null
+        ? [
+            UiButton(
+              variant: UiButtonVariant.ghost,
+              onPressed: _working ? null : _loadExistingStatus,
+              child: Text(copy.notesScopeChangeRefresh),
+            ),
+            UiButton(
+              variant: UiButtonVariant.outline,
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(copy.close),
+            ),
+          ]
+        : [
+            UiButton(
+              variant: UiButtonVariant.ghost,
+              onPressed: _working ? null : () => Navigator.of(context).pop(),
+              child: Text(copy.cancel),
+            ),
+            UiButton(
+              onPressed:
+                  _working || _selectedScope.projectId == widget.note.projectId
+                  ? null
+                  : _moveNote,
+              child: Text(copy.notesScopeChangeConfirm),
+            ),
+          ];
+    return UiDialog(
+      semanticsLabel: copy.notesMoveScopeTitle,
+      constraints: AppResponsive.dialogConstraints(context, maxWidth: 460),
+      builder: (context, _) => Padding(
+        padding: AppResponsive.dialogPadding(context),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AppDialogHeader(
+              title: copy.notesMoveScopeTitle,
+              icon: shadcn.LucideIcons.folder,
+              onClose: _working ? null : () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Flexible(
+              child: _checkingStatus
+                  ? const SizedBox(
+                      height: 96,
+                      child: Center(child: UiLoadingState()),
+                    )
+                  : _job != null
+                  ? _statusContent(copy, _job!)
+                  : _error != null
+                  ? _statusError(copy)
+                  : _scopePicker(copy),
+            ),
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.sm,
+              children: actions,
+            ),
+          ],
+        ),
       ),
-      actions: _checkingStatus
-          ? [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: Text(copy.close),
-              ),
-            ]
-          : _job != null
-          ? _statusActions(copy, _job!)
-          : _error != null
-          ? [
-              TextButton(
-                onPressed: _working ? null : _loadExistingStatus,
-                child: Text(copy.notesScopeChangeRefresh),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: Text(copy.close),
-              ),
-            ]
-          : [
-              TextButton(
-                onPressed: _working ? null : () => Navigator.of(context).pop(),
-                child: Text(copy.cancel),
-              ),
-              FilledButton(
-                onPressed:
-                    _working ||
-                        _selectedScope.projectId == widget.note.projectId
-                    ? null
-                    : _moveNote,
-                child: Text(copy.notesScopeChangeConfirm),
-              ),
-            ],
     );
   }
 
@@ -235,7 +269,7 @@ class _WorkspaceNoteScopeChangeDialogState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(copy.notesMoveScopeDescription(widget.note.title)),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.lg),
             RadioListTile<_NoteScopeOption>(
               key: const ValueKey('notes-scope-target-private'),
               value: const _NoteScopeOption.private(),
@@ -250,7 +284,7 @@ class _WorkspaceNoteScopeChangeDialogState
                 contentPadding: EdgeInsets.zero,
               ),
             if (_error != null) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: AppSpacing.md),
               Text(
                 _error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -273,14 +307,14 @@ class _WorkspaceNoteScopeChangeDialogState
         copy.notesScopeChangeStatusLabel(job.status.name),
         style: Theme.of(context).textTheme.titleSmall,
       ),
-      const SizedBox(height: 8),
+      const SizedBox(height: AppSpacing.md),
       Text(copy.notesScopeChangeStatusMessage(job.status.name)),
       if (job.attemptCount > 0) ...[
-        const SizedBox(height: 8),
+        const SizedBox(height: AppSpacing.md),
         Text(copy.notesScopeChangeAttempts(job.attemptCount)),
       ],
       if (_error != null) ...[
-        const SizedBox(height: 8),
+        const SizedBox(height: AppSpacing.md),
         Text(
           _error!,
           style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -298,16 +332,18 @@ class _WorkspaceNoteScopeChangeDialogState
     CreativeStudioLocalizations copy,
     WorkspaceNoteScopeChangeJob job,
   ) => [
-    TextButton(
+    UiButton(
+      variant: UiButtonVariant.ghost,
       onPressed: _working ? null : () => _refreshStatus(),
       child: Text(copy.notesScopeChangeRefresh),
     ),
     if (job.status == WorkspaceNoteScopeChangeStatus.failed)
-      FilledButton(
+      UiButton(
         onPressed: _working ? null : _retry,
         child: Text(copy.notesScopeChangeRetry),
       ),
-    TextButton(
+    UiButton(
+      variant: UiButtonVariant.outline,
       onPressed: _working ? null : () => Navigator.of(context).pop(),
       child: Text(copy.close),
     ),

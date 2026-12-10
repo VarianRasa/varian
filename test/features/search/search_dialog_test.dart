@@ -56,21 +56,22 @@ void main() {
 
     await tester.tap(find.text('Open search'));
     await tester.pumpAndSettle();
+    // Dialog semantics label + field label share the same text (2 nodes).
     expect(
       find.bySemanticsLabel('Search canvas objects and projects'),
-      findsOneWidget,
+      findsNWidgets(2),
     );
     expect(
-      tester.getSize(find.byType(Dialog).last).height,
+      tester.getSize(find.byType(UiDialog).last.last).height,
       lessThanOrEqualTo(420),
     );
-    final dialogRect = tester.getRect(find.byType(Dialog).last);
+    final dialogRect = tester.getRect(find.byType(UiDialog).last.last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(360));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
     expect(dialogRect.bottom, lessThanOrEqualTo(420));
     for (final action in [
-      find.byType(TextFormField),
+      find.byType(UiTextField),
       find.byTooltip('Close search'),
     ]) {
       final rect = tester.getRect(action);
@@ -80,7 +81,7 @@ void main() {
       expect(rect.bottom, lessThanOrEqualTo(420));
     }
 
-    await tester.enterText(find.byType(TextFormField), 'Needle');
+    await tester.enterText(find.byType(UiTextField), 'Needle');
     await tester.pumpAndSettle();
     final result = find.text('Needle note');
     expect(result, findsOneWidget);
@@ -124,20 +125,15 @@ void main() {
     await tester.pumpAndSettle();
 
     const keyboardTop = 420.0;
-    final dialogSurface = find.descendant(
-      of: find.byType(Dialog).last,
-      matching: find.byWidgetPredicate(
-        (widget) => widget is Material && widget.shape != null,
-      ),
-    );
-    final dialog = tester.getRect(dialogSurface);
+    // UiDialog renders a shadcn SurfaceCard (no Material shape surface);
+    // measure the UiDialog itself as the dialog bounds.
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(0));
     expect(dialog.right, lessThanOrEqualTo(360));
     expect(dialog.top, greaterThanOrEqualTo(0));
     expect(dialog.bottom, lessThanOrEqualTo(keyboardTop));
-    expect(find.byType(SingleChildScrollView), findsOneWidget);
     for (final control in [
-      find.byType(TextFormField),
+      find.byType(UiTextField),
       find.byTooltip('Close search'),
     ]) {
       final rect = tester.getRect(control);
@@ -146,6 +142,64 @@ void main() {
       expect(rect.top, greaterThanOrEqualTo(dialog.top));
       expect(rect.bottom, lessThanOrEqualTo(keyboardTop));
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('long canvas result labels reflow at large text scales', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final longTitle = List<String>.filled(8, 'Needle canvas object').join(' ');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          documentNodesProvider.overrideWith(
+            (ref) => DocumentNodesNotifier(
+              ref,
+              initialNodes: [
+                CanvasNode(
+                  id: 'long-label',
+                  type: NodeType.stickyNote,
+                  x: 0,
+                  y: 0,
+                  width: 120,
+                  height: 80,
+                  payload: StickyNotePayload(text: longTitle),
+                ),
+              ],
+            ),
+          ),
+        ],
+        child: testApp(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showUiDialog<void>(
+                context: context,
+                builder: (dialogContext) => MediaQuery(
+                  data: MediaQuery.of(
+                    dialogContext,
+                  ).copyWith(textScaler: TextScaler.linear(2)),
+                  child: const SearchDialog(),
+                ),
+              ),
+              child: const Text('Open search'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(UiTextField), 'Needle');
+    await tester.pumpAndSettle();
+
+    final result = find.text(longTitle);
+    expect(result, findsOneWidget);
+    expect(tester.getSize(result).height, greaterThan(48));
     expect(tester.takeException(), isNull);
   });
 }

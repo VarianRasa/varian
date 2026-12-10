@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
@@ -44,20 +45,11 @@ class _PresentationTimelineDialogState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Storyboard timeline',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close storyboard timeline',
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'Storyboard timeline',
+                icon: shadcn.LucideIcons.chartColumn,
+                closeTooltip: 'Close storyboard timeline',
+                onClose: () => Navigator.of(dialogContext).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
               Flexible(
@@ -81,26 +73,41 @@ class _PresentationTimelineDialogState
                               horizontal: AppSpacing.sm,
                               vertical: AppSpacing.xs,
                             ),
-                            child: Material(
-                              type: MaterialType.transparency,
-                              child: ListTile(
-                                leading: Icon(
-                                  Icons.drag_handle,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  shadcn.LucideIcons.menu,
+                                  size: AppIconSize.regular,
                                   color: tokens.textMuted,
                                 ),
-                                title: Text(
-                                  shot.title,
-                                  style: TextStyle(color: tokens.text),
+                                const SizedBox(width: AppSpacing.md),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        shot.title,
+                                        style: TextStyle(color: tokens.text),
+                                      ),
+                                      Text(
+                                        '${shot.frameId} · ${shot.duration.inSeconds}s · ${shot.status.name}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(color: tokens.textMuted),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                subtitle: Text(
-                                  '${shot.frameId} · ${shot.duration.inSeconds}s · ${shot.status.name}',
-                                  style: TextStyle(color: tokens.textMuted),
-                                ),
-                                trailing: Icon(
-                                  Icons.chevron_right,
+                                const SizedBox(width: AppSpacing.sm),
+                                Icon(
+                                  shadcn.LucideIcons.chevronRight,
+                                  size: AppIconSize.regular,
                                   color: tokens.textMuted,
                                 ),
-                              ),
+                              ],
                             ),
                           );
                         },
@@ -124,7 +131,7 @@ class _PresentationTimelineDialogState
                         tracks: widget.initialTimeline.tracks,
                       ),
                     ),
-                    prefix: const Icon(Icons.check, size: 16),
+                    prefix: const Icon(shadcn.LucideIcons.check, size: 16),
                     child: const Text('Apply order'),
                   ),
                 ],

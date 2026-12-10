@@ -8,8 +8,8 @@ create table if not exists public.workspace_note_key_envelopes (
   updated_at timestamptz not null default now()
 );
 alter table public.workspace_note_key_envelopes enable row level security;
-create policy workspace_note_key_envelopes_owner_select on public.workspace_note_key_envelopes for select to authenticated using (owner_user_id = auth.uid());
-create policy workspace_note_key_envelopes_owner_insert on public.workspace_note_key_envelopes for insert to authenticated with check (owner_user_id = auth.uid());
-create policy workspace_note_key_envelopes_owner_update on public.workspace_note_key_envelopes for update to authenticated using (owner_user_id = auth.uid()) with check (owner_user_id = auth.uid());
+create policy workspace_note_key_envelopes_owner_select on public.workspace_note_key_envelopes for select to authenticated using (public.is_non_anonymous_user() and owner_user_id = auth.uid());
+create policy workspace_note_key_envelopes_owner_insert on public.workspace_note_key_envelopes for insert to authenticated with check (public.is_non_anonymous_user() and owner_user_id = auth.uid());
+create policy workspace_note_key_envelopes_owner_update on public.workspace_note_key_envelopes for update to authenticated using (public.is_non_anonymous_user() and owner_user_id = auth.uid()) with check (public.is_non_anonymous_user() and owner_user_id = auth.uid());
 revoke all on public.workspace_note_key_envelopes from anon;
 grant select, insert, update on public.workspace_note_key_envelopes to authenticated;

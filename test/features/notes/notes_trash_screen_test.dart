@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:go_router/go_router.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/presentation/notes_trash_screen.dart';
@@ -47,7 +48,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [workspaceNotesProvider.overrideWith((ref) => loading)],
-        child: const MaterialApp(home: NotesTrashScreen()),
+        child: MaterialApp(theme: AppTheme.darkTheme, home: NotesTrashScreen()),
       ),
     );
     expect(find.byType(CircularProgressIndicator), findsWidgets);
@@ -56,7 +57,7 @@ void main() {
       ProviderScope(
         key: UniqueKey(),
         overrides: [workspaceNotesProvider.overrideWith((ref) => empty)],
-        child: const MaterialApp(home: NotesTrashScreen()),
+        child: MaterialApp(theme: AppTheme.darkTheme, home: NotesTrashScreen()),
       ),
     );
     await tester.pump();
@@ -68,7 +69,7 @@ void main() {
       ProviderScope(
         key: UniqueKey(),
         overrides: [workspaceNotesProvider.overrideWith((ref) => failed)],
-        child: const MaterialApp(home: NotesTrashScreen()),
+        child: MaterialApp(theme: AppTheme.darkTheme, home: NotesTrashScreen()),
       ),
     );
     expect(find.text('Could not load Trash.'), findsOneWidget);
@@ -99,7 +100,10 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [workspaceNotesProvider.overrideWith((ref) => notifier)],
-        child: MaterialApp.router(routerConfig: router),
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
       ),
     );
     await tester.tap(find.text('Restore'));

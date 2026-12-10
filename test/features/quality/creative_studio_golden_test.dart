@@ -1,37 +1,112 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart' hide Viewport;
 import 'package:flutter_test/flutter_test.dart';
-import '../../support/tolerant_golden_file_comparator.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/viewport.dart';
 import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
+import '../../test_app.dart';
 
 void main() {
-  allowLinuxGoldenRasterizationDifference(
-    'test/features/quality/creative_studio_golden_test.dart',
-  );
-
-  testWidgets('creative studio visual smoke contract', (tester) async {
+  testWidgets('Varian compact workspace chrome visual contract', (
+    tester,
+  ) async {
     const key = Key('creative-studio-golden-smoke');
+    await tester.binding.setSurfaceSize(const Size(1000, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await loadVarianGoldenAssets(tester);
+    final theme = AppTheme.themeForPalette(AppColorTheme.blueprint);
     await tester.pumpWidget(
-      const MaterialApp(
-        home: ColoredBox(
-          color: Color(0xFF111827),
-          child: Center(
-            child: RepaintBoundary(
-              key: key,
-              child: SizedBox(
-                width: 240,
-                height: 120,
-                child: Row(
-                  children: [
-                    Expanded(child: ColoredBox(color: Color(0xFF2563EB))),
-                    Expanded(child: ColoredBox(color: Color(0xFFF97316))),
-                    Expanded(child: ColoredBox(color: Color(0xFF22C55E))),
-                  ],
+      MaterialApp(
+        theme: theme,
+        home: AppThemeScope(
+          data: theme,
+          child: RepaintBoundary(
+            key: key,
+            child: UiPageScaffold(
+              title: const Text('Canvas workspace'),
+              actions: [
+                UiIconButton(
+                  icon: LucideIcons.search,
+                  tooltip: 'Search workspace',
+                  onPressed: () {},
                 ),
+                const SizedBox(width: AppSpacing.xs),
+                UiButton(
+                  variant: UiButtonVariant.primary,
+                  onPressed: () {},
+                  child: const Text('New board'),
+                ),
+              ],
+              child: Builder(
+                builder: (context) {
+                  final tokens = context.appTokens;
+                  return Padding(
+                    padding: const EdgeInsets.all(AppSpacing.page),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Recent workspaces',
+                          style: AppTypography.sectionHeading(context),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        UiSurface(
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: AppControlSize.touch,
+                                height: AppControlSize.touch,
+                                decoration: BoxDecoration(
+                                  color: tokens.accentSoft,
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.control,
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                child: Icon(
+                                  LucideIcons.layoutGrid,
+                                  size: AppIconSize.large,
+                                  color: tokens.accent,
+                                ),
+                              ),
+                              const SizedBox(width: AppSpacing.md),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Product studio',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleSmall,
+                                    ),
+                                    const SizedBox(height: AppSpacing.xxs),
+                                    Text(
+                                      '12 objects  ·  3 collaborators',
+                                      style: AppTypography.bodySmall(context),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              UiButton(
+                                variant: UiButtonVariant.ghost,
+                                onPressed: () {},
+                                child: const Text('Open'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           ),

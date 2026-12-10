@@ -1,0 +1,340 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T14:12:00Z",
+  "title": "Design System: Varian",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Deep Slate Ink",
+        "canonical": "#0f172a",
+        "tonalRamp": ["#020617", "#0f172a", "#1e293b", "#334155", "#475569", "#64748b", "#94a3b8", "#f8fafc"]
+      },
+      "primary-foreground": {
+        "role": "neutral",
+        "displayName": "Slate Paper",
+        "canonical": "#f8fafc",
+        "tonalRamp": ["#0f172a", "#334155", "#64748b", "#94a3b8", "#cbd5e1", "#e2e8f0", "#f1f5f9", "#f8fafc"]
+      },
+      "background": {
+        "role": "neutral",
+        "displayName": "Pure Studio Canvas",
+        "canonical": "#ffffff",
+        "tonalRamp": ["#020817", "#1e293b", "#475569", "#64748b", "#94a3b8", "#cbd5e1", "#f1f5f9", "#ffffff"]
+      },
+      "foreground": {
+        "role": "neutral",
+        "displayName": "Midnight Ink",
+        "canonical": "#020817",
+        "tonalRamp": ["#020817", "#0f172a", "#1e293b", "#334155", "#475569", "#64748b", "#cbd5e1", "#f8fafc"]
+      },
+      "secondary": {
+        "role": "neutral",
+        "displayName": "Mist Surface",
+        "canonical": "#f1f5f9",
+        "tonalRamp": ["#0f172a", "#1e293b", "#334155", "#64748b", "#94a3b8", "#cbd5e1", "#e2e8f0", "#f1f5f9"]
+      },
+      "muted-foreground": {
+        "role": "neutral",
+        "displayName": "Cool Slate Muted",
+        "canonical": "#64748b",
+        "tonalRamp": ["#0f172a", "#1e293b", "#334155", "#475569", "#64748b", "#94a3b8", "#cbd5e1", "#f1f5f9"]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Hairline Slate Border",
+        "canonical": "#e2e8f0",
+        "tonalRamp": ["#0f172a", "#1e293b", "#334155", "#475569", "#94a3b8", "#cbd5e1", "#e2e8f0", "#f8fafc"]
+      },
+      "destructive": {
+        "role": "secondary",
+        "displayName": "Signal Crimson",
+        "canonical": "#ef4444",
+        "tonalRamp": ["#450a0a", "#7f1d1d", "#991b1b", "#b91c1c", "#dc2626", "#ef4444", "#f87171", "#fef2f2"]
+      },
+      "info": {
+        "role": "secondary",
+        "displayName": "Terracotta Info",
+        "canonical": "#e76e50",
+        "tonalRamp": ["#431407", "#7c2d12", "#9a3412", "#c2410c", "#e76e50", "#f5987e", "#fbd0c2", "#fff5f2"]
+      },
+      "success": {
+        "role": "secondary",
+        "displayName": "Teal Success",
+        "canonical": "#2a9d90",
+        "tonalRamp": ["#042f2e", "#115e59", "#0f766e", "#0d9488", "#2a9d90", "#5eead4", "#99f6e4", "#f0fdfa"]
+      },
+      "warning": {
+        "role": "secondary",
+        "displayName": "Ochre Warning",
+        "canonical": "#e8c468",
+        "tonalRamp": ["#422006", "#713f12", "#854d0e", "#a16207", "#ca8a04", "#e8c468", "#f4de9e", "#fefce8"]
+      },
+      "dark-background": {
+        "role": "neutral",
+        "displayName": "Dark Slate Canvas",
+        "canonical": "#020817",
+        "tonalRamp": ["#020817", "#0f172a", "#1e293b", "#334155", "#475569", "#64748b", "#94a3b8", "#f8fafc"]
+      },
+      "scheme-blue": {
+        "role": "tertiary",
+        "displayName": "Cobalt Blue Scheme",
+        "canonical": "#2563eb",
+        "tonalRamp": ["#172554", "#1e3a8a", "#1e40af", "#1d4ed8", "#2563eb", "#60a5fa", "#bfdbfe", "#eff6ff"]
+      },
+      "scheme-violet": {
+        "role": "tertiary",
+        "displayName": "Studio Violet Scheme",
+        "canonical": "#7c3aed",
+        "tonalRamp": ["#2e1065", "#4c1d95", "#5b21b6", "#6d28d9", "#7c3aed", "#a78bfa", "#ddd6fe", "#f5f3ff"]
+      },
+      "scheme-rose": {
+        "role": "tertiary",
+        "displayName": "Editorial Rose Scheme",
+        "canonical": "#e11d48",
+        "tonalRamp": ["#4c0519", "#881337", "#9f1239", "#be123c", "#e11d48", "#fb7185", "#fecdd3", "#fff1f2"]
+      },
+      "scheme-orange": {
+        "role": "tertiary",
+        "displayName": "Industrial Orange Scheme",
+        "canonical": "#ea580c",
+        "tonalRamp": ["#431407", "#7c2d12", "#9a3412", "#c2410c", "#ea580c", "#fb923c", "#fed7aa", "#fff7ed"]
+      },
+      "scheme-green": {
+        "role": "tertiary",
+        "displayName": "Emerald Green Scheme",
+        "canonical": "#16a34a",
+        "tonalRamp": ["#052e16", "#14532d", "#166534", "#15803d", "#16a34a", "#4ade80", "#bbf7d0", "#f0fdf4"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Prominent view headers (AppTypography.displaySize / headlineMedium)."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Primary page titles inside AppPageHeader (AppTypography.headingSize / headlineSmall)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headings, dialog titles, and control group headers (AppTypography.sectionHeadingSize / titleLarge)."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default interface copy, list rows, descriptions, and form input text (AppTypography.bodySize / bodyMedium)."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Button labels, field labels, badges, and compact metadata (AppTypography.labelSize / labelMedium)."
+      },
+      "mono": {
+        "displayName": "Monospace Tabular",
+        "purpose": "Numeric readouts, radius/scaling controls, and inspector coordinates (AppTypography.mono)."
+      }
+    },
+    "shadows": [
+      {
+        "name": "dock",
+        "value": "0 1px 3px rgba(0, 0, 0, 0.07)",
+        "purpose": "Subtle separation for AppFloatingBar toolbars and docks."
+      },
+      {
+        "name": "secondary-control",
+        "value": "0 1px 3px rgba(0, 0, 0, 0.06)",
+        "purpose": "Crisp resting lift for outline buttons and active tab pills."
+      },
+      {
+        "name": "primary-action",
+        "value": "0 1px 2px rgba(0, 0, 0, 0.08)",
+        "purpose": "Minimal tactile depth on enabled primary buttons."
+      },
+      {
+        "name": "popover",
+        "value": "0 4px 20px rgba(0, 0, 0, 0.08), 0 12px 32px rgba(0, 0, 0, 0.04)",
+        "purpose": "Elevated separation for floating menus, popovers, and overlays."
+      },
+      {
+        "name": "ambient",
+        "value": "0 1px 2px rgba(0, 0, 0, 0.08), 0 6px 16px rgba(0, 0, 0, 0.06)",
+        "purpose": "Optional two-layer lift helper (AppShadows.ambient); static UiSurface panels remain flat with 1px hairline borders."
+      }
+    ],
+    "motion": [
+      {
+        "name": "duration-short",
+        "value": "120ms",
+        "purpose": "Context menu entrance and micro-feedback."
+      },
+      {
+        "name": "duration-hover",
+        "value": "140ms",
+        "purpose": "Button press/hover, row highlight, and Settings choice surface transitions."
+      },
+      {
+        "name": "duration-standard",
+        "value": "180ms",
+        "purpose": "Tab selection switches and hover-panel close delay."
+      },
+      {
+        "name": "duration-snappy",
+        "value": "220ms",
+        "purpose": "Dialog open/close scale and chevron rotation."
+      },
+      {
+        "name": "duration-smooth",
+        "value": "300ms",
+        "purpose": "Settings section cross-fade and compact actions tray expansion."
+      },
+      {
+        "name": "duration-settle",
+        "value": "440ms",
+        "purpose": "Longer editorial settle animations."
+      },
+      {
+        "name": "ease-snappy",
+        "value": "cubic-bezier(0.175, 0.885, 0.32, 1.1)",
+        "purpose": "Responsive overshoot curve for popovers, dialogs, and theme option tiles."
+      },
+      {
+        "name": "ease-smooth",
+        "value": "cubic-bezier(0.19, 1, 0.22, 1)",
+        "purpose": "Default exponential ease-out for page transitions and controls."
+      },
+      {
+        "name": "ease-settle",
+        "value": "cubic-bezier(0.22, 0.9, 0.16, 1)",
+        "purpose": "Gentle deceleration for settling panels."
+      }
+    ],
+    "breakpoints": [
+      { "name": "compact-panel-actions", "value": "360px" },
+      { "name": "compact-status-tabs", "value": "420px" },
+      { "name": "compact", "value": "600px" },
+      { "name": "medium", "value": "840px" },
+      { "name": "expanded", "value": "1180px" },
+      { "name": "wide", "value": "1440px" },
+      { "name": "ultra-wide", "value": "1600px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-emphasis action button (UiButton primary) using shadcn primary fill and 8px control radius.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Save changes</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 30px; padding: 4px 12px; background: #0f172a; color: #f8fafc; font-family: Inter, 'SF Pro Text', 'Segoe UI', sans-serif; font-size: 13px; font-weight: 500; letter-spacing: -0.05px; border: none; border-radius: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.08); cursor: pointer; transition: background 140ms cubic-bezier(0.19, 1, 0.22, 1), transform 140ms cubic-bezier(0.19, 1, 0.22, 1); } .ds-btn-primary:hover { background: #1e293b; } .ds-btn-primary:active { transform: scale(0.98); } .ds-btn-primary:focus-visible { outline: 2px solid #0f172a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Soft neutral action button (UiButton secondary) for contextual studio tools.",
+      "html": "<button class=\"ds-btn-secondary\" type=\"button\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg>Duplicate layer</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 4px 10px; background: #f1f5f9; color: #020817; font-family: Inter, 'SF Pro Text', 'Segoe UI', sans-serif; font-size: 13px; font-weight: 500; letter-spacing: -0.05px; border: 1px solid rgba(226, 232, 240, 0.7); border-radius: 8px; cursor: pointer; transition: background 140ms cubic-bezier(0.19, 1, 0.22, 1), transform 140ms cubic-bezier(0.19, 1, 0.22, 1); } .ds-btn-secondary:hover { background: #e2e8f0; } .ds-btn-secondary:active { transform: scale(0.98); } .ds-btn-secondary:focus-visible { outline: 2px solid #0f172a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Crisp hairline-bordered control (UiButton outline) for secondary studio actions.",
+      "html": "<button class=\"ds-btn-outline\" type=\"button\">Export canvas</button>",
+      "css": ".ds-btn-outline { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 30px; padding: 4px 10px; background: #ffffff; color: #020817; font-family: Inter, 'SF Pro Text', 'Segoe UI', sans-serif; font-size: 13px; font-weight: 500; letter-spacing: -0.05px; border: 1px solid #e2e8f0; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); cursor: pointer; transition: background 140ms cubic-bezier(0.19, 1, 0.22, 1), border-color 140ms cubic-bezier(0.19, 1, 0.22, 1), transform 140ms cubic-bezier(0.19, 1, 0.22, 1); } .ds-btn-outline:hover { background: #f1f5f9; border-color: rgba(2, 8, 23, 0.22); } .ds-btn-outline:active { transform: scale(0.98); } .ds-btn-outline:focus-visible { outline: 2px solid #0f172a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Low-chrome button (UiButton ghost) for header actions and dialog cancel buttons.",
+      "html": "<button class=\"ds-btn-ghost\" type=\"button\">Close</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 30px; padding: 4px 10px; background: transparent; color: #020817; font-family: Inter, 'SF Pro Text', 'Segoe UI', sans-serif; font-size: 13px; font-weight: 500; letter-spacing: -0.05px; border: none; border-radius: 8px; cursor: pointer; transition: background 140ms cubic-bezier(0.19, 1, 0.22, 1), transform 140ms cubic-bezier(0.19, 1, 0.22, 1); } .ds-btn-ghost:hover { background: rgba(2, 8, 23, 0.05); } .ds-btn-ghost:active { transform: scale(0.98); } .ds-btn-ghost:focus-visible { outline: 2px solid #0f172a; outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input-text",
+      "description": "Compact 36px input field (UiTextField) with 1px hairline border and 2px ring focus state.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-field-label\">Workspace name</span><input class=\"ds-input\" type=\"text\" placeholder=\"Untitled studio\" value=\"Architecture Notes\" /></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 4px; font-family: Inter, 'SF Pro Text', 'Segoe UI', sans-serif; } .ds-field-label { font-size: 12px; font-weight: 500; color: #64748b; } .ds-input { min-height: 36px; padding: 6px 8px; background: #ffffff; color: #020817; font-family: inherit; font-size: 13.5px; letter-spacing: -0.09px; border: 1px solid #e2e8f0; border-radius: 8px; outline: none; transition: border-color 140ms cubic-bezier(0.19, 1, 0.22, 1); } .ds-input::placeholder { color: #64748b; } .ds-input:focus { border: 2px solid #020817; padding: 5px 7px; }"
+    },
+    {
+      "name": "Surface Card",
+      "kind": "card",
+      "refersTo": "surface-card",
+      "description": "Flat, hairline-bordered container (UiSurface / AppStyles.surface) with zero resting drop shadow.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-title\">Appearance</div><div class=\"ds-card-desc\">Customize color scheme, brightness mode, corner radius, and interface scaling.</div></div>",
+      "css": ".ds-card { padding: 16px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; font-family: Inter, 'SF Pro Text', 'Segoe UI', sans-serif; } .ds-card-title { font-size: 18px; font-weight: 500; letter-spacing: -0.35px; color: #020817; margin-bottom: 4px; } .ds-card-desc { font-size: 13.5px; line-height: 1.36; color: #64748b; }"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "badge-outline",
+      "description": "Compact pill status badge (UiBadge) with tabular figures and hairline border.",
+      "html": "<div class=\"ds-badge-row\"><span class=\"ds-badge-outline\">Slate · 100%</span><span class=\"ds-badge-success\">Synced</span></div>",
+      "css": ".ds-badge-row { display: inline-flex; gap: 6px; font-family: Inter, 'SF Pro Text', 'Segoe UI', sans-serif; } .ds-badge-outline { display: inline-flex; align-items: center; padding: 4px 8px; background: #ffffff; color: #64748b; font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; border: 1px solid #e2e8f0; border-radius: 999px; } .ds-badge-success { display: inline-flex; align-items: center; padding: 4px 8px; background: rgba(42, 157, 144, 0.12); color: #2a9d90; font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; border: 1px solid rgba(42, 157, 144, 0.48); border-radius: 999px; }"
+    },
+    {
+      "name": "Appearance Choice Surface",
+      "kind": "chip",
+      "refersTo": "choice-chip",
+      "description": "44px keyboard-focusable selection surface (_AppearanceChoiceSurface) for Settings palette, mode, radius, and scaling controls.",
+      "html": "<div class=\"ds-choice-row\"><button class=\"ds-choice ds-choice-selected\" type=\"button\" aria-pressed=\"true\"><span class=\"ds-swatch\"></span>Slate<svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6 9 17l-5-5\"/></svg></button><button class=\"ds-choice\" type=\"button\" aria-pressed=\"false\"><span class=\"ds-swatch ds-swatch-blue\"></span>Blue</button></div>",
+      "css": ".ds-choice-row { display: inline-flex; gap: 6px; font-family: Inter, 'SF Pro Text', 'Segoe UI', sans-serif; } .ds-choice { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; min-width: 108px; padding: 6px 8px; background: #ffffff; color: #64748b; font-size: 12.5px; font-weight: 500; border: 1px solid #e2e8f0; border-radius: 8px; cursor: pointer; transition: background 140ms cubic-bezier(0.19, 1, 0.22, 1), border-color 140ms cubic-bezier(0.19, 1, 0.22, 1); } .ds-choice:hover { background: #f1f5f9; color: #020817; } .ds-choice:focus-visible { outline: 2px solid #020817; outline-offset: -2px; } .ds-choice-selected { background: #f1f5f9; color: #020817; font-weight: 600; border: 1.5px solid #020817; } .ds-swatch { width: 18px; height: 18px; border-radius: 999px; border: 1px solid #e2e8f0; background: linear-gradient(90deg, #0f172a 50%, #ffffff 50%); } .ds-swatch-blue { background: linear-gradient(90deg, #2563eb 50%, #ffffff 50%); }"
+    },
+    {
+      "name": "Navigation Rail Row",
+      "kind": "nav",
+      "refersTo": "nav-row",
+      "description": "Settings sidebar navigation item (AppInteractiveRow) with 44px target; collapses into a horizontal pill strip below 840px.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-row ds-nav-selected\" href=\"#\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"13.5\" cy=\"6.5\" r=\".5\" fill=\"currentColor\"/><path d=\"M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z\"/></svg>Appearance</a><a class=\"ds-nav-row\" href=\"#\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m12 16 4-4-4-4\"/><path d=\"M8 12h8\"/></svg>Accessibility</a></nav>",
+      "css": ".ds-nav { display: flex; flex-direction: column; gap: 2px; width: 220px; font-family: Inter, 'SF Pro Text', 'Segoe UI', sans-serif; } .ds-nav-row { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px; border-radius: 8px; color: #64748b; text-decoration: none; font-size: 13.5px; font-weight: 500; transition: background 140ms cubic-bezier(0.19, 1, 0.22, 1), color 140ms cubic-bezier(0.19, 1, 0.22, 1); } .ds-nav-row:hover { background: #f8fafc; color: #020817; } .ds-nav-row:focus-visible { outline: 2px solid #0f172a; outline-offset: -2px; } .ds-nav-selected { background: #f1f5f9; color: #020817; font-weight: 600; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Neutral Precision Studio",
+    "overview": "Varian is a desktop-first collaborative creative canvas application whose interface stays quiet so user artwork, diagrams, notes, and layers remain the focal point. The application shell is built on `shadcn_flutter` (`^0.0.53`) with `ShadcnApp.router` at the root and a synchronized Material interop layer (`AppTokens.fromShadcn`) so every primitive, dialog, menu, and canvas dock resolves from one semantic color scheme.\n\nThe system defaults to crisp cool-gray Slate (`ColorSchemes.lightSlate` / `ColorSchemes.darkSlate`) with flat hairline-bordered surfaces, compact control heights, and uniform-stroke `LucideIcons`. Users customize palette, brightness mode (System / Light / Dark), corner radius multiplier (`0.0` to `1.0`), and interface scaling (`90%` to `110%`) directly inline in Settings with immediate visual feedback and zero nested-card clutter.",
+    "keyCharacteristics": [
+      "Single semantic source: shadcnColorSchemeFor drives both shadcn.ThemeData and AppTokens.fromShadcn across light and dark brightness modes.",
+      "Ten built-in palettes: Slate (default), Zinc, Neutral, Gray, Stone, Blue, Violet, Rose, Orange, and Green selectable live inline in Settings or from the theme hover panel.",
+      "Configurable geometry and scale: Runtime radius multiplier (0.0, 0.3, 0.5, 0.75, 1.0) and UI scaling (0.9, 1.0, 1.1) persisted per user/device.",
+      "Dense, accessible desktop craft: Compact 30px–36px visual controls paired with 44px minimum hit targets, 2px focus outlines, high-contrast overrides, and reduced-motion guards.",
+      "Uniform iconography: shadcn.LucideIcons at 12px–24px (16px default), replacing legacy Cupertino widgets and icons across the app."
+    ],
+    "rules": [
+      {
+        "name": "The Semantic Token Rule",
+        "body": "Feature widgets must read `context.appTokens` or `shadcn.Theme.of(context).colorScheme` rather than hardcoding hex colors or referencing `AppBrandColors` directly.",
+        "section": "colors"
+      },
+      {
+        "name": "The High-Contrast Escalation Rule",
+        "body": "When accessibility high-contrast mode is active (`AppTokens.forHighContrast`), both `panelBorder` and `textMuted` elevate to full `text` foreground contrast while preserving the active palette and status hues.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Readout Rule",
+        "body": "Every numeric readout, badge count, radius value, and scaling percentage uses `FontFeature.tabularFigures()` so live adjustments never jitter horizontal layout.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline-First Rule",
+        "body": "Structural hierarchy between sidebars, panels, and settings sections is established with `1px` `border` hairlines and `muted` fills with zero resting drop shadow; elevation shadows are added only when a surface floats over canvas content or responds to elevation.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do derive all application chrome colors from `shadcnColorSchemeFor` / `context.appTokens` and keep `ShadcnApp.router` synchronized with the Material interop `ThemeData`.",
+      "Do use `shadcn.LucideIcons` at `AppIconSize` steps (`12px`, `14px`, `16px`, `20px`, `24px`) for all interface iconography.",
+      "Do preserve `44px` (`AppControlSize.minimumHitTarget`) interactive hit targets and `2px` (`AppBorder.focus`) keyboard focus outlines on every custom control.",
+      "Do gate every animation duration through `AppMotion.durationFor(context, ...)` so reduced-motion preferences collapse transitions to `Duration.zero`.",
+      "Do bind control and panel corner radii to `tokens.controlRadius` and `tokens.panelRadius` so the Settings radius multiplier updates the whole workspace coherently."
+    ],
+    "donts": [
+      "Don't import or reintroduce `cupertino_ui` widgets or `cupertino_icons`; all native chrome uses `shadcn_flutter` and `LucideIcons`.",
+      "Don't hardcode hex colors inside feature screens or reference `AppBrandColors` directly outside `lib/app/theme.dart`.",
+      "Don't stack nested bordered cards inside Settings panels; separate groups with `AppDivider` hairlines (`1px`) and `AppSpacing.lg` (`12px`) vertical rhythm.",
+      "Don't add ambient or heavy drop shadows to static resting `UiSurface` panels; keep `AppStyles.surface` hairline-first and reserve `AppShadows.dock` and `AppShadows.popover` for floating bars, overlays, and dialogs."
+    ]
+  }
+}

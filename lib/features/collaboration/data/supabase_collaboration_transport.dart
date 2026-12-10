@@ -94,6 +94,35 @@ Map<String, dynamic>? extractCollaborationControlPayload(
   return null;
 }
 
+Map<String, dynamic>? extractCollaborationFacilitationPayload(
+  Map<String, dynamic> payload,
+) {
+  dynamic candidate = payload;
+  for (var depth = 0; depth < 3; depth++) {
+    if (candidate is! Map) return null;
+    final normalized = Map<String, dynamic>.from(candidate);
+    if (normalized['timer'] is Map ||
+        normalized['voting'] is Map ||
+        normalized['privateMode'] is Map ||
+        normalized['cursorChats'] is List ||
+        normalized['reactions'] is List) {
+      return normalized;
+    }
+    final nestedPayload = normalized['payload'];
+    if (nestedPayload is Map) {
+      candidate = nestedPayload;
+      continue;
+    }
+    final nestedData = normalized['data'];
+    if (nestedData is Map) {
+      candidate = nestedData;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
 bool isLocalCrdtOperation(CrdtOperation operation, String localActorId) =>
     operation.dot.actorId == localActorId;
 
@@ -209,6 +238,11 @@ class SupabaseCollaborationTransport {
   final VoidCallback? onRoomDisabled;
   final void Function(CollaborationConnectionState state, Object? error)?
   onConnectionStateChanged;
+
+  final StreamController<Map<String, dynamic>> _facilitationController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get facilitationEvents =>
+      _facilitationController.stream;
 
   RealtimeChannel? _channel;
   bool _subscribed = false;
@@ -450,6 +484,14 @@ class SupabaseCollaborationTransport {
       callback: (payload) {
         if (!_channelIsCurrent(channel, generation)) return;
         _handleControlBroadcast(payload, projectId, userId);
+      },
+    );
+
+    channel.onBroadcast(
+      event: 'facilitation',
+      callback: (payload) {
+        if (!_channelIsCurrent(channel, generation)) return;
+        _handleFacilitationBroadcast(payload, userId);
       },
     );
 
@@ -721,6 +763,22 @@ class SupabaseCollaborationTransport {
     onControlEvent?.call(event);
   }
 
+  void _handleFacilitationBroadcast(
+    Map<String, dynamic> payload,
+    String localUserId,
+  ) {
+    final facilitation = extractCollaborationFacilitationPayload(payload);
+    if (facilitation == null) return;
+    final senderId = facilitation['senderId']?.toString();
+    if (senderId != null &&
+        (senderId == localUserId || senderId == _memberId)) {
+      return;
+    }
+    if (!_facilitationController.isClosed) {
+      _facilitationController.add(facilitation);
+    }
+  }
+
   void _scheduleReconnect() {
     if (!_keepConnected ||
         !_accountIsCurrent() ||
@@ -947,6 +1005,39 @@ class SupabaseCollaborationTransport {
     );
     if (response != ChannelResponse.ok) {
       throw SyncException('Realtime collaboration control returned $response.');
+    }
+  }
+
+  Future<void> broadcastFacilitationEvent(Map<String, dynamic> payload) async {
+    final channel = _channel;
+    if (channel == null || !_subscribed || !_accountIsCurrent()) {
+      return;
+    }
+    try {
+      final outgoing = <String, dynamic>{
+        ...payload,
+        if (_userId != null || _memberId != null)
+          'senderId': _userId ?? _memberId,
+      };
+      final response = await channel.sendBroadcastMessage(
+        event: 'facilitation',
+        payload: outgoing,
+      );
+      if (response != ChannelResponse.ok) {
+        debugPrint(
+          '[CollaborationTransport] Facilitation broadcast returned $response.',
+        );
+      }
+    } catch (error) {
+      debugPrint(
+        '[CollaborationTransport] Facilitation broadcast failed: $error',
+      );
+    }
+  }
+
+  Future<void> dispose() async {
+    if (!_facilitationController.isClosed) {
+      await _facilitationController.close();
     }
   }
 

@@ -1,8 +1,11 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/collaboration.dart';
+import 'comment_attachment_preview.dart';
+import 'comment_emoji_picker.dart';
 import 'comment_metadata_ui.dart';
 
 String formatCommentTimestamp(BuildContext context, DateTime timestamp) {
@@ -20,9 +23,9 @@ double _commentPanelWidth(BuildContext context) {
   final viewportWidth = MediaQuery.sizeOf(context).width;
   final availableWidth = viewportWidth - AppSpacing.page * 2;
   if (!AppResponsive.isCompact(context)) {
-    return availableWidth.clamp(280.0, 360.0).toDouble();
+    return availableWidth.clamp(264.0, 320.0).toDouble();
   }
-  return availableWidth.clamp(0.0, 360.0).toDouble();
+  return availableWidth.clamp(0.0, 320.0).toDouble();
 }
 
 double _boundedCommentPanelWidth(BuildContext context, double? maxWidth) {
@@ -139,7 +142,7 @@ class _CommentDraftEditorState extends State<CommentDraftEditor> {
                         style: Theme.of(context).textTheme.labelMedium!
                             .copyWith(
                               color: tokens.text,
-                              fontSize: 12,
+                              fontSize: AppTypography.labelSize,
                               fontWeight: FontWeight.w700,
                             ),
                       ),
@@ -148,7 +151,7 @@ class _CommentDraftEditorState extends State<CommentDraftEditor> {
                         'Bagikan catatan untuk kolaborator',
                         style: Theme.of(context).textTheme.labelSmall!.copyWith(
                           color: tokens.textMuted,
-                          fontSize: 10,
+                          fontSize: AppTypography.metadataSize,
                         ),
                       ),
                     ],
@@ -156,7 +159,10 @@ class _CommentDraftEditorState extends State<CommentDraftEditor> {
                 ),
                 Text(
                   formatCommentTimestamp(context, widget.comment.createdAt),
-                  style: TextStyle(color: tokens.textMuted, fontSize: 10),
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                  ),
                 ),
               ],
             ),
@@ -185,7 +191,7 @@ class _CommentDraftEditorState extends State<CommentDraftEditor> {
                 UiButton(
                   onPressed: widget.readOnly ? null : _save,
                   size: UiButtonSize.sm,
-                  prefix: const Icon(Icons.send_rounded, size: 14),
+                  prefix: const Icon(shadcn.LucideIcons.send, size: 14),
                   child: const Text('Kirim komentar'),
                 ),
               ],
@@ -201,11 +207,13 @@ class NewCommentComposer extends StatefulWidget {
   final String threadId;
   final bool readOnly;
   final ValueChanged<String> onSubmit;
+  final Future<void> Function()? onPickAttachment;
 
   const NewCommentComposer({
     required this.threadId,
     required this.readOnly,
     required this.onSubmit,
+    this.onPickAttachment,
     super.key,
   });
 
@@ -215,6 +223,7 @@ class NewCommentComposer extends StatefulWidget {
 
 class _NewCommentComposerState extends State<NewCommentComposer> {
   final _controller = TextEditingController();
+  bool _isAttaching = false;
 
   @override
   void dispose() {
@@ -229,73 +238,143 @@ class _NewCommentComposerState extends State<NewCommentComposer> {
     _controller.clear();
   }
 
+  void _appendEmoji(String emoji) {
+    final text = _controller.text;
+    final next = text.isEmpty || text.endsWith(' ')
+        ? '$text$emoji '
+        : '$text $emoji ';
+    _controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    setState(() {});
+  }
+
+  Future<void> _openEmojiPicker() async {
+    final selected = await showCommentEmojiPicker(context);
+    if (!mounted || selected == null) return;
+    _appendEmoji(selected);
+  }
+
+  Future<void> _handleAttach() async {
+    final picker = widget.onPickAttachment;
+    if (picker == null || _isAttaching || widget.readOnly) return;
+    setState(() => _isAttaching = true);
+    try {
+      await picker();
+    } finally {
+      if (mounted) setState(() => _isAttaching = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    return UiSurface(
-      color: tokens.panel,
-      padding: const EdgeInsets.all(AppSpacing.sm + AppSpacing.xxs),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final hasText = _controller.text.trim().isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Row(
-            children: [
-              Icon(Icons.add_comment_outlined, size: 14, color: tokens.accent),
-              const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Komentar baru',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      'Enter untuk kirim',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                        color: tokens.textMuted,
-                        fontSize: 9,
-                      ),
-                    ),
-                  ],
-                ),
+          Expanded(
+            child: shadcn.TextField(
+              key: ValueKey('comment-new-field-${widget.threadId}'),
+              controller: _controller,
+              enabled: !widget.readOnly,
+              minLines: 1,
+              maxLines: 4,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.send,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _submit(),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall!.copyWith(color: tokens.text),
+              placeholder: Text(
+                'Reply or @mention',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
               ),
-            ],
+              border: const Border.fromBorderSide(BorderSide.none),
+              filled: false,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              cursorColor: tokens.accent,
+            ),
           ),
-          const SizedBox(height: AppSpacing.sm),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: UiTextField(
-                  key: ValueKey('comment-new-field-${widget.threadId}'),
-                  controller: _controller,
-                  enabled: !widget.readOnly,
-                  hint: 'Tulis komentar baru di feedback ini...',
-                  minLines: 1,
-                  maxLines: 4,
-                  keyboardType: TextInputType.multiline,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _submit(),
+          if (!widget.readOnly && widget.onPickAttachment != null)
+            Tooltip(
+              message: 'Attach file',
+              child: UiPressable(
+                key: ValueKey('comment-new-attach-${widget.threadId}'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: _isAttaching ? null : _handleAttach,
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Center(
+                    child: _isAttaching
+                        ? shadcn.CircularProgressIndicator(
+                            size: 13,
+                            color: tokens.textMuted,
+                          )
+                        : Icon(
+                            shadcn.LucideIcons.paperclip,
+                            size: 16,
+                            color: tokens.textMuted,
+                          ),
+                  ),
                 ),
               ),
-              const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-              UiIconButton(
-                key: ValueKey('comment-new-send-${widget.threadId}'),
-                icon: Icons.send_rounded,
-                tooltip: 'Kirim komentar baru',
-                onPressed: widget.readOnly ? null : _submit,
-                variant: UiButtonVariant.primary,
-                size: UiButtonSize.sm,
+            ),
+          if (!widget.readOnly)
+            Tooltip(
+              message: 'Add emoji',
+              child: UiPressable(
+                key: ValueKey('comment-new-emoji-${widget.threadId}'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: _openEmojiPicker,
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Center(
+                    child: Icon(
+                      shadcn.LucideIcons.smile,
+                      size: 16,
+                      color: tokens.textMuted,
+                    ),
+                  ),
+                ),
               ),
-            ],
+            ),
+          const SizedBox(width: 4),
+          UiPressable(
+            key: ValueKey('comment-new-send-${widget.threadId}'),
+            onTap: widget.readOnly ? null : _submit,
+            borderRadius: BorderRadius.circular(10),
+            child: AnimatedContainer(
+              duration: AppMotion.durationFor(context, AppMotion.hover),
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: hasText && !widget.readOnly
+                    ? tokens.accent
+                    : tokens.panelBorder.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                shadcn.LucideIcons.arrowUp,
+                size: 16,
+                color: hasText && !widget.readOnly
+                    ? tokens.accentForeground
+                    : tokens.textMuted,
+              ),
+            ),
           ),
         ],
       ),
@@ -410,7 +489,7 @@ class _CommentReplyTileState extends State<CommentReplyTile> {
                 key: ValueKey('reply-edit-save-${widget.reply.id}'),
                 onPressed: _saveEdit,
                 size: UiButtonSize.sm,
-                prefix: const Icon(Icons.check_rounded, size: 13),
+                prefix: const Icon(shadcn.LucideIcons.check, size: 13),
                 child: const Text('Simpan'),
               ),
             ],
@@ -451,14 +530,17 @@ class _CommentReplyTileState extends State<CommentReplyTile> {
                           spacing: AppSpacing.xs + AppSpacing.xxs,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Text(
-                              widget.reply.authorName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: tokens.text,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
+                            Tooltip(
+                              message: widget.reply.authorName,
+                              child: Text(
+                                widget.reply.authorName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: tokens.text,
+                                  fontSize: AppTypography.metadataSize,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                             if (widget.reply.editedAt != null)
@@ -466,7 +548,7 @@ class _CommentReplyTileState extends State<CommentReplyTile> {
                                 'Edited',
                                 style: TextStyle(
                                   color: tokens.textMuted,
-                                  fontSize: 9,
+                                  fontSize: AppTypography.metadataSize,
                                   fontStyle: FontStyle.italic,
                                 ),
                               ),
@@ -475,17 +557,23 @@ class _CommentReplyTileState extends State<CommentReplyTile> {
                       ),
                       const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
                       Flexible(
-                        child: Text(
-                          formatCommentTimestamp(
+                        child: Tooltip(
+                          message: formatCommentTimestamp(
                             context,
                             widget.reply.createdAt,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.end,
-                          style: TextStyle(
-                            color: tokens.textMuted,
-                            fontSize: 9,
+                          child: Text(
+                            formatCommentTimestamp(
+                              context,
+                              widget.reply.createdAt,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: TextStyle(
+                              color: tokens.textMuted,
+                              fontSize: AppTypography.metadataSize,
+                            ),
                           ),
                         ),
                       ),
@@ -493,19 +581,19 @@ class _CommentReplyTileState extends State<CommentReplyTile> {
                         UiMenuButton<CommentReplyAction>(
                           buttonKey: ValueKey('reply-menu-${widget.reply.id}'),
                           tooltip: 'Aksi balasan',
-                          icon: Icons.more_horiz_rounded,
+                          icon: shadcn.LucideIcons.ellipsis,
                           items: [
                             UiMenuAction(
                               value: CommentReplyAction.edit,
                               label: 'Edit balasan',
-                              icon: Icons.edit_outlined,
+                              icon: shadcn.LucideIcons.pencil,
                               enabled:
                                   !widget.readOnly && widget.onEdit != null,
                             ),
                             UiMenuAction(
                               value: CommentReplyAction.delete,
                               label: 'Hapus balasan',
-                              icon: Icons.delete_outline_rounded,
+                              icon: shadcn.LucideIcons.trash2,
                               enabled:
                                   !widget.readOnly && widget.onDelete != null,
                               destructive: true,
@@ -521,11 +609,9 @@ class _CommentReplyTileState extends State<CommentReplyTile> {
                   else
                     Text(
                       widget.reply.text,
-                      maxLines: 4,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: tokens.text,
-                        fontSize: 11,
+                        fontSize: AppTypography.metadataSize,
                         height: 1.35,
                       ),
                     ),
@@ -539,7 +625,7 @@ class _CommentReplyTileState extends State<CommentReplyTile> {
   }
 }
 
-enum CommentCardAction { reply, reaction, edit, resolve, delete }
+enum CommentCardAction { reply, reaction, edit, details, resolve, delete }
 
 class CanvasCommentCard extends StatefulWidget {
   final CanvasComment comment;
@@ -584,6 +670,8 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
   bool _isEditing = false;
   bool _showReactionPicker = false;
   bool _showAllReplies = false;
+  bool _showMetadata = false;
+  bool _isAttachingReply = false;
 
   static const _reactionOptions = ['👍', '❤️', '🎉', '🚀', '👀'];
 
@@ -603,6 +691,7 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
       _isEditing = false;
       _showReactionPicker = false;
       _showAllReplies = false;
+      _showMetadata = false;
     } else if (!_isEditing && oldWidget.comment.text != widget.comment.text) {
       _editController.text = widget.comment.text;
     }
@@ -678,6 +767,8 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
         });
       case CommentCardAction.edit:
         _startEdit();
+      case CommentCardAction.details:
+        setState(() => _showMetadata = !_showMetadata);
       case CommentCardAction.resolve:
         if (!widget.readOnly) widget.onResolve(!widget.comment.resolved);
       case CommentCardAction.delete:
@@ -709,7 +800,7 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
         children: [
           Row(
             children: [
-              Icon(Icons.edit_outlined, size: 14, color: tokens.accent),
+              Icon(shadcn.LucideIcons.pencil, size: 14, color: tokens.accent),
               const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
               Text(
                 'Edit komentar',
@@ -747,7 +838,7 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
                 key: ValueKey('comment-edit-save-${widget.comment.id}'),
                 onPressed: _saveEdit,
                 size: UiButtonSize.sm,
-                prefix: const Icon(Icons.check_rounded, size: 14),
+                prefix: const Icon(shadcn.LucideIcons.check, size: 14),
                 child: const Text('Simpan'),
               ),
             ],
@@ -772,11 +863,7 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Icon(
-                Icons.emoji_emotions_outlined,
-                size: 14,
-                color: tokens.textMuted,
-              ),
+              Icon(shadcn.LucideIcons.smile, size: 14, color: tokens.textMuted),
               const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
               Expanded(
                 child: Wrap(
@@ -796,7 +883,7 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
                         semanticsLabel: 'Beri reaksi $emoji',
                         child: Text(
                           emoji,
-                          style: const TextStyle(fontSize: 14),
+                          style: const TextStyle(fontSize: AppIconSize.compact),
                         ),
                       ),
                   ],
@@ -804,7 +891,7 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
               ),
               UiIconButton(
                 key: ValueKey('comment-reaction-close-${widget.comment.id}'),
-                icon: Icons.close_rounded,
+                icon: shadcn.LucideIcons.x,
                 tooltip: 'Tutup pilihan reaksi',
                 onPressed: () => setState(() => _showReactionPicker = false),
                 size: UiButtonSize.sm,
@@ -814,76 +901,221 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
         ),
       );
 
-  Widget _buildReplyComposer(BuildContext context, AppTokens tokens) => Padding(
-    padding: const EdgeInsets.only(top: AppSpacing.md),
-    child: UiSurface(
-      color: tokens.panel,
-      padding: const EdgeInsets.all(AppSpacing.sm),
-      borderRadius: BorderRadius.circular(AppRadius.panel),
-      borderColor: tokens.accent.withValues(alpha: 0.55),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.reply_rounded, size: 14, color: tokens.accent),
-              const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-              Expanded(
-                child: Text(
-                  'Membalas ${widget.comment.authorName}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: tokens.text,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
+  void _appendReplyEmoji(String emoji) {
+    final text = _replyController.text;
+    final next = text.isEmpty || text.endsWith(' ')
+        ? '$text$emoji '
+        : '$text $emoji ';
+    _replyController.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    setState(() {});
+  }
+
+  Future<void> _openReplyEmojiPicker() async {
+    final selected = await showCommentEmojiPicker(context);
+    if (!mounted || selected == null) return;
+    _appendReplyEmoji(selected);
+  }
+
+  Future<void> _handleReplyAttach() async {
+    final picker = widget.onPickAttachment;
+    final onMetadataChanged = widget.onMetadataChanged;
+    if (picker == null ||
+        onMetadataChanged == null ||
+        _isAttachingReply ||
+        widget.readOnly) {
+      return;
+    }
+    setState(() => _isAttachingReply = true);
+    try {
+      final attachment = await picker();
+      if (attachment == null || !mounted) return;
+      onMetadataChanged(
+        widget.comment.copyWith(
+          attachments: [...widget.comment.attachments, attachment],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isAttachingReply = false);
+    }
+  }
+
+  Widget _buildReplyComposer(BuildContext context, AppTokens tokens) {
+    final hasText = _replyController.text.trim().isNotEmpty;
+    final canAttach =
+        !widget.readOnly &&
+        widget.onPickAttachment != null &&
+        widget.onMetadataChanged != null;
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 6, 4, 4),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: tokens.accent.withValues(alpha: 0.45),
+            width: AppBorder.thin,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(shadcn.LucideIcons.reply, size: 13, color: tokens.accent),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Tooltip(
+                    message: 'Membalas ${widget.comment.authorName}',
+                    child: Text(
+                      'Membalas ${widget.comment.authorName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: tokens.textMuted,
+                        fontSize: AppTypography.metadataSize,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              UiIconButton(
-                key: ValueKey('comment-reply-close-${widget.comment.id}'),
-                icon: Icons.close_rounded,
-                tooltip: 'Batal membalas',
-                onPressed: () => setState(() {
-                  _replyController.clear();
-                  _isReplying = false;
-                }),
-                size: UiButtonSize.sm,
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: UiTextField(
-                  key: ValueKey('comment-reply-field-${widget.comment.id}'),
-                  controller: _replyController,
-                  autofocus: true,
-                  hint: 'Tulis balasan...',
-                  minLines: 1,
-                  maxLines: 5,
-                  keyboardType: TextInputType.multiline,
-                  textInputAction: TextInputAction.newline,
-                  onSubmitted: (_) => _submitReply(),
+                Tooltip(
+                  message: 'Batal membalas',
+                  child: UiPressable(
+                    key: ValueKey('comment-reply-close-${widget.comment.id}'),
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => setState(() {
+                      _replyController.clear();
+                      _isReplying = false;
+                    }),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        shadcn.LucideIcons.x,
+                        size: 14,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-              UiIconButton(
-                key: ValueKey('comment-reply-send-${widget.comment.id}'),
-                icon: Icons.send_rounded,
-                tooltip: 'Kirim balasan',
-                onPressed: _submitReply,
-                variant: UiButtonVariant.primary,
-                size: UiButtonSize.sm,
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+            const SizedBox(height: 2),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: shadcn.TextField(
+                    key: ValueKey('comment-reply-field-${widget.comment.id}'),
+                    controller: _replyController,
+                    autofocus: true,
+                    enabled: !widget.readOnly,
+                    minLines: 1,
+                    maxLines: 4,
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.send,
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (_) => _submitReply(),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall!.copyWith(color: tokens.text),
+                    placeholder: Text(
+                      'Tulis balasan...',
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+                    ),
+                    border: const Border.fromBorderSide(BorderSide.none),
+                    filled: false,
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    cursorColor: tokens.accent,
+                  ),
+                ),
+                if (canAttach)
+                  Tooltip(
+                    message: 'Attach file',
+                    child: UiPressable(
+                      key: ValueKey(
+                        'comment-reply-attach-${widget.comment.id}',
+                      ),
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: _isAttachingReply ? null : _handleReplyAttach,
+                      child: SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: Center(
+                          child: _isAttachingReply
+                              ? shadcn.CircularProgressIndicator(
+                                  size: 13,
+                                  color: tokens.textMuted,
+                                )
+                              : Icon(
+                                  shadcn.LucideIcons.paperclip,
+                                  size: 16,
+                                  color: tokens.textMuted,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (!widget.readOnly)
+                  Tooltip(
+                    message: 'Add emoji',
+                    child: UiPressable(
+                      key: ValueKey('comment-reply-emoji-${widget.comment.id}'),
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: _openReplyEmojiPicker,
+                      child: SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: Center(
+                          child: Icon(
+                            shadcn.LucideIcons.smile,
+                            size: 16,
+                            color: tokens.textMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: 'Kirim balasan',
+                  child: UiPressable(
+                    key: ValueKey('comment-reply-send-${widget.comment.id}'),
+                    onTap: widget.readOnly ? null : _submitReply,
+                    borderRadius: BorderRadius.circular(10),
+                    child: AnimatedContainer(
+                      duration: AppMotion.durationFor(context, AppMotion.hover),
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: hasText && !widget.readOnly
+                            ? tokens.accent
+                            : tokens.panelBorder.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        shadcn.LucideIcons.arrowUp,
+                        size: 16,
+                        color: hasText && !widget.readOnly
+                            ? tokens.accentForeground
+                            : tokens.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _buildReactionChip(AppTokens tokens, String emoji, int count) =>
       UiButton(
@@ -893,7 +1125,10 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
         size: UiButtonSize.sm,
         child: Text(
           '$emoji $count',
-          style: TextStyle(color: tokens.textMuted, fontSize: 10),
+          style: TextStyle(
+            color: tokens.textMuted,
+            fontSize: AppTypography.metadataSize,
+          ),
         ),
       );
 
@@ -909,16 +1144,21 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
         .where((entry) => entry.value > 0)
         .toList();
 
+    final hasAnyMetadata =
+        widget.comment.normalizedLabels.isNotEmpty ||
+        (widget.comment.assigneeName?.trim().isNotEmpty ?? false) ||
+        widget.comment.dueDate != null;
+
     final commentContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             CommentAvatar(
               name: widget.comment.authorName,
               color: tokens.accent,
-              radius: 16,
+              radius: 13,
             ),
             const SizedBox(width: AppSpacing.sm),
             Expanded(
@@ -928,88 +1168,111 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
                   Row(
                     children: [
                       Flexible(
-                        child: Text(
-                          widget.comment.authorName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: tokens.text,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
+                        child: Tooltip(
+                          message: widget.comment.authorName,
+                          child: Text(
+                            widget.comment.authorName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.text,
+                              fontSize: AppTypography.labelSize,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-                      Text(
-                        'Komentar',
-                        style: TextStyle(
-                          color: tokens.textMuted,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
                       if (widget.comment.editedAt != null) ...[
-                        const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
+                        const SizedBox(width: AppSpacing.xs),
                         Text(
                           'Edited',
                           style: TextStyle(
                             color: tokens.textMuted,
-                            fontSize: 9,
+                            fontSize: AppTypography.metadataSize,
                             fontStyle: FontStyle.italic,
                           ),
                         ),
                       ],
                     ],
                   ),
-                  const SizedBox(height: AppSpacing.xxs),
-                  Text(
-                    formatCommentTimestamp(context, widget.comment.createdAt),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: tokens.textMuted, fontSize: 10),
+                  const SizedBox(height: 1),
+                  Tooltip(
+                    message: formatCommentTimestamp(
+                      context,
+                      widget.comment.createdAt,
+                    ),
+                    child: Text(
+                      formatCommentTimestamp(context, widget.comment.createdAt),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: tokens.textMuted,
+                        fontSize: AppTypography.metadataSize,
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
             if (widget.comment.resolved)
-              const UiBadge('Selesai', variant: UiBadgeVariant.secondary),
+              const Padding(
+                padding: EdgeInsets.only(right: AppSpacing.xxs),
+                child: UiBadge('Selesai', variant: UiBadgeVariant.secondary),
+              ),
+            if (widget.onMetadataChanged != null)
+              UiIconButton(
+                key: ValueKey('comment-metadata-toggle-${widget.comment.id}'),
+                icon: shadcn.LucideIcons.slidersHorizontal,
+                tooltip: _showMetadata ? 'Hide details' : 'Details',
+                size: UiButtonSize.xs,
+                selected: _showMetadata || hasAnyMetadata,
+                onPressed: () => setState(() => _showMetadata = !_showMetadata),
+              ),
             UiMenuButton<CommentCardAction>(
               buttonKey: ValueKey('comment-menu-${widget.comment.id}'),
               tooltip: 'Aksi komentar',
-              icon: Icons.more_horiz_rounded,
+              icon: shadcn.LucideIcons.ellipsis,
               items: [
                 UiMenuAction(
                   value: CommentCardAction.reply,
                   label: 'Balas',
-                  icon: Icons.reply_rounded,
+                  icon: shadcn.LucideIcons.reply,
                   enabled: !widget.readOnly,
                 ),
                 UiMenuAction(
                   value: CommentCardAction.reaction,
                   label: 'Beri reaksi',
-                  icon: Icons.add_reaction_outlined,
+                  icon: shadcn.LucideIcons.smile,
                   enabled: !widget.readOnly,
                 ),
                 UiMenuAction(
                   value: CommentCardAction.edit,
                   label: 'Edit',
-                  icon: Icons.edit_outlined,
+                  icon: shadcn.LucideIcons.pencil,
                   enabled: !widget.readOnly,
                 ),
+                if (widget.onMetadataChanged != null)
+                  UiMenuAction(
+                    value: CommentCardAction.details,
+                    label: _showMetadata
+                        ? 'Sembunyikan detail'
+                        : 'Detail & label',
+                    icon: shadcn.LucideIcons.slidersHorizontal,
+                  ),
                 UiMenuAction(
                   value: CommentCardAction.resolve,
                   label: widget.comment.resolved
                       ? 'Buka kembali'
                       : 'Selesaikan',
                   icon: widget.comment.resolved
-                      ? Icons.undo_rounded
-                      : Icons.check_circle_outline_rounded,
+                      ? shadcn.LucideIcons.undo
+                      : shadcn.LucideIcons.circle,
                   enabled: !widget.readOnly,
                 ),
                 UiMenuAction(
                   value: CommentCardAction.delete,
                   label: 'Hapus',
-                  icon: Icons.delete_outline_rounded,
+                  icon: shadcn.LucideIcons.trash2,
                   enabled: !widget.readOnly,
                   destructive: true,
                 ),
@@ -1019,37 +1282,64 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
             if (widget.onDismiss != null)
               UiIconButton(
                 key: ValueKey('comment-dismiss-${widget.comment.id}'),
-                icon: Icons.close_rounded,
+                icon: shadcn.LucideIcons.x,
                 tooltip: 'Tutup komentar',
                 onPressed: widget.onDismiss,
                 size: UiButtonSize.sm,
               ),
           ],
         ),
-        const SizedBox(height: AppSpacing.md),
+        const SizedBox(height: AppSpacing.sm),
         if (_isEditing)
           _buildEditEditor(context, tokens)
         else
           Text(
             widget.comment.text,
-            maxLines: 8,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(
               color: widget.comment.resolved ? tokens.textMuted : tokens.text,
               decoration: widget.comment.resolved
                   ? TextDecoration.lineThrough
                   : TextDecoration.none,
               decorationThickness: widget.comment.resolved ? 1.4 : null,
-              fontSize: 13,
               height: 1.45,
             ),
           ),
-        if (widget.onMetadataChanged != null)
+        if (widget.comment.attachments.isNotEmpty)
+          CommentAttachmentList(attachments: widget.comment.attachments),
+        if (widget.onMetadataChanged != null && _showMetadata)
           CommentMetadataPanel(
             comment: widget.comment,
             readOnly: widget.readOnly,
             onChanged: widget.onMetadataChanged!,
             onPickAttachment: widget.onPickAttachment,
+          )
+        else if (hasAnyMetadata)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs + 2),
+            child: UiPressable(
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              onTap: widget.onMetadataChanged == null
+                  ? null
+                  : () => setState(() => _showMetadata = true),
+              child: Wrap(
+                spacing: AppSpacing.xxs,
+                runSpacing: AppSpacing.xxs,
+                children: [
+                  for (final label in widget.comment.normalizedLabels)
+                    UiBadge(label, variant: UiBadgeVariant.secondary),
+                  if (widget.comment.assigneeName?.trim().isNotEmpty ?? false)
+                    UiBadge(
+                      widget.comment.assigneeName!.trim(),
+                      variant: UiBadgeVariant.info,
+                    ),
+                  if (widget.comment.dueDate != null)
+                    UiBadge(
+                      '${widget.comment.dueDate!.toLocal().month}/${widget.comment.dueDate!.toLocal().day}',
+                      variant: UiBadgeVariant.warning,
+                    ),
+                ],
+              ),
+            ),
           ),
         if (reactions.isNotEmpty) ...[
           const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
@@ -1067,7 +1357,11 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
           const SizedBox(height: AppSpacing.md),
           Row(
             children: [
-              Icon(Icons.forum_outlined, size: 14, color: tokens.textMuted),
+              Icon(
+                shadcn.LucideIcons.messagesSquare,
+                size: 14,
+                color: tokens.textMuted,
+              ),
               const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
               Text(
                 'Balasan',
@@ -1089,10 +1383,10 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
                 onPressed: () => setState(() => _showAllReplies = true),
                 variant: UiButtonVariant.ghost,
                 size: UiButtonSize.sm,
-                prefix: const Icon(Icons.expand_more_rounded, size: 14),
+                prefix: const Icon(shadcn.LucideIcons.chevronDown, size: 14),
                 child: Text(
                   'Lihat $remainingReplies balasan lainnya',
-                  style: const TextStyle(fontSize: 10),
+                  style: const TextStyle(fontSize: AppTypography.metadataSize),
                 ),
               ),
             )
@@ -1104,42 +1398,52 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
                 onPressed: () => setState(() => _showAllReplies = false),
                 variant: UiButtonVariant.ghost,
                 size: UiButtonSize.sm,
-                prefix: const Icon(Icons.expand_less_rounded, size: 14),
+                prefix: const Icon(shadcn.LucideIcons.chevronUp, size: 14),
                 child: const Text(
                   'Sembunyikan balasan',
-                  style: TextStyle(fontSize: 10),
+                  style: TextStyle(fontSize: AppTypography.metadataSize),
                 ),
               ),
             ),
         ],
-        const SizedBox(height: AppSpacing.md),
-        Wrap(
-          spacing: AppSpacing.xs,
-          runSpacing: AppSpacing.xs,
-          children: [
-            if (widget.comment.replies.isNotEmpty)
-              UiButton(
-                key: ValueKey('comment-replies-count-${widget.comment.id}'),
-                onPressed: () =>
-                    setState(() => _showAllReplies = !_showAllReplies),
-                variant: UiButtonVariant.ghost,
-                size: UiButtonSize.sm,
-                prefix: const Icon(Icons.forum_outlined, size: 14),
-                child: Text(
-                  '${widget.comment.replies.length} balasan',
-                  style: const TextStyle(fontSize: 10),
+        if (widget.comment.replies.isNotEmpty || widget.comment.resolved) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              if (widget.comment.replies.isNotEmpty)
+                UiButton(
+                  key: ValueKey('comment-replies-count-${widget.comment.id}'),
+                  onPressed: () =>
+                      setState(() => _showAllReplies = !_showAllReplies),
+                  variant: UiButtonVariant.ghost,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(
+                    shadcn.LucideIcons.messagesSquare,
+                    size: 14,
+                  ),
+                  child: Text(
+                    '${widget.comment.replies.length} balasan',
+                    style: const TextStyle(
+                      fontSize: AppTypography.metadataSize,
+                    ),
+                  ),
                 ),
-              ),
-            if (widget.comment.resolved)
-              const UiBadge('Selesai', variant: UiBadgeVariant.secondary),
-          ],
-        ),
+              if (widget.comment.resolved)
+                const UiBadge('Selesai', variant: UiBadgeVariant.secondary),
+            ],
+          ),
+        ],
         if (_isReplying) _buildReplyComposer(context, tokens),
         if (widget.comment.resolved) ...[
           const SizedBox(height: AppSpacing.sm),
           Text(
             'Thread ini sudah diselesaikan.',
-            style: TextStyle(color: tokens.success, fontSize: 10),
+            style: TextStyle(
+              color: tokens.success,
+              fontSize: AppTypography.metadataSize,
+            ),
           ),
         ],
       ],
@@ -1161,6 +1465,151 @@ class _CanvasCommentCardState extends State<CanvasCommentCard> {
   }
 }
 
+@immutable
+class CanvasCommentLeaderLineScene {
+  const CanvasCommentLeaderLineScene({
+    required this.start,
+    required this.end,
+    required this.color,
+  });
+
+  final Offset start;
+  final Offset end;
+  final Color color;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CanvasCommentLeaderLineScene &&
+      other.start == start &&
+      other.end == end &&
+      other.color == color;
+
+  @override
+  int get hashCode => Object.hash(start, end, color);
+}
+
+class CanvasCommentLeaderLinePainter extends CustomPainter {
+  CanvasCommentLeaderLinePainter({required this.scene});
+
+  final CanvasCommentLeaderLineScene scene;
+  final Paint _paint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeWidth = 1.5;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _paint.color = scene.color;
+    canvas.drawLine(scene.start, scene.end, _paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CanvasCommentLeaderLinePainter oldDelegate) =>
+      oldDelegate.scene != scene;
+}
+
+class CanvasCommentPreviewCard extends StatelessWidget {
+  final CanvasComment comment;
+  final VoidCallback onTap;
+  final VoidCallback? onDragStart;
+  final ValueChanged<Offset>? onDragUpdate;
+  final VoidCallback? onDragEnd;
+  final VoidCallback? onDragCancel;
+
+  const CanvasCommentPreviewCard({
+    required this.comment,
+    required this.onTap,
+    this.onDragStart,
+    this.onDragUpdate,
+    this.onDragEnd,
+    this.onDragCancel,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final commentColor = Color(comment.colorValue ?? tokens.warning.toARGB32());
+    final text = comment.text.trim().isEmpty
+        ? 'Klik untuk menambahkan komentar'
+        : comment.text.trim();
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanStart: onDragStart == null ? null : (_) => onDragStart!(),
+      onPanUpdate: onDragUpdate == null
+          ? null
+          : (details) => onDragUpdate!(details.delta),
+      onPanEnd: onDragEnd == null ? null : (_) => onDragEnd!(),
+      onPanCancel: onDragCancel,
+      child: Material(
+        color: Colors.transparent,
+        child: UiPressable(
+          onTap: onTap,
+          mouseCursor: SystemMouseCursors.click,
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          child: Container(
+            width: 250,
+            padding: const EdgeInsets.all(AppSpacing.sm + AppSpacing.xxs),
+            decoration: BoxDecoration(
+              color: tokens.panelElevated,
+              borderRadius: BorderRadius.circular(AppRadius.panel),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+              boxShadow: AppShadows.dock(
+                tokens,
+                dark: Theme.of(context).brightness == Brightness.dark,
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CommentAvatar(
+                  name: comment.authorName,
+                  color: commentColor,
+                  radius: 12,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        comment.authorName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.text,
+                          fontSize: AppTypography.labelSize,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xxs),
+                      Text(
+                        text,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.textMuted,
+                          fontSize: AppTypography.bodySize,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class CanvasCommentThreadCard extends StatelessWidget {
   final List<CanvasComment> comments;
   final bool readOnly;
@@ -1174,7 +1623,21 @@ class CanvasCommentThreadCard extends StatelessWidget {
   final void Function(CanvasComment, CanvasComment)? onMetadataChanged;
   final Future<CommentAttachment?> Function(CanvasComment)? onPickAttachment;
   final ValueChanged<String> onCreateNewComment;
-  final VoidCallback? onDismiss;
+  final VoidCallback? onDragStart;
+  final ValueChanged<Offset>? onDragUpdate;
+  final VoidCallback? onDragEnd;
+  final VoidCallback? onDragCancel;
+
+  static const _commentColors = <(String, Color)>[
+    ('Amber', Color(0xFFFFC857)),
+    ('Red', Color(0xFFEF6B73)),
+    ('Orange', Color(0xFFFF9558)),
+    ('Green', Color(0xFF61C59A)),
+    ('Teal', Color(0xFF57C7C2)),
+    ('Blue', Color(0xFF6AA9FF)),
+    ('Purple', Color(0xFFAD8BFF)),
+    ('Gray', Color(0xFF9AA4B2)),
+  ];
 
   const CanvasCommentThreadCard({
     required this.comments,
@@ -1189,7 +1652,10 @@ class CanvasCommentThreadCard extends StatelessWidget {
     this.onDeleteReply,
     this.onMetadataChanged,
     this.onPickAttachment,
-    this.onDismiss,
+    this.onDragStart,
+    this.onDragUpdate,
+    this.onDragEnd,
+    this.onDragCancel,
     super.key,
   });
 
@@ -1200,7 +1666,10 @@ class CanvasCommentThreadCard extends StatelessWidget {
       ..sort((left, right) => left.createdAt.compareTo(right.createdAt));
     if (ordered.isEmpty) return const SizedBox.shrink();
     final threadId = ordered.first.feedbackThreadKey;
+    final anchor = ordered.first;
     final hasResolvedComment = ordered.any((comment) => comment.resolved);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final commentColor = Color(anchor.colorValue ?? tokens.warning.toARGB32());
 
     return LayoutBuilder(
       builder: (context, constraints) => Container(
@@ -1209,81 +1678,203 @@ class CanvasCommentThreadCard extends StatelessWidget {
           constraints.hasBoundedWidth ? constraints.maxWidth : null,
         ),
         margin: const EdgeInsets.only(left: AppSpacing.sm),
-        child: UiSurface(
+        decoration: BoxDecoration(
           color: tokens.panelElevated,
-          padding: const EdgeInsets.all(AppSpacing.md),
-          borderColor: hasResolvedComment
-              ? tokens.success.withValues(alpha: 0.8)
-              : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.chat_bubble_outline_rounded,
-                    size: 14,
-                    color: tokens.accent,
-                  ),
-                  const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-                  Text(
-                    'Feedback',
-                    style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                      color: tokens.text,
-                      fontWeight: FontWeight.w800,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: hasResolvedComment
+                ? tokens.success.withValues(alpha: 0.75)
+                : tokens.panelBorder,
+            width: AppBorder.thin,
+          ),
+          boxShadow: AppShadows.dock(tokens, dark: isDark),
+        ),
+        padding: const EdgeInsets.all(AppSpacing.sm + AppSpacing.xs),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: onDragStart == null
+                      ? null
+                      : (_) => onDragStart!(),
+                  onPanUpdate: onDragUpdate == null
+                      ? null
+                      : (details) => onDragUpdate!(details.delta),
+                  onPanEnd: onDragEnd == null ? null : (_) => onDragEnd!(),
+                  onPanCancel: onDragCancel,
+                  child: SizedBox(
+                    height: AppControlSize.minimumHitTarget,
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          end: AppSpacing.xs,
+                        ),
+                        child: Text(
+                          'Feedback',
+                          style: Theme.of(context).textTheme.labelMedium!
+                              .copyWith(
+                                color: tokens.textMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
+                ),
+                if (ordered.length > 1) ...[
+                  const SizedBox(width: AppSpacing.xs),
                   UiBadge('${ordered.length} komentar'),
                 ],
-              ),
-              const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
-              for (var index = 0; index < ordered.length; index++) ...[
-                CanvasCommentCard(
-                  key: ValueKey('comment-card-${ordered[index].id}'),
-                  comment: ordered[index],
-                  readOnly: readOnly,
-                  embedded: true,
-                  onReply: (text) => onReply(ordered[index], text),
-                  onEdit: (text) => onEdit(ordered[index], text),
-                  onReaction: (emoji) => onReaction(ordered[index], emoji),
-                  onResolve: (resolved) => onResolve(ordered[index], resolved),
-                  onDelete: () => onDelete(ordered[index]),
-                  onMetadataChanged: onMetadataChanged == null
-                      ? null
-                      : (updated) =>
-                            onMetadataChanged!(ordered[index], updated),
-                  onPickAttachment: onPickAttachment == null
-                      ? null
-                      : () => onPickAttachment!(ordered[index]),
-                  onEditReply: onEditReply == null
-                      ? null
-                      : (reply, text) =>
-                            onEditReply!(ordered[index], reply, text),
-                  onDeleteReply: onDeleteReply == null
-                      ? null
-                      : (reply) => onDeleteReply!(ordered[index], reply),
-                  onDismiss: index == 0 ? onDismiss : null,
-                ),
-                if (index < ordered.length - 1)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: AppSpacing.md,
+                const Spacer(),
+                if (!readOnly && onMetadataChanged != null) ...[
+                  UiMenuButton<int>(
+                    tooltip: 'Ubah warna komentar',
+                    onSelected: (colorValue) => onMetadataChanged!(
+                      anchor,
+                      anchor.copyWith(colorValue: colorValue),
                     ),
-                    child: Divider(
-                      height: AppBorder.thin,
-                      color: tokens.panelBorder,
+                    items: [
+                      for (final (name, color) in _commentColors)
+                        UiMenuAction<int>(
+                          value: color.toARGB32(),
+                          label: name,
+                          icon: shadcn.LucideIcons.circle,
+                          selected: color.toARGB32() == anchor.colorValue,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 16,
+                                height: 16,
+                                decoration: BoxDecoration(
+                                  color: color,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: AppSpacing.sm),
+                              Text(name),
+                            ],
+                          ),
+                        ),
+                    ],
+                    trigger: SizedBox.square(
+                      dimension: AppControlSize.minimumHitTarget,
+                      child: Center(
+                        child: Container(
+                          width: 14,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: commentColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: tokens.textMuted.withValues(alpha: 0.55),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
+                  UiIconButton(
+                    key: ValueKey('canvas-comment-pin-${anchor.id}'),
+                    icon: anchor.isPinned
+                        ? shadcn.LucideIcons.pin
+                        : shadcn.LucideIcons.pin,
+                    tooltip: anchor.isPinned
+                        ? 'Lepas sematan komentar'
+                        : 'Sematkan komentar',
+                    size: UiButtonSize.sm,
+                    selected: anchor.isPinned,
+                    onPressed: () => onMetadataChanged!(
+                      anchor,
+                      anchor.copyWith(isPinned: !anchor.isPinned),
+                    ),
+                  ),
+                ],
+                if (!readOnly) ...[
+                  UiIconButton(
+                    icon: shadcn.LucideIcons.smile,
+                    tooltip: 'React',
+                    size: UiButtonSize.sm,
+                    onPressed: () async {
+                      final emoji = await showCommentEmojiPicker(context);
+                      if (emoji != null) onReaction(anchor, emoji);
+                    },
+                  ),
+                  UiIconButton(
+                    icon: hasResolvedComment
+                        ? shadcn.LucideIcons.circleCheck
+                        : shadcn.LucideIcons.circle,
+                    tooltip: hasResolvedComment
+                        ? 'Reopen thread'
+                        : 'Resolve thread',
+                    size: UiButtonSize.sm,
+                    selected: hasResolvedComment,
+                    onPressed: () => onResolve(anchor, !hasResolvedComment),
+                  ),
+                ],
               ],
-              const SizedBox(height: AppSpacing.md),
-              NewCommentComposer(
-                threadId: threadId,
+            ),
+            const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
+            for (var index = 0; index < ordered.length; index++) ...[
+              CanvasCommentCard(
+                key: ValueKey('comment-card-${ordered[index].id}'),
+                comment: ordered[index],
                 readOnly: readOnly,
-                onSubmit: onCreateNewComment,
+                embedded: true,
+                onReply: (text) => onReply(ordered[index], text),
+                onEdit: (text) => onEdit(ordered[index], text),
+                onReaction: (emoji) => onReaction(ordered[index], emoji),
+                onResolve: (resolved) => onResolve(ordered[index], resolved),
+                onDelete: () => onDelete(ordered[index]),
+                onMetadataChanged: onMetadataChanged == null
+                    ? null
+                    : (updated) => onMetadataChanged!(ordered[index], updated),
+                onPickAttachment: onPickAttachment == null
+                    ? null
+                    : () => onPickAttachment!(ordered[index]),
+                onEditReply: onEditReply == null
+                    ? null
+                    : (reply, text) =>
+                          onEditReply!(ordered[index], reply, text),
+                onDeleteReply: onDeleteReply == null
+                    ? null
+                    : (reply) => onDeleteReply!(ordered[index], reply),
+                onDismiss: null,
               ),
+              if (index < ordered.length - 1)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  child: Divider(
+                    height: AppBorder.thin,
+                    color: tokens.panelBorder,
+                  ),
+                ),
             ],
-          ),
+            const SizedBox(height: AppSpacing.md),
+            NewCommentComposer(
+              threadId: threadId,
+              readOnly: readOnly,
+              onSubmit: onCreateNewComment,
+              onPickAttachment:
+                  !readOnly &&
+                      onPickAttachment != null &&
+                      onMetadataChanged != null
+                  ? () async {
+                      final attachment = await onPickAttachment!(anchor);
+                      if (attachment == null) return;
+                      onMetadataChanged!(
+                        anchor,
+                        anchor.copyWith(
+                          attachments: [...anchor.attachments, attachment],
+                        ),
+                      );
+                    }
+                  : null,
+            ),
+          ],
         ),
       ),
     );

@@ -137,7 +137,10 @@ class _Model3DPreviewPaneState extends State<Model3DPreviewPane> {
                 child: Text(
                   'UV layout unavailable',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: widget.mutedColor, fontSize: 10),
+                  style: AppTypography.bodySmall(
+                    context,
+                    color: widget.mutedColor,
+                  ),
                 ),
               ),
             ),
@@ -148,7 +151,7 @@ class _Model3DPreviewPaneState extends State<Model3DPreviewPane> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: widget.panelColor.withValues(alpha: 0.92),
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 border: Border.all(
                   color: widget.borderColor.withValues(alpha: 0.42),
                 ),
@@ -164,11 +167,14 @@ class _Model3DPreviewPaneState extends State<Model3DPreviewPane> {
                       : '${snapshot.channelLabel} • scalar fallback',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: widget.foregroundColor,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style:
+                      AppTypography.bodySmall(
+                        context,
+                        color: widget.foregroundColor,
+                      ).copyWith(
+                        fontSize: AppTypography.metadataSize,
+                        fontWeight: FontWeight.w600,
+                      ),
                 ),
               ),
             ),

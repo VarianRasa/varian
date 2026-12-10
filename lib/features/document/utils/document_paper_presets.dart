@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 class DocumentPaperPreset {
@@ -14,7 +15,7 @@ class DocumentPaperPreset {
     required this.width,
     required this.height,
     required this.description,
-    this.icon = Icons.description_outlined,
+    this.icon = LucideIcons.fileText,
   });
 
   double getEffectiveWidth(bool isLandscape) => isLandscape
@@ -34,7 +35,7 @@ class DocumentPaperCatalog {
       width: 595,
       height: 842,
       description: '595 x 842 pt (ISO standard)',
-      icon: Icons.article_outlined,
+      icon: LucideIcons.fileText,
     ),
     DocumentPaperPreset(
       id: 'letter',
@@ -42,7 +43,7 @@ class DocumentPaperCatalog {
       width: 612,
       height: 792,
       description: '612 x 792 pt (North America)',
-      icon: Icons.description_outlined,
+      icon: LucideIcons.fileText,
     ),
     DocumentPaperPreset(
       id: 'a5',
@@ -50,7 +51,7 @@ class DocumentPaperCatalog {
       width: 420,
       height: 595,
       description: '420 x 595 pt (Compact booklet)',
-      icon: Icons.menu_book_outlined,
+      icon: LucideIcons.bookOpen,
     ),
     DocumentPaperPreset(
       id: 'a3',
@@ -58,7 +59,7 @@ class DocumentPaperCatalog {
       width: 842,
       height: 1191,
       description: '842 x 1191 pt (Large spread)',
-      icon: Icons.view_quilt_outlined,
+      icon: LucideIcons.layoutGrid,
     ),
     DocumentPaperPreset(
       id: 'legal',
@@ -66,7 +67,7 @@ class DocumentPaperCatalog {
       width: 612,
       height: 1008,
       description: '612 x 1008 pt (Extended document)',
-      icon: Icons.gavel_outlined,
+      icon: LucideIcons.hammer,
     ),
     DocumentPaperPreset(
       id: 'executive',
@@ -74,7 +75,7 @@ class DocumentPaperCatalog {
       width: 522,
       height: 756,
       description: '522 x 756 pt (Corporate report)',
-      icon: Icons.business_center_outlined,
+      icon: LucideIcons.briefcase,
     ),
     DocumentPaperPreset(
       id: 'b5',
@@ -82,7 +83,7 @@ class DocumentPaperCatalog {
       width: 499,
       height: 709,
       description: '499 x 709 pt (Standard book)',
-      icon: Icons.book_outlined,
+      icon: LucideIcons.bookOpen,
     ),
     DocumentPaperPreset(
       id: 'square',
@@ -90,7 +91,7 @@ class DocumentPaperCatalog {
       width: 700,
       height: 700,
       description: '700 x 700 pt (1:1 Canvas grid)',
-      icon: Icons.crop_square_outlined,
+      icon: LucideIcons.square,
     ),
     DocumentPaperPreset(
       id: 'widescreen',
@@ -98,7 +99,7 @@ class DocumentPaperCatalog {
       width: 960,
       height: 540,
       description: '960 x 540 pt (Slide / Presentation)',
-      icon: Icons.slideshow_outlined,
+      icon: LucideIcons.squarePlay,
     ),
   ];
 

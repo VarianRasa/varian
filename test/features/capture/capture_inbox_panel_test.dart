@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/capture/data/capture_asset_store.dart';
 import 'package:varian/features/capture/data/capture_repository.dart';
 import 'package:varian/features/capture/domain/capture_item.dart';
@@ -23,7 +24,7 @@ void main() {
     );
     await tester.pumpWidget(_host(repository));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'New reference');
+    await tester.enterText(find.byType(UiTextField).first, 'New reference');
     await tester.tap(find.byKey(const ValueKey('capture-inbox-submit')));
     await tester.pumpAndSettle();
     expect(find.text('New reference'), findsWidgets);
@@ -184,6 +185,55 @@ void main() {
     await tester.pumpAndSettle();
 
     expect((await repository.getCapture(item.id))?.isRead, isTrue);
+  });
+
+  testWidgets('opens complete capture text in a compact selectable dialog', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final capturedText = List.generate(
+      40,
+      (index) => 'Captured paragraph $index with the complete saved content.',
+    ).join('\n\n');
+    final repository = LocalCaptureRepository(
+      assetStore: MemoryCaptureAssetStore(),
+    );
+    await repository.createCapture(
+      CaptureInput.text(capturedText, title: 'Research excerpt'),
+    );
+    await tester.pumpWidget(_host(repository));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Capture actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View full text'));
+    await tester.pumpAndSettle();
+
+    final fullText = tester.widget<SelectableText>(
+      find.byKey(const ValueKey('capture-full-text')),
+    );
+    expect(fullText.data, capturedText);
+    expect(find.byTooltip('Close full capture text'), findsOneWidget);
+    final fullTextFinder = find.byKey(const ValueKey('capture-full-text'));
+    final textViewport = find
+        .ancestor(
+          of: fullTextFinder,
+          matching: find.byType(SingleChildScrollView),
+        )
+        .first;
+    final viewportRect = tester.getRect(textViewport);
+    expect(viewportRect.top, greaterThanOrEqualTo(0));
+    expect(viewportRect.bottom, lessThanOrEqualTo(568));
+    await tester.drag(textViewport, const Offset(0, -4000));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(fullTextFinder).bottom,
+      lessThanOrEqualTo(viewportRect.bottom),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('restores and purges deleted captures from the overflow menu', (

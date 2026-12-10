@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -164,7 +165,7 @@ class _PresenterRemoteHostDialogState extends State<PresenterRemoteHostDialog> {
         user != null;
     return _RemoteDialogShell(
       title: 'Presenter Remote',
-      icon: Icons.slideshow_outlined,
+      icon: shadcn.LucideIcons.squarePlay,
       children: [
         Text(
           'Hubungkan layar ini sebagai presenter. Controller harus membuat session terlebih dahulu.',
@@ -185,7 +186,7 @@ class _PresenterRemoteHostDialogState extends State<PresenterRemoteHostDialog> {
         UiButton(
           onPressed: _busy ? null : _loadSession,
           mainAxisSize: MainAxisSize.max,
-          prefix: const Icon(Icons.refresh, size: 16),
+          prefix: const Icon(shadcn.LucideIcons.refreshCw, size: 16),
           child: const Text('Load session'),
         ),
         if (session != null) ...[
@@ -228,7 +229,7 @@ class _PresenterRemoteHostDialogState extends State<PresenterRemoteHostDialog> {
             UiButton(
               onPressed: _busy ? null : _grantConsent,
               mainAxisSize: MainAxisSize.max,
-              prefix: const Icon(Icons.verified_user_outlined, size: 16),
+              prefix: const Icon(shadcn.LucideIcons.shieldCheck, size: 16),
               child: const Text('Grant consent'),
             ),
           if (!canGrant && !session.consentGranted)
@@ -244,7 +245,7 @@ class _PresenterRemoteHostDialogState extends State<PresenterRemoteHostDialog> {
               child: UiButton(
                 onPressed: _busy ? null : _connect,
                 mainAxisSize: MainAxisSize.max,
-                prefix: const Icon(Icons.link, size: 16),
+                prefix: const Icon(shadcn.LucideIcons.link, size: 16),
                 child: const Text('Connect presenter'),
               ),
             ),
@@ -438,7 +439,7 @@ class _PresenterRemoteControllerDialogState
     final user = _user;
     return _RemoteDialogShell(
       title: 'Remote Presenter Controller',
-      icon: Icons.settings_remote_outlined,
+      icon: shadcn.LucideIcons.settings,
       children: [
         Text(
           'Buat session, bagikan ID ke presenter, lalu tunggu consent sebelum mengirim command.',
@@ -471,7 +472,7 @@ class _PresenterRemoteControllerDialogState
           UiButton(
             onPressed: _busy || user == null ? null : _createSession,
             mainAxisSize: MainAxisSize.max,
-            prefix: const Icon(Icons.add_link, size: 16),
+            prefix: const Icon(shadcn.LucideIcons.link, size: 16),
             child: const Text('Create session'),
           ),
         ],
@@ -488,7 +489,7 @@ class _PresenterRemoteControllerDialogState
             Expanded(
               child: UiButton(
                 onPressed: _busy ? null : _loadSession,
-                prefix: const Icon(Icons.refresh, size: 16),
+                prefix: const Icon(shadcn.LucideIcons.refreshCw, size: 16),
                 child: const Text('Refresh'),
               ),
             ),
@@ -498,7 +499,7 @@ class _PresenterRemoteControllerDialogState
                 onPressed: _busy || session == null || user == null
                     ? null
                     : _connect,
-                prefix: const Icon(Icons.link, size: 16),
+                prefix: const Icon(shadcn.LucideIcons.link, size: 16),
                 child: const Text('Connect'),
               ),
             ),
@@ -524,27 +525,27 @@ class _PresenterRemoteControllerDialogState
               runSpacing: AppSpacing.sm,
               children: [
                 _commandButton(
-                  icon: Icons.arrow_back,
+                  icon: shadcn.LucideIcons.chevronLeft,
                   label: 'Previous',
                   action: PresenterRemoteAction.previous,
                 ),
                 _commandButton(
-                  icon: Icons.arrow_forward,
+                  icon: shadcn.LucideIcons.chevronRight,
                   label: 'Next',
                   action: PresenterRemoteAction.next,
                 ),
                 _commandButton(
-                  icon: Icons.pause,
+                  icon: shadcn.LucideIcons.pause,
                   label: 'Pause',
                   action: PresenterRemoteAction.pause,
                 ),
                 _commandButton(
-                  icon: Icons.play_arrow,
+                  icon: shadcn.LucideIcons.play,
                   label: 'Resume',
                   action: PresenterRemoteAction.resume,
                 ),
                 _commandButton(
-                  icon: Icons.stop,
+                  icon: shadcn.LucideIcons.square,
                   label: 'Stop',
                   action: PresenterRemoteAction.stop,
                 ),

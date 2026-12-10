@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:ui' show SemanticsAction;
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -7,7 +9,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/runtime_bootstrap.dart';
+import 'package:varian/app/supabase_bootstrap.dart';
+import 'package:varian/features/auth/state/auth_provider.dart';
 import 'package:varian/app/widgets/desktop_window_title_bar.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/domain/models/document.dart';
@@ -17,6 +23,7 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
+import 'package:varian/features/canvas/presentation/guest_canvas_route_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
@@ -41,11 +48,15 @@ void main() {
   Future<void> pumpCanvas(
     WidgetTester tester, {
     bool readOnly = false,
+    bool signedIn = false,
     String projectName = 'Untitled Project',
     Future<void> Function(BuildContext context)? onCreateProject,
     Future<bool> Function(String newName)? onProjectNameChanged,
     double textScaleFactor = 1,
+    EdgeInsets padding = EdgeInsets.zero,
     Size size = const Size(1920, 1080),
+    OpenDocumentTabsNotifier? tabsNotifier,
+    RuntimeBootstrapNotice? bootstrapNotice,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -53,6 +64,22 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          if (tabsNotifier != null)
+            openDocumentTabsProvider.overrideWith((ref) => tabsNotifier),
+          authUserProvider.overrideWith(
+            (ref) => Stream.value(
+              signedIn
+                  ? User(
+                      id: 'canvas-top-bar-user',
+                      appMetadata: const {},
+                      userMetadata: const {},
+                      aud: 'authenticated',
+                      createdAt: '2026-10-01T00:00:00Z',
+                      isAnonymous: false,
+                    )
+                  : null,
+            ),
+          ),
           autosaveControllerProvider.overrideWith(
             (ref) => _NoopAutosaveController(ref),
           ),
@@ -60,20 +87,27 @@ void main() {
             CollaborationRole.owner,
           ),
         ],
-        child: testApp(
-          MediaQuery(
-            data: MediaQueryData.fromView(
-              tester.view,
-            ).copyWith(textScaler: TextScaler.linear(textScaleFactor)),
-            child: CanvasScreen(
-              projectId: 'top-bar-test',
-              projectName: projectName,
-              readOnly: readOnly,
-              onProjectNameChanged: onProjectNameChanged,
-              onCreateProject: onCreateProject,
-              onOpenProjectLibrary: onCreateProject == null
-                  ? null
-                  : (_) async {},
+        child: RuntimeBootstrapNoticeScope(
+          notice: bootstrapNotice,
+          child: testApp(
+            Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  padding: padding,
+                  viewPadding: padding,
+                  textScaler: TextScaler.linear(textScaleFactor),
+                ),
+                child: CanvasScreen(
+                  projectId: 'top-bar-test',
+                  projectName: projectName,
+                  readOnly: readOnly,
+                  onProjectNameChanged: onProjectNameChanged,
+                  onCreateProject: onCreateProject,
+                  onOpenProjectLibrary: onCreateProject == null
+                      ? null
+                      : (_) async {},
+                ),
+              ),
             ),
           ),
         ),
@@ -93,6 +127,25 @@ void main() {
     }
     await tester.ensureVisible(settingsButton.first);
     await tester.tap(settingsButton.first);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openPaletteForTool(
+    WidgetTester tester, {
+    required String modeId,
+    required String modeLabel,
+    required CanvasTool tool,
+  }) async {
+    final toolButton = find.byKey(ValueKey('canvas-toolbar-tool-${tool.name}'));
+    if (toolButton.evaluate().isEmpty) {
+      ProviderScope.containerOf(
+        tester.element(find.byType(CanvasToolbar)),
+      ).read(activeToolProvider.notifier).setTool(tool);
+      await tester.pumpAndSettle();
+      return;
+    }
+    await tester.ensureVisible(toolButton);
+    await tester.tap(toolButton);
     await tester.pumpAndSettle();
   }
 
@@ -189,6 +242,7 @@ void main() {
     var createRequested = false;
     await pumpCanvas(
       tester,
+      signedIn: true,
       projectName: 'Current document',
       onCreateProject: (_) async => createRequested = true,
     );
@@ -256,30 +310,39 @@ void main() {
     }
   });
 
-  testWidgets('document title aligns with header controls', (tester) async {
-    await pumpCanvas(
-      tester,
-      size: const Size(1280, 720),
-      projectName: 'Untitled Project',
-      onProjectNameChanged: (_) async => true,
-    );
+  testWidgets(
+    'document title aligns with the breadcrumb near the leading controls',
+    (tester) async {
+      await pumpCanvas(
+        tester,
+        size: const Size(1920, 720),
+        projectName: 'Untitled Project',
+        onProjectNameChanged: (_) async => true,
+      );
 
-    final titleText = find.text('Untitled Project');
-    final titleTarget = find.byKey(
-      const ValueKey('canvas-document-title-target'),
-    );
-    final titleRect = tester.getRect(titleText);
-    final targetRect = tester.getRect(titleTarget);
-    final searchRect = tester.getRect(
-      find.byKey(const ValueKey('canvas-search')),
-    );
-    expect(titleRect.center.dy, closeTo(searchRect.center.dy, 1));
-    expect(targetRect.width, closeTo(titleRect.width, 1));
-    expect(
-      tester.getSize(titleTarget).height,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
-    );
-  });
+      final titleTarget = find.byKey(
+        const ValueKey('canvas-document-title-target'),
+      );
+      final titleText = find.descendant(
+        of: titleTarget,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is RichText &&
+              widget.text.toPlainText() == 'Untitled Project',
+        ),
+      );
+      final titleRect = tester.getRect(titleText);
+      final targetRect = tester.getRect(titleTarget);
+      final breadcrumbRect = tester.getRect(find.text('Documents'));
+      expect(titleRect.center.dy, closeTo(breadcrumbRect.center.dy, 1));
+      expect(titleRect.left, lessThan(300));
+      expect(targetRect.width, closeTo(titleRect.width, 1));
+      expect(
+        tester.getSize(titleTarget).height,
+        greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      );
+    },
+  );
 
   testWidgets('document title has no persistent frame decoration', (
     tester,
@@ -299,8 +362,12 @@ void main() {
       findsNothing,
     );
     expect(
-      find.descendant(of: titleTarget, matching: find.byType(Container)),
-      findsNothing,
+      tester
+          .widgetList<Container>(
+            find.descendant(of: titleTarget, matching: find.byType(Container)),
+          )
+          .every((container) => container.decoration == null),
+      isTrue,
     );
     expect(
       find.descendant(of: titleTarget, matching: find.byType(Card)),
@@ -324,8 +391,12 @@ void main() {
       findsNothing,
     );
     expect(
-      find.descendant(of: titleTarget, matching: find.byType(Container)),
-      findsNothing,
+      tester
+          .widgetList<Container>(
+            find.descendant(of: titleTarget, matching: find.byType(Container)),
+          )
+          .every((container) => container.decoration == null),
+      isTrue,
     );
     expect(
       find.descendant(of: titleTarget, matching: find.byType(Material)),
@@ -469,7 +540,7 @@ void main() {
     for (final width in [320.0, 390.0, 420.0, 600.0, 620.0, 929.0]) {
       await pumpCanvas(tester, size: Size(width, 720));
 
-      final appBar = find.byType(AppBar);
+      final appBar = find.byKey(const ValueKey('ui-page-header'));
       final layersButton = find.byKey(
         const ValueKey('canvas-panel-toggle-layers'),
       );
@@ -486,8 +557,8 @@ void main() {
             of: appBar,
             matching: find.byKey(const ValueKey('canvas-return-to-dashboard')),
           ),
-          findsOneWidget,
-          reason: 'Back to Dashboard should stay in the header at $width px.',
+          findsNothing,
+          reason: 'The canvas header has no dashboard navigation action.',
         );
       } else {
         expect(find.byTooltip('Back to Dashboard'), findsNothing);
@@ -513,18 +584,26 @@ void main() {
         ),
         width >= 420 ? findsOneWidget : findsNothing,
       );
-      for (final button in [layersButton, inspectorButton]) {
-        expect(
-          find.descendant(of: appBar, matching: button),
-          width >= 600 ? findsOneWidget : findsNothing,
-        );
-      }
+      expect(
+        layersButton,
+        findsOneWidget,
+        reason: 'Panel controls stay attached to their panel edges.',
+      );
+      expect(find.descendant(of: appBar, matching: layersButton), findsNothing);
+      expect(inspectorButton, findsNothing);
       final workspaceButton = find.byKey(
         const ValueKey('canvas-panel-toggle-workspace'),
       );
       expect(
         find.descendant(of: appBar, matching: workspaceButton),
-        width >= 600 ? findsOneWidget : findsNothing,
+        width >= 360 ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: appBar,
+          matching: find.byKey(const ValueKey('canvas-panel-toggle-ai-prompt')),
+        ),
+        width >= 360 ? findsOneWidget : findsNothing,
       );
       expect(find.byKey(const ValueKey('canvas-toggle-layers')), findsNothing);
       expect(
@@ -539,40 +618,56 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ui-compact-actions-menu')));
       await tester.pumpAndSettle();
       expect(find.byType(Drawer), findsNothing);
-      expect(find.text('Canvas menu'), findsOneWidget);
-      expect(find.byTooltip('More canvas actions'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('ui-compact-actions-tray')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Collapse canvas actions'), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
       expect(find.byTooltip('Panels'), findsNothing);
-      expect(
-        find.byTooltip('Show Layers panel'),
-        width >= 600 ? findsOneWidget : findsNothing,
-      );
-      expect(
-        find.text('Show Layers panel'),
-        width < 600 ? findsOneWidget : findsNothing,
-      );
-      expect(
-        find.byTooltip('Show Inspector panel'),
-        width >= 600 ? findsOneWidget : findsNothing,
-      );
-      expect(
-        find.text('Show Inspector panel'),
-        width < 600 ? findsOneWidget : findsNothing,
-      );
+      expect(find.byTooltip('Show Layers panel'), findsOneWidget);
+      expect(find.byTooltip('Show Inspector panel'), findsNothing);
       expect(find.byTooltip('Show AI Studio panel'), findsNothing);
       expect(
         find.descendant(
-          of: find.byType(AppBar),
+          of: find.byKey(const ValueKey('ui-page-header')),
           matching: find.byKey(const ValueKey('canvas-search')),
         ),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
-      await tester.tapAt(Offset(width / 2, 8));
+      await tester.tap(find.byKey(const ValueKey('ui-compact-actions-menu')));
       await tester.pumpAndSettle();
-      expect(find.text('Canvas menu'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('ui-compact-actions-tray')),
+        findsNothing,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     }
+  });
+
+  testWidgets('compact panel toggle opens a hidden panel after resize', (
+    tester,
+  ) async {
+    await pumpCanvas(tester, size: const Size(1440, 900));
+
+    await tester.tap(find.byTooltip('Show Layers panel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Show Workspace panel'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Hide Layers panel'), findsOneWidget);
+    expect(find.byTooltip('Hide Workspace panel'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
+    await tester.tap(find.byTooltip('Show Layers panel'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('OBJECT TREE'), findsOneWidget);
+    expect(find.byTooltip('Hide Layers panel'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('document title has no adornment icons', (tester) async {
@@ -584,8 +679,24 @@ void main() {
     );
 
     expect(find.text('Untitled Project'), findsOneWidget);
-    expect(find.byIcon(Icons.description_outlined), findsNothing);
-    expect(find.byIcon(Icons.edit_outlined), findsNothing);
+    final headerTitleRow = find.ancestor(
+      of: find.text('Untitled Project'),
+      matching: find.byType(Row),
+    );
+    expect(
+      find.descendant(
+        of: headerTitleRow,
+        matching: find.byIcon(LucideIcons.fileText),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: headerTitleRow,
+        matching: find.byIcon(LucideIcons.pencil),
+      ),
+      findsNothing,
+    );
     expect(
       find.byWidgetPredicate(
         (widget) =>
@@ -633,15 +744,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('ui-compact-actions-menu')));
     await tester.pumpAndSettle();
 
-    final settings = find.byKey(const Key('canvas-settings-menu'));
-    await tester.ensureVisible(settings);
-    final settingsRect = tester.getRect(settings);
+    final settings = find.byKey(const Key('canvas-settings-menu')).first;
+    await tester.ensureVisible(settings.first);
+    final settingsRect = tester.getRect(settings.first);
     expect(settingsRect.top, greaterThanOrEqualTo(0));
     expect(settingsRect.bottom, lessThanOrEqualTo(420));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('shows compact actions in an anchored dismissible menu', (
+  testWidgets('shows compact actions in an expandable top-bar tray', (
     tester,
   ) async {
     await pumpCanvas(
@@ -652,17 +763,21 @@ void main() {
 
     final menuButton = find.byKey(const ValueKey('ui-compact-actions-menu'));
     expect(menuButton, findsOneWidget);
+    expect(find.byKey(const ValueKey('ui-compact-actions-tray')), findsNothing);
     await tester.tap(menuButton);
     await tester.pumpAndSettle();
 
     expect(find.byType(Drawer), findsNothing);
-    expect(find.text('Canvas menu'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ui-compact-actions-tray')),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('canvas-save-workspace')), findsOneWidget);
     expect(find.byKey(const ValueKey('canvas-toggle-inspector')), findsNothing);
     expect(find.byTooltip('Settings'), findsOneWidget);
-    await tester.tapAt(const Offset(12, 300));
+    await tester.tap(menuButton);
     await tester.pumpAndSettle();
-    expect(find.text('Canvas menu'), findsNothing);
+    expect(find.byKey(const ValueKey('ui-compact-actions-tray')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -672,63 +787,61 @@ void main() {
     await pumpCanvas(tester, size: const Size(929, 720));
 
     final menuButton = find.byKey(const ValueKey('ui-compact-actions-menu'));
+    expect(find.byIcon(LucideIcons.chevronsLeft), findsOneWidget);
     await tester.tap(menuButton);
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    final menuTitle = find.text('Canvas menu');
-    final menuSubtitle = find.text('More tools and workspace controls');
-    expect(menuTitle, findsOneWidget);
-    expect(menuSubtitle, findsOneWidget);
-    final titleStyle = tester.widget<Text>(menuTitle).style!;
-    final subtitleStyle = tester.widget<Text>(menuSubtitle).style!;
-    expect(titleStyle.fontWeight, FontWeight.w600);
-    expect(titleStyle.color, AppTokens.dark.text);
-    expect(subtitleStyle.color, AppTokens.dark.textMuted);
-
-    final popup = tester.widget<PopupMenuButton<int>>(menuButton);
-    expect(popup.popUpAnimationStyle?.curve, Curves.easeOutCubic);
-    expect(popup.popUpAnimationStyle?.reverseCurve, Curves.easeInCubic);
-    expect(popup.popUpAnimationStyle?.duration, AppMotion.standard);
-    expect(popup.popUpAnimationStyle?.reverseDuration, AppMotion.short);
+    final tray = find.byKey(const ValueKey('ui-compact-actions-tray'));
+    expect(tray, findsOneWidget);
+    final trayContainer = tester.widget<Container>(tray);
+    final trayDecoration = trayContainer.decoration! as BoxDecoration;
+    expect(
+      (trayDecoration.border! as Border).top.color,
+      AppTokens.forPalette(
+        AppColorTheme.slate,
+        brightness: Brightness.dark,
+      ).panelBorder,
+    );
+    final rotation = tester.widget<AnimatedRotation>(
+      find.descendant(of: menuButton, matching: find.byType(AnimatedRotation)),
+    );
+    expect(rotation.turns, 0.5);
+    expect(rotation.duration, AppMotion.snappy);
     expect(find.byTooltip('Settings'), findsOneWidget);
     expect(find.byTooltip('Panels'), findsNothing);
-    expect(find.byTooltip('Show Inspector panel'), findsOneWidget);
+    expect(find.byTooltip('Show Inspector panel'), findsNothing);
     expect(find.byTooltip('Show AI Studio panel'), findsNothing);
     expect(find.byTooltip('Export Options'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.pumpAndSettle();
-    final settingsButton = find.byKey(const Key('canvas-settings-menu'));
-    final menuRect = tester
-        .getRect(menuTitle)
-        .expandToInclude(tester.getRect(settingsButton));
-    expect(menuRect.left, greaterThanOrEqualTo(0));
-    expect(menuRect.right, lessThanOrEqualTo(929));
-    expect(menuRect.top, greaterThanOrEqualTo(0));
-    expect(menuRect.bottom, lessThanOrEqualTo(720));
+    final trayRect = tester.getRect(tray);
+    expect(trayRect.left, greaterThanOrEqualTo(0));
+    expect(trayRect.right, lessThanOrEqualTo(929));
+    expect(trayRect.top, greaterThanOrEqualTo(0));
+    expect(trayRect.bottom, lessThanOrEqualTo(720));
 
-    await tester.tapAt(const Offset(12, 300));
-    await tester.pump();
-    expect(find.text('Canvas menu'), findsOneWidget);
+    await tester.tap(menuButton);
     await tester.pumpAndSettle();
-    expect(find.text('Canvas menu'), findsNothing);
+    expect(tray, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
 
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await pumpCanvas(tester, size: const Size(929, 720));
-    final reducedMotionMenu = tester.widget<PopupMenuButton<int>>(
-      find.byKey(const ValueKey('ui-compact-actions-menu')),
+    final reducedRotation = tester.widget<AnimatedRotation>(
+      find.descendant(
+        of: find.byKey(const ValueKey('ui-compact-actions-menu')),
+        matching: find.byType(AnimatedRotation),
+      ),
     );
-    expect(reducedMotionMenu.popUpAnimationStyle?.duration, Duration.zero);
-    expect(
-      reducedMotionMenu.popUpAnimationStyle?.reverseDuration,
-      Duration.zero,
-    );
+    expect(reducedRotation.duration, Duration.zero);
     await tester.tap(find.byKey(const ValueKey('ui-compact-actions-menu')));
-    await tester.pumpAndSettle();
-    expect(find.text('Canvas menu'), findsOneWidget);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('ui-compact-actions-tray')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -789,6 +902,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('canvas sync indicator announces its state once', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pumpCanvas(tester);
+
+    final statusFinder = find.bySemanticsLabel('Canvas sync status');
+    expect(statusFinder, findsOneWidget);
+    final status = tester.getSemantics(statusFinder);
+    expect(status.label, 'Canvas sync status');
+    expect(status.value, isNotEmpty);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
+  testWidgets('canvas gesture surface has an accessible name and hint', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pumpCanvas(tester);
+
+    final canvasFinder = find.bySemanticsLabel('Canvas workspace');
+    expect(canvasFinder, findsOneWidget);
+    final canvas = tester.getSemantics(canvasFinder);
+    expect(canvas.label, 'Canvas workspace');
+    expect(canvas.hint, contains('Layers panel'));
+    expect(canvas.flagsCollection.isButton, isTrue);
+    expect(find.bySemanticsLabel('Select (V)'), findsOneWidget);
+    expect(find.bySemanticsLabel('Canvas studio'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
   testWidgets('closes inactive and active tabs through the close action', (
     tester,
   ) async {
@@ -838,14 +982,16 @@ void main() {
     final secondTabKey = const ValueKey('document-tab-canvas::two');
     expect(find.byKey(firstTabKey), findsOneWidget);
     expect(find.byKey(secondTabKey), findsOneWidget);
-    final inactiveTab = tester.widget<DecoratedBox>(
-      find
-          .ancestor(
-            of: find.byKey(firstTabKey),
-            matching: find.byType(DecoratedBox),
-          )
-          .first,
+    final inactiveTabFinder = find.ancestor(
+      of: find.byKey(firstTabKey),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is AnimatedContainer &&
+            widget.decoration is BoxDecoration &&
+            widget.decoration is BoxDecoration,
+      ),
     );
+    final inactiveTab = tester.widget<AnimatedContainer>(inactiveTabFinder);
     expect(
       (inactiveTab.decoration as BoxDecoration).borderRadius,
       BorderRadius.circular(AppRadius.control),
@@ -1043,10 +1189,14 @@ void main() {
         find.byKey(const ValueKey('desktop-window-title-bar')),
       );
       final titleBarDecoration = titleBar.decoration as BoxDecoration;
-      expect(titleBarDecoration.color, AppTokens.light.panel);
+      final slateLightTokens = AppTokens.forPalette(
+        AppColorTheme.slate,
+        brightness: Brightness.light,
+      );
+      expect(titleBarDecoration.color, slateLightTokens.panel);
       expect(
         (titleBarDecoration.border! as Border).bottom.color,
-        AppTokens.light.panelBorder,
+        slateLightTokens.panelBorder,
       );
 
       expect(
@@ -1068,13 +1218,13 @@ void main() {
   ) async {
     await pumpCanvas(tester, size: const Size(1400, 900));
 
-    final appBar = find.byType(AppBar);
-    final settings = find.byKey(const Key('canvas-settings-menu'));
+    final appBar = find.byKey(const ValueKey('ui-page-header'));
+    final settings = find.byKey(const Key('canvas-settings-menu')).first;
     expect(
       find.byKey(const ValueKey('ui-compact-actions-menu')),
       findsOneWidget,
     );
-    expect(find.descendant(of: appBar, matching: settings), findsOneWidget);
+    expect(tester.getRect(settings).overlaps(tester.getRect(appBar)), isTrue);
     expect(find.byTooltip('Settings'), findsOneWidget);
     await tester.ensureVisible(settings);
     await tester.tap(settings);
@@ -1083,18 +1233,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('keeps the dashboard action and groups secondary actions', (
+  testWidgets('desktop Settings popover uses the compact scroll limit', (
     tester,
   ) async {
-    await pumpCanvas(tester);
+    await pumpCanvas(tester, signedIn: true, size: const Size(1400, 900));
 
-    expect(find.byTooltip('Back to Dashboard'), findsOneWidget);
+    final settingsButton = find.byKey(const Key('canvas-settings-menu')).first;
+    await tester.tap(settingsButton);
+    await tester.pumpAndSettle();
+
+    final settings = tester.widget<UiMenuButton<String>>(settingsButton);
+    expect(settings.menuMaxHeight, AppOverlaySize.menuMaxHeight);
+
+    final lastAction = find.text('Backend & Live Integrations');
+    expect(lastAction, findsOneWidget);
+    await tester.ensureVisible(lastAction);
+    await tester.pumpAndSettle();
+    expect(lastAction.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('groups canvas actions without dashboard navigation', (
+    tester,
+  ) async {
+    await pumpCanvas(tester, signedIn: true);
+
+    expect(find.byTooltip('Back to Dashboard'), findsNothing);
     expect(find.byTooltip('Workspace'), findsNothing);
     expect(
       find.byKey(const ValueKey('canvas-panel-toggle-workspace')),
       findsOneWidget,
     );
-    expect(find.byTooltip('Search (Ctrl+F)'), findsOneWidget);
+    expect(find.byTooltip('Search (Ctrl/Cmd+F or /)'), findsOneWidget);
     expect(find.byTooltip('Settings'), findsOneWidget);
     expect(find.byTooltip('More canvas actions'), findsOneWidget);
     expect(find.byTooltip('Collaboration Room'), findsNothing);
@@ -1112,10 +1282,11 @@ void main() {
 
     await tester.tap(find.byTooltip('More canvas actions'));
     await tester.pumpAndSettle();
-    expect(find.text('Collaboration Room'), findsOneWidget);
+    expect(find.byTooltip('Collaboration Room'), findsOneWidget);
     expect(find.byTooltip('Export Options'), findsOneWidget);
-    await tester.tapAt(const Offset(12, 300));
+    await tester.tap(find.byTooltip('Collapse canvas actions'));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('Collaboration Room'), findsNothing);
 
     await openSettings(tester);
 
@@ -1125,14 +1296,256 @@ void main() {
       'Quick Capture (Ctrl/Cmd+K)',
       'Insert Flowchart Template',
       'Play Presentation Mode',
-      'Theme: System',
+      'Theme: Slate',
+      'Settings',
       'Backend & Live Integrations',
     ]) {
       expect(find.text(label), findsOneWidget);
     }
-    expect(find.text('Enable'), findsNWidgets(4));
-    expect(find.text('Disable'), findsNWidgets(4));
+    expect(
+      find.byKey(const ValueKey('panel-visibility-workspace')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('panel-visibility-layers')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('panel-visibility-inspector')),
+      findsNothing,
+    );
   });
+
+  testWidgets(
+    'presentation action opens from Canvas and returns to the editor on compact width',
+    (tester) async {
+      await pumpCanvas(tester, size: const Size(390, 844));
+      await openSettings(tester);
+      await tester.tap(find.text('Play Presentation Mode'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No Frames Found for Presentation'), findsOneWidget);
+      expect(
+        find.text(
+          'Add Frame containers on the canvas to use Presentation Mode.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Return to Canvas'));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      expect(find.byKey(const ValueKey('canvas-zoom-menu')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'hides other projects in Documents and hides login-required features when signed out',
+    (tester) async {
+      final storage = LocalStorageService();
+      final now = DateTime.now();
+      for (final (id, name) in const [
+        ('top-bar-test', 'Untitled Project'),
+        ('other-account-project', '2026-11-23 01:13'),
+      ]) {
+        await storage.saveProjectMetadata(
+          LocalProjectMetadata(
+            id: id,
+            name: name,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+      final tabs = OpenDocumentTabsNotifier(storage);
+      await tabs.open(
+        projectId: 'other-account-project',
+        name: '2026-11-23 01:13',
+      );
+      await tabs.open(projectId: 'top-bar-test', name: 'Untitled Project');
+
+      await pumpCanvas(
+        tester,
+        signedIn: false,
+        onCreateProject: (_) async {},
+        tabsNotifier: tabs,
+      );
+
+      // Documents switcher must NOT expose other saved projects or Notes when signed out.
+      await tester.tap(find.byKey(const ValueKey('document-switcher-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('2026-11-23 01:13'), findsNothing);
+      expect(find.text('New blank Notes'), findsNothing);
+      expect(find.text('Open saved Canvas'), findsNothing);
+      expect(find.text('Open saved Notes'), findsNothing);
+      expect(find.text('New blank Canvas'), findsOneWidget);
+
+      // Dismiss Documents menu and verify login-required actions are hidden.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More canvas actions'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Collaboration Room'), findsNothing);
+      expect(find.byTooltip('Collaboration members'), findsNothing);
+      expect(find.byTooltip('Export Options'), findsOneWidget);
+      expect(find.textContaining('COLLAB'), findsNothing);
+
+      // Settings menu hides cloud/collaboration actions when signed out.
+      await openSettings(tester);
+      for (final gatedLabel in [
+        'Join Presenter Remote',
+        'Remote Presenter Controller',
+        'Publish Snapshot',
+        'Review & Handoff',
+        'Capture Inbox',
+        'Edit Collaboration Profile',
+        'Workspace Governance',
+      ]) {
+        expect(find.text(gatedLabel), findsNothing);
+      }
+      // Local offline settings remain available.
+      expect(find.text('Import Diagram / JSON'), findsOneWidget);
+      expect(find.text('Board History'), findsOneWidget);
+      expect(find.text('Play Presentation Mode'), findsOneWidget);
+
+      // Floating toolbar hides Feedback / Comment tool when signed out.
+      expect(find.byTooltip('Feedback (Click to open)'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'personal owned project stays editable without a collaboration room',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            autosaveControllerProvider.overrideWith(
+              (ref) => _NoopAutosaveController(ref),
+            ),
+            authUserProvider.overrideWith(
+              (ref) => Stream.value(
+                User(
+                  id: 'personal-owner',
+                  appMetadata: const {},
+                  userMetadata: const {},
+                  aud: 'authenticated',
+                  createdAt: '2026-10-01T00:00:00Z',
+                  isAnonymous: false,
+                ),
+              ),
+            ),
+          ],
+          child: testApp(
+            const CanvasScreen(
+              projectId: 'personal-owned-project',
+              projectName: 'Personal Canvas',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('READ-ONLY SHARED PREVIEW'), findsNothing);
+      expect(find.byKey(const ValueKey('canvas-undo')), findsOneWidget);
+      expect(find.byType(CanvasToolbar), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            autosaveControllerProvider.overrideWith(
+              (ref) => _NoopAutosaveController(ref),
+            ),
+          ],
+          child: testApp(
+            const CanvasScreen(
+              projectId: 'shared-viewer-project',
+              projectName: 'Shared Viewer Canvas',
+              collaborationRole: CollaborationRole.viewer,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('READ-ONLY SHARED PREVIEW'), findsOneWidget);
+      expect(find.byKey(const ValueKey('canvas-undo')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'guest New blank Canvas shows a sign-in required pop-up dialog when signed out',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            autosaveControllerProvider.overrideWith(
+              (ref) => _NoopAutosaveController(ref),
+            ),
+            authUserProvider.overrideWith((ref) => Stream.value(null)),
+          ],
+          child: testApp(const GuestCanvasRouteScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final initialScreen = tester.widget<CanvasScreen>(
+        find.byType(CanvasScreen),
+      );
+      final initialId = initialScreen.projectId;
+
+      await tester.tap(find.byKey(const ValueKey('document-switcher-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('switcher-create-canvas')));
+      await tester.pumpAndSettle();
+
+      // Pop-up message dialog appears with compact width and explains that login is required.
+      final dialogFinder = find.byKey(
+        const ValueKey('sign-in-required-new-canvas-dialog'),
+      );
+      expect(dialogFinder, findsOneWidget);
+      expect(
+        tester.widget<UiDialog>(dialogFinder).constraints!.maxWidth,
+        lessThanOrEqualTo(272),
+      );
+      expect(find.text('Sign in Required'), findsOneWidget);
+      expect(
+        find.text('Sign in to create new Canvas documents.'),
+        findsOneWidget,
+      );
+
+      // Tapping Sign In closes the dialog and opens the Workspace sign-in panel without changing draft.
+      await tester.tap(
+        find.byKey(const ValueKey('sign-in-required-dialog-confirm')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('sign-in-required-new-canvas-dialog')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-workspace-panel')),
+        findsOneWidget,
+      );
+
+      final nextScreen = tester.widget<CanvasScreen>(find.byType(CanvasScreen));
+      expect(nextScreen.projectId, initialId);
+      expect(find.text('READ-ONLY SHARED PREVIEW'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('keeps desktop zoom controls visible and resets to 100%', (
     tester,
@@ -1201,6 +1614,8 @@ void main() {
   ) async {
     final storage = LocalStorageService();
     final now = DateTime.utc(2026, 9, 13, 12);
+    const versionName =
+        'Long named version describing the complete creative review and final approval';
     await storage.saveProjectMetadata(
       LocalProjectMetadata(
         id: 'top-bar-test',
@@ -1213,6 +1628,11 @@ void main() {
       'top-bar-test',
       CanvasDocument(projectId: 'top-bar-test', updatedAt: now),
     );
+    await storage.saveVersion(
+      'top-bar-test',
+      CanvasDocument(projectId: 'top-bar-test', updatedAt: now),
+      description: versionName,
+    );
 
     await pumpCanvas(tester, projectName: 'History project');
     await openSettings(tester);
@@ -1221,6 +1641,7 @@ void main() {
 
     expect(find.text('BOARD HISTORY'), findsOneWidget);
     expect(find.text('Autosave'), findsOneWidget);
+    expect(find.byTooltip(versionName), findsOneWidget);
     expect(find.text('Restore as branch'), findsNothing);
     await tester.tap(find.byTooltip('Compare Autosave'));
     await tester.pumpAndSettle();
@@ -1251,60 +1672,72 @@ void main() {
   ) async {
     await pumpCanvas(tester, size: const Size(620, 720));
 
+    expect(find.byKey(const ValueKey('ai-prompt-composer')), findsNothing);
+    await tester.tap(find.byTooltip('Show AI prompt'));
+    await tester.pumpAndSettle();
+
     final composer = find.byKey(const ValueKey('ai-prompt-composer'));
     expect(composer, findsOneWidget);
     expect(find.byKey(const ValueKey('ai-prompt-field')), findsOneWidget);
-    expect(find.byKey(const ValueKey('ai-generation-target')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ai-assistant-add-menu')), findsOneWidget);
     final providerSettings = find.byKey(
       const ValueKey('ai-composer-provider-settings'),
     );
     final optionsButton = find.byKey(const ValueKey('ai-composer-options'));
     final sendButton = find.byKey(const ValueKey('ai-composer-send'));
-    expect(providerSettings, findsOneWidget);
-    expect(optionsButton, findsOneWidget);
+    expect(providerSettings, findsNothing);
+    expect(optionsButton, findsNothing);
     expect(sendButton, findsOneWidget);
-    expect(find.text('SETUP'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ai-assistant-design-mode')).first,
+      findsOneWidget,
+    );
 
     final composerRect = tester.getRect(composer);
-    final composerCenterY = composerRect.center.dy;
-    for (final control in [
-      find.byKey(const ValueKey('ai-generation-target')),
-      sendButton,
-      find.text('SETUP'),
-      providerSettings,
-      optionsButton,
-    ]) {
-      expect(
-        tester.getRect(control).center.dy,
-        closeTo(composerCenterY, 2),
-        reason: 'Compact AI controls should share one vertical centerline.',
-      );
-    }
-
     final canvasRect = tester.getRect(
       find.byKey(const ValueKey('diagram-shape-drop-target')),
     );
+    for (final control in [
+      find.byKey(const ValueKey('canvas-zoom-menu')),
+      find.byKey(const ValueKey('canvas-minimap-collapsed-frame')),
+    ]) {
+      expect(composerRect.overlaps(tester.getRect(control)), isFalse);
+    }
     expect(composerRect.width, lessThanOrEqualTo(560));
-    expect(composerRect.height, lessThanOrEqualTo(120));
+    expect(
+      composerRect.height,
+      lessThanOrEqualTo(AppOverlaySize.menuMaxHeight),
+    );
     expect(composerRect.center.dx, closeTo(canvasRect.center.dx, 1));
     expect(composerRect.bottom, lessThanOrEqualTo(canvasRect.bottom));
+    for (final control in [
+      find.byKey(const ValueKey('ai-assistant-add-menu')),
+      find.byKey(const ValueKey('ai-prompt-field')),
+      sendButton,
+    ]) {
+      final controlRect = tester.getRect(control);
+      expect(controlRect.top, greaterThanOrEqualTo(composerRect.top));
+      expect(controlRect.bottom, lessThanOrEqualTo(composerRect.bottom));
+    }
     expect(
       find.byKey(const ValueKey('canvas-panel-toggle-ai-studio')),
       findsNothing,
     );
     expect(find.byKey(const ValueKey('ai-panel-shell')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('ai-composer-options')));
+    final addMenu = find.byKey(const ValueKey('ai-assistant-add-menu'));
+    await tester.ensureVisible(addMenu);
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('ai-composer-governance-settings')),
-      findsOneWidget,
-    );
+    await tester.tap(addMenu);
+    await tester.pumpAndSettle();
+    expect(find.text('Explain this canvas'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('AI prompt grows to four lines then scrolls', (tester) async {
     await pumpCanvas(tester, size: const Size(620, 720));
+    await tester.tap(find.byTooltip('Show AI prompt'));
+    await tester.pumpAndSettle();
 
     final prompt = find.byKey(const ValueKey('ai-prompt-field'));
     final singleLineHeight = tester.getSize(prompt).height;
@@ -1328,8 +1761,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'keeps the compact AI composer clear of zoom controls on a short mobile viewport',
+    (tester) async {
+      await pumpCanvas(tester, size: const Size(390, 480));
+      await tester.tap(find.byTooltip('Show AI prompt'));
+      await tester.pumpAndSettle();
+
+      final composerRect = tester.getRect(
+        find.byKey(const ValueKey('ai-prompt-composer')),
+      );
+      for (final control in [
+        find.byKey(const ValueKey('canvas-zoom-menu')),
+        find.byKey(const ValueKey('canvas-minimap-collapsed-frame')),
+      ]) {
+        expect(composerRect.overlaps(tester.getRect(control)), isFalse);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'keeps the compact AI composer clear of zoom controls on a narrow portrait canvas',
+    (tester) async {
+      await pumpCanvas(tester, size: const Size(390, 844));
+      await tester.tap(find.byTooltip('Show AI prompt'));
+      await tester.pumpAndSettle();
+
+      final composerRect = tester.getRect(
+        find.byKey(const ValueKey('ai-prompt-composer')),
+      );
+      expect(
+        composerRect.overlaps(
+          tester.getRect(find.byKey(const ValueKey('canvas-zoom-menu'))),
+        ),
+        isFalse,
+      );
+      expect(
+        composerRect.overlaps(
+          tester.getRect(
+            find.byKey(const ValueKey('canvas-minimap-collapsed-frame')),
+          ),
+        ),
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('keeps the canvas usable at mobile width', (tester) async {
     await pumpCanvas(tester, size: const Size(390, 844));
+
+    await tester.tap(find.byTooltip('Show AI prompt'));
+    await tester.pumpAndSettle();
 
     final canvas = tester.getRect(
       find.byKey(const ValueKey('diagram-shape-drop-target')),
@@ -1340,31 +1824,32 @@ void main() {
     );
     expect(composer.left, greaterThanOrEqualTo(0));
     expect(composer.right, lessThanOrEqualTo(390));
-    for (final control in [
-      find.byKey(const ValueKey('ai-generation-target')),
-      find.byKey(const ValueKey('ai-composer-send')),
-      find.byKey(const ValueKey('ai-composer-provider-settings')),
-      find.byKey(const ValueKey('ai-composer-options')),
-    ]) {
-      final controlRect = tester.getRect(control);
-      expect(controlRect.left, greaterThanOrEqualTo(0));
-      expect(controlRect.right, lessThanOrEqualTo(390));
-    }
+    expect(
+      tester.getRect(find.byKey(const ValueKey('ai-prompt-composer'))).left,
+      greaterThanOrEqualTo(0),
+    );
+    expect(
+      tester.getRect(find.byKey(const ValueKey('ai-prompt-composer'))).right,
+      lessThanOrEqualTo(390),
+    );
     final compactActions = find.byKey(
       const ValueKey('ui-compact-actions-menu'),
     );
     expect(compactActions, findsOneWidget);
     await tester.tap(compactActions);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Show Inspector panel'));
+    final layersToggle = find.byTooltip('Show Layers panel');
+    await tester.ensureVisible(layersToggle);
+    await tester.tap(layersToggle);
     await tester.pumpAndSettle();
-    expect(find.text('NO SELECTION'), findsOneWidget);
+    expect(find.text('OBJECT TREE'), findsOneWidget);
     await tester.tapAt(const Offset(200, 400));
     await tester.pumpAndSettle();
-    expect(find.text('NO SELECTION'), findsNothing);
+    expect(find.text('OBJECT TREE'), findsNothing);
+    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
     await tester.tap(compactActions);
     await tester.pumpAndSettle();
-    expect(find.text('Show Inspector panel'), findsOneWidget);
+    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
     expect(find.byTooltip('Expand minimap'), findsOneWidget);
     expect(find.text('NO SELECTION'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -1382,11 +1867,11 @@ void main() {
               alignment: Alignment.topLeft,
               child: UiMenuButton<String>(
                 tooltip: 'Settings',
-                icon: Icons.settings_outlined,
+                icon: LucideIcons.settings,
                 items: [
                   UiMenuAction(
                     value: 'inspector',
-                    icon: Icons.tune_outlined,
+                    icon: LucideIcons.slidersHorizontal,
                     label: 'Inspector',
                     suffix: PanelVisibilityToggle(
                       id: 'inspector',
@@ -1408,20 +1893,21 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
 
-    expect(
-      find.byKey(const ValueKey('panel-enable-inspector')),
-      findsOneWidget,
+    final inspectorToggle = find.byKey(
+      const ValueKey('panel-visibility-inspector'),
     );
+    expect(inspectorToggle, findsOneWidget);
+    expect(tester.getSize(inspectorToggle).height, 44);
     expect(
-      find.byKey(const ValueKey('panel-disable-inspector')),
-      findsOneWidget,
+      tester.widget<UiSwitch>(inspectorToggle).semanticsLabel,
+      'Show Inspector panel button',
     );
   });
 
   testWidgets('pins panel controls to their header edges', (tester) async {
     await pumpCanvas(tester);
 
-    final appBar = find.byType(AppBar);
+    final appBar = find.byKey(const ValueKey('ui-page-header'));
     final appBarBottom = tester.getRect(appBar).bottom;
     final layersButton = find.byKey(
       const ValueKey('canvas-panel-toggle-layers'),
@@ -1431,28 +1917,33 @@ void main() {
     );
 
     expect(find.byKey(const ValueKey('canvas-panels-menu')), findsNothing);
-    for (final button in [layersButton, inspectorButton]) {
-      expect(find.descendant(of: appBar, matching: button), findsOneWidget);
-      expect(
-        find.descendant(
-          of: button,
-          matching: find.byType(SidebarPanelToggleIcon),
-        ),
-        findsOneWidget,
-      );
-    }
+    expect(inspectorButton, findsNothing);
+    expect(layersButton, findsOneWidget);
+    expect(find.descendant(of: appBar, matching: layersButton), findsNothing);
+    expect(
+      find.descendant(
+        of: layersButton,
+        matching: find.byType(SidebarPanelToggleIcon),
+      ),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey('canvas-panel-toggle-ai-studio')),
       findsNothing,
     );
-    expect(find.byKey(const ValueKey('ai-prompt-composer')), findsOneWidget);
+    expect(find.byKey(const ValueKey('canvas-workspace-panel')), findsNothing);
+    expect(find.byTooltip('Show Workspace panel'), findsOneWidget);
+    expect(find.byKey(const ValueKey('ai-prompt-composer')), findsNothing);
+    expect(find.byTooltip('Show AI prompt'), findsOneWidget);
+    await tester.tap(find.byTooltip('Show AI prompt'));
+    await tester.pumpAndSettle();
+    final aiPanel = find.byKey(const ValueKey('ai-panel-shell'));
+    expect(aiPanel, findsOneWidget);
+    expect(find.byKey(const ValueKey('ai-prompt-composer')), findsNothing);
+    expect(tester.getRect(aiPanel).top, closeTo(appBarBottom, 1));
     expect(
       tester.getRect(layersButton).center.dx,
       lessThan(tester.getRect(appBar).center.dx),
-    );
-    expect(
-      tester.getRect(inspectorButton).center.dx,
-      greaterThan(tester.getRect(appBar).center.dx),
     );
     await tester.tap(layersButton);
     await tester.pumpAndSettle();
@@ -1461,25 +1952,12 @@ void main() {
       tester.getRect(find.byType(LayersPanel)).top,
       closeTo(appBarBottom, 1),
     );
-
-    await tester.tap(inspectorButton);
-    await tester.pumpAndSettle();
-    expect(find.text('NO SELECTION'), findsOneWidget);
-    expect(
-      tester.getRect(find.byType(InspectorPanel)).top,
-      closeTo(appBarBottom, 1),
-    );
+    expect(find.byType(InspectorPanel), findsNothing);
 
     final canvasRect = tester.getRect(
       find.byKey(const ValueKey('diagram-shape-drop-target')),
     );
-    expect(
-      tester
-          .getRect(find.byKey(const ValueKey('ai-prompt-composer')))
-          .center
-          .dx,
-      closeTo(canvasRect.center.dx, 1),
-    );
+    expect(tester.getRect(aiPanel).right, lessThan(canvasRect.left));
   });
 
   testWidgets(
@@ -1500,17 +1978,17 @@ void main() {
             actions: [
               UiIconButton(
                 key: ValueKey('inline-action'),
-                icon: Icons.star_outline,
+                icon: LucideIcons.star,
                 tooltip: 'Favorite',
                 onPressed: () {},
               ),
               UiMenuButton<String>(
                 tooltip: 'Workspace tools',
-                icon: Icons.more_horiz,
+                icon: LucideIcons.ellipsis,
                 items: const [
                   UiMenuAction(
                     value: 'share',
-                    icon: Icons.share_outlined,
+                    icon: LucideIcons.share,
                     label: 'Share workspace',
                   ),
                 ],
@@ -1525,7 +2003,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ui-compact-actions-menu')));
       await tester.pumpAndSettle();
 
-      final toolsEntry = find.text('Workspace tools');
+      final toolsEntry = find.byTooltip('Workspace tools');
       expect(toolsEntry, findsOneWidget);
       await tester.tap(toolsEntry);
       await tester.pumpAndSettle();
@@ -1544,78 +2022,30 @@ void main() {
 
     await openSettings(tester);
 
-    final enableInspector = find.byKey(
-      const ValueKey('panel-enable-inspector'),
-    );
-    final disableInspector = find.byKey(
-      const ValueKey('panel-disable-inspector'),
-    );
-    expect(enableInspector, findsOneWidget);
-    expect(disableInspector, findsOneWidget);
-    expect(find.bySemanticsLabel('Enable Inspector button'), findsOneWidget);
-    expect(find.bySemanticsLabel('Disable Inspector button'), findsOneWidget);
-    for (final action in [enableInspector, disableInspector]) {
-      final actionSize = tester.getSize(action);
-      expect(
-        actionSize.width,
-        greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
-      );
-      expect(
-        actionSize.height,
-        greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
-      );
-    }
+    final layersToggle = find.byKey(const ValueKey('panel-visibility-layers'));
+    expect(layersToggle, findsOneWidget);
+    final initialToggle = tester.widget<UiSwitch>(layersToggle);
+    expect(initialToggle.semanticsLabel, 'Show Layers panel button');
+    expect(initialToggle.value, isTrue);
     expect(
-      tester.widget<UiButton>(enableInspector).variant,
-      UiButtonVariant.primary,
-    );
-    expect(
-      tester.widget<UiButton>(disableInspector).variant,
-      UiButtonVariant.outline,
+      tester.getSize(layersToggle).height,
+      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
     );
 
-    await tester.tap(disableInspector);
+    await tester.ensureVisible(layersToggle);
+    await tester.tap(layersToggle);
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Show Inspector panel'), findsNothing);
-    expect(find.text('NO SELECTION'), findsNothing);
-    expect(find.text('Inspector'), findsOneWidget);
-    expect(
-      tester.widget<UiButton>(disableInspector).variant,
-      UiButtonVariant.primary,
-    );
-    expect(
-      tester.widget<UiButton>(enableInspector).variant,
-      UiButtonVariant.outline,
-    );
+    expect(find.byTooltip('Show Layers panel'), findsNothing);
+    expect(find.text('OBJECT TREE'), findsNothing);
+    expect(find.text('Layers'), findsOneWidget);
+    expect(tester.widget<UiSwitch>(layersToggle).value, isFalse);
 
-    await tester.tap(enableInspector);
+    await tester.tap(layersToggle);
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Show Inspector panel'), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Show Inspector panel'), findsOneWidget);
-    await tester.tap(
-      find.byKey(const ValueKey('canvas-panel-toggle-inspector')),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('NO SELECTION'), findsOneWidget);
-    await tester.tap(
-      find.byKey(const ValueKey('canvas-panel-toggle-inspector')),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('NO SELECTION'), findsNothing);
-    await tester.tap(find.byKey(const Key('canvas-settings-menu')));
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<UiButton>(enableInspector).variant,
-      UiButtonVariant.primary,
-    );
-    expect(
-      tester.widget<UiButton>(disableInspector).variant,
-      UiButtonVariant.outline,
-    );
+    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
+    expect(tester.widget<UiSwitch>(layersToggle).value, isTrue);
   });
 
   testWidgets('hides unavailable panel settings in read-only mode', (
@@ -1631,15 +2061,18 @@ void main() {
     expect(find.text('Layers'), findsOneWidget);
     expect(find.text('AI Studio'), findsNothing);
     expect(find.text('Inspector'), findsNothing);
-    expect(find.byKey(const ValueKey('panel-enable-layers')), findsOneWidget);
-    expect(find.byKey(const ValueKey('panel-disable-layers')), findsOneWidget);
+    final layersToggle = find.byKey(const ValueKey('panel-visibility-layers'));
+    expect(layersToggle, findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('panel-disable-layers')));
+    await tester.ensureVisible(layersToggle);
+    await tester.tap(layersToggle);
     await tester.pumpAndSettle();
     expect(find.byTooltip('Show Layers panel'), findsNothing);
+    expect(tester.widget<UiSwitch>(layersToggle).value, isFalse);
 
-    await tester.tap(find.byKey(const ValueKey('panel-enable-layers')));
+    await tester.tap(layersToggle);
     await tester.pumpAndSettle();
+    expect(tester.widget<UiSwitch>(layersToggle).value, isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('canvas-panel-toggle-layers')));
@@ -1673,16 +2106,18 @@ void main() {
     final viewportClip = tester.getRect(
       find.byKey(const ValueKey('canvas-render-stack')),
     );
-    final appBarRect = tester.getRect(find.byType(AppBar));
+    final header = find.byKey(const ValueKey('ui-page-header'));
+    final appBarRect = tester.getRect(header);
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
-    final appBar = tester.widget<AppBar>(find.byType(AppBar));
+    final headerDecoration =
+        tester.widget<DecoratedBox>(header).decoration as BoxDecoration;
     final layers = tester.getRect(find.byType(LayersPanel));
     final node = tester.getRect(
       find.byKey(const ValueKey('canvas-node-layer-overflowing-canvas-node')),
     );
 
-    expect(scaffold.extendBodyBehindAppBar, isTrue);
-    expect(appBar.backgroundColor, Colors.transparent);
+    expect(scaffold.resizeToAvoidBottomInset, isFalse);
+    expect(headerDecoration.color, Colors.transparent);
     expect(viewportClip.left, closeTo(layers.right, 0.001));
     expect(viewportClip.right, closeTo(1920, 0.001));
     expect(viewportClip.top, lessThan(appBarRect.bottom));
@@ -1705,21 +2140,27 @@ void main() {
     );
   });
 
-  testWidgets('theme menu action advances the selected theme mode', (
+  testWidgets('theme menu action selects a color theme palette', (
     tester,
   ) async {
     await pumpCanvas(tester);
     await openSettings(tester);
 
-    await tester.ensureVisible(find.text('Theme: System'));
-    await tester.tap(find.text('Theme: System'));
+    await tester.ensureVisible(find.text('Theme: Slate'));
+    await tester.tap(find.text('Theme: Slate'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Color Theme'), findsOneWidget);
+    final blueThemeOption = find.byKey(const ValueKey('app-color-theme-blue'));
+    await tester.ensureVisible(blueThemeOption);
+    await tester.tap(blueThemeOption);
     await tester.pumpAndSettle();
 
     expect(
       ProviderScope.containerOf(
         tester.element(find.byType(CanvasScreen)),
-      ).read(themeModeProvider),
-      ThemeMode.light,
+      ).read(appColorThemeProvider),
+      AppColorTheme.blue,
     );
   });
 
@@ -1741,13 +2182,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final icon = tester.widget<Icon>(find.byIcon(Icons.near_me_outlined));
+      final icon = tester.widget<Icon>(find.byIcon(LucideIcons.navigation));
       final tokens = data.extension<AppTokens>()!;
       expect(icon.color, tokens.accentForeground);
-      final aiIcon = tester.widget<Icon>(
-        find.byIcon(Icons.auto_awesome_outlined),
-      );
-      expect(aiIcon.color, tokens.textMuted);
+      expect(find.byIcon(LucideIcons.sparkles), findsNothing);
     }
 
     await expectActiveIcon(
@@ -1760,9 +2198,201 @@ void main() {
     );
   });
 
-  testWidgets('charts flyout stays neutral until a chart is selected', (
+  testWidgets(
+    'chart tool activates directly as a single icon without a flyout panel',
+    (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(const CanvasToolbar()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(container.read(activeToolProvider), CanvasTool.select);
+      await openPaletteForTool(
+        tester,
+        modeId: 'diagram_plan',
+        modeLabel: 'Diagram & Plan',
+        tool: CanvasTool.chart,
+      );
+      expect(container.read(activeToolProvider), CanvasTool.chart);
+      expect(find.text('CHARTS'), findsNothing);
+      expect(find.text('Chart types'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-scroll')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'unified shape tool activates directly without opening a shape or diagram drawer',
+    (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(const CanvasToolbar()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await openPaletteForTool(
+        tester,
+        modeId: 'design',
+        modeLabel: 'Design',
+        tool: CanvasTool.rectangle,
+      );
+      expect(container.read(activeToolProvider), CanvasTool.rectangle);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-scroll')),
+        findsNothing,
+      );
+      expect(find.text('SHAPES'), findsNothing);
+
+      await openPaletteForTool(
+        tester,
+        modeId: 'diagram_plan',
+        modeLabel: 'Diagram & Plan',
+        tool: CanvasTool.rectangle,
+      );
+      expect(container.read(activeToolProvider), CanvasTool.rectangle);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-scroll')),
+        findsNothing,
+      );
+      expect(find.text('DIAGRAMS'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('wide tool palettes stay inside a compact viewport', (
     tester,
   ) async {
+    const viewport = Size(390, 480);
+    await pumpCanvas(tester, size: viewport);
+
+    final flyout = find.byKey(const ValueKey('canvas-toolbar-flyout-scroll'));
+    final panel = find.ancestor(
+      of: flyout,
+      matching: find.byType(AppFloatingBar),
+    );
+
+    for (final tool in [CanvasTool.tableGrid, CanvasTool.mindMap]) {
+      await openPaletteForTool(
+        tester,
+        modeId: 'diagram_plan',
+        modeLabel: 'Diagram & Plan',
+        tool: tool,
+      );
+
+      final bounds = tester.getRect(panel);
+      expect(bounds.left, greaterThanOrEqualTo(0), reason: tool.name);
+      expect(
+        bounds.right,
+        lessThanOrEqualTo(viewport.width),
+        reason: tool.name,
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('compact tool palettes clear the runtime notice at large text', (
+    tester,
+  ) async {
+    await pumpCanvas(
+      tester,
+      size: const Size(390, 480),
+      textScaleFactor: 2,
+      bootstrapNotice: RuntimeBootstrapNotice(
+        state: const SupabaseBootstrapState(
+          status: SupabaseBootstrapStatus.notConfigured,
+        ),
+        onDismiss: () {},
+      ),
+    );
+
+    final flyout = find.byKey(const ValueKey('canvas-toolbar-flyout-scroll'));
+    final panel = find.ancestor(
+      of: flyout,
+      matching: find.byType(AppFloatingBar),
+    );
+    final status = find.byKey(const ValueKey('runtime-bootstrap-status'));
+    final notice = find.ancestor(of: status, matching: find.byType(UiSurface));
+    expect(tester.getSemantics(status).label, contains('Cloud services'));
+    expect(find.text('Cloud setup needed'), findsOneWidget);
+    expect(
+      tester.getRect(notice.first).bottom,
+      lessThan(
+        tester
+            .getRect(
+              find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+            )
+            .top,
+      ),
+    );
+
+    for (final tool in [CanvasTool.tableGrid]) {
+      await openPaletteForTool(
+        tester,
+        modeId: 'diagram_plan',
+        modeLabel: 'Diagram & Plan',
+        tool: tool,
+      );
+
+      expect(
+        tester.getRect(panel).top,
+        greaterThanOrEqualTo(tester.getRect(notice.first).bottom),
+        reason: tool.name,
+      );
+      final exception = tester.takeException();
+      final exceptionDetails = exception is FlutterError
+          ? exception.diagnostics.map((node) => node.toString()).join('\n')
+          : exception.toString();
+      expect(exception, isNull, reason: '$tool: $exceptionDetails');
+    }
+  });
+
+  testWidgets('diagram flyout remains scrollable in a short viewport', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 220);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(child: testApp(const CanvasToolbar())),
+    );
+    await tester.pumpAndSettle();
+    await openPaletteForTool(
+      tester,
+      modeId: 'diagram_plan',
+      modeLabel: 'Diagram & Plan',
+      tool: CanvasTool.mindMap,
+    );
+
+    final flyout = find.byKey(const ValueKey('canvas-toolbar-flyout-scroll'));
+    expect(tester.getRect(flyout).height, lessThanOrEqualTo(220));
+
+    final mindMapChip = find.text('Mind map').last;
+    await tester.ensureVisible(mindMapChip);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(mindMapChip).bottom, lessThanOrEqualTo(220));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact tool and mode targets keep 44px hit areas', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 220);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final container = ProviderContainer();
     addTearDown(container.dispose);
 
@@ -1774,114 +2404,383 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final chartsCategory = find.byTooltip('Charts (Click to open)');
-    expect(container.read(activeToolProvider), CanvasTool.select);
-    expect(chartsCategory, findsOneWidget);
-    expect(
-      find.descendant(
-        of: chartsCategory,
-        matching: find.byIcon(Icons.arrow_right),
+    for (final key in [
+      'canvas-toolbar-tool-select',
+      'canvas-toolbar-tool-hand',
+      'canvas-toolbar-tool-rectangle',
+      'canvas-toolbar-launcher-button',
+      'workspace-studio-menu',
+    ]) {
+      final target = find.byKey(ValueKey(key));
+      expect(tester.getSize(target), const Size(44, 44));
+      expect(target.hitTestable(), findsOneWidget, reason: '$target');
+    }
+
+    final dockViewport = tester.getRect(
+      find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+    );
+    for (final key in [
+      'canvas-toolbar-tool-select',
+      'canvas-toolbar-tool-hand',
+      'canvas-toolbar-tool-rectangle',
+      'canvas-toolbar-launcher-button',
+      'workspace-studio-menu',
+    ]) {
+      final rect = tester.getRect(find.byKey(ValueKey(key)));
+      expect(rect.left, greaterThanOrEqualTo(dockViewport.left));
+      expect(rect.right, lessThanOrEqualTo(dockViewport.right));
+    }
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('390px tool dock keeps each exposed target fully tappable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(const CanvasToolbar()),
       ),
+    );
+    await tester.pumpAndSettle();
+
+    final dockViewport = tester.getRect(
+      find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+    );
+    for (final key in [
+      'canvas-toolbar-tool-select',
+      'canvas-toolbar-tool-hand',
+      'canvas-toolbar-tool-rectangle',
+      'canvas-toolbar-launcher-button',
+      'workspace-studio-menu',
+    ]) {
+      final target = find.byKey(ValueKey(key));
+      final rect = tester.getRect(target);
+      expect(tester.getSize(target), const Size(44, 44));
+      expect(target.hitTestable(), findsOneWidget);
+      expect(rect.left, greaterThanOrEqualTo(dockViewport.left));
+      expect(rect.right, lessThanOrEqualTo(dockViewport.right));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact tool launcher stays inside the viewport', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(const CanvasToolbar()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+    );
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('tool-launcher-search'));
+    final surface = find.ancestor(
+      of: search,
+      matching: find.byType(AppFloatingBar),
+    );
+    expect(surface, findsOneWidget);
+    final bounds = tester.getRect(surface.first);
+    final dockRect = tester.getRect(
+      find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+    );
+    expect(bounds.left, greaterThanOrEqualTo(0));
+    expect(bounds.right, lessThanOrEqualTo(390));
+    expect(bounds.bottom, lessThanOrEqualTo(dockRect.top));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact tool launcher selects a media tool', (tester) async {
+    await pumpCanvas(tester, size: const Size(390, 844));
+    await tester.tap(
+      find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+    );
+    await tester.pumpAndSettle();
+
+    final search = find.byKey(const ValueKey('tool-launcher-search'));
+    await tester.enterText(search, 'Media & Link');
+    await tester.pumpAndSettle();
+    final universalMedia = find.byKey(
+      const ValueKey('tool-launcher-item-fileCard'),
+    );
+    await tester.ensureVisible(universalMedia);
+    await tester.pumpAndSettle();
+    await tester.tap(universalMedia);
+    await tester.pumpAndSettle();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CanvasScreen)),
+    );
+    expect(container.read(activeToolProvider), CanvasTool.fileCard);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Unified Canvas dock consolidates media/link tools into Media & Map while keeping Blocks & Docs grouped',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(const CanvasToolbar()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Unified dock exposes Media, Embed & Map (fileCard) and Blocks & Docs (document);
+      // legacy separate media/link buttons are consolidated cleanly.
+      final mediaButton = find.byKey(
+        const ValueKey('canvas-toolbar-tool-fileCard'),
+      );
+      expect(mediaButton, findsOneWidget);
+      for (final legacy in const [
+        'image',
+        'videoCard',
+        'audioCard',
+        'model3d',
+        'linkCard',
+        'embed',
+      ]) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-tool-$legacy')),
+          findsNothing,
+        );
+      }
+
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-document')),
+        findsOneWidget,
+      );
+
+      // Tapping Media reveals Map Location inside the flyout group.
+      await tester.tap(mediaButton);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-mapCard')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('tool flyout line target exposes its full accessible height', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final container = ProviderContainer();
+
+    try {
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(const CanvasToolbar()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final arrowGroup = find.byKey(
+        const ValueKey('canvas-toolbar-tool-arrow'),
+      );
+      expect(arrowGroup, findsOneWidget);
+      await tester.ensureVisible(arrowGroup);
+      await tester.pumpAndSettle();
+      await tester.tap(arrowGroup);
+      await tester.pumpAndSettle();
+
+      final line = find.byKey(
+        const ValueKey('canvas-toolbar-flyout-tool-line'),
+      );
+      expect(line, findsOneWidget);
+      await tester.ensureVisible(line);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(line).height,
+        greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      );
+      final target = tester.getSemantics(find.bySemanticsLabel('Line (L)'));
+      expect(target.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      expect(target.getSemanticsData().flagsCollection.isButton, isTrue);
+      expect(target.label, 'Line (L)');
+      expect(find.bySemanticsLabel('Line (L)'), findsOneWidget);
+      expect(
+        target.rect.height,
+        greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      );
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+      container.dispose();
+    }
+  });
+
+  testWidgets('toolbar tools scroll in a short viewport', (tester) async {
+    tester.view.physicalSize = const Size(360, 220);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(const CanvasToolbar()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final scroll = find.byKey(const ValueKey('canvas-toolbar-tools-scroll'));
+    expect(scroll, findsOneWidget);
+    final lastTool = find.byKey(const ValueKey('canvas-toolbar-tool-poll'));
+    await tester.ensureVisible(lastTool);
+    expect(tester.getRect(lastTool).bottom, lessThanOrEqualTo(220));
+    expect(
+      tester.getSize(lastTool).height,
+      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+    );
+    await tester.tap(lastTool);
+    await tester.pumpAndSettle();
+
+    expect(container.read(activeToolProvider), CanvasTool.poll);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop diagram flyout stays within the shared popover height', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(const CanvasToolbar()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await openPaletteForTool(
+      tester,
+      modeId: 'diagram_plan',
+      modeLabel: 'Diagram & Plan',
+      tool: CanvasTool.mindMap,
+    );
+
+    final flyout = find.byKey(const ValueKey('canvas-toolbar-flyout-scroll'));
+    final flyoutSurface = find.ancestor(
+      of: flyout,
+      matching: find.byType(AppFloatingBar),
+    );
+    expect(flyoutSurface, findsOneWidget);
+    expect(
+      tester.getRect(flyoutSurface).height,
+      lessThanOrEqualTo(AppOverlaySize.menuMaxHeight),
+    );
+
+    final mermaidChip = find.text('Mermaid').last;
+    await tester.ensureVisible(mermaidChip);
+    await tester.tap(mermaidChip);
+    await tester.pumpAndSettle();
+
+    expect(container.read(activeToolProvider), CanvasTool.mermaid);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop bootstrap notice stays clear of tool flyouts', (
+    tester,
+  ) async {
+    await pumpCanvas(
+      tester,
+      size: const Size(1440, 900),
+      bootstrapNotice: RuntimeBootstrapNotice(
+        state: const SupabaseBootstrapState(
+          status: SupabaseBootstrapStatus.unavailable,
+        ),
+        onDismiss: () {},
+      ),
+    );
+
+    final statusLabel = find.text(
+      'Cloud services unavailable. Local projects remain available.',
+    );
+    expect(statusLabel, findsOneWidget);
+
+    await openPaletteForTool(
+      tester,
+      modeId: 'diagram_plan',
+      modeLabel: 'Diagram & Plan',
+      tool: CanvasTool.tableGrid,
+    );
+
+    final flyout = find.byKey(const ValueKey('canvas-toolbar-flyout-scroll'));
+    final flyoutSurface = find
+        .ancestor(of: flyout, matching: find.byType(AppFloatingBar))
+        .first;
+    final noticeSurface = find
+        .ancestor(of: statusLabel, matching: find.byType(UiSurface))
+        .first;
+    final flyoutRect = tester.getRect(flyoutSurface);
+    final noticeRect = tester.getRect(noticeSurface);
+
+    expect(noticeRect.overlaps(flyoutRect), isFalse);
+    expect(
+      noticeRect.top,
+      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact panel closes an obscured diagram palette on resize', (
+    tester,
+  ) async {
+    await pumpCanvas(tester, size: const Size(1440, 900));
+
+    await tester.tap(find.byTooltip('Show Layers panel'));
+    await tester.pumpAndSettle();
+    expect(find.text('OBJECT TREE'), findsOneWidget);
+
+    await openPaletteForTool(
+      tester,
+      modeId: 'diagram_plan',
+      modeLabel: 'Diagram & Plan',
+      tool: CanvasTool.tableGrid,
+    );
+    expect(
+      find.byKey(const ValueKey('canvas-toolbar-flyout-scroll')),
       findsOneWidget,
     );
 
-    await tester.tap(chartsCategory);
-    await tester.pumpAndSettle();
-    expect(container.read(activeToolProvider), CanvasTool.select);
-    expect(find.text('CHARTS'), findsOneWidget);
-    expect(find.text('Chart types'), findsOneWidget);
-
-    await tester.tap(find.text('Line'));
-    await tester.pumpAndSettle();
-    expect(container.read(activeToolProvider), CanvasTool.chart);
-  });
-  testWidgets('toolbar category targets are 44px and keep compact visuals', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(360, 220);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: testApp(const CanvasToolbar()),
-      ),
-    );
+    tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
 
-    for (final category in [
-      'pointer',
-      'shapes',
-      'diagrams',
-      'charts',
-      'creative',
-      'ai',
-      'text',
-      'org',
-      'media',
-      'collab',
-    ]) {
-      final target = find.byKey(
-        ValueKey('canvas-toolbar-category-target-$category'),
-      );
-      expect(tester.getSize(target), const Size(44, 44));
-      final visual = find.byKey(
-        ValueKey('canvas-toolbar-category-visual-$category'),
-      );
-      expect(tester.getSize(visual), const Size(36, 36));
-    }
-
-    final shapeCategory = find.byTooltip('Shapes & Links (Click to open)');
-    expect(shapeCategory.hitTestable(), findsOneWidget);
-    await tester.tap(shapeCategory);
-    await tester.pumpAndSettle();
-    expect(find.text('SHAPES & LINKS'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('tool flyout stays scrollable in a short viewport', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(360, 220);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: testApp(const CanvasToolbar()),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-
-    await tester.tap(find.byTooltip('Shapes & Links (Click to open)'));
-    await tester.pumpAndSettle();
-    final flyout = find.byKey(const ValueKey('canvas-toolbar-flyout-scroll'));
-    expect(flyout, findsOneWidget);
-    expect(tester.getRect(flyout).height, lessThanOrEqualTo(220));
-
-    final lastTool = find.text('Smart Connector (C)');
-    await tester.ensureVisible(lastTool);
-    expect(tester.getRect(lastTool).bottom, lessThanOrEqualTo(220));
-    final lastToolTarget = find
-        .ancestor(of: lastTool, matching: find.byType(InkWell))
-        .first;
     expect(
-      tester.getSize(lastToolTarget).height,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      find.byKey(const ValueKey('canvas-toolbar-flyout-scroll')),
+      findsNothing,
     );
-    await tester.tapAt(
-      tester.getRect(lastToolTarget).bottomRight - const Offset(2, 2),
-    );
-    await tester.pumpAndSettle();
-
-    expect(container.read(activeToolProvider), CanvasTool.connector);
+    expect(find.text('OBJECT TREE'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1903,7 +2802,7 @@ void main() {
     expect(fieldRect.top, greaterThanOrEqualTo(0));
     expect(fieldRect.bottom, lessThanOrEqualTo(844));
     expect(tester.getSize(field).width, greaterThanOrEqualTo(62));
-    expect(find.text('Custom'), findsOneWidget);
+    expect(find.bySemanticsLabel('Custom brush width'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.enterText(field, '36');
@@ -1913,7 +2812,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('brush preset opens the full brush color picker', (tester) async {
+  testWidgets('brush settings pill opens the full brush color picker', (
+    tester,
+  ) async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
 
@@ -1925,30 +2826,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Draw & Vector (Click to open)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Brush / Freehand (B)'));
-    await tester.pumpAndSettle();
+    await openPaletteForTool(
+      tester,
+      modeId: 'draw',
+      modeLabel: 'Draw',
+      tool: CanvasTool.brush,
+    );
 
-    final brushPresetSurface = find.byWidgetPredicate(
-      (widget) =>
-          widget is UiSurface &&
-          widget.padding == const EdgeInsets.all(AppSpacing.sm) &&
-          widget.borderRadius == BorderRadius.circular(AppRadius.control),
-    );
-    expect(brushPresetSurface, findsOneWidget);
-    final brushPresetRect = tester.getRect(brushPresetSurface);
-    final brushPresetHeadingRect = tester.getRect(find.text('BRUSH PRESET'));
-    expect(brushPresetHeadingRect.left - brushPresetRect.left, 9);
-    expect(brushPresetHeadingRect.top - brushPresetRect.top, 9);
-    final brushTypeControl = find.ancestor(
-      of: find.text('INK'),
-      matching: find.byType(Container),
-    );
-    expect(
-      tester.widget<Container>(brushTypeControl.first).padding,
-      const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-    );
+    expect(find.byKey(const ValueKey('brush-settings-pill')), findsOneWidget);
+    expect(find.byKey(const ValueKey('custom-brush-width')), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Pick brush color'));
     await tester.pumpAndSettle();
 
@@ -1971,7 +2857,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('brush preset controls meet the shared touch target', (
+  testWidgets('brush settings controls meet the shared touch target', (
     tester,
   ) async {
     final container = ProviderContainer();
@@ -1984,71 +2870,51 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Draw & Vector (Click to open)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Brush / Freehand (B)'));
-    await tester.pumpAndSettle();
+    await openPaletteForTool(
+      tester,
+      modeId: 'draw',
+      modeLabel: 'Draw',
+      tool: CanvasTool.brush,
+    );
 
-    Finder targetFor(String visibleLabel) => find
-        .ancestor(of: find.text(visibleLabel), matching: find.byType(InkWell))
-        .first;
+    for (final target in [
+      find.byKey(const ValueKey('brush-color-swatch-target')),
+      find.byKey(const ValueKey('custom-brush-width')),
+      find.byKey(const ValueKey('brush-style-selector')),
+    ]) {
+      final targetHeight = tester.getSize(target).height;
+      expect(
+        targetHeight,
+        greaterThanOrEqualTo(44),
+        reason: '$target height is $targetHeight',
+      );
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      expect(target.hitTestable(), findsOneWidget);
+    }
+    final widthSlider = find.byKey(const ValueKey('brush-width-slider'));
+    expect(tester.getSize(widthSlider).height, greaterThanOrEqualTo(44));
 
-    final brushType = targetFor('MARKER');
-    final brushTypeSize = tester.getSize(brushType);
-    expect(
-      brushTypeSize.width,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
-    );
-    expect(
-      brushTypeSize.height,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
-    );
-    await tester.tapAt(
-      tester.getRect(brushType).bottomRight - const Offset(2, 2),
-    );
+    await tester.tap(find.byKey(const ValueKey('brush-style-selector')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Smooth: ON'));
     await tester.pump();
+    expect(container.read(activeBrushConfigProvider).smoothCurves, isFalse);
+
+    final marker = find.bySemanticsLabel('Brush type marker');
+    await tester.ensureVisible(marker);
+    await tester.tap(marker);
+    await tester.pumpAndSettle();
     expect(
       container.read(activeBrushConfigProvider).brushType,
       BrushType.marker,
     );
 
-    final smoothCurves = targetFor('SMOOTH: ON');
-    final smoothSize = tester.getSize(smoothCurves);
-    expect(
-      smoothSize.width,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
-    );
-    expect(
-      smoothSize.height,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
-    );
-    await tester.tapAt(
-      tester.getRect(smoothCurves).bottomRight - const Offset(2, 2),
-    );
-    await tester.pump();
-    expect(container.read(activeBrushConfigProvider).smoothCurves, isFalse);
-
-    final eraser = targetFor('ERASER');
-    await tester.tapAt(tester.getRect(eraser).bottomRight - const Offset(2, 2));
-    await tester.pump();
-    expect(
-      container.read(activeBrushConfigProvider).brushType,
-      BrushType.eraser,
-    );
-
-    final eraserMode = targetFor('MODE: STROKE');
-    final eraserModeSize = tester.getSize(eraserMode);
-    expect(
-      eraserModeSize.width,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
-    );
-    expect(
-      eraserModeSize.height,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
-    );
-    await tester.tapAt(
-      tester.getRect(eraserMode).bottomRight - const Offset(2, 2),
-    );
+    final eraser = find.bySemanticsLabel('Brush type eraser');
+    await tester.ensureVisible(eraser);
+    await tester.tap(eraser);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Eraser: Stroke'));
     await tester.pump();
     expect(
       container.read(activeBrushConfigProvider).eraserMode,
@@ -2069,27 +2935,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Draw & Vector (Click to open)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Brush / Freehand (B)'));
-    await tester.pumpAndSettle();
-
-    for (final width in [2, 4, 8, 16, 24]) {
-      final target = find.byKey(ValueKey('canvas-brush-width-target-$width'));
-      expect(
-        tester.getSize(target),
-        const Size(
-          AppControlSize.minimumHitTarget,
-          AppControlSize.minimumHitTarget,
-        ),
-      );
-    }
-    final width24 = find.byKey(const ValueKey('canvas-brush-width-target-24'));
-    await tester.tapAt(
-      tester.getRect(width24).bottomRight - const Offset(2, 2),
+    await openPaletteForTool(
+      tester,
+      modeId: 'draw',
+      modeLabel: 'Draw',
+      tool: CanvasTool.brush,
     );
-    await tester.pump();
-    expect(container.read(activeBrushConfigProvider).strokeWidth, 24);
 
     final customWidth = find.byKey(const ValueKey('custom-brush-width'));
     expect(customWidth, findsOneWidget);
@@ -2098,13 +2949,11 @@ void main() {
       greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
     );
     expect(tester.getSize(customWidth).width, greaterThanOrEqualTo(62));
-    final customLabel = find.text('Custom');
-    expect(customLabel, findsOneWidget);
-    final fieldRect = tester.getRect(customWidth);
-    final labelRect = tester.getRect(customLabel);
-    expect(labelRect.left, greaterThanOrEqualTo(fieldRect.left));
-    expect(labelRect.right, lessThanOrEqualTo(fieldRect.right));
 
+    await tester.enterText(customWidth, '24');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(container.read(activeBrushConfigProvider).strokeWidth, 24);
     await tester.enterText(customWidth, '42.5');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
@@ -2121,7 +2970,6 @@ void main() {
     await tester.enterText(customWidth, 'not-a-width');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
-    expect(tester.widget<UiTextField>(customWidth).controller!.text, '100');
     expect(
       container.read(activeBrushConfigProvider).strokeWidth,
       maxBrushWidth,
@@ -2129,64 +2977,165 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('AI toolbar action exposes its open/closed state', (
-    tester,
-  ) async {
-    var aiOpened = false;
-    var aiActive = true;
-    await tester.pumpWidget(
-      ProviderScope(
-        child: testApp(
-          StatefulBuilder(
-            builder: (context, setState) => CanvasToolbar(
-              aiActive: aiActive,
-              onAiPressed: () {
-                aiOpened = !aiOpened;
-                setState(() => aiActive = !aiActive);
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final hidePrompt = find.byTooltip('Hide AI prompt');
-    expect(hidePrompt, findsOneWidget);
-    await tester.tap(hidePrompt);
-    await tester.pumpAndSettle();
-    expect(aiOpened, isTrue);
-    expect(find.byTooltip('Show AI prompt'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('AI toolbar toggles the canvas prompt visibility', (
+  testWidgets('AI prompt toggle opens and closes the desktop panel', (
     tester,
   ) async {
     await pumpCanvas(tester);
 
     final prompt = find.byKey(const ValueKey('ai-prompt-field'));
-    expect(prompt, findsOneWidget);
+    expect(prompt, findsNothing);
+    expect(find.byKey(const ValueKey('canvas-workspace-panel')), findsNothing);
+    expect(find.byTooltip('Show Workspace panel'), findsOneWidget);
+    expect(find.byTooltip('Show AI prompt'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Show AI prompt'));
+    await tester.pumpAndSettle();
+    expect(prompt, findsNothing);
+    expect(find.byKey(const ValueKey('ai-panel-shell')), findsOneWidget);
     expect(find.byTooltip('Hide AI prompt'), findsOneWidget);
+    expect(tester.takeException(), isNull);
 
     await tester.tap(find.byTooltip('Hide AI prompt'));
     await tester.pumpAndSettle();
-    expect(prompt, findsNothing);
+    expect(find.byKey(const ValueKey('ai-panel-shell')), findsNothing);
     expect(
       find.byKey(const ValueKey('diagram-shape-drop-target')),
       findsOneWidget,
     );
     expect(find.byTooltip('Show AI prompt'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AI panel opening closes side panels that cannot fit beside it', (
+    tester,
+  ) async {
+    await pumpCanvas(tester, size: const Size(1000, 900));
+
+    await tester.tap(find.byTooltip('Show Workspace panel'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('canvas-workspace-panel')),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byTooltip('Show AI prompt'));
     await tester.pumpAndSettle();
-    expect(prompt, findsOneWidget);
-    expect(tester.widget<UiTextField>(prompt).focusNode!.hasFocus, isTrue);
-    expect(find.byTooltip('Hide AI prompt'), findsOneWidget);
-    expect(find.byKey(const ValueKey('ai-panel-shell')), findsNothing);
+
+    expect(find.byKey(const ValueKey('ai-panel-shell')), findsOneWidget);
+    expect(find.byKey(const ValueKey('canvas-workspace-panel')), findsNothing);
+    expect(find.byTooltip('Show Workspace panel'), findsOneWidget);
+    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
+    expect(find.byTooltip('Show Inspector panel'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'mobile safe-area insets keep canvas header, panel toggles, runtime notice, dock, and zoom separated',
+    (tester) async {
+      const mobilePadding = EdgeInsets.only(top: 48, bottom: 24);
+      for (final scale in [1.0, 2.0]) {
+        await pumpCanvas(
+          tester,
+          size: const Size(448, 997),
+          padding: mobilePadding,
+          textScaleFactor: scale,
+          bootstrapNotice: RuntimeBootstrapNotice(
+            state: const SupabaseBootstrapState(
+              status: SupabaseBootstrapStatus.notConfigured,
+            ),
+            onDismiss: () {},
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final appBarRect = tester.getRect(
+          find.byKey(const ValueKey('ui-page-header')),
+        );
+        final titleRect = tester.getRect(find.text('Untitled Project'));
+        final aiToggleRect = tester.getRect(
+          find.byKey(const ValueKey('canvas-panel-toggle-ai-prompt')),
+        );
+        final searchRect = tester.getRect(
+          find.byKey(const ValueKey('canvas-search')),
+        );
+        final layersToggleRect = tester.getRect(
+          find.byKey(const ValueKey('canvas-panel-toggle-layers')),
+        );
+        final statusFinder = find.byKey(
+          const ValueKey('runtime-bootstrap-status'),
+        );
+        final noticeRect = tester.getRect(
+          find
+              .ancestor(of: statusFinder, matching: find.byType(UiSurface))
+              .first,
+        );
+        final dockRect = tester.getRect(
+          find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+        );
+        final zoomMenuRect = tester.getRect(
+          find.byKey(const ValueKey('canvas-zoom-menu')),
+        );
+        final zoomTextRect = tester.getRect(find.text('100%'));
+
+        expect(
+          titleRect.top,
+          greaterThanOrEqualTo(mobilePadding.top),
+          reason: 'scale=$scale title below status bar',
+        );
+        expect(
+          layersToggleRect.top,
+          closeTo(appBarRect.bottom, 1),
+          reason: 'scale=$scale layers toggle sits directly below AppBar',
+        );
+        expect(
+          layersToggleRect.overlaps(aiToggleRect),
+          isFalse,
+          reason: 'scale=$scale layers toggle does not overlap AI toggle',
+        );
+        expect(
+          layersToggleRect.overlaps(searchRect),
+          isFalse,
+          reason: 'scale=$scale layers toggle does not overlap search',
+        );
+        expect(
+          noticeRect.top,
+          greaterThanOrEqualTo(appBarRect.bottom),
+          reason: 'scale=$scale bootstrap notice clears AppBar',
+        );
+        expect(
+          noticeRect.overlaps(titleRect),
+          isFalse,
+          reason: 'scale=$scale bootstrap notice does not overlap title',
+        );
+        expect(
+          dockRect.bottom,
+          lessThanOrEqualTo(997 - mobilePadding.bottom),
+          reason: 'scale=$scale toolbar clears bottom gesture inset',
+        );
+        expect(
+          zoomMenuRect.bottom,
+          lessThanOrEqualTo(dockRect.top),
+          reason: 'scale=$scale zoom controls sit above compact dock',
+        );
+        expect(
+          zoomTextRect.left,
+          greaterThanOrEqualTo(zoomMenuRect.left),
+          reason: 'scale=$scale zoom label fits horizontally',
+        );
+        expect(
+          zoomTextRect.right,
+          lessThanOrEqualTo(zoomMenuRect.right),
+          reason: 'scale=$scale zoom label fits horizontally',
+        );
+        expect(
+          zoomTextRect.bottom,
+          lessThanOrEqualTo(zoomMenuRect.bottom),
+          reason: 'scale=$scale zoom label does not clip vertically',
+        );
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 }
 
 class _NoopAutosaveController extends AutosaveController {

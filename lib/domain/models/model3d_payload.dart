@@ -63,6 +63,9 @@ class Model3DPayload extends NodePayload {
   final String? modelUrl;
   final String? artifactReference;
   final String? sourceError;
+  final String? description;
+  final bool showDescription;
+  final String descriptionPlacement;
   final bool autoRotate;
   final bool isTemporary;
   final Model3DViewportMode viewportMode;
@@ -89,6 +92,9 @@ class Model3DPayload extends NodePayload {
     this.modelUrl,
     this.artifactReference,
     this.sourceError,
+    this.description,
+    this.showDescription = false,
+    this.descriptionPlacement = 'outside',
     this.autoRotate = false,
     this.isTemporary = false,
     this.viewportMode = Model3DViewportMode.threeD,
@@ -128,6 +134,11 @@ class Model3DPayload extends NodePayload {
       json['artifactReference'] as String?,
     ),
     sourceError: null,
+    description: json['description'] as String?,
+    showDescription: json['showDescription'] as bool? ?? false,
+    descriptionPlacement: (json['descriptionPlacement'] as String?) == 'inside'
+        ? 'inside'
+        : 'outside',
     autoRotate: json['autoRotate'] as bool? ?? false,
     isTemporary: false,
     viewportMode: _enumValue(
@@ -204,6 +215,10 @@ class Model3DPayload extends NodePayload {
     'artifactReference': ?validModel3DArtifactReference(artifactReference),
     // Native paths, delivery URLs, app-owned artifact handles, source errors,
     // and temporary state are runtime-only.
+    if (description != null) 'description': description,
+    if (showDescription) 'showDescription': true,
+    if (descriptionPlacement != 'outside')
+      'descriptionPlacement': descriptionPlacement,
     'autoRotate': autoRotate,
     'viewportMode': viewportMode.name,
     'renderMode': renderMode.name,
@@ -240,6 +255,9 @@ class Model3DPayload extends NodePayload {
     modelUrl: modelUrl,
     artifactReference: artifactReference,
     sourceError: sourceError,
+    description: description,
+    showDescription: showDescription,
+    descriptionPlacement: descriptionPlacement,
     autoRotate: autoRotate,
     isTemporary: isTemporary,
     viewportMode: viewportMode,
@@ -267,6 +285,10 @@ class Model3DPayload extends NodePayload {
     Object? modelUrl = _sentinel,
     Object? artifactReference = _sentinel,
     Object? sourceError = _sentinel,
+    String? description,
+    bool clearDescription = false,
+    bool? showDescription,
+    String? descriptionPlacement,
     bool? autoRotate,
     bool? isTemporary,
     Model3DViewportMode? viewportMode,
@@ -316,6 +338,9 @@ class Model3DPayload extends NodePayload {
       sourceError: sourceError == _sentinel
           ? this.sourceError
           : sourceError as String?,
+      description: clearDescription ? null : (description ?? this.description),
+      showDescription: showDescription ?? this.showDescription,
+      descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
       autoRotate: autoRotate ?? this.autoRotate,
       isTemporary: isTemporary ?? this.isTemporary,
       viewportMode: viewportMode ?? this.viewportMode,

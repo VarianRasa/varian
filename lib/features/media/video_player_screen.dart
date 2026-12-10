@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -206,7 +207,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
           throw StateError('Video file is missing or empty.');
         }
         final player = Player();
-        final mediaController = VideoController(player);
+        final mediaController = VideoController(
+          player,
+          configuration: const VideoControllerConfiguration(
+            enableHardwareAcceleration: false,
+          ),
+        );
         createdPlayer = player;
         createdMediaController = mediaController;
         await player.open(Media(source), play: false);
@@ -444,20 +450,19 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     return UiPageScaffold(
       title: Text(
         'VIDEO PLAYER',
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.2,
-        ),
+        style: Theme.of(
+          context,
+        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
       ),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         tooltip: 'Back',
         onPressed: () => Navigator.of(context).maybePop(),
       ),
       actions: [
         if (widget.onDownload != null)
           UiIconButton(
-            icon: Icons.download_outlined,
+            icon: LucideIcons.arrowDownToLine,
             tooltip: 'Download video',
             onPressed: widget.onDownload,
           ),
@@ -514,9 +519,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                               padding: const EdgeInsets.all(AppSpacing.md),
                               child: Text(
                                 widget.caption!,
-                                style: TextStyle(
+                                style: AppTypography.bodySmall(
+                                  context,
                                   color: tokens.textMuted,
-                                  fontSize: 12,
                                 ),
                               ),
                             ),
@@ -537,7 +542,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.error_outline, color: tokens.danger, size: 36),
+        Icon(LucideIcons.circleAlert, color: tokens.danger, size: 36),
         const SizedBox(height: AppSpacing.sm),
         Text(
           _error!,
@@ -569,8 +574,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
             builder: (context, constraints) {
               final playButton = UiIconButton(
                 icon: controller.value.isPlaying
-                    ? Icons.pause_circle_filled
-                    : Icons.play_circle_filled,
+                    ? LucideIcons.circlePause
+                    : LucideIcons.circlePlay,
                 tooltip: controller.value.isPlaying
                     ? 'Pause video'
                     : 'Play video',
@@ -635,13 +640,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
             children: [
               if (widget.onDownload != null)
                 UiIconButton(
-                  icon: Icons.download_outlined,
+                  icon: LucideIcons.arrowDownToLine,
                   tooltip: 'Download video',
                   onPressed: widget.onDownload,
                 ),
 
               UiIconButton(
-                icon: _muted ? Icons.volume_off : Icons.volume_up,
+                icon: _muted ? LucideIcons.volumeX : LucideIcons.volume2,
                 tooltip: _muted ? 'Unmute video' : 'Mute video',
                 onPressed: () {
                   setState(() => _muted = !_muted);
@@ -649,7 +654,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                 },
               ),
               UiIconButton(
-                icon: _looping ? Icons.repeat_one : Icons.repeat,
+                icon: _looping ? LucideIcons.repeat : LucideIcons.repeat,
                 tooltip: _looping ? 'Disable loop' : 'Enable loop',
                 selected: _looping,
                 onPressed: () {
@@ -659,17 +664,53 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
               ),
               UiMenuButton<double>(
                 tooltip: 'Playback speed',
-                icon: Icons.speed,
+                icon: LucideIcons.gauge,
                 items: const [
-                  UiMenuAction(value: 0.25, icon: Icons.speed, label: '0.25x'),
-                  UiMenuAction(value: 0.5, icon: Icons.speed, label: '0.5x'),
-                  UiMenuAction(value: 0.75, icon: Icons.speed, label: '0.75x'),
-                  UiMenuAction(value: 1.0, icon: Icons.speed, label: '1.0x'),
-                  UiMenuAction(value: 1.25, icon: Icons.speed, label: '1.25x'),
-                  UiMenuAction(value: 1.5, icon: Icons.speed, label: '1.5x'),
-                  UiMenuAction(value: 2.0, icon: Icons.speed, label: '2.0x'),
-                  UiMenuAction(value: 3.0, icon: Icons.speed, label: '3.0x'),
-                  UiMenuAction(value: 4.0, icon: Icons.speed, label: '4.0x'),
+                  UiMenuAction(
+                    value: 0.25,
+                    icon: LucideIcons.gauge,
+                    label: '0.25x',
+                  ),
+                  UiMenuAction(
+                    value: 0.5,
+                    icon: LucideIcons.gauge,
+                    label: '0.5x',
+                  ),
+                  UiMenuAction(
+                    value: 0.75,
+                    icon: LucideIcons.gauge,
+                    label: '0.75x',
+                  ),
+                  UiMenuAction(
+                    value: 1.0,
+                    icon: LucideIcons.gauge,
+                    label: '1.0x',
+                  ),
+                  UiMenuAction(
+                    value: 1.25,
+                    icon: LucideIcons.gauge,
+                    label: '1.25x',
+                  ),
+                  UiMenuAction(
+                    value: 1.5,
+                    icon: LucideIcons.gauge,
+                    label: '1.5x',
+                  ),
+                  UiMenuAction(
+                    value: 2.0,
+                    icon: LucideIcons.gauge,
+                    label: '2.0x',
+                  ),
+                  UiMenuAction(
+                    value: 3.0,
+                    icon: LucideIcons.gauge,
+                    label: '3.0x',
+                  ),
+                  UiMenuAction(
+                    value: 4.0,
+                    icon: LucideIcons.gauge,
+                    label: '4.0x',
+                  ),
                 ],
                 onSelected: (speed) {
                   controller.setPlaybackSpeed(speed);

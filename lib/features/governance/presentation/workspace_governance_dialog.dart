@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -407,9 +408,7 @@ class _WorkspaceGovernanceDialogState
                       semanticsLabel: 'Updating cloud deletion status',
                       size: 16,
                     )
-                  : Icon(
-                      pending ? Icons.undo_outlined : Icons.cloud_off_outlined,
-                    ),
+                  : Icon(pending ? LucideIcons.undo2 : LucideIcons.cloud),
               child: Text(
                 _cloudDeletionBusy || state.isMutating
                     ? pending
@@ -462,20 +461,13 @@ class _WorkspaceGovernanceDialogState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Workspace Governance',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close workspace governance',
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'Workspace Governance',
+                subtitle:
+                    'Accessibility and workspace policies are stored locally and can be enforced by a team backend when configured.',
+                icon: LucideIcons.shield,
+                closeTooltip: 'Close workspace governance',
+                onClose: () => Navigator.of(dialogContext).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
               Flexible(
@@ -485,9 +477,6 @@ class _WorkspaceGovernanceDialogState
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
-                          'Accessibility and workspace policies are stored locally and can be enforced by a team backend when configured.',
-                        ),
                         if (widget.healthSnapshot != null) ...[
                           const SizedBox(height: AppSpacing.lg),
                           const UiSectionHeader(title: 'BACKEND HEALTH'),
@@ -500,8 +489,8 @@ class _WorkspaceGovernanceDialogState
                               children: [
                                 Icon(
                                   widget.healthSnapshot!.isAvailable
-                                      ? Icons.cloud_done_outlined
-                                      : Icons.cloud_off_outlined,
+                                      ? LucideIcons.cloud
+                                      : LucideIcons.cloud,
                                   color: widget.healthSnapshot!.isAvailable
                                       ? tokens.success
                                       : tokens.danger,
@@ -558,8 +547,8 @@ class _WorkspaceGovernanceDialogState
                                               EntitlementStatus.active ||
                                           widget.entitlement!.status ==
                                               EntitlementStatus.trialing
-                                      ? Icons.verified_outlined
-                                      : Icons.warning_amber_outlined,
+                                      ? LucideIcons.badgeCheck
+                                      : LucideIcons.triangleAlert,
                                   color:
                                       widget.entitlement!.status ==
                                               EntitlementStatus.active ||
@@ -730,7 +719,7 @@ class _WorkspaceGovernanceDialogState
                                 ? null
                                 : _submitSupportBundle,
                             prefix: const Icon(
-                              Icons.support_agent_outlined,
+                              LucideIcons.headphones,
                               size: 16,
                             ),
                             child: Text(
@@ -814,8 +803,8 @@ class _WorkspaceGovernanceDialogState
                                       icon:
                                           registration.state ==
                                               PluginRegistrationState.enabled
-                                          ? Icons.pause_circle_outline
-                                          : Icons.play_circle_outline,
+                                          ? LucideIcons.circlePause
+                                          : LucideIcons.circlePlay,
                                     ),
                                 ],
                               ),
@@ -898,7 +887,7 @@ class _WorkspaceGovernanceDialogState
                             semanticsLabel: 'Saving workspace settings',
                             size: 16,
                           )
-                        : const Icon(Icons.save_outlined, size: 16),
+                        : const Icon(LucideIcons.save, size: 16),
                     child: Text(_busy ? 'Saving...' : 'Save settings'),
                   ),
                 ],

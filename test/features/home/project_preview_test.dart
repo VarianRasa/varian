@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
@@ -124,5 +126,42 @@ void main() {
     expect(badgePositions[2].left, AppSpacing.sm + AppSpacing.xxs);
     expect(badgePositions[2].bottom, AppSpacing.sm + AppSpacing.xxs);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('loading preview uses shared compact icon and tracking tokens', (
+    tester,
+  ) async {
+    final pending = Completer<CanvasDocument?>();
+    final timestamp = DateTime.utc(2026, 10, 3);
+    final project = LocalProjectMetadata(
+      id: 'loading-preview-fixture',
+      name: 'Loading preview fixture',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    );
+    await tester.pumpWidget(
+      testApp(
+        SizedBox(
+          width: 300,
+          height: 170,
+          child: ProjectPreview(
+            project: project,
+            documentFuture: pending.future,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final label = tester.widget<Text>(find.text('LOADING PREVIEW'));
+    expect(label.style?.letterSpacing, AppTypography.overlineTracking);
+    final indicator = tester.widget<UiProgressIndicator>(
+      find.byType(UiProgressIndicator),
+    );
+    expect(indicator.size, AppIconSize.compact);
+    expect(tester.takeException(), isNull);
+
+    pending.complete(null);
+    await tester.pumpAndSettle();
   });
 }

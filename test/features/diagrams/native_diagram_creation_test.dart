@@ -56,6 +56,7 @@ void main() {
     expect(nodes.single.type.name, 'rectangle');
     final payload = nodes.single.payload as ShapePayload;
     expect(payload.diagramShapeId, 'hexagon');
+    expect(payload.strokeWidth, 0);
     expect(
       find.byWidgetPredicate((widget) => widget is TextField && widget.expands),
       findsOneWidget,
@@ -160,6 +161,7 @@ void main() {
       final nodes = container.read(documentNodesProvider);
       expect(nodes, hasLength(1));
       expect((nodes.single.payload as ShapePayload).diagramShapeId, 'circle');
+      expect((nodes.single.payload as ShapePayload).strokeWidth, 0);
       expect(nodes.single.type, NodeType.ellipse);
       expect(nodes.single.width, 100);
       expect(nodes.single.height, 100);

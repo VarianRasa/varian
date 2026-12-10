@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
@@ -13,20 +14,24 @@ typedef DeleteViewportBookmark =
 
 class ViewportBookmarksDialog extends StatefulWidget {
   final List<ViewportBookmark> bookmarks;
+  final String? startViewBookmarkId;
   final bool readOnly;
   final CreateViewportBookmark? onCreate;
   final RenameViewportBookmark? onRename;
   final DeleteViewportBookmark? onDelete;
+  final Future<void> Function(String? bookmarkId)? onSetStartView;
   final ValueChanged<ViewportBookmark> onSelect;
 
   const ViewportBookmarksDialog({
     super.key,
     required this.bookmarks,
     required this.onSelect,
+    this.startViewBookmarkId,
     this.readOnly = false,
     this.onCreate,
     this.onRename,
     this.onDelete,
+    this.onSetStartView,
   });
 
   @override
@@ -36,6 +41,7 @@ class ViewportBookmarksDialog extends StatefulWidget {
 
 class _ViewportBookmarksDialogState extends State<ViewportBookmarksDialog> {
   late List<ViewportBookmark> _bookmarks;
+  late String? _startViewBookmarkId;
   late final TextEditingController _nameController;
   String? _editingId;
   bool _saving = false;
@@ -44,6 +50,7 @@ class _ViewportBookmarksDialogState extends State<ViewportBookmarksDialog> {
   void initState() {
     super.initState();
     _bookmarks = _sorted(widget.bookmarks);
+    _startViewBookmarkId = widget.startViewBookmarkId;
     _nameController = TextEditingController();
   }
 
@@ -190,11 +197,28 @@ class _ViewportBookmarksDialogState extends State<ViewportBookmarksDialog> {
       if (await widget.onDelete!(bookmark) && mounted) {
         setState(() {
           _bookmarks.removeWhere((item) => item.id == bookmark.id);
+          if (_startViewBookmarkId == bookmark.id) {
+            _startViewBookmarkId = null;
+          }
           if (_editingId == bookmark.id) {
             _editingId = null;
             _nameController.clear();
           }
         });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _toggleStartView(ViewportBookmark bookmark) async {
+    if (_saving || widget.readOnly || widget.onSetStartView == null) return;
+    final nextId = _startViewBookmarkId == bookmark.id ? null : bookmark.id;
+    setState(() => _saving = true);
+    try {
+      await widget.onSetStartView!(nextId);
+      if (mounted) {
+        setState(() => _startViewBookmarkId = nextId);
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -225,31 +249,20 @@ class _ViewportBookmarksDialogState extends State<ViewportBookmarksDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Viewport bookmarks',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  if (canEdit)
-                    UiIconButton(
-                      icon: Icons.add,
-                      tooltip: 'Save current viewport',
-                      onPressed: _startCreate,
-                    ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close bookmarks',
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
-              Text(
-                'Save named camera positions and restore them anytime.',
-                style: style.bodyTextStyle,
+              AppDialogHeader(
+                title: 'Viewport bookmarks',
+                subtitle:
+                    'Save named camera positions and restore them anytime.',
+                icon: LucideIcons.bookmark,
+                closeTooltip: 'Close bookmarks',
+                onClose: () => Navigator.pop(context),
+                trailing: canEdit
+                    ? UiIconButton(
+                        icon: LucideIcons.plus,
+                        tooltip: 'Save current viewport',
+                        onPressed: _startCreate,
+                      )
+                    : null,
               ),
               if (editing != null || (canEdit && _editingId == null)) ...[
                 const SizedBox(
@@ -270,12 +283,12 @@ class _ViewportBookmarksDialogState extends State<ViewportBookmarksDialog> {
                     ),
                     const SizedBox(width: AppSpacing.sm),
                     UiIconButton(
-                      icon: Icons.check,
+                      icon: LucideIcons.check,
                       tooltip: 'Save bookmark name',
                       onPressed: _saving ? null : _saveName,
                     ),
                     UiIconButton(
-                      icon: Icons.close,
+                      icon: LucideIcons.x,
                       tooltip: 'Cancel edit',
                       onPressed: _saving ? null : _cancelEdit,
                     ),
@@ -289,7 +302,7 @@ class _ViewportBookmarksDialogState extends State<ViewportBookmarksDialog> {
                           mainAxisSize: MainAxisSize.min,
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(Icons.bookmark_border, size: 24),
+                            const Icon(LucideIcons.bookmark, size: 24),
                             const SizedBox(height: AppSpacing.sm),
                             Text(
                               'NO BOOKMARKS YET',
@@ -311,6 +324,8 @@ class _ViewportBookmarksDialogState extends State<ViewportBookmarksDialog> {
                             const SizedBox(height: AppSpacing.xs),
                         itemBuilder: (context, index) {
                           final bookmark = _bookmarks[index];
+                          final isStartView =
+                              bookmark.id == _startViewBookmarkId;
                           return UiButton(
                             mainAxisSize: MainAxisSize.max,
                             onPressed: () {
@@ -318,10 +333,7 @@ class _ViewportBookmarksDialogState extends State<ViewportBookmarksDialog> {
                               Navigator.pop(context);
                             },
                             variant: UiButtonVariant.ghost,
-                            prefix: const Icon(
-                              Icons.bookmark_outline,
-                              size: 18,
-                            ),
+                            prefix: const Icon(LucideIcons.bookmark, size: 18),
                             child: Expanded(
                               child: Row(
                                 children: [
@@ -330,27 +342,60 @@ class _ViewportBookmarksDialogState extends State<ViewportBookmarksDialog> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          bookmark.name,
-                                          overflow: TextOverflow.ellipsis,
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Tooltip(
+                                                message: bookmark.name,
+                                                child: Text(
+                                                  bookmark.name,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                            ),
+                                            if (isStartView) ...[
+                                              const SizedBox(
+                                                width: AppSpacing.xs,
+                                              ),
+                                              const UiBadge(
+                                                'Start view',
+                                                variant:
+                                                    UiBadgeVariant.secondary,
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                         Text(
                                           '${(bookmark.viewport.zoom * 100).round()}% zoom · ${bookmark.selectedNodeIds.length} selected',
-                                          style: style.bodyTextStyle.copyWith(
-                                            fontSize: 11,
+                                          style: AppTypography.mono(
+                                            context,
+                                            color: context.appTokens.textMuted,
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
                                   if (canEdit) ...[
+                                    if (widget.onSetStartView != null)
+                                      UiIconButton(
+                                        icon: isStartView
+                                            ? LucideIcons.house
+                                            : LucideIcons.house,
+                                        tooltip: isStartView
+                                            ? 'Clear start view'
+                                            : 'Set as start view',
+                                        onPressed: _saving
+                                            ? null
+                                            : () => _toggleStartView(bookmark),
+                                      ),
                                     UiIconButton(
-                                      icon: Icons.edit_outlined,
+                                      icon: LucideIcons.pencil,
                                       tooltip: 'Rename ${bookmark.name}',
                                       onPressed: () => _startRename(bookmark),
                                     ),
                                     UiIconButton(
-                                      icon: Icons.delete_outline,
+                                      icon: LucideIcons.trash2,
                                       tooltip: 'Delete ${bookmark.name}',
                                       onPressed: () => _delete(bookmark),
                                     ),

@@ -20,8 +20,12 @@ class ShortcutBinding {
   });
 
   String get signature => [
-    if (control) 'Ctrl',
-    if (meta) 'Meta',
+    if (control && meta)
+      'Ctrl/Cmd'
+    else if (control)
+      'Ctrl'
+    else if (meta)
+      'Cmd',
     if (shift) 'Shift',
     if (alt) 'Alt',
     key.toUpperCase(),
@@ -155,13 +159,46 @@ class InputBehaviorMatrix {
     return InputBehaviorMatrix(
       behaviors: behaviors,
       shortcuts: const [
-        ShortcutBinding(command: 'select_all', key: 'A', control: true),
-        ShortcutBinding(command: 'undo', key: 'Z', control: true),
-        ShortcutBinding(command: 'redo', key: 'Z', control: true, shift: true),
-        ShortcutBinding(command: 'copy', key: 'C', control: true),
-        ShortcutBinding(command: 'paste', key: 'V', control: true),
-        ShortcutBinding(command: 'duplicate', key: 'D', control: true),
-        ShortcutBinding(command: 'command_palette', key: 'K', control: true),
+        ShortcutBinding(
+          command: 'select_all',
+          key: 'A',
+          control: true,
+          meta: true,
+        ),
+        ShortcutBinding(command: 'undo', key: 'Z', control: true, meta: true),
+        ShortcutBinding(
+          command: 'redo',
+          key: 'Z',
+          control: true,
+          meta: true,
+          shift: true,
+        ),
+        ShortcutBinding(command: 'redo', key: 'Y', control: true, meta: true),
+        ShortcutBinding(command: 'copy', key: 'C', control: true, meta: true),
+        ShortcutBinding(command: 'paste', key: 'V', control: true, meta: true),
+        ShortcutBinding(
+          command: 'duplicate',
+          key: 'D',
+          control: true,
+          meta: true,
+        ),
+        ShortcutBinding(
+          command: 'command_palette',
+          key: 'K',
+          control: true,
+          meta: true,
+        ),
+        ShortcutBinding(command: 'command_palette', key: 'F2'),
+        ShortcutBinding(command: 'search', key: 'F', control: true, meta: true),
+        ShortcutBinding(command: 'search', key: '/'),
+        ShortcutBinding(command: 'shortcut_help', key: '?', shift: true),
+        ShortcutBinding(
+          command: 'focus_mode',
+          key: '\\',
+          control: true,
+          meta: true,
+          shift: true,
+        ),
       ],
     );
   }

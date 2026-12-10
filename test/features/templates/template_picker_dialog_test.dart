@@ -32,10 +32,14 @@ void main() {
     for (final card in cards) {
       final cardBorder = (card.decoration! as BoxDecoration).border! as Border;
       expect(cardBorder.top.width, AppBorder.thin);
-      expect(cardBorder.top.color, AppTokens.dark.panelBorder);
+      // Live theme panelBorder (shadcn-derived), not legacy AppTokens.dark.
+      final cardContext = tester.element(
+        find.byKey(const ValueKey('template-picker-card-surface')).first,
+      );
+      expect(cardBorder.top.color, cardContext.appTokens.panelBorder);
     }
 
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(390));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
@@ -52,6 +56,37 @@ void main() {
     expect(firstCard.top, greaterThanOrEqualTo(dialogRect.top));
     expect(firstCard.bottom, lessThanOrEqualTo(dialogRect.bottom));
   });
+
+  testWidgets(
+    'template descriptions remain available when cards truncate them',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final semantics = tester.ensureSemantics();
+
+      await tester.pumpWidget(
+        ProviderScope(child: testApp(const _DialogLauncher())),
+      );
+      await tester.tap(find.text('Open template picker'));
+      await tester.pumpAndSettle();
+
+      final template = DiagramTemplates.listTemplates().firstWhere(
+        (item) => !item.isKit,
+      );
+      final firstCard = find
+          .byKey(const ValueKey('template-picker-card-surface'))
+          .first;
+      final semanticsLabel = tester.getSemantics(firstCard).label;
+
+      expect(find.byTooltip(template.description), findsOneWidget);
+      expect(semanticsLabel, contains(template.name));
+      expect(semanticsLabel, contains(template.description));
+      semantics.dispose();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('template cards follow the two-column grid at wide width', (
     tester,
   ) async {
@@ -65,7 +100,7 @@ void main() {
     await tester.tap(find.text('Open template picker'));
     await tester.pumpAndSettle();
 
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     final grid = tester.widget<GridView>(find.byType(GridView));
     final delegate =
         grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
@@ -77,10 +112,15 @@ void main() {
       4,
       (index) => tester.getRect(cardFinder.at(index)),
     );
+    // Grid scrolls inside its capped viewport; the second row may extend
+    // past the dialog bottom until scrolled. Assert horizontal bounds
+    // for all cards and full bounds for the first (visible) row.
     for (final rect in cardRects) {
       expect(rect.left, greaterThanOrEqualTo(dialogRect.left));
       expect(rect.right, lessThanOrEqualTo(dialogRect.right));
       expect(rect.top, greaterThanOrEqualTo(dialogRect.top));
+    }
+    for (final rect in cardRects.take(2)) {
       expect(rect.bottom, lessThanOrEqualTo(dialogRect.bottom));
     }
     expect(cardRects[1].top, cardRects[0].top);

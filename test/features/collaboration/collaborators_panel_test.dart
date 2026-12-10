@@ -24,7 +24,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final dialog = find.byType(Dialog);
+    final dialog = find.byType(UiDialog);
     expect(dialog, findsOneWidget);
     final dialogRect = tester.getRect(dialog);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
@@ -53,7 +53,7 @@ void main() {
         projectId: projectId,
         userId: 'member-a',
         role: 'editor',
-        displayName: 'Avery Local',
+        displayName: 'Avery with a long collaborative reviewer name',
         online: true,
       ),
     };
@@ -75,7 +75,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Avery Local'), findsOneWidget);
+    expect(
+      find.text('Avery with a long collaborative reviewer name'),
+      findsOneWidget,
+    );
+    expect(
+      find.byTooltip('Avery with a long collaborative reviewer name'),
+      findsOneWidget,
+    );
     expect(find.byType(UiSelect<String>), findsOneWidget);
     expect(find.byTooltip('Remove member'), findsOneWidget);
     expect(find.byTooltip('Request viewport follow'), findsOneWidget);

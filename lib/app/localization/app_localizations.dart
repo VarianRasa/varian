@@ -13,6 +13,12 @@ class CreativeStudioLocalizations {
 
   String get appTitle =>
       isIndonesian ? 'Creative Canvas Studio' : 'Creative Canvas Studio';
+  String columnCardDueDateSemantics(String value) =>
+      isIndonesian ? 'Tanggal jatuh tempo: $value' : 'Due date: $value';
+  String columnCardAssigneeSemantics(String value) =>
+      isIndonesian ? 'Ditugaskan kepada: $value' : 'Assignee: $value';
+  String columnCardTagSemantics(String value) =>
+      isIndonesian ? 'Label: $value' : 'Tag: $value';
   String get importTitle =>
       isIndonesian ? 'Impor diagram / dokumen' : 'Import diagram / document';
   String get exportTitle => isIndonesian ? 'Ekspor' : 'Export';
@@ -315,6 +321,34 @@ class CreativeStudioLocalizations {
 
   String get notesMoveScopeAction =>
       isIndonesian ? 'Pindahkan catatan' : 'Move note';
+  String get notesTitle => isIndonesian ? 'Catatan' : 'Notes';
+  String get notesGraphTitle =>
+      isIndonesian ? 'Graf pengetahuan' : 'Knowledge graph';
+  String get notesGraphFilters => isIndonesian ? 'Filter' : 'Filters';
+  String get notesGraphTagFilter => isIndonesian ? 'Tag' : 'Tag';
+  String get notesGraphNoteFilter => isIndonesian ? 'Catatan' : 'Note';
+  String get notesGraphAllTags => isIndonesian ? 'Semua tag' : 'All tags';
+  String get notesGraphAllNotes => isIndonesian ? 'Semua catatan' : 'All notes';
+  String get notesGraphIncludeUnlinked =>
+      isIndonesian ? 'Sertakan tanpa tautan' : 'Include unlinked';
+  String get notesGraphUntitled => isIndonesian ? 'Tanpa judul' : 'Untitled';
+  String notesGraphCount(int visible, int total, bool capped) => isIndonesian
+      ? 'Menampilkan $visible dari $total catatan${capped ? ' · batas 500 catatan' : ''}'
+      : 'Showing $visible of $total notes${capped ? ' (500 node limit)' : ''}';
+  String get notesGraphCanvas => isIndonesian
+      ? 'Graf relasi catatan. Pilih simpul untuk membuka catatan.'
+      : 'Note relationship graph. Select a node to open its note.';
+  String get notesGraphUnavailable =>
+      isIndonesian ? 'Catatan tidak dapat dimuat' : 'Notes could not be loaded';
+  String get notesGraphUnavailableDescription => isIndonesian
+      ? 'Coba muat ulang untuk melihat relasi antarcatatan.'
+      : 'Retry to view relationships between your notes.';
+  String get notesGraphEmptyTitle => isIndonesian
+      ? 'Belum ada catatan untuk dipetakan'
+      : 'No notes to graph yet';
+  String get notesGraphEmptyDescription => isIndonesian
+      ? 'Buat catatan, lalu tambahkan tautan untuk melihat relasinya di sini.'
+      : 'Create a note, then add links to explore its relationships here.';
   String get notesMoveScopeTitle => isIndonesian
       ? 'Pindahkan catatan ke ruang lain'
       : 'Move note to another scope';
@@ -415,11 +449,147 @@ class CreativeStudioLocalizations {
       isIndonesian ? 'LANJUTKAN PANDUAN' : 'RESUME GUIDE';
   String get settingsTitle => isIndonesian ? 'Pengaturan' : 'Settings';
   String get settingsOverview => isIndonesian ? 'Umum' : 'Overview';
+  String get settingsOverviewDescription => isIndonesian
+      ? 'Atur palet warna workspace dan preferensi aksesibilitas.'
+      : 'Manage the workspace palette and accessibility preferences.';
   String get settingsAppearance => isIndonesian ? 'Tampilan' : 'Appearance';
+  String get settingsAppearanceDescription => isIndonesian
+      ? 'Pilih palet warna untuk permukaan workspace dan canvas.'
+      : 'Choose the palette for workspace and canvas surfaces.';
+  String get settingsSelectedPalette =>
+      isIndonesian ? 'Palet aktif' : 'Active palette';
+  String get settingsChangePalette =>
+      isIndonesian ? 'Ubah palet' : 'Change palette';
+  String get settingsThemeMode => isIndonesian ? 'Mode tema' : 'Theme mode';
+  String get settingsThemeModeDescription => isIndonesian
+      ? 'Ikuti sistem operasi atau kunci mode terang atau gelap.'
+      : 'Match your operating system or lock light or dark mode.';
+  String get settingsThemeModeSystem => isIndonesian ? 'Sistem' : 'System';
+  String get settingsThemeModeLight => isIndonesian ? 'Terang' : 'Light';
+  String get settingsThemeModeDark => isIndonesian ? 'Gelap' : 'Dark';
+  String get settingsColorScheme =>
+      isIndonesian ? 'Skema warna' : 'Color scheme';
+  String get settingsColorSchemeDescription => isIndonesian
+      ? 'Pilih palet permukaan dan aksen untuk workspace.'
+      : 'Choose a surface and accent palette for the workspace.';
+  String get settingsCornerRadius =>
+      isIndonesian ? 'Radius sudut' : 'Corner radius';
+  String get settingsCornerRadiusDescription => isIndonesian
+      ? 'Atur kelengkungan kontrol, panel, dan overlay.'
+      : 'Adjust the roundness of controls, panels, and overlays.';
+  String settingsCornerRadiusSemantics(String label) =>
+      isIndonesian ? 'Radius sudut $label' : 'Corner radius $label';
+  String get settingsInterfaceScaling =>
+      isIndonesian ? 'Skala antarmuka' : 'Interface scaling';
+  String get settingsInterfaceScalingDescription => isIndonesian
+      ? 'Sesuaikan kepadatan kontrol dan skala tipografi.'
+      : 'Tune control density and typography scale.';
+  String settingsInterfaceScalingSemantics(String label) =>
+      isIndonesian ? 'Skala antarmuka $label' : 'Interface scaling $label';
+  String get settingsLivePreview =>
+      isIndonesian ? 'Pratinjau langsung' : 'Live preview';
+  String get settingsLivePreviewDescription => isIndonesian
+      ? 'Pratinjau langsung token tema aktif Anda.'
+      : 'Real-time preview of your active theme tokens.';
+  String get settingsPreviewPrimary => isIndonesian ? 'Utama' : 'Primary';
+  String get settingsPreviewSecondary =>
+      isIndonesian ? 'Sekunder' : 'Secondary';
+  String get settingsPreviewMutedSurface =>
+      isIndonesian ? 'Permukaan redup' : 'Muted surface';
   String get settingsAccessibility =>
       isIndonesian ? 'Aksesibilitas' : 'Accessibility';
+  String get settingsAccessibilityDescription => isIndonesian
+      ? 'Atur gerakan, kontras, fokus, arah tata letak, dan ukuran teks.'
+      : 'Adjust motion, contrast, focus, layout direction, and text size.';
   String get settingsIntegrations =>
       isIndonesian ? 'Integrasi' : 'Integrations';
+  String get settingsIntegrationsEmptyTitle =>
+      isIndonesian ? 'Tidak ada kontrol integrasi' : 'No integration controls';
+  String get settingsIntegrationsEmptyDescription => isIndonesian
+      ? 'Pengaturan integrasi tidak tersedia di bagian ini.'
+      : 'Integration settings are not available in this section.';
+  String get settingsNotes => isIndonesian ? 'Catatan' : 'Notes';
+  String get settingsNotesDescription => isIndonesian
+      ? 'Atur mode tampilan awal dan panel samping untuk workspace catatan.'
+      : 'Set the default view mode and side panels for the notes workspace.';
+  String get settingsDefaultViewMode =>
+      isIndonesian ? 'Mode tampilan awal' : 'Default view mode';
+  String get settingsDefaultViewModeDescription => isIndonesian
+      ? 'Pilih cara catatan terbuka saat pertama kali dibuka.'
+      : 'Choose how notes open the first time.';
+  String get settingsViewModeEditing =>
+      isIndonesian ? 'Penyuntingan' : 'Editing';
+  String get settingsViewModeReading => isIndonesian ? 'Membaca' : 'Reading';
+  String get settingsViewModeSplit => isIndonesian ? 'Terbagi' : 'Split';
+  String get settingsStartWithLeftSidebar => isIndonesian
+      ? 'Mulai dengan panel kiri terbuka'
+      : 'Start with left sidebar open';
+  String get settingsStartWithLeftSidebarDescription => isIndonesian
+      ? 'Tampilkan panel file dan pencarian saat workspace catatan dibuka.'
+      : 'Show the files and search panel when the notes workspace opens.';
+  String get settingsStartWithRightSidebar => isIndonesian
+      ? 'Mulai dengan panel kanan terbuka'
+      : 'Start with right sidebar open';
+  String get settingsStartWithRightSidebarDescription => isIndonesian
+      ? 'Tampilkan panel backlink dan tautan saat workspace catatan dibuka.'
+      : 'Show the backlinks and links panel when the notes workspace opens.';
+  String get settingsSortAlphabeticalByDefault => isIndonesian
+      ? 'Urutkan alfabetis secara awal'
+      : 'Sort alphabetically by default';
+  String get settingsSortAlphabeticalByDefaultDescription => isIndonesian
+      ? 'Urutkan daftar file secara alfabetis, bukan berdasarkan perubahan terbaru.'
+      : 'List files alphabetically instead of by most recent change.';
+  String get settingsNotesTemplates => isIndonesian ? 'Template' : 'Templates';
+  String get settingsNotesTemplatesDescription => isIndonesian
+      ? 'Kelola template catatan untuk catatan baru.'
+      : 'Manage note templates for new notes.';
+  String get settingsNotesGraph =>
+      isIndonesian ? 'Graf pengetahuan' : 'Knowledge graph';
+  String get settingsNotesGraphDescription => isIndonesian
+      ? 'Lihat relasi antarcatatan sebagai graf.'
+      : 'See relationships between notes as a graph.';
+  String get settingsNotesQuickLinks =>
+      isIndonesian ? 'Jalan pintas' : 'Quick links';
+  String get settingsNotesTrash => isIndonesian ? 'Sampah' : 'Trash';
+  String get settingsNotesTrashDescription => isIndonesian
+      ? 'Pulihkan atau hapus permanen catatan yang terhapus.'
+      : 'Restore or permanently delete deleted notes.';
+  String get settingsColorThemeTitle =>
+      isIndonesian ? 'Tema warna' : 'Color Theme';
+  String get settingsColorThemeDescription => isIndonesian
+      ? 'Pilih Blueprint, Dark, Light, atau ikuti tampilan sistem.'
+      : 'Choose Blueprint, Dark, Light, or follow the system appearance.';
+  String get settingsColorThemeActive => isIndonesian ? 'AKTIF' : 'ACTIVE';
+  String settingsColorThemeTooltip(String paletteName) => isIndonesian
+      ? 'Tema warna: $paletteName (klik untuk mengubah)'
+      : 'Color theme: $paletteName (click to change)';
+  String get settingsBlueprintPaletteDescription => isIndonesian
+      ? 'Navy dengan aksen periwinkle lembut'
+      : 'Navy with cool periwinkle accents';
+  String get settingsDarkThemeDescription => isIndonesian
+      ? 'Permukaan gelap untuk kondisi minim cahaya'
+      : 'Dark neutral surfaces for low-light use';
+  String get settingsLightThemeDescription => isIndonesian
+      ? 'Permukaan terang dengan teks gelap'
+      : 'Bright neutral surfaces with dark text';
+  String get settingsSystemThemeDescription => isIndonesian
+      ? 'Mengikuti pengaturan tampilan perangkat'
+      : 'Follows your device appearance settings';
+  String get settingsMidnightPaletteDescription => isIndonesian
+      ? 'Navy gelap dengan aksen biru langit'
+      : 'Deep navy with sky accents';
+  String get settingsForestPaletteDescription => isIndonesian
+      ? 'Hijau pinus dengan sorotan mint'
+      : 'Pine surfaces with mint highlights';
+  String get settingsSlatePaletteDescription => isIndonesian
+      ? 'Arang gelap dengan aksen biru es'
+      : 'Charcoal surfaces with ice accents';
+  String get settingsIndigoPaletteDescription => isIndonesian
+      ? 'Indigo dengan aksen lavender'
+      : 'Royal indigo with lavender highlights';
+  String get settingsCrimsonPaletteDescription => isIndonesian
+      ? 'Merah marun dengan aksen koral'
+      : 'Oxblood surfaces with coral accents';
   String get settingsLocalFirstDescription => isIndonesian
       ? 'Pengaturan perangkat dan workspace disimpan secara lokal terlebih dahulu.'
       : 'Device and workspace settings are stored locally first.';
@@ -441,6 +611,11 @@ class CreativeStudioLocalizations {
       isIndonesian ? 'Paksa arah kanan-ke-kiri' : 'Force right-to-left layout';
   String get settingsLargerText =>
       isIndonesian ? 'Teks lebih besar' : 'Larger text';
+  String get settingsKeyboardOnly =>
+      isIndonesian ? 'Navigasi keyboard saja' : 'Keyboard-only navigation';
+  String get settingsAlwaysShowFocus => isIndonesian
+      ? 'Selalu tampilkan indikator fokus'
+      : 'Always show focus indicator';
   String get recentAuditActivity =>
       isIndonesian ? 'Aktivitas audit terbaru' : 'Recent audit activity';
   String get cloudDeletionSection =>
@@ -525,6 +700,15 @@ class CreativeStudioLocalizations {
   String get authWeakPassword => isIndonesian
       ? 'Kata sandi harus terdiri dari minimal 8 karakter.'
       : 'Password must be at least 8 characters.';
+  String get authPasswordComplexity => isIndonesian
+      ? 'Gunakan minimal 8 karakter dengan kombinasi huruf dan angka atau simbol.'
+      : 'Use at least 8 characters including letters and numbers or symbols.';
+  String get authResendConfirmation => isIndonesian
+      ? 'Kirim ulang email konfirmasi'
+      : 'Resend confirmation email';
+  String get authConfirmationResent => isIndonesian
+      ? 'Email konfirmasi baru telah dikirim. Periksa kotak masuk Anda.'
+      : 'A new confirmation email has been sent. Check your inbox.';
   String get authCooldownWait => isIndonesian
       ? 'Tunggu sampai jeda selesai sebelum meminta email lain.'
       : 'Please wait for the cooldown before requesting another email.';
@@ -572,12 +756,18 @@ class CreativeStudioLocalizations {
   String get bootstrapConnecting => isIndonesian
       ? 'Workspace lokal siap. Menghubungkan layanan cloud…'
       : 'Local workspace ready. Connecting cloud services…';
+  String get bootstrapConnectingShort =>
+      isIndonesian ? 'Menghubungkan cloud' : 'Connecting cloud';
   String get bootstrapUnavailable => isIndonesian
       ? 'Layanan cloud tidak tersedia. Proyek lokal tetap dapat digunakan.'
       : 'Cloud services unavailable. Local projects remain available.';
+  String get bootstrapUnavailableShort =>
+      isIndonesian ? 'Cloud tidak tersedia' : 'Cloud unavailable';
   String get bootstrapNotConfigured => isIndonesian
       ? 'Layanan cloud belum dikonfigurasi. Proyek lokal tetap dapat digunakan.'
       : 'Cloud services are not configured. Local projects remain available.';
+  String get bootstrapNotConfiguredShort =>
+      isIndonesian ? 'Cloud belum diatur' : 'Cloud setup needed';
   String get fatalBootstrapTitle => isIndonesian
       ? 'Creative Canvas Studio tidak dapat dimuat.'
       : 'Creative Canvas Studio could not load.';

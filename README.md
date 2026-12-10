@@ -67,7 +67,28 @@ Completed image, video, and 3D outputs are placed directly on the canvas using t
 
 Image-to-Image, Sketch-to-Image, Reference-to-Image, and composition edits send the selected source image with the prompt through the route chosen by `Image Editing API Route`. `Auto` tries `/v1/images/edits`, `/v1/responses` with an image-generation edit tool, and `/v1/chat/completions`, but only retries after explicit route/model rejection. A successful text-only response or an unrecognized image response shape is reported as a failure and is not retried; choose a documented image-output route/model or check its response contract. Failures include sanitized route, model, HTTP status, content type, and response shape, never the provider's raw body or image bytes. Operation-specific intent and selected material, lighting, style, or entourage settings are included in the prompt. These request shapes do not guarantee that every OpenAI-compatible provider supports the operation or produces the requested result. Video requires a configured compatible image-to-video provider; 3D uses its configured worker/provider. Tests use mock endpoints and validate client behavior only; live provider and platform verification is still required.
 
-Dedicated upscaling, denoising, sharpening, restoration, and detail enhancement are not implemented and are hidden from the panel. Canvas Assistant exposes only text questions about the canvas or selection through `/v1/chat/completions`; it does not propose or apply canvas actions. Autonomous tools, agent generation/edit/layout, and prompt-to-diagram have no provider contract and fail without sending a request. The video provider currently implements `Image → Video` only; other video operations are unsupported.
+The AI Engine opens in **Agent** mode the first time its panel appears, and keeps the **Create / Agent** switch pinned in the panel header. In Agent mode, the configured OpenAI-compatible chat model receives scoped canvas context and only the registered canvas functions. It can find and edit objects, manage connectors and groups, arrange layers, and work with configured image, video, and 3D jobs. API providers must support OpenAI-style function calling. Mutating actions use the typed canvas transaction flow: **Ask** (default) creates a review card in the conversation, **Edit automatically** applies a validated action when the user's canvas permissions allow it, and **Read-only** blocks mutations. The agent cannot invoke arbitrary app internals, shell commands, or filesystem edits.
+
+Windows builds bundle Varian's own terminal client beside `varian.exe` as
+`varian_cli.exe`. Run `varian_cli.exe agent` from the app directory. It reuses
+or starts the desktop app, waits for a signed-in account and writable canvas,
+then uses the model endpoint and credentials configured in Varian. Canvas edits
+and media jobs require approval in the terminal; `/cancel`, `/reconnect`, and
+`/exit` control the active session. The built-in CLI does not require OpenCode,
+Hermes, or another agent CLI.
+
+ACP agents can expose per-session model, reasoning, and other configuration
+controls in the Agent panel. Varian validates each selection against the active
+session, refreshes dependent options from the agent, and keeps any provider
+required safe mode fixed while the agent is connected.
+
+Desktop builds can connect locally installed ACP agents: Codex through `codex-acp`, Claude Code through the official `claude-agent-acp` adapter, OpenCode through `opencode acp`, Hermes through `hermes acp`, or a configured custom ACP v1 command. Varian gives each project an isolated temporary working directory and exposes its canvas functions through an authenticated loopback MCP endpoint. Agents that advertise HTTP MCP connect directly; others use an app-managed stdio bridge when a local Python runtime is available. The bridge forwards only MCP initialization, ping, and registered tool calls to the loopback endpoint. Claude Code login data uses an app-specific config directory under platform application support; an Anthropic API key, when configured, uses secure storage. Varian approves ACP permission requests only for registered canvas tools and rejects requested shell or other external operations. Hermes uses a separate app-managed profile with its ACP toolsets disabled, so it receives only Varian's per-session canvas MCP tools. These adapter controls are not an operating-system sandbox; local processes still run as the current OS user. The panel reports whether the agent has canvas tools or chat only. Web builds can use the API-backed agent, but cannot launch local CLI agents.
+
+Authentication is provider-specific. The Agent panel surfaces in-app methods advertised by an ACP adapter and opens an in-app terminal for terminal-only methods. OpenCode advertises `opencode acp --login` through ACP; the Agent panel reviews and runs that login flow, then reconnects the agent. OpenCode stores its provider accounts using its own CLI storage. Before any terminal sign-in starts, Varian shows the executable, arguments, and environment overrides; it blocks environment names that can change executable lookup, code loading, network routing, or certificate trust. A successful terminal login reconnects the agent. The Claude Agent adapter may offer its own account-login methods; an Anthropic API key is also available from the panel and is stored in platform secure storage on desktop. Hermes uses a dedicated Varian profile under its data directory so setup and credentials remain separate from the user's default Hermes profile; provider credentials must be configured from that provider's sign-in method. API providers use the key and endpoint from AI provider settings. OAuth and account-login support depend on methods advertised by the installed ACP adapter and still need live verification against each local provider; mocked tests cover the app's function-calling boundary and local UI contracts, not provider credentials.
+
+The Varian Hermes profile must not enable general plugins or configure extra MCP servers. Varian refuses to connect if either is present, leaving the existing configuration untouched; remove those entries from that profile to reconnect. Hermes gateway versions and their tool restrictions still require live verification.
+
+Dedicated upscaling, denoising, sharpening, restoration, and detail enhancement are not implemented. Local agent adapters support assistant conversations only, not image generation. The video provider currently implements Image-to-Video only; other video operations are unsupported.
 For the AI endpoint, allow the app origin, `OPTIONS` and `POST`, and the headers `Authorization`, `Content-Type`, and `Accept`. Do not use `Access-Control-Allow-Origin: *` for a production credentialed setup. The `link-preview` asset proxy must also allow the app origin; without it, source and result image hosts must permit browser CORS.
 
 ### Link Card preview on Web
@@ -92,7 +113,7 @@ Publishing a snapshot stores the exact document version instead of exposing the 
 
 The collaboration assets migration creates the public `assets` Storage bucket and project-scoped policies used by AI Creative Engine image nodes. Ensure the `supabase db push --linked --yes` step above has been run before testing cross-client AI output.
 
-Set the function secret `ALLOWED_ORIGINS` to a comma-separated list of allowed Web origins, for example `https://app.example.com,http://localhost:3000`. Leave it unset only for local development; an unset value allows all origins. The function rejects local/private destinations, limits redirects to 3, limits upstream responses to 2 MB, times out upstream requests after 8 seconds, and rate-limits each client bucket to 30 requests per minute.
+Set the function secret `ALLOWED_ORIGINS` to a comma-separated list of allowed Web origins, for example `https://app.example.com,http://localhost:3001`. Leave it unset only for local development; an unset value allows all origins. The function rejects local/private destinations, limits redirects to 3, limits upstream responses to 2 MB, times out upstream requests after 8 seconds, and rate-limits each client bucket to 30 requests per minute.
 
 `http://localhost:20128` refers to the computer running the browser, not the computer hosting the desktop application. Use localhost only for local development with the AI server running on the same machine and configured for CORS. If the Web app is served over HTTPS, an HTTP remote endpoint can be blocked as mixed content; use HTTPS or a same-origin proxy.
 
@@ -513,7 +534,7 @@ provides the function's `SUPABASE_URL` and `SUPABASE_ANON_KEY` runtime values;
 they are not client meeting secrets and should not be copied into this config.
 
 `ALLOWED_ORIGINS` is a comma-separated exact-origin allowlist with no paths or
-wildcards, for example `https://app.example.com,http://localhost:3000`. Include
+wildcards, for example `https://app.example.com,http://localhost:3001`. Include
 the hosted Web origin and every local Chrome origin used for testing. A browser
 request with an origin not in this list is rejected. An omitted `Origin` is
 accepted for native Windows clients after the remaining authentication and
@@ -636,8 +657,8 @@ flutter run -d chrome
 flutter run -d windows
 ```
 
-The project keeps the Web development server on `http://localhost:3000` via
-`web_dev_config.yaml`, so `--web-port 3000` is not required. This is only a
+The project keeps the Web development server on `http://localhost:3001` via
+`web_dev_config.yaml`, so `--web-port` is not required. This is only a
 local development setting and does not affect hosted Web builds.
 
 Publisher builds can override those defaults for another project or a rotated key:
@@ -657,14 +678,14 @@ The publishable key is intended for client applications. Never ship a Supabase s
 
 In Supabase Auth, enable the Google provider and allow these redirect URLs:
 
-- `http://localhost:3000` for the local `flutter run -d chrome` Web build.
+- `http://localhost:3001` for the local `flutter run -d chrome` Web build.
 - `http://localhost:8080` only if the development port is overridden.
 - `https://YOUR_WEB_ORIGIN` for the hosted Web build.
 - `io.canvascreative://auth/callback` for desktop builds.
 
 The Web OAuth redirect and share links use the current browser origin from
 `Uri.base.origin`. If the `link-preview` Edge Function has `ALLOWED_ORIGINS`
-configured, include `http://localhost:3000` there as well; leave it unset for
+configured, include `http://localhost:3001` there as well; leave it unset for
 local development.
 
 Windows desktop builds use `app_links` to receive the callback and register the

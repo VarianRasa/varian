@@ -75,6 +75,149 @@ void main() {
       expect(jsonDecode(payload.deltaJson!), document.toDelta().toJson());
     });
 
+    test('round trips the formatting exposed by the document toolbar', () {
+      final document = quill.Document.fromJson([
+        {
+          'insert': 'Styled text',
+          'attributes': {
+            'bold': true,
+            'small': true,
+            'code': true,
+            'script': 'super',
+            'font': 'serif',
+            'size': 14,
+            'color': '#F97316',
+            'background': '#FEF3C7',
+          },
+        },
+        {
+          'insert': '\n',
+          'attributes': {
+            'header': 3,
+            'align': 'center',
+            'indent': 2,
+            'direction': 'rtl',
+            'line-height': 1.5,
+          },
+        },
+        {'insert': 'Checked item'},
+        {
+          'insert': '\n',
+          'attributes': {'list': 'checked'},
+        },
+      ]);
+
+      final payload = QuillDocumentAdapter.fromQuillDocument(
+        title: 'Formatting',
+        document: document,
+      );
+      final heading = payload.blocks.first;
+      final span = heading.spans.single;
+
+      expect(heading.type, RichTextBlockType.heading);
+      expect(heading.headingLevel, 3);
+      expect(heading.alignment, TextAlign.center);
+      expect(heading.indent, 2);
+      expect(heading.textDirection, TextDirection.rtl);
+      expect(heading.lineHeight, 1.5);
+      expect(span.bold, isTrue);
+      expect(span.small, isTrue);
+      expect(span.inlineCode, isTrue);
+      expect(span.script, RichTextScript.superscript);
+      expect(span.fontFamily, 'serif');
+      expect(span.fontSize, 14);
+      expect(span.color, const Color(0xFFF97316));
+      expect(span.highlight, const Color(0xFFFEF3C7));
+      expect(payload.blocks[1].checked, isTrue);
+
+      final legacyPayload = DocumentPayload(
+        title: payload.title,
+        blocks: payload.blocks,
+      );
+      final restored = QuillDocumentAdapter.toQuillDocument(
+        legacyPayload,
+      ).toDelta().toJson();
+      final restoredTextAttributes = Map<String, dynamic>.from(
+        restored.firstWhere(
+              (operation) => operation['insert'] == 'Styled text',
+            )['attributes']
+            as Map,
+      );
+      final restoredHeadingAttributes = Map<String, dynamic>.from(
+        restored.firstWhere(
+              (operation) =>
+                  operation['insert'] == '\n' &&
+                  (operation['attributes'] as Map?)?['header'] == 3,
+            )['attributes']
+            as Map,
+      );
+      final restoredListAttributes = Map<String, dynamic>.from(
+        restored.firstWhere(
+              (operation) =>
+                  operation['insert'] == '\n' &&
+                  (operation['attributes'] as Map?)?['list'] == 'checked',
+            )['attributes']
+            as Map,
+      );
+
+      expect(restoredTextAttributes['script'], 'super');
+      expect(restoredTextAttributes['font'], 'serif');
+      expect(restoredTextAttributes['size'], '14.0');
+      expect(restoredTextAttributes['background'], '#FEF3C7');
+      expect(restoredHeadingAttributes['align'], 'center');
+      expect(restoredHeadingAttributes['indent'], 2);
+      expect(restoredHeadingAttributes['direction'], 'rtl');
+      expect(restoredHeadingAttributes['line-height'], 1.5);
+      expect(restoredListAttributes['list'], 'checked');
+    });
+
+    test('keeps unsupported embeds visible in the preview projection', () {
+      final document = quill.Document.fromJson([
+        {
+          'insert': {'image': 'https://example.com/preview.png'},
+        },
+        {'insert': '\n'},
+      ]);
+
+      final payload = QuillDocumentAdapter.fromQuillDocument(
+        title: 'Embed',
+        document: document,
+      );
+
+      expect(payload.blocks.single.plainText, '[Image]');
+      expect(jsonDecode(payload.deltaJson!).first['insert'], {
+        'image': 'https://example.com/preview.png',
+      });
+    });
+
+    test('portable Delta omits Flutter-only line-height only', () {
+      final document = quill.Document.fromJson([
+        {
+          'insert': 'Portable line',
+          'attributes': {'bold': true},
+        },
+        {
+          'insert': '\n',
+          'attributes': {'align': 'center', 'line-height': 1.6},
+        },
+      ]);
+
+      final portable =
+          jsonDecode(QuillDocumentAdapter.toPortableDeltaJson(document))
+              as List;
+      final saved = QuillDocumentAdapter.fromQuillDocument(
+        title: 'Portable',
+        document: document,
+      );
+
+      expect(portable.first['attributes'], {'bold': true});
+      expect(portable.last['attributes'], {'align': 'center'});
+      expect(
+        jsonDecode(saved.deltaJson!).last['attributes']['line-height'],
+        1.6,
+      );
+    });
+
     test('DocumentPayload JSON remains backward compatible', () {
       final legacy = DocumentPayload.fromJson({
         'title': 'Legacy',

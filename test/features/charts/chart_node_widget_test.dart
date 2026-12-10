@@ -37,6 +37,7 @@ void main() {
     for (final entry in expectedTypes.entries) {
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: Scaffold(
             body: SizedBox(
               width: 360,
@@ -68,6 +69,86 @@ void main() {
     }
   });
 
+  testWidgets('uses shared compact typography for chart metadata', (
+    tester,
+  ) async {
+    final labelSize = AppTheme.darkTheme.textTheme.labelSmall!.fontSize;
+    ChartPayload payloadFor(ChartType chartType) => ChartPayload(
+      chartType: chartType,
+      categories: const ['A', 'B', 'C'],
+      series: [
+        ChartSeries(name: 'Primary', values: const [4, 7, 5]),
+      ],
+    );
+
+    Future<void> pumpChart(ChartType chartType) => tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            height: 240,
+            child: ChartNodeWidget(payload: payloadFor(chartType)),
+          ),
+        ),
+      ),
+    );
+
+    await pumpChart(ChartType.line);
+    await tester.pumpAndSettle();
+
+    final categoryLabel = tester.widget<Text>(
+      find.descendant(of: find.byType(LineChart), matching: find.text('A')),
+    );
+    final legendLabel = tester.widget<Text>(find.text('Primary'));
+    expect(categoryLabel.style?.fontSize, labelSize);
+    expect(legendLabel.style?.fontSize, labelSize);
+
+    await pumpChart(ChartType.radar);
+    await tester.pumpAndSettle();
+
+    final radar = tester.widget<RadarChart>(find.byType(RadarChart));
+    expect(radar.data.titleTextStyle?.fontSize, labelSize);
+    expect(radar.data.ticksTextStyle?.fontSize, labelSize);
+  });
+
+  testWidgets('chart titles, categories, and series retain full text', (
+    tester,
+  ) async {
+    const title =
+        'Quarterly Revenue Performance Across Every Regional Product Segment';
+    const category = 'North America enterprise customer renewals';
+    const seriesName = 'Recurring subscription revenue after adjustments';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            height: 240,
+            child: ChartNodeWidget(
+              payload: ChartPayload(
+                title: title,
+                categories: const [category, 'South'],
+                series: [
+                  ChartSeries(name: seriesName, values: const [4, 7]),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip(title), findsOneWidget);
+    expect(find.byTooltip(category), findsWidgets);
+    expect(find.text(category), findsWidgets);
+    expect(find.byTooltip(seriesName), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('loads database data while keeping saved fallback metadata', (
     tester,
   ) async {
@@ -87,6 +168,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Scaffold(
           body: SizedBox(
             width: 360,
@@ -113,8 +195,10 @@ void main() {
   testWidgets('keeps saved chart data when database loading fails', (
     tester,
   ) async {
+    final semantics = tester.ensureSemantics();
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Scaffold(
           body: SizedBox(
             width: 360,
@@ -141,6 +225,13 @@ void main() {
     final chart = tester.widget<LineChart>(find.byType(LineChart));
     expect(chart.data.lineBarsData.single.spots, [const FlSpot(0, 99)]);
     expect(find.text('Using saved chart data'), findsOneWidget);
+    final status = tester.getSemantics(
+      find.bySemanticsLabel(
+        'Chart source unavailable. Using saved chart data.',
+      ),
+    );
+    expect(status.flagsCollection.isLiveRegion, isTrue);
+    semantics.dispose();
   });
 
   testWidgets('configures native tooltip and crosshair touch handling', (
@@ -149,6 +240,7 @@ void main() {
     Future<void> pumpChart(bool showTooltips) async {
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: Scaffold(
             body: SizedBox(
               width: 360,
@@ -186,6 +278,7 @@ void main() {
     String? tappedCategory;
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Scaffold(
           body: SizedBox(
             width: 360,
@@ -234,6 +327,7 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Scaffold(
           body: SizedBox(
             width: 360,
@@ -267,6 +361,7 @@ void main() {
     Future<void> pumpChart(ChartType chartType, bool showTooltips) async {
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: Scaffold(
             body: SizedBox(
               width: 360,
@@ -305,6 +400,7 @@ void main() {
     expect(disabledDoughnut.data.pieTouchData.touchCallback, isNull);
   });
   testWidgets('chart touch label uses app chrome tokens', (tester) async {
+    final semantics = tester.ensureSemantics();
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.darkTheme,
@@ -363,6 +459,16 @@ void main() {
     );
     expect((decoration.border! as Border).top.color, tokens.panelBorder);
     expect(find.text('Q1\nRevenue: 4'), findsOneWidget);
+    expect(
+      tester
+          .getSemantics(
+            find.byKey(const ValueKey('chart-touch-label-semantics')),
+          )
+          .getSemanticsData()
+          .label,
+      'Q1\nRevenue: 4',
+    );
+    semantics.dispose();
     expect(tester.takeException(), isNull);
   });
 }

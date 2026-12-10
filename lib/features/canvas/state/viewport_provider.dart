@@ -26,7 +26,10 @@ class ViewportNotifier extends StateNotifier<Viewport> {
 
   void zoomBy(double delta, Offset focalPoint) {
     final double oldZoom = state.zoom;
-    final double newZoom = (oldZoom * delta).clamp(0.1, 5.0);
+    final double newZoom = (oldZoom * delta).clamp(
+      Viewport.minZoom,
+      Viewport.maxZoom,
+    );
     if (oldZoom == newZoom) return;
 
     final double newX =
@@ -38,7 +41,9 @@ class ViewportNotifier extends StateNotifier<Viewport> {
   }
 
   void setZoom(double newZoom) {
-    state = state.copyWith(zoom: newZoom.clamp(0.1, 5.0));
+    state = state.copyWith(
+      zoom: newZoom.clamp(Viewport.minZoom, Viewport.maxZoom),
+    );
   }
 
   void reset() {

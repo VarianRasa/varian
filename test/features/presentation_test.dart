@@ -47,11 +47,15 @@ void main() {
         );
 
         await tester.pumpWidget(
-          MaterialApp(home: PresentationScreen(document: doc)),
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: PresentationScreen(document: doc),
+          ),
         );
         await tester.pumpAndSettle();
 
         expect(find.text('SLIDE 1 / 2: Intro Slide'), findsOneWidget);
+        expect(find.byTooltip('SLIDE 1 / 2: Intro Slide'), findsOneWidget);
 
         final previousButton = find.byWidgetPredicate(
           (widget) =>
@@ -72,6 +76,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('SLIDE 2 / 2: Architecture Slide'), findsOneWidget);
+        expect(
+          find.byTooltip('SLIDE 2 / 2: Architecture Slide'),
+          findsOneWidget,
+        );
         expect(
           tester.widget<UiIconButton>(previousButton).onPressed,
           isNotNull,
@@ -115,7 +123,10 @@ void main() {
       );
 
       await tester.pumpWidget(
-        MaterialApp(home: PresentationScreen(document: document)),
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: PresentationScreen(document: document),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -165,7 +176,10 @@ void main() {
       );
 
       await tester.pumpWidget(
-        MaterialApp(home: PresentationScreen(document: doc)),
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: PresentationScreen(document: doc),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -221,7 +235,10 @@ void main() {
         );
 
         await tester.pumpWidget(
-          MaterialApp(home: PresentationScreen(document: doc)),
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: PresentationScreen(document: doc),
+          ),
         );
         await tester.pumpAndSettle();
 
@@ -298,6 +315,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: MediaQuery(
             data: const MediaQueryData(disableAnimations: true),
             child: PresentationScreen(document: document),
@@ -376,7 +394,10 @@ void main() {
         );
 
         await tester.pumpWidget(
-          MaterialApp(home: PresentationScreen(document: doc)),
+          MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: PresentationScreen(document: doc),
+          ),
         );
         await tester.pumpAndSettle();
 
@@ -437,7 +458,7 @@ void main() {
       );
       await tester.tap(find.text('Edit component'));
       await tester.pumpAndSettle();
-      expect(tester.getSize(find.byType(Dialog).last).height, greaterThan(0));
+      expect(tester.getSize(find.byType(UiDialog).last).height, greaterThan(0));
       await tester.tap(find.text('New Prop'));
       await tester.pumpAndSettle();
 

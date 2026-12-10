@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/widgets/varian_logo.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/features/canvas/state/autosave_controller.dart';
@@ -62,6 +64,8 @@ void main() {
     Locale locale = const Locale('en'),
     DurableProjectStore? durableStore,
     List<Override> providerOverrides = const [],
+    ThemeData? materialTheme,
+    Key? snapshotBoundaryKey,
   }) async {
     final overrides = [
       ...providerOverrides,
@@ -74,12 +78,18 @@ void main() {
       ),
     };
     SharedPreferences.setMockInitialValues(prefs);
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: overrides,
-        child: testApp(const HomeScreen(), locale: locale),
+    Widget app = ProviderScope(
+      overrides: overrides,
+      child: testApp(
+        const HomeScreen(),
+        locale: locale,
+        materialTheme: materialTheme,
       ),
     );
+    if (snapshotBoundaryKey != null) {
+      app = RepaintBoundary(key: snapshotBoundaryKey, child: app);
+    }
+    await tester.pumpWidget(app);
     await tester.pumpAndSettle();
   }
 
@@ -99,6 +109,35 @@ void main() {
       isPinned: pinned,
     );
   }
+
+  testWidgets(
+    'default Blueprint project library matches its visual baseline',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await loadVarianGoldenAssets(tester);
+      const key = ValueKey('home-library-blueprint-baseline');
+
+      await pumpHome(
+        tester,
+        [project('blueprint-sample', 'Product Studio', pinned: true)],
+        materialTheme: AppTheme.themeForPalette(AppColorTheme.blueprint),
+        snapshotBoundaryKey: key,
+      );
+
+      expect(find.text('Product Studio'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.text('Saved locally')).style?.fontFamily,
+        AppTypography.primaryFamily,
+      );
+      expect(tester.takeException(), isNull);
+      await expectLater(
+        find.byKey(key),
+        matchesGoldenFile('goldens/home_library_blueprint.png'),
+      );
+    },
+    tags: ['golden'],
+  );
 
   testWidgets('legacy default project titles use their creation timestamp', (
     tester,
@@ -140,7 +179,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<Icon>(find.byIcon(Icons.cloud_off_outlined)).size,
+      tester.widget<Icon>(find.byIcon(LucideIcons.cloud)).size,
       AppControlSize.compact,
     );
     expect(tester.takeException(), isNull);
@@ -208,7 +247,7 @@ void main() {
       providerOverrides: providers,
     );
 
-    final actions = find.bySemanticsLabel('Project actions');
+    final actions = find.byTooltip('Project actions');
     await tester.ensureVisible(actions);
     await tester.tap(actions);
     await tester.pumpAndSettle();
@@ -270,14 +309,14 @@ void main() {
   ) async {
     await pumpHome(tester, [project('delete-me', 'Delete me')]);
 
-    final actions = find.bySemanticsLabel('Project actions');
+    final actions = find.byTooltip('Project actions');
     await tester.ensureVisible(actions);
     await tester.tap(actions);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(UiDialog), findsAtLeastNWidgets(1));
     expect(find.text('Move to Trash?'), findsOneWidget);
     expect(
       (await LocalStorageService().getProjects()).single.status,
@@ -406,7 +445,7 @@ void main() {
       ],
     );
 
-    final actions = find.bySemanticsLabel('Project actions');
+    final actions = find.byTooltip('Project actions');
     await tester.ensureVisible(actions);
     await tester.tap(actions);
     await tester.pumpAndSettle();
@@ -512,7 +551,7 @@ void main() {
 
     await tester.tap(find.text('Trash'));
     await tester.pumpAndSettle();
-    final actions = find.bySemanticsLabel('Project actions');
+    final actions = find.byTooltip('Project actions');
     await tester.ensureVisible(actions);
     await tester.tap(actions);
     await tester.pumpAndSettle();
@@ -554,6 +593,58 @@ void main() {
     expect(find.text('Moodboard'), findsOneWidget);
   });
 
+  testWidgets(
+    'Home opens starter templates and wizard within a compact viewport',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await pumpHome(tester, []);
+
+      final templateAction = find.text('TEMPLATE');
+      expect(templateAction, findsOneWidget);
+      await tester.tap(templateAction);
+      await tester.pumpAndSettle();
+
+      expect(find.text('STARTER TEMPLATES'), findsOneWidget);
+      final dialog = tester.getRect(find.byType(UiDialog).last);
+      expect(dialog.left, greaterThanOrEqualTo(0));
+      expect(dialog.top, greaterThanOrEqualTo(0));
+      expect(dialog.right, lessThanOrEqualTo(320));
+      expect(dialog.bottom, lessThanOrEqualTo(568));
+      expect(find.text('Flowchart'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Advanced wizard'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('STARTER TEMPLATES'), findsNothing);
+      expect(find.text('STARTER PROJECT WIZARD'), findsOneWidget);
+      final wizard = tester.getRect(find.byType(UiDialog).last);
+      expect(wizard.left, greaterThanOrEqualTo(0));
+      expect(wizard.top, greaterThanOrEqualTo(0));
+      expect(wizard.right, lessThanOrEqualTo(320));
+      expect(wizard.bottom, lessThanOrEqualTo(568));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('STARTER PROJECT WIZARD'), findsNothing);
+      expect(find.text('TEMPLATE'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(templateAction);
+      await tester.pumpAndSettle();
+      expect(find.text('STARTER TEMPLATES'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('TEMPLATE'), findsOneWidget);
+      expect(find.text('STARTER TEMPLATES'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('localizes project search and status controls in Indonesian', (
     tester,
   ) async {
@@ -574,11 +665,35 @@ void main() {
     tester.view.physicalSize = const Size(1024, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await pumpHome(tester, [], locale: const Locale('id'));
 
-    expect(find.byTooltip('Gabung ke ruang kolaborasi'), findsOneWidget);
+    await pumpHome(tester, [], locale: const Locale('id'));
+    expect(find.byTooltip('Gabung ke ruang kolaborasi'), findsNothing);
     expect(find.byTooltip('Integrasi backend'), findsOneWidget);
     expect(find.byTooltip('Masuk untuk berkolaborasi'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pumpHome(
+      tester,
+      [],
+      locale: const Locale('id'),
+      providerOverrides: [
+        authUserProvider.overrideWith(
+          (ref) => Stream.value(
+            User(
+              id: 'home-test-user',
+              appMetadata: const {},
+              userMetadata: const {},
+              aud: 'authenticated',
+              createdAt: '2026-10-01T00:00:00Z',
+              isAnonymous: false,
+            ),
+          ),
+        ),
+      ],
+    );
+    expect(find.byTooltip('Gabung ke ruang kolaborasi'), findsOneWidget);
+    expect(find.byTooltip('Edit profil kolaborasi'), findsOneWidget);
+    expect(find.byTooltip('Integrasi backend'), findsOneWidget);
   });
 
   testWidgets('compact home actions remain visible in the localized menu', (
@@ -587,17 +702,44 @@ void main() {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await pumpHome(tester, [], locale: const Locale('id'));
 
+    await pumpHome(tester, [], locale: const Locale('id'));
     final moreActions = find.byTooltip('Aksi lainnya');
     expect(moreActions, findsOneWidget);
     await tester.tap(moreActions);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-
-    expect(find.text('Gabung ke ruang kolaborasi'), findsOneWidget);
+    expect(find.text('Gabung ke ruang kolaborasi'), findsNothing);
     expect(find.text('Integrasi backend'), findsOneWidget);
     expect(find.text('Masuk untuk berkolaborasi'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pumpHome(
+      tester,
+      [],
+      locale: const Locale('id'),
+      providerOverrides: [
+        authUserProvider.overrideWith(
+          (ref) => Stream.value(
+            User(
+              id: 'home-test-user',
+              appMetadata: const {},
+              userMetadata: const {},
+              aud: 'authenticated',
+              createdAt: '2026-10-01T00:00:00Z',
+              isAnonymous: false,
+            ),
+          ),
+        ),
+      ],
+    );
+    await tester.tap(find.byTooltip('Aksi lainnya'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Gabung ke ruang kolaborasi'), findsOneWidget);
+    expect(find.text('Edit profil kolaborasi'), findsOneWidget);
+    expect(find.text('Integrasi backend'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

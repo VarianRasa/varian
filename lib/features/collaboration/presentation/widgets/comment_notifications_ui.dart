@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/responsive.dart';
@@ -10,11 +11,11 @@ import '../../state/collaboration_provider.dart';
 
 IconData commentNotificationIcon(CommentNotificationType type) =>
     switch (type) {
-      CommentNotificationType.mention => Icons.alternate_email_rounded,
-      CommentNotificationType.reply => Icons.reply_rounded,
-      CommentNotificationType.assignment => Icons.person_add_alt_1_rounded,
-      CommentNotificationType.dueDate => Icons.event_outlined,
-      CommentNotificationType.resolved => Icons.task_alt_rounded,
+      CommentNotificationType.mention => shadcn.LucideIcons.atSign,
+      CommentNotificationType.reply => shadcn.LucideIcons.reply,
+      CommentNotificationType.assignment => shadcn.LucideIcons.userPlus,
+      CommentNotificationType.dueDate => shadcn.LucideIcons.calendar,
+      CommentNotificationType.resolved => shadcn.LucideIcons.option,
     };
 
 String commentNotificationTypeLabel(CommentNotificationType type) =>
@@ -62,8 +63,8 @@ class CommentNotificationInboxButton extends ConsumerWidget {
         UiIconButton(
           key: const ValueKey('canvas-comment-notifications'),
           icon: unreadCount == 0
-              ? Icons.notifications_none_outlined
-              : Icons.notifications_active_outlined,
+              ? shadcn.LucideIcons.bell
+              : shadcn.LucideIcons.bellRing,
           tooltip: 'Notifikasi komentar',
           onPressed: () => showCommentNotificationInbox(
             context,
@@ -172,7 +173,7 @@ class _CommentNotificationInboxDialogState
             children: [
               Row(
                 children: [
-                  const Icon(Icons.notifications_none_outlined),
+                  const Icon(shadcn.LucideIcons.bell),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
@@ -183,7 +184,7 @@ class _CommentNotificationInboxDialogState
                   if (state.unreadCount > 0)
                     UiBadge('${state.unreadCount} baru'),
                   UiIconButton(
-                    icon: Icons.close,
+                    icon: shadcn.LucideIcons.x,
                     tooltip: 'Tutup notifikasi komentar',
                     onPressed: () => Navigator.of(dialogContext).pop(),
                   ),
@@ -262,14 +263,14 @@ class _CommentNotificationInboxDialogState
       return UiAlert(
         title: 'Notifikasi tidak dapat dimuat',
         description: state.errorMessage!,
-        icon: Icons.error_outline,
+        icon: shadcn.LucideIcons.circleAlert,
         variant: UiAlertVariant.destructive,
         liveRegion: true,
       );
     }
     if (notifications.isEmpty) {
       return UiEmptyState(
-        icon: Icons.notifications_none_outlined,
+        icon: shadcn.LucideIcons.bell,
         title: _unreadOnly
             ? 'Tidak ada notifikasi baru'
             : 'Belum ada notifikasi',
@@ -296,7 +297,7 @@ class _CommentNotificationInboxDialogState
           child: ExcludeSemantics(
             child: Material(
               type: MaterialType.transparency,
-              child: InkWell(
+              child: UiPressable(
                 onTap: () => onSelected(notification),
                 borderRadius: BorderRadius.circular(tokens.controlRadius),
                 child: UiSurface(
@@ -331,15 +332,15 @@ class _CommentNotificationInboxDialogState
                                 Expanded(
                                   child: Text(
                                     notification.actorName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: tokens.text,
-                                      fontSize: 12,
-                                      fontWeight: unread
-                                          ? FontWeight.w800
-                                          : FontWeight.w600,
-                                    ),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium!
+                                        .copyWith(
+                                          color: tokens.text,
+                                          fontWeight: unread
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                        ),
                                   ),
                                 ),
                                 UiBadge(
@@ -355,13 +356,8 @@ class _CommentNotificationInboxDialogState
                             ),
                             Text(
                               notification.message,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: tokens.textMuted,
-                                fontSize: 11,
-                                height: 1.3,
-                              ),
+                              style: Theme.of(context).textTheme.bodySmall!
+                                  .copyWith(color: tokens.textMuted),
                             ),
                             const SizedBox(height: AppSpacing.xs),
                             Text(
@@ -369,9 +365,9 @@ class _CommentNotificationInboxDialogState
                                 context,
                                 notification.createdAt,
                               ),
-                              style: TextStyle(
+                              style: AppTypography.bodySmall(
+                                context,
                                 color: tokens.textMuted,
-                                fontSize: 10,
                               ),
                             ),
                           ],

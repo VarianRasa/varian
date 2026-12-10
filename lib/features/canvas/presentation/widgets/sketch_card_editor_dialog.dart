@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -98,11 +99,11 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
               width: AppControlSize.minimumHitTarget,
               height: AppControlSize.minimumHitTarget,
               child: Padding(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(AppSpacing.md),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: color,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(AppRadius.control),
                     border: Border.all(
                       color: isSelected || _focusedColorIndex == index
                           ? tokens.handle
@@ -244,12 +245,12 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
     );
     final actions = [
       UiIconButton(
-        icon: Icons.undo,
+        icon: LucideIcons.undo2,
         tooltip: 'Undo',
         onPressed: _strokes.isNotEmpty || _undoStack.isNotEmpty ? _undo : null,
       ),
       UiIconButton(
-        icon: Icons.delete_sweep_outlined,
+        icon: LucideIcons.trash2,
         tooltip: 'Clear canvas',
         onPressed: _strokes.isNotEmpty ? _clear : null,
       ),
@@ -257,12 +258,12 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
         onPressed: _apply,
         variant: UiButtonVariant.primary,
         size: UiButtonSize.sm,
-        prefix: const Icon(Icons.check, size: 16),
+        prefix: const Icon(LucideIcons.check, size: 16),
         child: const Text('Apply'),
       ),
     ];
     final close = UiIconButton(
-      icon: Icons.close,
+      icon: LucideIcons.x,
       tooltip: 'Close sketch editor',
       onPressed: () => Navigator.of(context).pop(),
     );
@@ -288,7 +289,7 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
                   Row(
                     children: [
                       Icon(
-                        Icons.gesture_outlined,
+                        LucideIcons.penTool,
                         color: context.appTokens.accent,
                         size: 20,
                       ),
@@ -311,7 +312,7 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
             : Row(
                 children: [
                   Icon(
-                    Icons.gesture_outlined,
+                    LucideIcons.penTool,
                     color: context.appTokens.accent,
                     size: 20,
                   ),
@@ -412,10 +413,10 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
   }
 
   Widget _buildCanvas() => Padding(
-    padding: const EdgeInsets.all(16),
+    padding: const EdgeInsets.all(AppSpacing.xl),
     child: LayoutBuilder(
       builder: (context, constraints) => ClipRRect(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.panel),
         child: ColoredBox(
           color: _backgroundColor,
           child: GestureDetector(
@@ -445,6 +446,7 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
     final compact = AppResponsive.isNarrow(context);
     final maxWidth = AppResponsive.dialogWidth(context, preferred: 900);
     final maxHeight = AppResponsive.dialogHeight(context, preferred: 700);
+    final isDocked = UiDockedPanelScope.isDockedOf(context);
     return UiDialog(
       semanticsLabel: 'Sketch card editor',
       constraints: AppResponsive.dialogConstraints(
@@ -457,7 +459,9 @@ class _SketchCardEditorDialogState extends State<SketchCardEditorDialog> {
         height: maxHeight,
         child: UiSurface(
           padding: EdgeInsets.zero,
-          color: tokens.panel,
+          color: isDocked ? Colors.transparent : tokens.panel,
+          bordered: !isDocked,
+          borderRadius: isDocked ? BorderRadius.zero : null,
           child: Column(
             children: [
               _buildHeader(compact),

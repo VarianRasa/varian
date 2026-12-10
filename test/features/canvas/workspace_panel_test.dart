@@ -95,6 +95,7 @@ void main() {
   pumpWorkspace(
     WidgetTester tester, {
     Size size = const Size(1440, 900),
+    String projectName = 'Panel Canvas',
     bool signedIn = true,
     bool notesListError = false,
     bool notesCreateError = false,
@@ -156,7 +157,7 @@ void main() {
         .saveProjectMetadata(
           LocalProjectMetadata(
             id: 'workspace-panel-project',
-            name: 'Panel Canvas',
+            name: projectName,
             createdAt: now,
             updatedAt: now,
           ),
@@ -179,7 +180,7 @@ void main() {
             data: MediaQueryData(size: size),
             child: CanvasEditorSurface(
               projectId: 'workspace-panel-project',
-              projectName: 'Panel Canvas',
+              projectName: projectName,
               panelController: panelController,
               services: const CanvasEditorServices(
                 showProjectHeader: true,
@@ -200,6 +201,42 @@ void main() {
     );
     await tester.pumpAndSettle();
     return (store: store, container: container, storage: storage, notes: notes);
+  }
+
+  Future<void> verifyEmbeddedAuthPanelAtSize(
+    WidgetTester tester,
+    Size size,
+  ) async {
+    await pumpWorkspace(tester, size: size, signedIn: false);
+
+    expect(find.text('Sign in to your canvas'), findsOneWidget);
+    expect(find.byTooltip('Back to canvas'), findsNothing);
+    expect(find.byKey(const ValueKey('workspace-panel-close')), findsOneWidget);
+    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    final signUp = find.text('CREATE ACCOUNT').last;
+    await tester.ensureVisible(signUp);
+    await tester.pumpAndSettle();
+    await tester.tap(signUp);
+    await tester.pumpAndSettle();
+    expect(find.text('Sign up with Google'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    final backToSignIn = find.text('SIGN IN').last;
+    await tester.ensureVisible(backToSignIn);
+    await tester.pumpAndSettle();
+    await tester.tap(backToSignIn);
+    await tester.pumpAndSettle();
+    final forgotPassword = find.text('Forgot password?');
+    await tester.ensureVisible(forgotPassword);
+    await tester.pumpAndSettle();
+    await tester.tap(forgotPassword);
+    await tester.pumpAndSettle();
+    expect(find.text('Reset your password'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
   }
 
   testWidgets('lists saved Canvas and opens the compact Workspace panel', (
@@ -227,6 +264,46 @@ void main() {
     expect(find.byTooltip('Create Note'), findsOneWidget);
     expect(find.text('Panel Canvas'), findsNWidgets(2));
     expect(find.text('Notes'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('workspace project and Note names expose their full tooltip', (
+    tester,
+  ) async {
+    const projectName =
+        'A very long collaborative canvas name that cannot fit one compact row';
+    const noteTitle =
+        'Creative direction notes for the next collaborative canvas review';
+    final workspace = await pumpWorkspace(
+      tester,
+      size: const Size(1280, 800),
+      projectName: projectName,
+    );
+    workspace.notes.state = workspace.notes.state.copyWith(
+      notes: [
+        WorkspaceNote(
+          id: 'long-workspace-note',
+          ownerUserId: 'workspace-test-account',
+          title: noteTitle,
+          markdownContent: '',
+          createdAt: DateTime.utc(2026, 10, 11),
+          updatedAt: DateTime.utc(2026, 10, 11),
+        ),
+      ],
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip(projectName), findsOneWidget);
+    expect(find.byTooltip(noteTitle), findsOneWidget);
+    expect(
+      tester
+          .getRect(
+            find.byKey(const ValueKey('workspace-note-long-workspace-note')),
+          )
+          .bottom,
+      lessThanOrEqualTo(tester.view.physicalSize.height),
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -302,44 +379,16 @@ void main() {
     },
   );
 
-  testWidgets('embedded auth panel fits narrow and short Workspace layouts', (
+  testWidgets('embedded auth panel fits a narrow 264x320 Workspace', (
     tester,
   ) async {
-    for (final size in [const Size(264, 320), const Size(320, 480)]) {
-      await pumpWorkspace(tester, size: size, signedIn: false);
+    await verifyEmbeddedAuthPanelAtSize(tester, const Size(264, 320));
+  });
 
-      expect(find.text('Sign in to your canvas'), findsOneWidget);
-      expect(find.byTooltip('Back to canvas'), findsNothing);
-      expect(
-        find.byKey(const ValueKey('workspace-panel-close')),
-        findsOneWidget,
-      );
-      expect(find.text('Continue with Google'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      final signUp = find.text('CREATE ACCOUNT').last;
-      await tester.ensureVisible(signUp);
-      await tester.pumpAndSettle();
-      await tester.tap(signUp);
-      await tester.pumpAndSettle();
-      expect(find.text('Sign up with Google'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      final backToSignIn = find.text('SIGN IN').last;
-      await tester.ensureVisible(backToSignIn);
-      await tester.pumpAndSettle();
-      await tester.tap(backToSignIn);
-      await tester.pumpAndSettle();
-      final forgotPassword = find.text('Forgot password?');
-      await tester.ensureVisible(forgotPassword);
-      await tester.pumpAndSettle();
-      await tester.tap(forgotPassword);
-      await tester.pumpAndSettle();
-      expect(find.text('Reset your password'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-    }
+  testWidgets('embedded auth panel fits a short 320x480 Workspace', (
+    tester,
+  ) async {
+    await verifyEmbeddedAuthPanelAtSize(tester, const Size(320, 480));
   });
 
   testWidgets('new Workspace Canvas gets a timestamp title', (tester) async {
@@ -444,4 +493,107 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'keeps the currently open Canvas project pinned at the top with active styling',
+    (tester) async {
+      final state = await pumpWorkspace(tester);
+      final newerTime = DateTime.now().add(const Duration(minutes: 10));
+      final olderTime = DateTime.now().subtract(const Duration(minutes: 10));
+
+      await state.storage.saveProjectMetadata(
+        LocalProjectMetadata(
+          id: 'newer-pinned-project',
+          name: 'AAA Newer Pinned Canvas',
+          createdAt: newerTime,
+          updatedAt: newerTime,
+          isPinned: true,
+        ),
+      );
+      await state.storage.saveProjectMetadata(
+        LocalProjectMetadata(
+          id: 'older-project',
+          name: 'Older Canvas',
+          createdAt: olderTime,
+          updatedAt: olderTime,
+        ),
+      );
+      await state.container.read(homeProjectsProvider.notifier).loadProjects();
+      await tester.pumpAndSettle();
+
+      final currentTileFinder = find.byKey(
+        const ValueKey('workspace-canvas-workspace-panel-project'),
+      );
+      final newerTileFinder = find.byKey(
+        const ValueKey('workspace-canvas-newer-pinned-project'),
+      );
+      final olderTileFinder = find.byKey(
+        const ValueKey('workspace-canvas-older-project'),
+      );
+
+      expect(currentTileFinder, findsOneWidget);
+      expect(newerTileFinder, findsOneWidget);
+      expect(olderTileFinder, findsOneWidget);
+
+      // Currently open project must always sit above newer/pinned projects.
+      expect(
+        tester.getTopLeft(currentTileFinder).dy,
+        lessThan(tester.getTopLeft(newerTileFinder).dy),
+      );
+      expect(
+        tester.getTopLeft(newerTileFinder).dy,
+        lessThan(tester.getTopLeft(olderTileFinder).dy),
+      );
+
+      // Visual & semantic active distinction only on the currently open project.
+      expect(
+        (tester
+                    .widget<AnimatedContainer>(
+                      find
+                          .ancestor(
+                            of: currentTileFinder,
+                            matching: find.byType(AnimatedContainer),
+                          )
+                          .first,
+                    )
+                    .decoration
+                as BoxDecoration)
+            .color,
+        isNot(Colors.transparent),
+      );
+      expect(
+        (tester
+                    .widget<AnimatedContainer>(
+                      find
+                          .ancestor(
+                            of: newerTileFinder,
+                            matching: find.byType(AnimatedContainer),
+                          )
+                          .first,
+                    )
+                    .decoration
+                as BoxDecoration)
+            .color,
+        Colors.transparent,
+      );
+      expect(
+        find.byKey(
+          const ValueKey(
+            'workspace-canvas-active-indicator-workspace-panel-project',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+          const ValueKey(
+            'workspace-canvas-active-indicator-newer-pinned-project',
+          ),
+        ),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

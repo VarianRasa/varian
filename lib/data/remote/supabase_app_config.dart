@@ -74,12 +74,41 @@ class SupabaseAppConfig {
   static bool get isConfigured =>
       url.trim().isNotEmpty && publishableKey.trim().isNotEmpty;
 
-  static String? get oauthRedirectUrl {
-    final configured = authRedirectUrl.trim();
-    if (configured.isNotEmpty) return configured;
-    if (kIsWeb) {
-      final origin = Uri.base.origin;
-      return origin == 'null' || origin.isEmpty ? null : origin;
+  static String? get oauthRedirectUrl => resolveOAuthRedirectUrl(
+    configuredOverride: authRedirectUrl,
+    isWeb: kIsWeb,
+    baseUri: kIsWeb ? Uri.base : null,
+  );
+
+  /// Resolves the canonical redirect URL for OAuth, email confirmation, and
+  /// password recovery links.
+  ///
+  /// On web this guarantees an HTTPS origin (or loopback HTTP for local QA)
+  /// with a normalized trailing `/` so GoTrue matches both exact root entries
+  /// and `/**` allowlist patterns instead of falling back to `localhost:3000`.
+  static String? resolveOAuthRedirectUrl({
+    String configuredOverride = authRedirectUrl,
+    bool isWeb = kIsWeb,
+    Uri? baseUri,
+  }) {
+    final configured = configuredOverride.trim();
+    if (configured.isNotEmpty) {
+      if (_hasUnsafeUrlCharacters(configured)) return null;
+      return configured;
+    }
+    if (isWeb) {
+      final candidate = baseUri ?? Uri.base;
+      final scheme = candidate.scheme.toLowerCase();
+      final host = candidate.host.toLowerCase();
+      if (host.isEmpty || !candidate.hasAuthority) return null;
+      final isLoopback =
+          host == 'localhost' || host == '127.0.0.1' || host == '::1';
+      if (scheme != 'https' && !(scheme == 'http' && isLoopback)) {
+        return null;
+      }
+      final origin = candidate.origin;
+      if (origin == 'null' || origin.isEmpty) return null;
+      return origin.endsWith('/') ? origin : '$origin/';
     }
     return 'io.canvascreative://auth/callback';
   }

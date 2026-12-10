@@ -131,9 +131,7 @@ class StudioCanvasPainter extends CustomPainter {
     final activeLayer = payload.layers.isEmpty
         ? null
         : payload.layers[activeLayerIndex.clamp(0, payload.layers.length - 1)];
-    if (activeLayer != null &&
-        activeLayer.visible &&
-        activePoints.length >= 2) {
+    if (activeLayer != null && activeLayer.visible && activePoints.isNotEmpty) {
       final liveStroke = DrawingStroke(
         id: 'live_stroke',
         brush: activeBrush,
@@ -196,98 +194,40 @@ class StudioCanvasPainter extends CustomPainter {
   }
 
   void _paintStroke(Canvas canvas, DrawingStroke stroke, double layerOpacity) {
-    if (stroke.points.length < 2) return;
+    if (stroke.points.isEmpty) return;
 
-    final effectiveColor = stroke.isEraser
-        ? payload.paperColor
-        : stroke.color.withValues(alpha: stroke.opacity * layerOpacity);
-
-    if (stroke.brush == StudioBrushCategory.bucketFill ||
-        stroke.brush == StudioBrushCategory.lassoFill) {
-      final fillPath = Path();
-      fillPath.moveTo(stroke.points.first.x, stroke.points.first.y);
-      for (int i = 1; i < stroke.points.length; i++) {
-        fillPath.lineTo(stroke.points[i].x, stroke.points[i].y);
+    if (stroke.toneType != ScreenToneType.none &&
+        stroke.brush != StudioBrushCategory.screentoneBrush &&
+        stroke.points.length >= 2) {
+      final path = Path()..moveTo(stroke.points.first.x, stroke.points.first.y);
+      for (int i = 0; i < stroke.points.length - 1; i++) {
+        final p0 = stroke.points[i];
+        final p1 = stroke.points[i + 1];
+        path.quadraticBezierTo(
+          p0.x,
+          p0.y,
+          (p0.x + p1.x) / 2,
+          (p0.y + p1.y) / 2,
+        );
       }
-      fillPath.close();
-      canvas.drawPath(
-        fillPath,
-        Paint()
-          ..color = effectiveColor
-          ..style = PaintingStyle.fill,
+      path.lineTo(stroke.points.last.x, stroke.points.last.y);
+      _paintScreenToneArea(
+        canvas,
+        path,
+        stroke.toneType,
+        stroke.toneFrequency,
+        stroke.toneAngle,
+        stroke.color.withValues(alpha: stroke.opacity * layerOpacity),
       );
       return;
     }
 
-    final path = Path();
-    path.moveTo(stroke.points.first.x, stroke.points.first.y);
-
-    for (int i = 0; i < stroke.points.length - 1; i++) {
-      final p0 = stroke.points[i];
-      final p1 = stroke.points[i + 1];
-      final midX = (p0.x + p1.x) / 2;
-      final midY = (p0.y + p1.y) / 2;
-      path.quadraticBezierTo(p0.x, p0.y, midX, midY);
-    }
-    path.lineTo(stroke.points.last.x, stroke.points.last.y);
-
-    final widthScale = switch (stroke.brush) {
-      StudioBrushCategory.maruPen => 0.65,
-      StudioBrushCategory.fudeBrush => 1.35,
-      StudioBrushCategory.marker => 1.2,
-      StudioBrushCategory.pencilRough => 0.85,
-      StudioBrushCategory.oilPastel => 1.25,
-      StudioBrushCategory.watercolor => 1.6,
-      _ => 1.0,
-    };
-    final opacityScale = switch (stroke.brush) {
-      StudioBrushCategory.marker => 0.82,
-      StudioBrushCategory.pencilRough => 0.78,
-      StudioBrushCategory.oilPastel => 0.72,
-      StudioBrushCategory.watercolor => 0.28,
-      _ => 1.0,
-    };
-    final brushColor = effectiveColor.withValues(
-      alpha: effectiveColor.a * opacityScale,
+    DrawingPaperRenderer.paintStudioStroke(
+      canvas,
+      stroke,
+      paperColor: payload.paperColor,
+      layerOpacity: layerOpacity,
     );
-    final paint = Paint()
-      ..color = brushColor
-      ..strokeWidth = max(1.0, stroke.size * widthScale)
-      ..strokeCap = stroke.brush == StudioBrushCategory.marker
-          ? StrokeCap.square
-          : StrokeCap.round
-      ..strokeJoin = stroke.brush == StudioBrushCategory.marker
-          ? StrokeJoin.bevel
-          : StrokeJoin.round
-      ..style = PaintingStyle.stroke
-      ..blendMode = stroke.blendMode;
-
-    if (stroke.brush == StudioBrushCategory.airbrush ||
-        stroke.brush == StudioBrushCategory.watercolor ||
-        stroke.brush == StudioBrushCategory.blurTool) {
-      paint.maskFilter = MaskFilter.blur(BlurStyle.normal, stroke.size * 0.4);
-    } else if (stroke.brush == StudioBrushCategory.smudge ||
-        stroke.brush == StudioBrushCategory.oilPastel) {
-      paint.maskFilter = MaskFilter.blur(BlurStyle.solid, stroke.size * 0.2);
-    }
-
-    final toneType =
-        stroke.toneType == ScreenToneType.none &&
-            stroke.brush == StudioBrushCategory.screentoneBrush
-        ? ScreenToneType.dot
-        : stroke.toneType;
-    if (toneType != ScreenToneType.none) {
-      _paintScreenToneArea(
-        canvas,
-        path,
-        toneType,
-        stroke.toneFrequency,
-        stroke.toneAngle,
-        brushColor,
-      );
-    } else {
-      canvas.drawPath(path, paint);
-    }
   }
 
   void _paintScreenToneArea(

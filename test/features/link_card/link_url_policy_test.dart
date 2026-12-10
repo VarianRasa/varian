@@ -70,4 +70,51 @@ void main() {
       throwsA(isA<LinkUrlValidationException>()),
     );
   });
+
+  test('recognizes direct video, audio, pdf, and gif URLs', () {
+    expect(
+      isDirectVideoUrl(
+        'https://v1.pinimg.com/videos/mc/720p/00/04/62/000462f8600a17af03aaab183d76c1de_720w.mp4',
+      ),
+      isTrue,
+    );
+    expect(isDirectVideoUrl('https://example.com/clip.webm?token=1'), isTrue);
+    expect(isDirectVideoUrl('https://example.com/article'), isFalse);
+
+    expect(isDirectAudioUrl('https://example.com/track.mp3'), isTrue);
+    expect(isDirectAudioUrl('https://example.com/track.ogg'), isTrue);
+    expect(isDirectAudioUrl('https://example.com/article'), isFalse);
+
+    expect(isDirectPdfUrl('https://example.com/khs.pdf?dl=1'), isTrue);
+    expect(isDirectPdfUrl('https://example.com/khs.png'), isFalse);
+
+    expect(
+      isDirectImageUrl('https://media.giphy.com/media/123/giphy.gif'),
+      isTrue,
+    );
+  });
+
+  test('tryNormalizeLinkUrl returns null instead of raw stored values', () {
+    expect(
+      tryNormalizeLinkUrl('https://example.com/page')?.toString(),
+      'https://example.com/page',
+    );
+    for (final unsafe in [
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      'http://localhost/admin',
+      'http://127.0.0.1/latest/meta-data',
+      'http://192.168.1.10/router',
+      'https://user:pass@example.com',
+      'not a url',
+      '',
+    ]) {
+      expect(
+        tryNormalizeLinkUrl(unsafe),
+        isNull,
+        reason: 'must reject: $unsafe',
+      );
+    }
+    expect(tryNormalizeLinkUrl(null), isNull);
+  });
 }

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:varian/app/responsive.dart';
@@ -76,7 +77,9 @@ class PdfSidebar extends StatelessWidget {
     final tokens = _tokens;
     return Container(
       key: const ValueKey('pdf-sidebar-header'),
-      height: AppControlSize.minimumHitTarget + AppBorder.thin,
+      constraints: const BoxConstraints(
+        minHeight: AppControlSize.minimumHitTarget + AppBorder.thin,
+      ),
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
       decoration: BoxDecoration(
         border: Border(
@@ -89,11 +92,9 @@ class PdfSidebar extends StatelessWidget {
           Expanded(
             child: Text(
               'NAVIGATION PANEL',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall!.copyWith(
                 fontWeight: FontWeight.bold,
-                letterSpacing: 0.8,
+                letterSpacing: AppTypography.menuSectionTracking,
                 color: tokens.textMuted,
               ),
             ),
@@ -102,7 +103,7 @@ class PdfSidebar extends StatelessWidget {
             width: AppControlSize.minimumHitTarget,
             height: AppControlSize.minimumHitTarget,
             child: UiIconButton(
-              icon: Icons.close,
+              icon: LucideIcons.x,
               tooltip: 'Close Sidebar',
               size: UiButtonSize.lg,
               onPressed: onClose,
@@ -122,19 +123,19 @@ class PdfSidebar extends StatelessWidget {
         children: [
           _buildTabButton(
             tab: PdfSidebarTab.thumbnails,
-            icon: Icons.grid_view_rounded,
+            icon: LucideIcons.layoutGrid,
             label: 'Pages',
           ),
           const SizedBox(width: AppSpacing.xs),
           _buildTabButton(
             tab: PdfSidebarTab.outline,
-            icon: Icons.format_list_bulleted_rounded,
+            icon: LucideIcons.list,
             label: 'Bookmarks',
           ),
           const SizedBox(width: AppSpacing.xs),
           _buildTabButton(
             tab: PdfSidebarTab.annotations,
-            icon: Icons.edit_note_rounded,
+            icon: LucideIcons.music,
             label: 'Notes',
             badgeCount: stickyNotes.length,
           ),
@@ -160,7 +161,7 @@ class PdfSidebar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(label, overflow: TextOverflow.ellipsis, maxLines: 1),
+              Text(label, textAlign: TextAlign.center),
               if (badgeCount != null && badgeCount > 0)
                 UiBadge('$badgeCount', variant: UiBadgeVariant.primary),
             ],
@@ -243,7 +244,7 @@ class PdfSidebar extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.description_outlined,
+                                LucideIcons.fileText,
                                 size: 28,
                                 color: isCurrent
                                     ? tokens.accent
@@ -292,11 +293,7 @@ class PdfSidebar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.bookmark_border_rounded,
-                size: 36,
-                color: tokens.textMuted,
-              ),
+              Icon(LucideIcons.bookmark, size: 36, color: tokens.textMuted),
               const SizedBox(height: AppSpacing.sm),
               Text(
                 'No Bookmarks / Outline',
@@ -335,18 +332,32 @@ class PdfSidebar extends StatelessWidget {
       child: Semantics(
         label: 'Bookmark ${node.title}',
         button: true,
-        child: ListTile(
-          dense: true,
-          visualDensity: const VisualDensity(vertical: -3),
-          contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-          title: Text(
-            node.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+        child: AppInteractiveRow(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
           ),
-          leading: const Icon(Icons.bookmark_outline, size: 16),
           onTap: node.dest == null ? null : () => onDestSelected(node.dest!),
+          child: Row(
+            children: [
+              const Icon(LucideIcons.bookmark, size: 16),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Tooltip(
+                  message: node.title,
+                  child: Text(
+                    node.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: AppTypography.labelSize,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -354,34 +365,11 @@ class PdfSidebar extends StatelessWidget {
     if (hasChildren) {
       return Padding(
         padding: EdgeInsets.only(left: depth * AppSpacing.md),
-        child: ExpansionTile(
-          shape: const Border(),
-          collapsedShape: const Border(),
-          tilePadding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-          title: Row(
-            children: [
-              const Icon(Icons.folder_outlined, size: 16),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Text(
-                  node.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          children: [
-            Column(
-              children: node.children
-                  .map((child) => _buildOutlineNodeItem(child, depth + 1))
-                  .toList(),
-            ),
-          ],
+        child: _PdfOutlineDisclosure(
+          title: node.title,
+          children: node.children
+              .map((child) => _buildOutlineNodeItem(child, depth + 1))
+              .toList(growable: false),
         ),
       );
     }
@@ -398,11 +386,7 @@ class PdfSidebar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.sticky_note_2_outlined,
-                size: 36,
-                color: tokens.textMuted,
-              ),
+              Icon(LucideIcons.fileText, size: 36, color: tokens.textMuted),
               const SizedBox(height: AppSpacing.sm),
               Text(
                 'No Sticky Notes Added',
@@ -440,7 +424,7 @@ class PdfSidebar extends StatelessWidget {
             child: Row(
               children: [
                 UiIconButton(
-                  icon: Icons.format_quote,
+                  icon: LucideIcons.quote,
                   tooltip: 'Open comment',
                   onPressed: () => onTextCommentSelected(comment),
                 ),
@@ -452,17 +436,20 @@ class PdfSidebar extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('Page $firstPage · ${comment.comment}'),
-                        Text(
-                          comment.quote,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                        Tooltip(
+                          message: comment.quote,
+                          child: Text(
+                            comment.quote,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
                 UiIconButton(
-                  icon: Icons.delete_outline,
+                  icon: LucideIcons.trash2,
                   tooltip: 'Delete comment',
                   variant: UiButtonVariant.destructive,
                   onPressed: () => onTextCommentDeleted(comment),
@@ -497,7 +484,7 @@ class PdfSidebar extends StatelessWidget {
                         Text(
                           'Page ${note.pageNumber}',
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: AppTypography.metadataSize,
                             fontWeight: FontWeight.bold,
                             color: tokens.accent,
                           ),
@@ -505,7 +492,7 @@ class PdfSidebar extends StatelessWidget {
                       ],
                     ),
                     UiIconButton(
-                      icon: Icons.delete_outline,
+                      icon: LucideIcons.trash2,
                       tooltip: 'Delete Note',
                       variant: UiButtonVariant.destructive,
                       onPressed: () => onNoteDeleted(note),
@@ -513,12 +500,91 @@ class PdfSidebar extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
-                Text(note.text, maxLines: 3, overflow: TextOverflow.ellipsis),
+                Tooltip(
+                  message: note.text,
+                  child: Text(
+                    note.text,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+}
+
+class _PdfOutlineDisclosure extends StatefulWidget {
+  final String title;
+  final List<Widget> children;
+
+  const _PdfOutlineDisclosure({required this.title, required this.children});
+
+  @override
+  State<_PdfOutlineDisclosure> createState() => _PdfOutlineDisclosureState();
+}
+
+class _PdfOutlineDisclosureState extends State<_PdfOutlineDisclosure> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          expanded: _expanded,
+          button: true,
+          label: widget.title,
+          child: AppInteractiveRow(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Row(
+              children: [
+                Icon(
+                  LucideIcons.folder,
+                  size: AppIconSize.regular,
+                  color: tokens.textMuted,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Tooltip(
+                    message: widget.title,
+                    child: Text(
+                      widget.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                AnimatedRotation(
+                  turns: _expanded ? 0.25 : 0,
+                  duration: AppMotion.durationFor(context, AppMotion.short),
+                  curve: AppMotion.smoothCurve,
+                  child: Icon(
+                    LucideIcons.chevronRight,
+                    size: AppIconSize.regular,
+                    color: tokens.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_expanded) Column(children: widget.children),
+      ],
     );
   }
 }

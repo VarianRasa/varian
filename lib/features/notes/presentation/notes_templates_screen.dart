@@ -1,6 +1,10 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
@@ -69,7 +73,7 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
     final accountId = ref.read(workspaceNotesProvider).accountId;
     if (accountId == null || accountId != _accountId) return;
     final projectId = _projectId;
-    final result = await showDialog<({String title, String markdown})>(
+    final result = await showUiDialog<({String title, String markdown})>(
       context: context,
       builder: (_) => _TemplateFormDialog(template: template),
     );
@@ -108,21 +112,43 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
     final accountId = ref.read(workspaceNotesProvider).accountId;
     if (accountId == null || accountId != _accountId) return;
     final projectId = _projectId;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showUiDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete template?'),
-        content: Text('“${template.title}” will be removed from this scope.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+      builder: (context) => UiDialog(
+        semanticsLabel: 'Delete template?',
+        constraints: AppResponsive.dialogConstraints(context, maxWidth: 420),
+        builder: (context, _) => Padding(
+          padding: AppResponsive.dialogPadding(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AppDialogHeader(
+                title: 'Delete template?',
+                subtitle:
+                    '“${template.title}” will be removed from this scope.',
+                icon: shadcn.LucideIcons.trash2,
+                onClose: () => Navigator.pop(context, false),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: AppSpacing.sm,
+                children: [
+                  UiButton(
+                    variant: UiButtonVariant.ghost,
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Cancel'),
+                  ),
+                  UiButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('Delete'),
+                  ),
+                ],
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
+        ),
       ),
     );
     if (confirmed != true || !_isCurrent(_generation, accountId, projectId)) {
@@ -145,10 +171,10 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
   }
 
   void _showError() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Template action failed. Check access and retry.'),
-      ),
+    showUiToast(
+      context,
+      'Template action failed. Check access and retry.',
+      variant: UiToastVariant.error,
     );
   }
 
@@ -167,44 +193,48 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
         setState(() {});
       });
     }
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Notes templates'),
-        leading: IconButton(
-          tooltip: 'Back to Notes',
-          onPressed: () => context.go('/notes'),
-          icon: const Icon(Icons.arrow_back),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Create template',
-            onPressed: _loading || accountId == null
-                ? null
-                : () => _saveTemplate(),
-            icon: const Icon(Icons.add),
-          ),
-        ],
+    return UiPageScaffold(
+      title: const Text('Notes templates'),
+      leading: UiIconButton(
+        tooltip: 'Back to Notes',
+        onPressed: () => context.go('/notes'),
+        icon: shadcn.LucideIcons.chevronLeft,
       ),
-      body: Column(
+      actions: [
+        UiButton(
+          key: const ValueKey('notes-templates-canvas-action'),
+          variant: UiButtonVariant.outline,
+          size: UiButtonSize.sm,
+          onPressed: () => context.go('/'),
+          child: const Text('Canvas'),
+        ),
+        UiIconButton(
+          tooltip: 'Create template',
+          onPressed: _loading || accountId == null
+              ? null
+              : () => _saveTemplate(),
+          icon: shadcn.LucideIcons.plus,
+        ),
+      ],
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: DropdownButtonFormField<String>(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.xl,
+              AppSpacing.lg,
+              AppSpacing.xl,
+              AppSpacing.md,
+            ),
+            child: UiSelect<String>(
               key: ValueKey('template-scope-${widget.projectId}'),
-              initialValue: _projectId == null ? 'private' : 'project',
-              decoration: const InputDecoration(labelText: 'Template scope'),
-              items: [
-                const DropdownMenuItem(
-                  value: 'private',
-                  child: Text('Private'),
-                ),
+              label: 'Template scope',
+              value: _projectId == null ? 'private' : 'project',
+              items: {
+                'Private': 'private',
                 if (widget.projectId != null)
-                  DropdownMenuItem(
-                    value: 'project',
-                    child: Text('Shared project (${widget.projectId})'),
-                  ),
-              ],
+                  'Shared project (${widget.projectId})': 'project',
+              },
               onChanged: (value) {
                 if (value == null) return;
                 setState(() {
@@ -214,9 +244,14 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
               },
             ),
           ),
+          const AppDivider(),
           Expanded(
             child: accountId == null
-                ? const Center(child: Text('Sign in to manage templates.'))
+                ? const UiEmptyState(
+                    icon: shadcn.LucideIcons.lock,
+                    title: 'Sign in to manage templates.',
+                    message: 'Templates sync to your workspace account.',
+                  )
                 : _buildTemplateList(),
           ),
         ],
@@ -225,48 +260,87 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
   }
 
   Widget _buildTemplateList() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const Center(child: UiLoadingState());
     if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Templates could not be loaded.'),
-            const SizedBox(height: 8),
-            OutlinedButton(onPressed: _load, child: const Text('Retry')),
-          ],
+      return UiEmptyState(
+        icon: shadcn.LucideIcons.circleAlert,
+        title: 'Templates could not be loaded.',
+        message: 'Check your connection and retry.',
+        action: UiButton(
+          variant: UiButtonVariant.outline,
+          onPressed: _load,
+          child: const Text('Retry'),
         ),
       );
     }
     if (_templates.isEmpty) {
-      return const Center(
-        child: Text('No templates in this scope. Create one to get started.'),
+      return const UiEmptyState(
+        icon: shadcn.LucideIcons.fileText,
+        title: 'No templates in this scope. Create one to get started.',
+        message: 'Reuse structured Markdown templates across your notes.',
       );
     }
-    return ListView.builder(
-      itemCount: _templates.length,
-      itemBuilder: (context, index) {
-        final template = _templates[index];
-        return ListTile(
-          key: ValueKey('note-template-${template.id}'),
-          title: Text(template.title),
-          subtitle: Text(template.markdownContent.split('\n').first),
-          trailing: Wrap(
-            children: [
-              IconButton(
-                tooltip: 'Edit ${template.title}',
-                onPressed: () => _saveTemplate(template: template),
-                icon: const Icon(Icons.edit_outlined),
+    return AppScrollFade(
+      child: AppHoverListScope(
+        child: ListView.separated(
+          padding: AppResponsive.pagePadding(context),
+          itemCount: _templates.length,
+          separatorBuilder: (_, _) => const AppDivider(),
+          itemBuilder: (context, index) {
+            final template = _templates[index];
+            final tokens = context.appTokens;
+            return AppHoverListItem(
+              itemId: template.id,
+              child: AppInteractiveRow(
+                key: ValueKey('note-template-${template.id}'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.md,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            template.title,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(
+                                  color: tokens.text,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                          ),
+                          const SizedBox(height: AppSpacing.xxs),
+                          Text(
+                            template.markdownContent.split('\n').first,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: tokens.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    UiIconButton(
+                      tooltip: 'Edit ${template.title}',
+                      onPressed: () => _saveTemplate(template: template),
+                      icon: shadcn.LucideIcons.pencil,
+                      size: UiButtonSize.sm,
+                    ),
+                    UiIconButton(
+                      tooltip: 'Delete ${template.title}',
+                      onPressed: () => _deleteTemplate(template),
+                      icon: shadcn.LucideIcons.trash2,
+                      size: UiButtonSize.sm,
+                    ),
+                  ],
+                ),
               ),
-              IconButton(
-                tooltip: 'Delete ${template.title}',
-                onPressed: () => _deleteTemplate(template),
-                icon: const Icon(Icons.delete_outline),
-              ),
-            ],
-          ),
-        );
-      },
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -302,59 +376,75 @@ class _TemplateFormDialogState extends State<_TemplateFormDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.template == null ? 'Create template' : 'Edit template'),
-    content: ConstrainedBox(
-      constraints: BoxConstraints(
+  Widget build(BuildContext context) {
+    final heading = widget.template == null
+        ? 'Create template'
+        : 'Edit template';
+    return UiDialog(
+      semanticsLabel: heading,
+      constraints: AppResponsive.dialogConstraints(
+        context,
         maxWidth: 560,
-        maxHeight: MediaQuery.sizeOf(context).height * 0.65,
+        maxHeight: MediaQuery.sizeOf(context).height * 0.78,
       ),
-      child: SingleChildScrollView(
+      builder: (context, _) => SingleChildScrollView(
+        padding: AppResponsive.dialogPadding(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
+            AppDialogHeader(
+              title: heading,
+              subtitle: 'Tokens: {{date}}, {{title}}, {{aliases}}',
+              icon: shadcn.LucideIcons.copy,
+              onClose: () => Navigator.pop(context),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
               controller: _title,
               autofocus: true,
               onChanged: (_) => setState(() => _titleError = null),
-              decoration: InputDecoration(
-                labelText: 'Title',
-                errorText: _titleError,
-              ),
+              label: 'Title',
+              description: _titleError,
             ),
-            const SizedBox(height: 12),
-            TextField(
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
               controller: _markdown,
               minLines: 6,
               maxLines: 12,
-              decoration: const InputDecoration(
-                labelText: 'Markdown',
-                helperText: 'Tokens: {{date}}, {{title}}, {{aliases}}',
-                alignLabelWithHint: true,
-              ),
+              label: 'Markdown',
+              description: 'Tokens: {{date}}, {{title}}, {{aliases}}',
+            ),
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              children: [
+                UiButton(
+                  variant: UiButtonVariant.ghost,
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                UiButton(
+                  onPressed: () {
+                    if (_title.text.trim().isEmpty) {
+                      setState(() => _titleError = 'Enter a template title.');
+                      return;
+                    }
+                    Navigator.pop(context, (
+                      title: _title.text,
+                      markdown: _markdown.text,
+                    ));
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
             ),
           ],
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () {
-          if (_title.text.trim().isEmpty) {
-            setState(() => _titleError = 'Enter a template title.');
-            return;
-          }
-          Navigator.pop(context, (
-            title: _title.text,
-            markdown: _markdown.text,
-          ));
-        },
-        child: const Text('Save'),
-      ),
-    ],
-  );
+    );
+  }
 }

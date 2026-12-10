@@ -11,9 +11,11 @@ class CanvasEdge {
   final String id;
   final String? sourceNodeId;
   final AnchorPosition sourceAnchor;
+  final Offset? sourceNormalizedAnchor;
   final Offset? sourcePoint;
   final String? targetNodeId;
   final AnchorPosition targetAnchor;
+  final Offset? targetNormalizedAnchor;
   final Offset? targetPoint;
   final ConnectorRouting routing;
   final Color strokeColor;
@@ -24,6 +26,7 @@ class CanvasEdge {
   final bool isAnimated;
   final String? label;
   final double _labelPosition;
+  final double _labelNormalOffset;
   final List<Offset> waypoints;
   final String? mermaidSourceId;
   final String? parentId;
@@ -34,9 +37,11 @@ class CanvasEdge {
     required this.id,
     this.sourceNodeId,
     this.sourceAnchor = AnchorPosition.right,
+    this.sourceNormalizedAnchor,
     this.sourcePoint,
     this.targetNodeId,
     this.targetAnchor = AnchorPosition.left,
+    this.targetNormalizedAnchor,
     this.targetPoint,
     this.routing = ConnectorRouting.orthogonal,
     this.strokeColor = const Color(0xFF94A3B8),
@@ -47,20 +52,25 @@ class CanvasEdge {
     this.isAnimated = false,
     this.label,
     double labelPosition = 0.5,
+    double labelNormalOffset = 12.0,
     this.waypoints = const [],
     this.mermaidSourceId,
     this.parentId,
     this.rawDrawioStyle,
     this.rawDrawioCellXml,
-  }) : _labelPosition = labelPosition; // ignore: prefer_initializing_formals
+  }) : _labelPosition = labelPosition, // ignore: prefer_initializing_formals
+       // ignore: prefer_initializing_formals
+       _labelNormalOffset = labelNormalOffset;
 
   CanvasEdge copyWith({
     String? id,
     Object? sourceNodeId = _sentinel,
     AnchorPosition? sourceAnchor,
+    Object? sourceNormalizedAnchor = _sentinel,
     Object? sourcePoint = _sentinel,
     Object? targetNodeId = _sentinel,
     AnchorPosition? targetAnchor,
+    Object? targetNormalizedAnchor = _sentinel,
     Object? targetPoint = _sentinel,
     ConnectorRouting? routing,
     Color? strokeColor,
@@ -71,6 +81,7 @@ class CanvasEdge {
     bool? isAnimated,
     Object? label = _sentinel,
     double? labelPosition,
+    double? labelNormalOffset,
     List<Offset>? waypoints,
     Object? mermaidSourceId = _sentinel,
     Object? parentId = _sentinel,
@@ -83,6 +94,9 @@ class CanvasEdge {
           ? this.sourceNodeId
           : sourceNodeId as String?,
       sourceAnchor: sourceAnchor ?? this.sourceAnchor,
+      sourceNormalizedAnchor: sourceNormalizedAnchor == _sentinel
+          ? this.sourceNormalizedAnchor
+          : sourceNormalizedAnchor as Offset?,
       sourcePoint: sourcePoint == _sentinel
           ? this.sourcePoint
           : sourcePoint as Offset?,
@@ -90,6 +104,9 @@ class CanvasEdge {
           ? this.targetNodeId
           : targetNodeId as String?,
       targetAnchor: targetAnchor ?? this.targetAnchor,
+      targetNormalizedAnchor: targetNormalizedAnchor == _sentinel
+          ? this.targetNormalizedAnchor
+          : targetNormalizedAnchor as Offset?,
       targetPoint: targetPoint == _sentinel
           ? this.targetPoint
           : targetPoint as Offset?,
@@ -104,6 +121,9 @@ class CanvasEdge {
       labelPosition: labelPosition == null
           ? this.labelPosition
           : _normalizeLabelPosition(labelPosition),
+      labelNormalOffset: labelNormalOffset == null
+          ? this.labelNormalOffset
+          : _normalizeLabelNormalOffset(labelNormalOffset),
       waypoints: waypoints ?? this.waypoints,
       mermaidSourceId: mermaidSourceId == _sentinel
           ? this.mermaidSourceId
@@ -124,18 +144,30 @@ class CanvasEdge {
 
   double get normalizedLabelPosition => labelPosition;
 
+  double get labelNormalOffset =>
+      _normalizeLabelNormalOffset(_labelNormalOffset);
+
   static double _normalizeLabelPosition(double value) {
     if (!value.isFinite) return 0.5;
     return value.clamp(0.0, 1.0).toDouble();
+  }
+
+  static double _normalizeLabelNormalOffset(double value) {
+    if (!value.isFinite) return 12.0;
+    return value.clamp(-10000.0, 10000.0).toDouble();
   }
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'sourceNodeId': sourceNodeId,
     'sourceAnchor': sourceAnchor.name,
+    if (sourceNormalizedAnchor != null)
+      'sourceNormalizedAnchor': _pointToJson(sourceNormalizedAnchor),
     'sourcePoint': _pointToJson(sourcePoint),
     'targetNodeId': targetNodeId,
     'targetAnchor': targetAnchor.name,
+    if (targetNormalizedAnchor != null)
+      'targetNormalizedAnchor': _pointToJson(targetNormalizedAnchor),
     'targetPoint': _pointToJson(targetPoint),
     'routing': routing.name,
     'strokeColor': strokeColor.toARGB32(),
@@ -146,6 +178,7 @@ class CanvasEdge {
     'isAnimated': isAnimated,
     'label': label,
     'labelPosition': normalizedLabelPosition,
+    'labelNormalOffset': labelNormalOffset,
     'waypoints': waypoints
         .take(maxWaypoints)
         .where((point) => point.dx.isFinite && point.dy.isFinite)
@@ -167,11 +200,17 @@ class CanvasEdge {
         (e) => e.name == json['sourceAnchor'],
         orElse: () => AnchorPosition.right,
       ),
+      sourceNormalizedAnchor: _normalizedAnchorFromJson(
+        json['sourceNormalizedAnchor'],
+      ),
       sourcePoint: _pointFromJson(json['sourcePoint']),
       targetNodeId: json['targetNodeId'] as String?,
       targetAnchor: AnchorPosition.values.firstWhere(
         (e) => e.name == json['targetAnchor'],
         orElse: () => AnchorPosition.left,
+      ),
+      targetNormalizedAnchor: _normalizedAnchorFromJson(
+        json['targetNormalizedAnchor'],
       ),
       targetPoint: _pointFromJson(json['targetPoint']),
       routing: ConnectorRouting.values.firstWhere(
@@ -195,6 +234,7 @@ class CanvasEdge {
       isAnimated: json['isAnimated'] as bool? ?? false,
       label: json['label'] as String?,
       labelPosition: _labelPositionFromJson(json['labelPosition']),
+      labelNormalOffset: _labelNormalOffsetFromJson(json['labelNormalOffset']),
       waypoints: _waypointsFromJson(json['waypoints']),
       mermaidSourceId: json['mermaidSourceId'] as String?,
       parentId: json['parentId'] as String?,
@@ -214,9 +254,23 @@ class CanvasEdge {
     return Offset(x, y);
   }
 
+  static Offset? _normalizedAnchorFromJson(Object? raw) {
+    final point = _pointFromJson(raw);
+    if (point == null) return null;
+    return Offset(
+      point.dx.clamp(0.0, 1.0).toDouble(),
+      point.dy.clamp(0.0, 1.0).toDouble(),
+    );
+  }
+
   static double _labelPositionFromJson(Object? raw) {
     final value = raw is num ? raw.toDouble() : null;
     return value == null ? 0.5 : _normalizeLabelPosition(value);
+  }
+
+  static double _labelNormalOffsetFromJson(Object? raw) {
+    final value = raw is num ? raw.toDouble() : null;
+    return value == null ? 12.0 : _normalizeLabelNormalOffset(value);
   }
 
   static List<Offset> _waypointsFromJson(Object? raw) {

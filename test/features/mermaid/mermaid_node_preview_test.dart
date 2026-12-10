@@ -114,6 +114,50 @@ void main() {
     expect(renderer.renderedSources, [payload.source]);
   });
 
+  testWidgets('exposes the complete preview diagnostic in semantics', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final renderer = _FakeMermaidRenderer();
+    final longMessage = 'Unexpected token in diagram source. '.padRight(
+      360,
+      'x',
+    );
+    final payload = MermaidPayload(
+      source: 'flowchart TD\n  invalid',
+      diagramType: 'flowchart',
+      sourceRevision: 1,
+    );
+
+    await tester.pumpWidget(
+      testApp(
+        SizedBox(
+          width: 220,
+          height: 120,
+          child: MermaidNodePreview(payload: payload, renderer: renderer),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    renderer.complete(
+      payload.source,
+      MermaidRenderResult.failure(
+        MermaidDiagnostic(code: 'SOURCE_PARSE_ERROR', message: longMessage),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    final status = tester.getSemantics(
+      find.byKey(const ValueKey('mermaid-preview-semantics')),
+    );
+    expect(status.getSemanticsData().label, contains(longMessage));
+    expect(tester.widget<Text>(find.text(longMessage)).maxLines, 3);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
   testWidgets('ignores a stale render result after the source changes', (
     tester,
   ) async {

@@ -50,6 +50,7 @@ void main() {
     expect(aiCapabilitiesForCategory(AICreativeCategory.aiAssistant), [
       AICapability.understandCanvas,
       AICapability.understandSelection,
+      AICapability.summarizeNotes,
     ]);
     expect(
       aiCapabilitiesForCategory(AICreativeCategory.compositionAI),

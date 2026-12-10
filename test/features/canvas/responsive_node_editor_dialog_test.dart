@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -107,11 +108,15 @@ void main() {
       tester.getRect(checkbox).bottomRight - const Offset(2, 2),
     );
     await tester.pump();
+    // Capture dialog + save bounds before saving (Save & Close pops it).
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
+    final saveButtonBounds = tester.getRect(find.text('Save & Close'));
+    // Modal edits a pending payload; onUpdate fires on Save & Close.
+    await tester.tap(find.text('Save & Close'));
+    await tester.pumpAndSettle();
     expect((updatedTable!.payload as TablePayload).rows, [
       ['true'],
     ]);
-    final dialogBounds = tester.getRect(find.byType(Dialog));
-    final saveButtonBounds = tester.getRect(find.text('Save & Close'));
     expect(saveButtonBounds.left, greaterThanOrEqualTo(dialogBounds.left));
     expect(saveButtonBounds.right, lessThanOrEqualTo(dialogBounds.right));
     final tableException = tester.takeException();
@@ -141,7 +146,9 @@ void main() {
       );
       await tester.tap(find.text('Open table'));
       await tester.pumpAndSettle();
-      final tableDialogBounds = tester.getRect(find.byType(Dialog));
+      expect(find.byIcon(LucideIcons.lightbulb), findsOneWidget);
+      expect(find.textContaining('Formula syntax:'), findsOneWidget);
+      final tableDialogBounds = tester.getRect(find.byType(UiDialog).last);
       expect(tableDialogBounds.left, greaterThanOrEqualTo(0));
       expect(tableDialogBounds.right, lessThanOrEqualTo(390));
       expect(tableDialogBounds.top, greaterThanOrEqualTo(0));
@@ -184,6 +191,9 @@ void main() {
         'Name,State\nBoard,Ready',
       );
       await tester.tap(find.text('Import CSV').last);
+      await tester.pumpAndSettle();
+      // Import updates the pending payload; Save & Close commits via onUpdate.
+      await tester.tap(find.text('Save & Close'));
       await tester.pumpAndSettle();
       final updatedPayload = updatedTable!.payload as TablePayload;
       expect(updatedPayload.columns, ['Name', 'State']);
@@ -241,6 +251,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('formula guidance wraps at large text in a compact dialog', (
+    tester,
+  ) async {
+    await setViewport(tester, const Size(320, 480));
+    const formulaHint = 'Formula syntax: =SUM(A1:A5), =AVG(B1:B3), =A1+B1';
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2)),
+              child: Builder(
+                builder: (dialogContext) => UiButton(
+                  onPressed: () => TableMatrixEditorModal.show(
+                    dialogContext,
+                    node: tableNode,
+                    onUpdate: (_) {},
+                  ),
+                  child: const Text('Open table'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open table'));
+    await tester.pumpAndSettle();
+
+    final formulaFinder = find.text(formulaHint);
+    expect(formulaFinder, findsOneWidget);
+    await tester.ensureVisible(formulaFinder);
+    await tester.pumpAndSettle();
+
+    final formulaBounds = tester.getRect(formulaFinder);
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
+    expect(formulaBounds.height, greaterThan(30));
+    expect(formulaBounds.left, greaterThanOrEqualTo(dialogBounds.left));
+    expect(formulaBounds.right, lessThanOrEqualTo(dialogBounds.right));
+    expect(formulaBounds.bottom, lessThanOrEqualTo(dialogBounds.bottom));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'checklist editor actions fit and remain available on compact screens',
     (tester) async {
@@ -264,7 +319,11 @@ void main() {
       );
       await tester.tap(find.text('Open checklist'));
       await tester.pumpAndSettle();
-      final todoDialogBounds = tester.getRect(find.byType(Dialog));
+      expect(find.text('Drag items to reorder'), findsOneWidget);
+      // One drag-handle icon per task row (1 fixture task); the toolbar
+      // overflow button may share the menu icon, so assert at least one.
+      expect(find.byIcon(LucideIcons.menu), findsWidgets);
+      final todoDialogBounds = tester.getRect(find.byType(UiDialog).last);
       expect(todoDialogBounds.left, greaterThanOrEqualTo(0));
       expect(todoDialogBounds.right, lessThanOrEqualTo(390));
       expect(todoDialogBounds.top, greaterThanOrEqualTo(0));
@@ -284,6 +343,33 @@ void main() {
       expect(find.text('Progress: 0 of 1 completed'), findsOneWidget);
       expect(find.text('Add a new task and press Enter...'), findsOneWidget);
       expect(find.text('Done'), findsOneWidget);
+      final taskRow = tester.widget<Container>(
+        find.byKey(const ValueKey('metadata-task')),
+      );
+      expect(
+        taskRow.padding,
+        const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.md,
+        ),
+      );
+      expect(taskRow.margin, const EdgeInsets.only(bottom: AppSpacing.sm));
+      expect(find.byTooltip('Due date: Friday'), findsOneWidget);
+      expect(find.byTooltip('Assigned to: Ada'), findsOneWidget);
+      // Metadata tags may render the same glyph in icon+label pairs;
+      // assert presence rather than an exact count.
+      expect(find.byIcon(LucideIcons.calendar), findsWidgets);
+      expect(find.byIcon(LucideIcons.user), findsWidgets);
+      final dueTag = tester.widget<Container>(
+        find.byKey(const ValueKey('todo-editor-metadata-metadata-task-due')),
+      );
+      expect(
+        dueTag.padding,
+        const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xs,
+          vertical: AppSpacing.xxs,
+        ),
+      );
       for (final key in [
         'todo-editor-progress-frame',
         'todo-editor-add-item-frame',
@@ -311,7 +397,8 @@ void main() {
         'First task',
         'Second task',
       ]);
-      expect(tester.takeException(), isNull);
+      final layoutException = tester.takeException();
+      expect(layoutException, isNull);
     },
   );
 }

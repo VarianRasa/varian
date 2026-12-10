@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:varian/app/responsive.dart';
@@ -81,6 +82,7 @@ class _AnnotationPinEditorDialogState extends State<AnnotationPinEditorDialog> {
     final timeFormatted = widget.pin.createdAt != null
         ? '${widget.pin.createdAt!.day.toString().padLeft(2, '0')}/${widget.pin.createdAt!.month.toString().padLeft(2, '0')}/${widget.pin.createdAt!.year} ${widget.pin.createdAt!.hour.toString().padLeft(2, '0')}:${widget.pin.createdAt!.minute.toString().padLeft(2, '0')}'
         : 'Just now';
+    final isDocked = UiDockedPanelScope.isDockedOf(context);
 
     return UiDialog(
       semanticsLabel: 'Edit annotation pin',
@@ -94,14 +96,16 @@ class _AnnotationPinEditorDialogState extends State<AnnotationPinEditorDialog> {
         height: height,
         child: Container(
           width: width,
-          decoration: BoxDecoration(
-            color: tokens.panel,
-            borderRadius: BorderRadius.circular(AppRadius.dialog),
-            border: Border.all(
-              color: tokens.panelBorder,
-              width: AppBorder.thin,
-            ),
-          ),
+          decoration: isDocked
+              ? const BoxDecoration(color: Colors.transparent)
+              : BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(AppRadius.dialog),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -134,7 +138,7 @@ class _AnnotationPinEditorDialogState extends State<AnnotationPinEditorDialog> {
                         _isResolved ? '✓' : '${widget.pinIndex + 1}',
                         style: TextStyle(
                           color: tokens.handle,
-                          fontSize: 12,
+                          fontSize: AppTypography.labelSize,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -150,7 +154,7 @@ class _AnnotationPinEditorDialogState extends State<AnnotationPinEditorDialog> {
                       ),
                     ),
                     UiIconButton(
-                      icon: Icons.close,
+                      icon: LucideIcons.x,
                       tooltip: 'Close',
                       size: UiButtonSize.sm,
                       onPressed: () => Navigator.of(context).pop(),
@@ -250,23 +254,24 @@ class _AnnotationPinEditorDialogState extends State<AnnotationPinEditorDialog> {
             Row(
               children: [
                 Icon(
-                  _isResolved
-                      ? Icons.check_circle
-                      : Icons.radio_button_unchecked,
+                  _isResolved ? LucideIcons.circleCheck : LucideIcons.circle,
                   color: _isResolved ? tokens.success : tokens.textMuted,
                   size: 18,
                 ),
                 const SizedBox(width: AppSpacing.sm),
-                Text(
-                  _isResolved ? 'Resolved' : 'Mark as Resolved',
-                  style: Theme.of(context).textTheme.labelMedium!.copyWith(
-                    color: _isResolved ? tokens.success : tokens.text,
-                    fontWeight: FontWeight.w600,
+                ExcludeSemantics(
+                  child: Text(
+                    _isResolved ? 'Resolved' : 'Mark as Resolved',
+                    style: Theme.of(context).textTheme.labelMedium!.copyWith(
+                      color: _isResolved ? tokens.success : tokens.text,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
             ),
             UiSwitch(
+              semanticsLabel: 'Resolved',
               value: _isResolved,
               onChange: (value) => setState(() => _isResolved = value),
             ),
@@ -276,9 +281,10 @@ class _AnnotationPinEditorDialogState extends State<AnnotationPinEditorDialog> {
       const SizedBox(height: AppSpacing.sm),
       Text(
         'Created: $timeFormatted',
-        style: Theme.of(
-          context,
-        ).textTheme.labelSmall!.copyWith(color: tokens.textMuted, fontSize: 10),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+          color: tokens.textMuted,
+          fontSize: AppTypography.metadataSize,
+        ),
       ),
     ],
   );
@@ -368,7 +374,7 @@ class _AnnotationPinEditorDialogState extends State<AnnotationPinEditorDialog> {
                 ),
               ),
               child: selected
-                  ? Icon(Icons.check, size: 14, color: tokens.handle)
+                  ? Icon(LucideIcons.check, size: 14, color: tokens.handle)
                   : null,
             ),
           ),
@@ -398,7 +404,7 @@ class _AnnotationPinEditorDialogState extends State<AnnotationPinEditorDialog> {
                   Navigator.of(context).pop();
                 },
                 variant: UiButtonVariant.destructive,
-                prefix: const Icon(Icons.delete_outline, size: 16),
+                prefix: const Icon(LucideIcons.trash2, size: 16),
                 child: const Text('Delete Pin'),
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -430,7 +436,7 @@ class _AnnotationPinEditorDialogState extends State<AnnotationPinEditorDialog> {
                   Navigator.of(context).pop();
                 },
                 variant: UiButtonVariant.destructive,
-                prefix: const Icon(Icons.delete_outline, size: 16),
+                prefix: const Icon(LucideIcons.trash2, size: 16),
                 child: const Text('Delete Pin'),
               ),
               Row(

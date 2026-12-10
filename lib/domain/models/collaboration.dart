@@ -417,11 +417,17 @@ class CanvasComment {
   final String id;
   final String? feedbackThreadId;
   final String? nodeId;
+  final double? nodeOffsetX;
+  final double? nodeOffsetY;
   final String authorId;
   final String authorName;
   final String text;
   final double x;
   final double y;
+  final int? colorValue;
+  final bool isPinned;
+  final double? cardOffsetX;
+  final double? cardOffsetY;
   final bool resolved;
   final DateTime createdAt;
   final DateTime? editedAt;
@@ -439,11 +445,17 @@ class CanvasComment {
     required this.id,
     this.feedbackThreadId,
     this.nodeId,
+    this.nodeOffsetX,
+    this.nodeOffsetY,
     required this.authorId,
     required this.authorName,
     required this.text,
     required this.x,
     required this.y,
+    this.colorValue,
+    this.isPinned = false,
+    this.cardOffsetX,
+    this.cardOffsetY,
     this.resolved = false,
     required this.createdAt,
     this.editedAt,
@@ -459,6 +471,17 @@ class CanvasComment {
   });
 
   String get feedbackThreadKey => feedbackThreadId ?? id;
+
+  static int? parseColorValue(Object? value) {
+    if (value is! int || value < 0 || value > 0xFFFFFFFF) return null;
+    return value;
+  }
+
+  static double? parseCardOffset(Object? value) {
+    if (value is! num) return null;
+    final offset = value.toDouble();
+    return offset.isFinite ? offset : null;
+  }
 
   List<String> get normalizedLabels {
     final seen = <String>{};
@@ -479,11 +502,19 @@ class CanvasComment {
     String? id,
     String? feedbackThreadId,
     String? nodeId,
+    double? nodeOffsetX,
+    double? nodeOffsetY,
+    bool clearNodeId = false,
+    bool clearNodeOffsets = false,
     String? authorId,
     String? authorName,
     String? text,
     double? x,
     double? y,
+    int? colorValue,
+    bool? isPinned,
+    double? cardOffsetX,
+    double? cardOffsetY,
     bool? resolved,
     DateTime? createdAt,
     DateTime? editedAt,
@@ -500,12 +531,18 @@ class CanvasComment {
     return CanvasComment(
       id: id ?? this.id,
       feedbackThreadId: feedbackThreadId ?? this.feedbackThreadId,
-      nodeId: nodeId ?? this.nodeId,
+      nodeId: clearNodeId ? null : nodeId ?? this.nodeId,
+      nodeOffsetX: clearNodeOffsets ? null : nodeOffsetX ?? this.nodeOffsetX,
+      nodeOffsetY: clearNodeOffsets ? null : nodeOffsetY ?? this.nodeOffsetY,
       authorId: authorId ?? this.authorId,
       authorName: authorName ?? this.authorName,
       text: text ?? this.text,
       x: x ?? this.x,
       y: y ?? this.y,
+      colorValue: colorValue ?? this.colorValue,
+      isPinned: isPinned ?? this.isPinned,
+      cardOffsetX: cardOffsetX ?? this.cardOffsetX,
+      cardOffsetY: cardOffsetY ?? this.cardOffsetY,
       resolved: resolved ?? this.resolved,
       createdAt: createdAt ?? this.createdAt,
       editedAt: editedAt ?? this.editedAt,
@@ -529,11 +566,17 @@ class CanvasComment {
     'id': id,
     'feedbackThreadId': feedbackThreadId,
     'nodeId': nodeId,
+    'nodeOffsetX': nodeOffsetX,
+    'nodeOffsetY': nodeOffsetY,
     'authorId': authorId,
     'authorName': authorName,
     'text': text,
     'x': x,
     'y': y,
+    'colorValue': colorValue,
+    'isPinned': isPinned,
+    'cardOffsetX': cardOffsetX,
+    'cardOffsetY': cardOffsetY,
     'resolved': resolved,
     'createdAt': createdAt.toIso8601String(),
     'editedAt': editedAt?.toIso8601String(),
@@ -554,11 +597,17 @@ class CanvasComment {
     id: json['id'] as String,
     feedbackThreadId: json['feedbackThreadId'] as String?,
     nodeId: json['nodeId'] as String?,
+    nodeOffsetX: parseCardOffset(json['nodeOffsetX']),
+    nodeOffsetY: parseCardOffset(json['nodeOffsetY']),
     authorId: json['authorId'] as String,
     authorName: json['authorName'] as String,
     text: json['text'] as String,
     x: (json['x'] as num).toDouble(),
     y: (json['y'] as num).toDouble(),
+    colorValue: parseColorValue(json['colorValue']),
+    isPinned: json['isPinned'] as bool? ?? false,
+    cardOffsetX: parseCardOffset(json['cardOffsetX']),
+    cardOffsetY: parseCardOffset(json['cardOffsetY']),
     resolved: json['resolved'] as bool? ?? false,
     createdAt: DateTime.parse(json['createdAt'] as String),
     editedAt: DateTime.tryParse(json['editedAt']?.toString() ?? ''),

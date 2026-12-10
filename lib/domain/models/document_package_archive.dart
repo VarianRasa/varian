@@ -119,6 +119,22 @@ class DocumentPackageArchive {
     try {
       final envelope = _decryptIfNeeded(bytes, password?.trim() ?? '');
       final archive = ZipDecoder().decodeBytes(envelope.bytes, verify: true);
+      // Bound untrusted project archives before inflating any entry:
+      // the decoded directory exposes declared sizes up front.
+      var declaredTotal = 0;
+      for (final entry in archive.files) {
+        if (entry.size < 0 || entry.size > 512 * 1024 * 1024) {
+          throw DocumentPackageArchiveException(
+            'Archive entry ${entry.name} exceeds the maximum entry size.',
+          );
+        }
+        declaredTotal += entry.size;
+        if (declaredTotal > 1024 * 1024 * 1024) {
+          throw const DocumentPackageArchiveException(
+            'Archive expands beyond the maximum total size.',
+          );
+        }
+      }
       final manifestFiles = archive.files
           .where((file) => file.name == 'manifest.json')
           .toList(growable: false);
@@ -322,7 +338,12 @@ class DocumentPackageArchive {
         declaredEmbeddedPaths.add(canonicalPath);
         if (file == null || !file.isFile) continue;
 
-        final asset = file.content;
+        final assetBytes = file.content;
+        if (assetBytes.length != file.size) {
+          invalidAssets.add(id);
+          continue;
+        }
+        final asset = assetBytes;
         if (declaredSize == null ||
             declaredSize < 1 ||
             declaredSize != asset.length ||

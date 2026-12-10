@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -85,7 +86,6 @@ class _VariantBrowserDialogState extends State<VariantBrowserDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.appTokens;
     final imageCount = _members
         .where((node) => node.type == NodeType.image)
         .length;
@@ -109,24 +109,14 @@ class _VariantBrowserDialogState extends State<VariantBrowserDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.account_tree_outlined, color: tokens.accent),
-                  const SizedBox(width: AppSpacing.sm + AppSpacing.xxs),
-                  Expanded(
-                    child: Text('VARIANT BROWSER', style: style.titleTextStyle),
-                  ),
-                  UiBadge('$imageCount images'),
-                ],
+              AppDialogHeader(
+                title: 'VARIANT BROWSER',
+                subtitle:
+                    'Choose a result or compare two image variants before applying it.',
+                icon: LucideIcons.gitBranch,
+                trailing: UiBadge('$imageCount images'),
               ),
-              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
-              Text(
-                'Choose a result or compare two image variants before applying it.',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
-              ),
-              const SizedBox(height: AppSpacing.lg),
+              const SizedBox(height: AppSpacing.md),
               Flexible(
                 child: ListView.separated(
                   itemCount: _members.length,
@@ -176,7 +166,7 @@ class _VariantBrowserDialogState extends State<VariantBrowserDialog> {
                               Navigator.pop(context);
                             }
                           : null,
-                      prefix: const Icon(Icons.check, size: 16),
+                      prefix: const Icon(LucideIcons.check, size: 16),
                       child: const Text('Use selected variant'),
                     ),
                   ],
@@ -232,7 +222,7 @@ class _VariantRow extends StatelessWidget {
         borderRadius: const BorderRadius.all(
           Radius.circular(AppRadius.control),
         ),
-        child: InkWell(
+        child: UiPressable(
           key: ValueKey('variant-row-${node.id}'),
           borderRadius: const BorderRadius.all(
             Radius.circular(AppRadius.control),
@@ -248,13 +238,16 @@ class _VariantRow extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: tokens.text,
-                          fontWeight: FontWeight.w600,
+                      Tooltip(
+                        message: label,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.text,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       const SizedBox(height: AppSpacing.xs),
@@ -313,7 +306,7 @@ class _ComparePanel extends StatelessWidget {
             style: Theme.of(context).textTheme.labelSmall!.copyWith(
               color: tokens.text,
               fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
+              letterSpacing: AppTypography.overlineTracking,
             ),
           ),
           const SizedBox(height: AppSpacing.xs),
@@ -466,8 +459,8 @@ class _VariantThumbnailState extends State<_VariantThumbnail> {
         child: _image == null
             ? Icon(
                 node?.type == NodeType.image
-                    ? Icons.image_outlined
-                    : Icons.insert_drive_file_outlined,
+                    ? LucideIcons.image
+                    : LucideIcons.file,
                 color: tokens.textMuted,
                 size: widget.expanded ? 30 : 22,
               )

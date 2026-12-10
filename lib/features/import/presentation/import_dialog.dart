@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -107,7 +108,6 @@ verify -> success : Valid
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.appTokens;
     final width = AppResponsive.dialogWidth(context, preferred: 620);
     final height = AppResponsive.dialogHeight(context, preferred: 520);
 
@@ -126,29 +126,18 @@ verify -> success : Valid
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.input_outlined, color: tokens.accent, size: 20),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Text(
-                      'IMPORT DIAGRAM / DOCUMENT',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.folder_open_outlined,
-                    tooltip: 'Import file',
-                    onPressed: _pickFile,
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close import dialog',
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'IMPORT DIAGRAM / DOCUMENT',
+                icon: LucideIcons.logOut,
+                closeTooltip: 'Close import dialog',
+                onClose: () => Navigator.pop(context),
+                trailing: UiIconButton(
+                  icon: LucideIcons.folderOpen,
+                  tooltip: 'Import file',
+                  onPressed: _pickFile,
+                ),
               ),
-              const SizedBox(height: AppSpacing.page),
+              const SizedBox(height: AppSpacing.md),
               Expanded(
                 child: UiTabs(
                   index: _tabIndex,
@@ -263,7 +252,7 @@ verify -> success : Valid
                   ),
                   UiButton(
                     onPressed: _isApplyingImport ? null : _handleImport,
-                    prefix: const Icon(Icons.input_outlined),
+                    prefix: const Icon(LucideIcons.logOut),
                     child: Text(
                       _isApplyingImport
                           ? 'Importing…'
@@ -431,7 +420,7 @@ verify -> success : Valid
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: context.appTokens.textMuted,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: 1,
+                  letterSpacing: AppTypography.overlineTracking,
                 ),
               ),
               const SizedBox(height: AppSpacing.xs),
@@ -446,24 +435,17 @@ verify -> success : Valid
                   migration.error == null
                       ? 'Schema ${migration.sourceVersion ?? '?'} → ${migration.targetVersion ?? '?'}'
                       : 'Migration unavailable: ${migration.error}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               if (report != null)
                 Text(
                   'Checksum ${report.checksum.substring(0, 16)}… • ${report.isHealthy ? 'healthy' : 'review issues'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-              for (final message in lossMessages.take(3))
-                Text(message, maxLines: 1, overflow: TextOverflow.ellipsis),
+              for (final message in lossMessages.take(3)) Text(message),
               if (result.repairResult case final repair?) ...[
                 Text(
                   repair.changed
                       ? 'Repair applied: ${repair.actions.length} action(s).'
                       : 'No repair changes were needed.',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ] else if (report?.canRepair == true)
                 Align(
@@ -471,11 +453,11 @@ verify -> success : Valid
                   child: UiButton(
                     onPressed: _repairJsonPreview,
                     variant: UiButtonVariant.ghost,
-                    prefix: const Icon(Icons.build_outlined, size: 15),
+                    prefix: const Icon(LucideIcons.wrench, size: 15),
                     child: const Text('Repair package'),
                   ),
                 ),
-              Text(issueText, maxLines: 3, overflow: TextOverflow.ellipsis),
+              Text(issueText),
             ],
           ),
         ),

@@ -1,6 +1,8 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 
 import '../../../app/localization/app_localizations.dart';
 import '../../../app/theme.dart';
@@ -37,92 +39,90 @@ class _AuthTemplateShowcaseState extends State<AuthTemplateShowcase> {
         .where((template) => _showcaseIds.contains(template.id))
         .toList(growable: false);
     final compact = widget.compact;
-    final textScale = MediaQuery.textScalerOf(context).scale(1);
-    final height = compact ? 94 + (textScale - 1).clamp(0.0, 2.0) * 28 : 124.0;
     final previewHeight = compact ? 58.0 : 78.0;
     final gap = AppSpacing.sm;
 
-    return SizedBox(
-      height: height,
-      width: double.infinity,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final showCount = constraints.maxWidth >= 360;
-              return Row(
-                children: [
-                  Icon(
-                    Icons.auto_awesome_outlined,
-                    size: compact ? 13 : 15,
-                    color: tokens.accent,
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(
-                    child: Text(
-                      copy.isIndonesian
-                          ? 'MULAI DARI TEMPLATE'
-                          : 'START WITH A TEMPLATE',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                        fontSize: compact ? 9 : 10,
-                      ),
-                    ),
-                  ),
-                  if (showCount)
-                    Text(
-                      '${templates.length} ${copy.isIndonesian ? 'TEMPLATE' : 'TEMPLATES'}',
-                      style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                        color: tokens.textMuted,
-                        fontSize: compact ? 8 : 9,
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          SizedBox(
-            height: previewHeight,
-            child: LayoutBuilder(
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: compact ? 94 : 124),
+      child: SizedBox(
+        width: double.infinity,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LayoutBuilder(
               builder: (context, constraints) {
-                final cardWidth = compact
-                    ? 112.0
-                    : ((constraints.maxWidth - gap * 3) / 4)
-                          .clamp(132.0, 196.0)
-                          .toDouble();
-                return ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  itemCount: templates.length,
-                  separatorBuilder: (_, _) => SizedBox(width: gap),
-                  itemBuilder: (context, index) {
-                    final template = templates[index];
-                    final selected = template.id == _selectedId;
-                    return _AuthTemplateCard(
-                      key: ValueKey('auth-template-${template.id}'),
-                      semanticsKey: ValueKey(
-                        'auth-template-${template.id}-semantics',
+                final showCount = constraints.maxWidth >= 360;
+                return Row(
+                  children: [
+                    Icon(
+                      LucideIcons.sparkles,
+                      size: compact ? AppIconSize.compact : AppIconSize.regular,
+                      color: tokens.accent,
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        copy.isIndonesian
+                            ? 'MULAI DARI TEMPLATE'
+                            : 'START WITH A TEMPLATE',
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                          color: tokens.text,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: AppTypography.overlineTracking,
+                        ),
                       ),
-                      template: template,
-                      width: cardWidth,
-                      height: previewHeight,
-                      compact: compact,
-                      selected: selected,
-                      tokens: tokens,
-                      onTap: () => setState(() => _selectedId = template.id),
-                    );
-                  },
+                    ),
+                    if (showCount)
+                      Text(
+                        '${templates.length} ${copy.isIndonesian ? 'TEMPLATE' : 'TEMPLATES'}',
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                  ],
                 );
               },
             ),
-          ),
-        ],
+            const SizedBox(height: AppSpacing.sm),
+            SizedBox(
+              height: previewHeight,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final cardWidth = compact
+                      ? 112.0
+                      : ((constraints.maxWidth - gap * 3) / 4)
+                            .clamp(132.0, 196.0)
+                            .toDouble();
+                  return ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: templates.length,
+                    separatorBuilder: (_, _) => SizedBox(width: gap),
+                    itemBuilder: (context, index) {
+                      final template = templates[index];
+                      final selected = template.id == _selectedId;
+                      return _AuthTemplateCard(
+                        key: ValueKey('auth-template-${template.id}'),
+                        semanticsKey: ValueKey(
+                          'auth-template-${template.id}-semantics',
+                        ),
+                        template: template,
+                        width: cardWidth,
+                        height: previewHeight,
+                        compact: compact,
+                        selected: selected,
+                        tokens: tokens,
+                        onTap: () => setState(() => _selectedId = template.id),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+        ),
       ),
     );
   }
@@ -155,8 +155,6 @@ class _AuthTemplateCard extends StatelessWidget {
     final label = _templateSubtitle(template.id, context);
     final radius = BorderRadius.circular(AppRadius.control);
     final border = selected ? tokens.selection : tokens.panelBorder;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-
     return Semantics(
       key: semanticsKey,
       button: true,
@@ -164,16 +162,14 @@ class _AuthTemplateCard extends StatelessWidget {
       label: '${template.name} template${selected ? ', selected' : ''}',
       child: Material(
         color: Colors.transparent,
-        child: InkWell(
+        child: UiPressable(
           onTap: onTap,
           borderRadius: radius,
           splashColor: tokens.selection.withValues(alpha: 0.12),
           highlightColor: tokens.selection.withValues(alpha: 0.06),
           child: AnimatedContainer(
-            duration: reduceMotion
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
+            duration: AppMotion.durationFor(context, AppMotion.snappy),
+            curve: AppMotion.snappyCurve,
             width: width,
             height: height,
             decoration: BoxDecoration(
@@ -212,39 +208,53 @@ class _AuthTemplateCard extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                template.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.labelMedium
-                                    ?.copyWith(
-                                      color: tokens.text,
-                                      fontSize: compact ? 9 : 11,
-                                      height: 1.15,
-                                      fontWeight: FontWeight.w800,
-                                    ),
+                              Tooltip(
+                                message: template.name,
+                                child: Text(
+                                  template.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style:
+                                      (compact
+                                              ? Theme.of(
+                                                  context,
+                                                ).textTheme.labelSmall
+                                              : Theme.of(
+                                                  context,
+                                                ).textTheme.labelMedium)
+                                          ?.copyWith(
+                                            color: tokens.text,
+                                            height: 1.15,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                ),
                               ),
                               if (!compact) ...[
                                 const SizedBox(height: AppSpacing.xxs),
-                                Text(
-                                  label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(
-                                        color: tokens.textMuted,
-                                        fontSize: 9,
-                                        height: 1.1,
-                                      ),
+                                Tooltip(
+                                  message: label,
+                                  child: Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: tokens.textMuted,
+                                          height: 1.1,
+                                        ),
+                                  ),
                                 ),
                               ],
                             ],
                           ),
                         ),
                         AnimatedSwitcher(
-                          duration: reduceMotion
-                              ? Duration.zero
-                              : const Duration(milliseconds: 160),
+                          duration: AppMotion.durationFor(
+                            context,
+                            AppMotion.standard,
+                          ),
                           transitionBuilder: (child, animation) =>
                               ScaleTransition(
                                 scale: animation,
@@ -260,7 +270,7 @@ class _AuthTemplateCard extends StatelessWidget {
                                     left: AppSpacing.xxs,
                                   ),
                                   child: Icon(
-                                    Icons.check_circle_rounded,
+                                    LucideIcons.circleCheck,
                                     size: compact ? 12 : 14,
                                     color: tokens.selection,
                                   ),
@@ -298,20 +308,15 @@ class _TemplateThumbnailPainter extends CustomPainter {
 
   const _TemplateThumbnailPainter(this.templateId, this.tokens);
 
-  static const _blue = Color(0xFF6392D5);
-  static const _orange = Color(0xFFEA9B60);
-  static const _mint = Color(0xFF80A996);
-  static const _rose = Color(0xFFD37C70);
-
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    final background = Color.alphaBlend(
-      tokens.canvasGrid.withValues(alpha: 0.15),
-      tokens.panel,
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = tokens.blueprintCanvas,
     );
-    canvas.drawRect(Offset.zero & size, Paint()..color = background);
+    _paintBlueprintGrid(canvas, size);
     switch (templateId) {
       case 'moodboard':
         _paintMoodboard(canvas, size);
@@ -329,19 +334,31 @@ class _TemplateThumbnailPainter extends CustomPainter {
     canvas.restore();
   }
 
+  void _paintBlueprintGrid(Canvas canvas, Size size) {
+    final gridPaint = Paint()
+      ..color = tokens.blueprintGrid.withValues(alpha: 0.1)
+      ..strokeWidth = 0.6;
+    const step = 10.0;
+    for (var x = step; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (var y = step; y < size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+  }
+
   void _paintMoodboard(Canvas canvas, Size size) {
     final pad = size.width * 0.09;
     final gap = size.width * 0.045;
     final leftWidth = size.width * 0.54;
     final top = size.height * 0.13;
     final imageHeight = size.height * 0.62;
-    _roundRect(
+    _blueprintCard(
       canvas,
       Rect.fromLTWH(pad, top, leftWidth, imageHeight),
-      _blue.withValues(alpha: 0.78),
-      5,
+      radius: 4,
     );
-    _roundRect(
+    _blueprintCard(
       canvas,
       Rect.fromLTWH(
         pad + leftWidth * 0.54,
@@ -349,18 +366,18 @@ class _TemplateThumbnailPainter extends CustomPainter {
         leftWidth * 0.36,
         imageHeight * 0.58,
       ),
-      _orange.withValues(alpha: 0.9),
-      4,
+      fillAlpha: 0.24,
+      radius: 3,
     );
     final rightX = pad + leftWidth + gap;
     final rightWidth = size.width - rightX - pad;
-    _roundRect(
+    _blueprintCard(
       canvas,
       Rect.fromLTWH(rightX, top, rightWidth, imageHeight * 0.42),
-      _rose.withValues(alpha: 0.82),
-      4,
+      fillAlpha: 0.16,
+      radius: 3,
     );
-    _roundRect(
+    _blueprintCard(
       canvas,
       Rect.fromLTWH(
         rightX,
@@ -368,20 +385,20 @@ class _TemplateThumbnailPainter extends CustomPainter {
         rightWidth,
         imageHeight * 0.48,
       ),
-      _mint.withValues(alpha: 0.82),
-      4,
+      fillAlpha: 0.2,
+      radius: 3,
     );
     _line(
       canvas,
       Offset(pad, size.height * 0.84),
       leftWidth * 0.66,
-      tokens.text,
+      tokens.blueprintInk,
     );
     _line(
       canvas,
       Offset(pad, size.height * 0.92),
       leftWidth * 0.42,
-      tokens.textMuted,
+      tokens.blueprintInkMuted,
     );
   }
 
@@ -391,7 +408,6 @@ class _TemplateThumbnailPainter extends CustomPainter {
     final frameWidth = (size.width - pad * 2 - gap * 2) / 3;
     final top = size.height * 0.16;
     final frameHeight = size.height * 0.62;
-    final colors = [_blue, _orange, _mint];
     for (var index = 0; index < 3; index++) {
       final rect = Rect.fromLTWH(
         pad + index * (frameWidth + gap),
@@ -399,7 +415,7 @@ class _TemplateThumbnailPainter extends CustomPainter {
         frameWidth,
         frameHeight,
       );
-      _roundRect(canvas, rect, colors[index].withValues(alpha: 0.68), 4);
+      _blueprintCard(canvas, rect, fillAlpha: 0.14, radius: 3);
       final sunCenter = Offset(
         rect.left + rect.width * (index == 1 ? 0.68 : 0.32),
         rect.top + rect.height * 0.36,
@@ -407,9 +423,15 @@ class _TemplateThumbnailPainter extends CustomPainter {
       canvas.drawCircle(
         sunCenter,
         math.min(frameWidth, frameHeight) * 0.13,
-        Paint()..color = const Color(0xFFFFE1A3).withValues(alpha: 0.88),
+        Paint()
+          ..color = tokens.blueprintInk.withValues(alpha: 0.9)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0,
       );
-      final ground = Paint()..color = tokens.canvas.withValues(alpha: 0.54);
+      final horizon = Paint()
+        ..color = tokens.blueprintInk.withValues(alpha: 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0;
       final path = Path()
         ..moveTo(rect.left, rect.top + rect.height * 0.74)
         ..quadraticBezierTo(
@@ -417,23 +439,16 @@ class _TemplateThumbnailPainter extends CustomPainter {
           rect.top + rect.height * 0.45,
           rect.right,
           rect.top + rect.height * 0.72,
-        )
-        ..lineTo(rect.right, rect.bottom)
-        ..lineTo(rect.left, rect.bottom)
-        ..close();
-      canvas.drawPath(path, ground);
+        );
+      canvas.drawPath(path, horizon);
     }
     for (var index = 0; index < 3; index++) {
-      _roundRect(
+      _line(
         canvas,
-        Rect.fromLTWH(
-          pad + index * (frameWidth + gap),
-          size.height * 0.88,
-          frameWidth * (0.72 - index * 0.1),
-          math.max(2, size.height * 0.035),
-        ),
-        tokens.textMuted.withValues(alpha: 0.55),
-        2,
+        Offset(pad + index * (frameWidth + gap), size.height * 0.89),
+        frameWidth * (0.72 - index * 0.1),
+        tokens.blueprintInkMuted,
+        stroke: 1.5,
       );
     }
   }
@@ -446,14 +461,14 @@ class _TemplateThumbnailPainter extends CustomPainter {
       size.width * 0.84,
       size.height * 0.74,
     );
-    _roundRect(canvas, sheet, tokens.panelElevated, 4);
-    _roundRect(
+    _blueprintCard(canvas, sheet, fillAlpha: 0.12, radius: 4);
+    _blueprintCard(
       canvas,
       Rect.fromLTWH(sheet.left, sheet.top, sheet.width * 0.42, sheet.height),
-      _blue.withValues(alpha: 0.85),
-      4,
+      fillAlpha: 0.22,
+      radius: 4,
     );
-    _roundRect(
+    _blueprintCard(
       canvas,
       Rect.fromLTWH(
         sheet.left + sheet.width * 0.54,
@@ -461,24 +476,24 @@ class _TemplateThumbnailPainter extends CustomPainter {
         sheet.width * 0.32,
         sheet.height * 0.14,
       ),
-      _orange.withValues(alpha: 0.88),
-      3,
+      fillAlpha: 0.28,
+      radius: 2,
     );
     _line(
       canvas,
       Offset(sheet.left + sheet.width * 0.54, sheet.top + sheet.height * 0.52),
       sheet.width * 0.3,
-      tokens.text,
-      stroke: 2,
+      tokens.blueprintInk,
+      stroke: 1.8,
     );
     _line(
       canvas,
       Offset(sheet.left + sheet.width * 0.54, sheet.top + sheet.height * 0.64),
       sheet.width * 0.22,
-      tokens.textMuted,
-      stroke: 1.5,
+      tokens.blueprintInkMuted,
+      stroke: 1.3,
     );
-    final chartBase = sheet.bottom - sheet.height * 0.16;
+    final chartBase = sheet.bottom - sheet.height * 0.14;
     for (var index = 0; index < 4; index++) {
       final barHeight = sheet.height * (0.12 + index * 0.08);
       _roundRect(
@@ -489,8 +504,8 @@ class _TemplateThumbnailPainter extends CustomPainter {
           sheet.width * 0.045,
           barHeight,
         ),
-        index.isEven ? _mint : _orange,
-        2,
+        tokens.blueprintInk.withValues(alpha: index.isEven ? 0.88 : 0.52),
+        1.5,
       );
     }
   }
@@ -502,9 +517,9 @@ class _TemplateThumbnailPainter extends CustomPainter {
     final mid = size.height * 0.5;
     final bottom = size.height * 0.82;
     final wirePaint = Paint()
-      ..color = tokens.textMuted.withValues(alpha: 0.68)
+      ..color = tokens.blueprintInk.withValues(alpha: 0.85)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
+      ..strokeWidth = 1.2;
     final path = Path()
       ..moveTo(left + size.width * 0.16, top + size.height * 0.09)
       ..lineTo(size.width * 0.53, top + size.height * 0.09)
@@ -514,12 +529,12 @@ class _TemplateThumbnailPainter extends CustomPainter {
       ..lineTo(left + size.width * 0.2, bottom);
     canvas.drawPath(path, wirePaint);
     final nodes = [
-      (Offset(left + size.width * 0.14, top), _blue),
-      (Offset(size.width * 0.52, mid - size.height * 0.11), _orange),
-      (Offset(right - size.width * 0.22, bottom - size.height * 0.1), _mint),
+      Offset(left + size.width * 0.14, top),
+      Offset(size.width * 0.52, mid - size.height * 0.11),
+      Offset(right - size.width * 0.22, bottom - size.height * 0.1),
     ];
-    for (final (origin, color) in nodes) {
-      _roundRect(
+    for (final origin in nodes) {
+      _blueprintCard(
         canvas,
         Rect.fromLTWH(
           origin.dx,
@@ -527,33 +542,53 @@ class _TemplateThumbnailPainter extends CustomPainter {
           size.width * 0.24,
           size.height * 0.2,
         ),
-        color.withValues(alpha: 0.82),
-        4,
+        fillAlpha: 0.2,
+        radius: 3,
       );
       canvas.drawCircle(
         Offset(origin.dx + size.width * 0.045, origin.dy + size.height * 0.065),
-        2.4,
-        Paint()..color = Colors.white.withValues(alpha: 0.92),
+        2.0,
+        Paint()..color = tokens.blueprintInk,
       );
       _line(
         canvas,
         Offset(origin.dx + size.width * 0.085, origin.dy + size.height * 0.065),
         size.width * 0.1,
-        Colors.white,
+        tokens.blueprintInk,
       );
       _line(
         canvas,
         Offset(origin.dx + size.width * 0.045, origin.dy + size.height * 0.13),
         size.width * 0.14,
-        Colors.white.withValues(alpha: 0.7),
+        tokens.blueprintInkMuted,
       );
     }
     for (final point in [
       Offset(size.width * 0.53, top + size.height * 0.09),
       Offset(right - size.width * 0.08, mid),
     ]) {
-      canvas.drawCircle(point, 3, Paint()..color = tokens.accent);
+      canvas.drawCircle(point, 2.4, Paint()..color = tokens.blueprintHighlight);
     }
+  }
+
+  void _blueprintCard(
+    Canvas canvas,
+    Rect rect, {
+    double fillAlpha = 0.14,
+    double radius = 4,
+  }) {
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    canvas.drawRRect(
+      rrect,
+      Paint()..color = tokens.blueprintInk.withValues(alpha: fillAlpha),
+    );
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = tokens.blueprintInk.withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.9,
+    );
   }
 
   void _roundRect(Canvas canvas, Rect rect, Color color, double radius) {
@@ -574,7 +609,7 @@ class _TemplateThumbnailPainter extends CustomPainter {
       start,
       start.translate(width, 0),
       Paint()
-        ..color = color.withValues(alpha: 0.72)
+        ..color = color.withValues(alpha: 0.88)
         ..strokeWidth = stroke
         ..strokeCap = StrokeCap.round,
     );

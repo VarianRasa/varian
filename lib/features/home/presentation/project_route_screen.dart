@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 import 'dart:convert';
 
@@ -733,10 +734,10 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
                   children: [
                     Icon(
                       membershipRequired || authRequired
-                          ? Icons.lock_outline
+                          ? LucideIcons.lock
                           : notFound
-                          ? Icons.description_outlined
-                          : Icons.cloud_off_outlined,
+                          ? LucideIcons.fileText
+                          : LucideIcons.cloud,
                       size: AppControlSize.regular,
                       color: context.appTokens.danger,
                     ),
@@ -789,8 +790,8 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
                               : _loadProject,
                           prefix: Icon(
                             membershipRequired || authRequired
-                                ? Icons.login_outlined
-                                : Icons.refresh_outlined,
+                                ? LucideIcons.logOut
+                                : LucideIcons.refreshCw,
                           ),
                           child: Text(
                             membershipRequired

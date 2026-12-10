@@ -15,10 +15,16 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
+      const longArtifactReference =
+          'varian-image://workspace/creative-review/final-variant-00001';
       const initial = AIVariantSet(
         id: 'local-variants',
         variants: [
-          AIOutputVariant(id: 'a', index: 0),
+          AIOutputVariant(
+            id: 'a',
+            index: 0,
+            artifactReference: longArtifactReference,
+          ),
           AIOutputVariant(id: 'b', index: 1),
           AIOutputVariant(id: 'c', index: 2),
         ],
@@ -62,21 +68,16 @@ void main() {
 
       expect(find.text('AI OUTPUT REVIEW'), findsOneWidget);
       expect(find.text('Output provenance'), findsOneWidget);
+      expect(find.byTooltip(longArtifactReference), findsOneWidget);
       expect(find.text('3 of 2 compare slots used'), findsNothing);
       expect(find.text('0 of 2 compare slots used'), findsOneWidget);
       expect(find.text('Use comparison'), findsOneWidget);
       expect(
-        tester.getSize(find.byType(Dialog).last).height,
+        tester.getSize(find.byType(UiDialog).last).height,
         lessThanOrEqualTo(480),
       );
       expect(tester.takeException(), isNull);
-      final dialogSurface = find.descendant(
-        of: find.byType(Dialog).last,
-        matching: find.byWidgetPredicate(
-          (widget) => widget is Material && widget.shape != null,
-        ),
-      );
-      final dialogBounds = tester.getRect(dialogSurface);
+      final dialogBounds = tester.getRect(find.byType(UiDialog).last);
       expect(dialogBounds.left, greaterThanOrEqualTo(0));
       expect(dialogBounds.top, greaterThanOrEqualTo(0));
       expect(dialogBounds.right, lessThanOrEqualTo(360));

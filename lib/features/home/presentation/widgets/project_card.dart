@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/responsive.dart';
@@ -19,7 +20,7 @@ enum _ProjectCardAction {
   deleteFromCloud,
 }
 
-class ProjectCard extends StatelessWidget {
+class ProjectCard extends StatefulWidget {
   final LocalProjectMetadata project;
   final VoidCallback onTap;
   final VoidCallback onDelete;
@@ -54,180 +55,219 @@ class ProjectCard extends StatelessWidget {
   });
 
   @override
+  State<ProjectCard> createState() => _ProjectCardState();
+}
+
+class _ProjectCardState extends State<ProjectCard> {
+  bool _hovered = false;
+
+  LocalProjectMetadata get project => widget.project;
+
+  @override
   Widget build(BuildContext context) {
-    return UiCard(
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: onTap,
-                child: Semantics(
-                  label: CreativeStudioLocalizations.of(
-                    context,
-                  ).homeOpenDocumentSemanticsLabel(project.name),
-                  button: true,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: DeferredProjectPreview(
-                          project: project,
-                          durableStore: durableStore,
-                        ),
+    final tokens = context.appTokens;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: AppMotion.durationFor(context, AppMotion.hover),
+        curve: AppMotion.smoothCurve,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(tokens.panelRadius),
+          boxShadow: _hovered
+              ? [
+                  BoxShadow(
+                    color: tokens.raisedShadow,
+                    blurRadius: 14,
+                    offset: const Offset(0, 6),
+                  ),
+                ]
+              : const [],
+        ),
+        child: UiCard(
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned.fill(
+                child: Material(
+                  color: Colors.transparent,
+                  child: UiPressable(
+                    onTap: widget.onTap,
+                    hoverColor: tokens.accent.withValues(alpha: 0.025),
+                    child: Semantics(
+                      label: CreativeStudioLocalizations.of(
+                        context,
+                      ).homeOpenDocumentSemanticsLabel(project.name),
+                      button: true,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: DeferredProjectPreview(
+                              project: project,
+                              durableStore: widget.durableStore,
+                            ),
+                          ),
+                          _buildFooter(context),
+                        ],
                       ),
-                      _buildFooter(context),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-          Positioned(
-            right: AppSpacing.sm,
-            bottom: AppSpacing.sm,
-            child: UiMenuButton<_ProjectCardAction>(
-              tooltip: CreativeStudioLocalizations.of(
-                context,
-              ).homeProjectActionsTooltip,
-              icon: Icons.more_horiz,
-              onSelected: (action) {
-                switch (action) {
-                  case _ProjectCardAction.togglePinned:
-                    onTogglePinned?.call();
-                  case _ProjectCardAction.rename:
-                    _showRenameDialog(context);
-                  case _ProjectCardAction.duplicate:
-                    onDuplicate?.call();
-                  case _ProjectCardAction.restore:
-                    onRestore?.call();
-                  case _ProjectCardAction.deletePermanently:
-                    onPurge?.call();
-                  case _ProjectCardAction.archive:
-                    onArchive?.call();
-                  case _ProjectCardAction.delete:
-                    onDelete();
-                  case _ProjectCardAction.adopt:
-                    onAdopt?.call();
-                  case _ProjectCardAction.deleteFromCloud:
-                    onCloudDelete?.call();
-                }
-              },
-              items: [
-                if (onAdopt != null)
-                  UiMenuAction(
-                    value: _ProjectCardAction.adopt,
-                    label: CreativeStudioLocalizations.of(
-                      context,
-                    ).homeProjectAdoptAction,
-                    icon: Icons.cloud_upload_outlined,
-                  ),
-                if (onCloudDelete != null)
-                  UiMenuAction(
-                    value: _ProjectCardAction.deleteFromCloud,
-                    label:
-                        cloudDeletionStatusLabel ??
-                        CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectDeleteFromCloudAction,
-                    icon: Icons.cloud_off_outlined,
-                    destructive: cloudDeletionFailed,
-                  ),
-                UiMenuAction(
-                  value: _ProjectCardAction.togglePinned,
-                  label: project.isPinned
-                      ? CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectUnpinAction
-                      : CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectPinAction,
-                  icon: project.isPinned
-                      ? Icons.push_pin
-                      : Icons.push_pin_outlined,
-                  enabled: onTogglePinned != null,
-                ),
-                UiMenuAction(
-                  value: _ProjectCardAction.rename,
-                  label: CreativeStudioLocalizations.of(
+              Positioned(
+                right: AppSpacing.sm,
+                bottom: AppSpacing.sm,
+                child: UiMenuButton<_ProjectCardAction>(
+                  tooltip: CreativeStudioLocalizations.of(
                     context,
-                  ).homeProjectRenameAction,
-                  icon: Icons.drive_file_rename_outline,
+                  ).homeProjectActionsTooltip,
+                  icon: LucideIcons.ellipsis,
+                  onSelected: (action) {
+                    switch (action) {
+                      case _ProjectCardAction.togglePinned:
+                        widget.onTogglePinned?.call();
+                      case _ProjectCardAction.rename:
+                        _showRenameDialog(context);
+                      case _ProjectCardAction.duplicate:
+                        widget.onDuplicate?.call();
+                      case _ProjectCardAction.restore:
+                        widget.onRestore?.call();
+                      case _ProjectCardAction.deletePermanently:
+                        widget.onPurge?.call();
+                      case _ProjectCardAction.archive:
+                        widget.onArchive?.call();
+                      case _ProjectCardAction.delete:
+                        widget.onDelete();
+                      case _ProjectCardAction.adopt:
+                        widget.onAdopt?.call();
+                      case _ProjectCardAction.deleteFromCloud:
+                        widget.onCloudDelete?.call();
+                    }
+                  },
+                  items: [
+                    if (widget.onAdopt != null)
+                      UiMenuAction(
+                        value: _ProjectCardAction.adopt,
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeProjectAdoptAction,
+                        icon: LucideIcons.cloudUpload,
+                      ),
+                    if (widget.onCloudDelete != null)
+                      UiMenuAction(
+                        value: _ProjectCardAction.deleteFromCloud,
+                        label:
+                            widget.cloudDeletionStatusLabel ??
+                            CreativeStudioLocalizations.of(
+                              context,
+                            ).homeProjectDeleteFromCloudAction,
+                        icon: LucideIcons.cloud,
+                        destructive: widget.cloudDeletionFailed,
+                      ),
+                    UiMenuAction(
+                      value: _ProjectCardAction.togglePinned,
+                      label: project.isPinned
+                          ? CreativeStudioLocalizations.of(
+                              context,
+                            ).homeProjectUnpinAction
+                          : CreativeStudioLocalizations.of(
+                              context,
+                            ).homeProjectPinAction,
+                      icon: project.isPinned
+                          ? LucideIcons.pin
+                          : LucideIcons.pin,
+                      enabled: widget.onTogglePinned != null,
+                    ),
+                    UiMenuAction(
+                      value: _ProjectCardAction.rename,
+                      label: CreativeStudioLocalizations.of(
+                        context,
+                      ).homeProjectRenameAction,
+                      icon: LucideIcons.pencil,
+                    ),
+                    UiMenuAction(
+                      value: _ProjectCardAction.duplicate,
+                      label: CreativeStudioLocalizations.of(
+                        context,
+                      ).homeProjectDuplicateAction,
+                      icon: LucideIcons.copy,
+                      enabled: widget.onDuplicate != null,
+                    ),
+                    if (project.status == ProjectStatus.trashed) ...[
+                      UiMenuAction(
+                        value: _ProjectCardAction.restore,
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeProjectRestoreAction,
+                        icon: LucideIcons.rotateCcw,
+                        enabled: widget.onRestore != null,
+                      ),
+                      UiMenuAction(
+                        value: _ProjectCardAction.deletePermanently,
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeProjectDeletePermanentlyAction,
+                        icon: LucideIcons.trash,
+                        enabled: widget.onPurge != null,
+                        destructive: true,
+                      ),
+                    ] else if (project.status == ProjectStatus.archived) ...[
+                      UiMenuAction(
+                        value: _ProjectCardAction.restore,
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeProjectRestoreAction,
+                        icon: LucideIcons.archive,
+                        enabled: widget.onRestore != null,
+                      ),
+                      UiMenuAction(
+                        value: _ProjectCardAction.delete,
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeProjectDeleteAction,
+                        icon: LucideIcons.trash2,
+                        destructive: true,
+                      ),
+                    ] else ...[
+                      UiMenuAction(
+                        value: _ProjectCardAction.archive,
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeProjectArchiveAction,
+                        icon: LucideIcons.archive,
+                        enabled: widget.onArchive != null,
+                      ),
+                      UiMenuAction(
+                        value: _ProjectCardAction.delete,
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeProjectDeleteAction,
+                        icon: LucideIcons.trash2,
+                        destructive: true,
+                      ),
+                    ],
+                  ],
                 ),
-                UiMenuAction(
-                  value: _ProjectCardAction.duplicate,
-                  label: CreativeStudioLocalizations.of(
-                    context,
-                  ).homeProjectDuplicateAction,
-                  icon: Icons.copy_outlined,
-                  enabled: onDuplicate != null,
-                ),
-                if (project.status == ProjectStatus.trashed) ...[
-                  UiMenuAction(
-                    value: _ProjectCardAction.restore,
-                    label: CreativeStudioLocalizations.of(
-                      context,
-                    ).homeProjectRestoreAction,
-                    icon: Icons.restore,
-                    enabled: onRestore != null,
-                  ),
-                  UiMenuAction(
-                    value: _ProjectCardAction.deletePermanently,
-                    label: CreativeStudioLocalizations.of(
-                      context,
-                    ).homeProjectDeletePermanentlyAction,
-                    icon: Icons.delete_forever,
-                    enabled: onPurge != null,
-                    destructive: true,
-                  ),
-                ] else if (project.status == ProjectStatus.archived) ...[
-                  UiMenuAction(
-                    value: _ProjectCardAction.restore,
-                    label: CreativeStudioLocalizations.of(
-                      context,
-                    ).homeProjectRestoreAction,
-                    icon: Icons.unarchive_outlined,
-                    enabled: onRestore != null,
-                  ),
-                  UiMenuAction(
-                    value: _ProjectCardAction.delete,
-                    label: CreativeStudioLocalizations.of(
-                      context,
-                    ).homeProjectDeleteAction,
-                    icon: Icons.delete_outline,
-                    destructive: true,
-                  ),
-                ] else ...[
-                  UiMenuAction(
-                    value: _ProjectCardAction.archive,
-                    label: CreativeStudioLocalizations.of(
-                      context,
-                    ).homeProjectArchiveAction,
-                    icon: Icons.archive_outlined,
-                    enabled: onArchive != null,
-                  ),
-                  UiMenuAction(
-                    value: _ProjectCardAction.delete,
-                    label: CreativeStudioLocalizations.of(
-                      context,
-                    ).homeProjectDeleteAction,
-                    icon: Icons.delete_outline,
-                    destructive: true,
-                  ),
-                ],
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildFooter(BuildContext context) {
     final tokens = context.appTokens;
+    final collaborationRoomLabel = project.isCollaborationRoom
+        ? CreativeStudioLocalizations.of(
+            context,
+          ).homeProjectCollaborationRoomLabel(
+            project.collaborationRoomCode!,
+            project.collaborationRole ?? 'member',
+          )
+        : null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
@@ -238,13 +278,16 @@ class ProjectCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            project.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall!.copyWith(
-              color: tokens.text,
-              fontWeight: FontWeight.w700,
+          Tooltip(
+            message: project.name,
+            child: Text(
+              project.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                color: tokens.text,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           const SizedBox(height: AppSpacing.xs),
@@ -252,59 +295,58 @@ class ProjectCard extends StatelessWidget {
             CreativeStudioLocalizations.of(
               context,
             ).homeProjectModifiedLabel(_formatDate(project.updatedAt)),
-            style: Theme.of(context).textTheme.labelSmall!.copyWith(
-              color: tokens.textMuted,
-              fontFamily: 'monospace',
-              letterSpacing: .2,
-            ),
+            style: AppTypography.bodySmall(context, color: tokens.textMuted),
           ),
           if (project.isCollaborationRoom) ...[
             const SizedBox(height: AppSpacing.xxs),
             Row(
               children: [
-                Icon(Icons.groups_outlined, size: 13, color: tokens.accent),
+                Icon(
+                  LucideIcons.users,
+                  size: AppIconSize.compact,
+                  color: tokens.accent,
+                ),
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
-                  child: Text(
-                    CreativeStudioLocalizations.of(
-                      context,
-                    ).homeProjectCollaborationRoomLabel(
-                      project.collaborationRoomCode!,
-                      project.collaborationRole ?? 'member',
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                      color: tokens.accent,
-                      fontFamily: 'monospace',
-                      letterSpacing: .2,
+                  child: Tooltip(
+                    message: collaborationRoomLabel!,
+                    child: Text(
+                      collaborationRoomLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.mono(context, color: tokens.accent),
                     ),
                   ),
                 ),
               ],
             ),
           ],
-          if (cloudDeletionStatusLabel != null) ...[
+          if (widget.cloudDeletionStatusLabel != null) ...[
             const SizedBox(height: AppSpacing.xxs),
             Row(
               children: [
                 Icon(
-                  cloudDeletionFailed
-                      ? Icons.error_outline
-                      : Icons.cloud_sync_outlined,
-                  size: 13,
-                  color: cloudDeletionFailed ? tokens.danger : tokens.accent,
+                  widget.cloudDeletionFailed
+                      ? LucideIcons.circleAlert
+                      : LucideIcons.cloud,
+                  size: AppIconSize.compact,
+                  color: widget.cloudDeletionFailed
+                      ? tokens.danger
+                      : tokens.accent,
                 ),
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
-                  child: Text(
-                    cloudDeletionStatusLabel!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                      color: cloudDeletionFailed
-                          ? tokens.danger
-                          : tokens.accent,
+                  child: Tooltip(
+                    message: widget.cloudDeletionStatusLabel!,
+                    child: Text(
+                      widget.cloudDeletionStatusLabel!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                        color: widget.cloudDeletionFailed
+                            ? tokens.danger
+                            : tokens.accent,
+                      ),
                     ),
                   ),
                 ),
@@ -348,9 +390,9 @@ class ProjectCard extends StatelessWidget {
                     Row(
                       children: [
                         Icon(
-                          Icons.drive_file_rename_outline,
+                          LucideIcons.pencil,
                           color: context.appTokens.accent,
-                          size: 20,
+                          size: AppIconSize.large,
                         ),
                         const SizedBox(width: AppSpacing.sm),
                         Text(
@@ -373,7 +415,7 @@ class ProjectCard extends StatelessWidget {
                       autofocus: true,
                       onSubmitted: (_) {
                         if (controller.text.trim().isNotEmpty) {
-                          onRename(controller.text.trim());
+                          widget.onRename(controller.text.trim());
                           Navigator.pop(dialogContext);
                         }
                       },
@@ -396,7 +438,7 @@ class ProjectCard extends StatelessWidget {
                           onPressed: () {
                             final name = controller.text.trim();
                             if (name.isEmpty) return;
-                            onRename(name);
+                            widget.onRename(name);
                             Navigator.pop(dialogContext);
                           },
                           child: Text(

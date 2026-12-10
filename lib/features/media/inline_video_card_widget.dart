@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -22,12 +23,16 @@ class InlineVideoCardWidget extends StatefulWidget {
   final String? artifactReference;
   final TransientMediaSourceResolver? sourceResolver;
   final VoidCallback? onOpenPlayer;
+  final VoidCallback? onPickVideo;
   final VoidCallback? onDownload;
   final String? caption;
   final String? posterPath;
   final MediaTimeline? timeline;
   final ValueChanged<Offset>? onSecondaryTap;
   final ValueChanged<Offset>? onDragDelta;
+  final bool loop;
+  final ValueChanged<bool>? onLoopChanged;
+  final bool selected;
 
   const InlineVideoCardWidget({
     super.key,
@@ -37,12 +42,16 @@ class InlineVideoCardWidget extends StatefulWidget {
     this.artifactReference,
     this.sourceResolver,
     this.onOpenPlayer,
+    this.onPickVideo,
     this.onDownload,
     this.caption,
     this.posterPath,
     this.timeline,
     this.onSecondaryTap,
     this.onDragDelta,
+    this.loop = true,
+    this.onLoopChanged,
+    this.selected = false,
   });
 
   @override
@@ -54,6 +63,13 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
   Player? _player;
   VideoController? _videoController;
   StreamSubscription<Duration>? _positionSubscription;
+  StreamSubscription<bool>? _playingSubscription;
+  StreamSubscription<Duration>? _durationSubscription;
+  StreamSubscription<double>? _volumeSubscription;
+  bool _winPlaying = false;
+  Duration _winPosition = Duration.zero;
+  Duration _winDuration = Duration.zero;
+  double _winVolume = 100.0;
   String? _error;
   TransientMediaSource? _resolvedSource;
   TransientVideoByteSource? _byteSource;
@@ -61,10 +77,14 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
   int _timelineGeneration = 0;
   bool _ready = false;
   bool _trimEnded = false;
+  late bool _isLooping;
+  bool _hovered = false;
+  bool _controlsHidden = false;
 
   @override
   void initState() {
     super.initState();
+    _isLooping = widget.loop;
     _initialize();
   }
 
@@ -82,12 +102,22 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
     _player = null;
     final previousSubscription = _positionSubscription;
     _positionSubscription = null;
+    final previousPlayingSubscription = _playingSubscription;
+    _playingSubscription = null;
+    final previousDurationSubscription = _durationSubscription;
+    _durationSubscription = null;
+    final previousVolumeSubscription = _volumeSubscription;
+    _volumeSubscription = null;
     _videoController = null;
     if (mounted) {
       setState(() {
         _ready = false;
         _error = null;
         _trimEnded = false;
+        _winPlaying = false;
+        _winPosition = Duration.zero;
+        _winDuration = Duration.zero;
+        _winVolume = 100.0;
       });
     }
 
@@ -95,6 +125,9 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
       controller: previousController,
       player: previousPlayer,
       positionSubscription: previousSubscription,
+      playingSubscription: previousPlayingSubscription,
+      durationSubscription: previousDurationSubscription,
+      volumeSubscription: previousVolumeSubscription,
       source: previousSource,
       byteSource: previousByteSource,
     );
@@ -184,10 +217,18 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
           throw StateError('Video file is missing or empty.');
         }
         final player = Player();
-        final videoController = VideoController(player);
+        final videoController = VideoController(
+          player,
+          configuration: const VideoControllerConfiguration(
+            enableHardwareAcceleration: false,
+          ),
+        );
         createdPlayer = player;
         createdVideoController = videoController;
         await player.open(Media(source), play: false);
+        await player.setPlaylistMode(
+          _isLooping ? PlaylistMode.single : PlaylistMode.none,
+        );
         await _applyWindowsTimelineSettings(
           player,
           isCurrent: () => mounted && generation == _initializationGeneration,
@@ -214,7 +255,7 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
           );
           return;
         }
-        await controller.setLooping(true);
+        await controller.setLooping(_isLooping);
         await _applyVideoTimelineSettings(
           controller,
           isCurrent: () => mounted && generation == _initializationGeneration,
@@ -242,9 +283,34 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
       _player = createdPlayer;
       _videoController = createdVideoController;
       _controller = createdController;
-      _positionSubscription = createdPlayer?.stream.position.listen(
-        _enforceTrim,
-      );
+      if (createdPlayer != null) {
+        _winPlaying = createdPlayer.state.playing;
+        _winPosition = createdPlayer.state.position;
+        _winDuration = createdPlayer.state.duration;
+        _winVolume = createdPlayer.state.volume.clamp(0.0, 100.0);
+        _positionSubscription = createdPlayer.stream.position.listen((pos) {
+          _enforceTrim(pos);
+          if (mounted && _winPosition != pos) {
+            setState(() => _winPosition = pos);
+          }
+        });
+        _playingSubscription = createdPlayer.stream.playing.listen((playing) {
+          if (mounted && _winPlaying != playing) {
+            setState(() => _winPlaying = playing);
+          }
+        });
+        _durationSubscription = createdPlayer.stream.duration.listen((dur) {
+          if (mounted && _winDuration != dur) {
+            setState(() => _winDuration = dur);
+          }
+        });
+        _volumeSubscription = createdPlayer.stream.volume.listen((vol) {
+          final clamped = vol.clamp(0.0, 100.0);
+          if (mounted && _winVolume != clamped) {
+            setState(() => _winVolume = clamped);
+          }
+        });
+      }
       createdController?.addListener(_handleVideoTick);
       setState(() => _ready = true);
     } catch (_) {
@@ -264,11 +330,17 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
     vp.VideoPlayerController? controller,
     Player? player,
     StreamSubscription<Duration>? positionSubscription,
+    StreamSubscription<bool>? playingSubscription,
+    StreamSubscription<Duration>? durationSubscription,
+    StreamSubscription<double>? volumeSubscription,
     TransientMediaSource? source,
     TransientVideoByteSource? byteSource,
   }) async {
     controller?.removeListener(_handleVideoTick);
     await positionSubscription?.cancel();
+    await playingSubscription?.cancel();
+    await durationSubscription?.cancel();
+    await volumeSubscription?.cancel();
     await controller?.dispose();
     await player?.dispose();
     await source?.dispose();
@@ -277,71 +349,63 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
 
   Widget _buildCompactWindowsControls(BuildContext context) {
     final player = _player!;
-    final tokens = context.appTokens;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: tokens.panelElevated.withValues(alpha: 0.92),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          StreamBuilder<bool>(
-            stream: player.stream.playing,
-            initialData: false,
-            builder: (context, snapshot) => UiIconButton(
-              icon: snapshot.data == true ? Icons.pause : Icons.play_arrow,
-              tooltip: snapshot.data == true ? 'Pause video' : 'Play video',
-              size: UiButtonSize.sm,
-              onPressed: () =>
-                  snapshot.data == true ? player.pause() : player.play(),
-            ),
-          ),
-          StreamBuilder<double>(
-            stream: player.stream.volume,
-            initialData: 100,
-            builder: (context, snapshot) {
-              final volume = (snapshot.data ?? 100).clamp(0.0, 100.0);
-              final muted = volume == 0;
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  UiIconButton(
-                    icon: muted ? Icons.volume_off : Icons.volume_up,
-                    tooltip: muted ? 'Unmute video' : 'Mute video',
-                    size: UiButtonSize.sm,
-                    onPressed: () => player.setVolume(muted ? 100 : 0),
-                  ),
-                  SizedBox(
-                    width: 72,
-                    child: UiSlider(
-                      value: volume / 100,
-                      onChanged: (value) => player.setVolume(value * 100),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-          UiIconButton(
-            icon: Icons.download_outlined,
-            tooltip: 'Download video',
-            size: UiButtonSize.sm,
-            onPressed: widget.onDownload,
-          ),
-          UiIconButton(
-            icon: Icons.open_in_full,
-            tooltip: 'Open full player',
-            size: UiButtonSize.sm,
-            onPressed: widget.onOpenPlayer,
-          ),
-        ],
-      ),
+    return InlineVideoControlsBar(
+      playing: _winPlaying,
+      onPlayPause: () {
+        final nextPlaying = !_winPlaying;
+        setState(() => _winPlaying = nextPlaying);
+        unawaited(nextPlaying ? player.play() : player.pause());
+      },
+      position: _winPosition,
+      duration: _winDuration,
+      onSeek: (target) {
+        setState(() => _winPosition = target);
+        unawaited(player.seek(target));
+      },
+      volume: _winVolume,
+      onVolumeChanged: (nextVolume) {
+        final clamped = nextVolume.clamp(0.0, 100.0);
+        setState(() => _winVolume = clamped);
+        unawaited(player.setVolume(clamped));
+      },
+      isLooping: _isLooping,
+      onToggleLoop: _toggleLoop,
+      onDownload: widget.onDownload,
+      onOpenPlayer: widget.onOpenPlayer,
+      onHideControls: () => setState(() => _controlsHidden = true),
     );
+  }
+
+  Future<void> _toggleLoop() async {
+    final next = !_isLooping;
+    setState(() => _isLooping = next);
+    if (_player != null) {
+      await _player!.setPlaylistMode(
+        next ? PlaylistMode.single : PlaylistMode.none,
+      );
+    }
+    if (_controller != null) {
+      await _controller!.setLooping(next);
+    }
+    widget.onLoopChanged?.call(next);
   }
 
   @override
   void didUpdateWidget(covariant InlineVideoCardWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.loop != widget.loop && widget.loop != _isLooping) {
+      _isLooping = widget.loop;
+      if (_player != null) {
+        unawaited(
+          _player!.setPlaylistMode(
+            _isLooping ? PlaylistMode.single : PlaylistMode.none,
+          ),
+        );
+      }
+      if (_controller != null) {
+        unawaited(_controller!.setLooping(_isLooping));
+      }
+    }
     if (oldWidget.sourcePath != widget.sourcePath ||
         oldWidget.networkUrl != widget.networkUrl ||
         oldWidget.storagePath != widget.storagePath ||
@@ -391,6 +455,9 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
         controller: _controller,
         player: _player,
         positionSubscription: _positionSubscription,
+        playingSubscription: _playingSubscription,
+        durationSubscription: _durationSubscription,
+        volumeSubscription: _volumeSubscription,
         source: _resolvedSource,
         byteSource: _byteSource,
       ),
@@ -459,6 +526,17 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
     if (_trimEnded) return;
     _trimEnded = true;
     final startMs = widget.timeline?.trimStartMs ?? 0;
+    if (_isLooping) {
+      _trimEnded = false;
+      if (_player != null) {
+        unawaited(_player!.seek(Duration(milliseconds: startMs)));
+        unawaited(_player!.play());
+      } else if (_controller != null) {
+        unawaited(_controller!.seekTo(Duration(milliseconds: startMs)));
+        unawaited(_controller!.play());
+      }
+      return;
+    }
     if (_player != null) {
       unawaited(_player!.pause());
       unawaited(_player!.seek(Duration(milliseconds: startMs)));
@@ -471,63 +549,145 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    return GestureDetector(
-      onDoubleTap: widget.onOpenPlayer,
-      onPanUpdate: (details) => widget.onDragDelta?.call(details.delta),
-      onSecondaryTapUp: widget.onSecondaryTap == null
-          ? null
-          : (details) => widget.onSecondaryTap!(details.globalPosition),
+    final showControls = widget.selected || _hovered;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
       child: DecoratedBox(
         decoration: BoxDecoration(color: tokens.videoBackground),
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (_ready && _videoController != null)
-              Stack(
-                fit: StackFit.expand,
-                children: [
-                  Video(
-                    controller: _videoController!,
-                    controls: (_) => const SizedBox.shrink(),
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onDoubleTap: _error != null
+                    ? null
+                    : (widget.onPickVideo ?? widget.onOpenPlayer),
+                onPanUpdate: (details) =>
+                    widget.onDragDelta?.call(details.delta),
+                onSecondaryTapUp: widget.onSecondaryTap == null
+                    ? null
+                    : (details) =>
+                          widget.onSecondaryTap!(details.globalPosition),
+                child: _ready && _videoController != null
+                    ? Video(
+                        controller: _videoController!,
+                        controls: (_) => const SizedBox.shrink(),
+                      )
+                    : _ready && _controller != null
+                    ? FittedBox(
+                        fit: BoxFit.contain,
+                        child: SizedBox(
+                          width: _controller!.value.size.width,
+                          height: _controller!.value.size.height,
+                          child: vp.VideoPlayer(_controller!),
+                        ),
+                      )
+                    : _error != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.sm),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.onPickVideo != null) ...[
+                                Icon(
+                                  LucideIcons.video,
+                                  size: 20,
+                                  color: tokens.textMuted,
+                                ),
+                                const SizedBox(height: AppSpacing.xs),
+                                UiButton(
+                                  key: const ValueKey('video-card-choose-file'),
+                                  variant: UiButtonVariant.outline,
+                                  size: UiButtonSize.sm,
+                                  prefix: const Icon(
+                                    LucideIcons.folderOpen,
+                                    size: 13,
+                                  ),
+                                  onPressed: widget.onPickVideo,
+                                  child: const Text('Choose Video File'),
+                                ),
+                              ] else
+                                Text(
+                                  _error!,
+                                  textAlign: TextAlign.center,
+                                  style: Theme.of(context).textTheme.labelSmall!
+                                      .copyWith(color: tokens.danger),
+                                ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : const Center(
+                        child: UiProgressIndicator(
+                          semanticsLabel: 'Loading video',
+                        ),
+                      ),
+              ),
+            ),
+            if (_ready && _videoController != null && !_controlsHidden)
+              Positioned(
+                left: AppSpacing.xs + AppSpacing.xxs,
+                right: AppSpacing.xs + AppSpacing.xxs,
+                bottom: AppSpacing.xs + AppSpacing.xxs,
+                child: IgnorePointer(
+                  ignoring: !showControls,
+                  child: AnimatedOpacity(
+                    opacity: showControls ? 1.0 : 0.0,
+                    duration: AppMotion.hover,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {},
+                      onPanUpdate: (_) {},
+                      child: _buildCompactWindowsControls(context),
+                    ),
                   ),
-                  Positioned(
-                    left: AppSpacing.xs + AppSpacing.xxs,
-                    right: AppSpacing.xs + AppSpacing.xxs,
-                    bottom: AppSpacing.xs + AppSpacing.xxs,
-                    child: _buildCompactWindowsControls(context),
-                  ),
-                ],
-              )
-            else if (_ready && _controller != null)
-              FittedBox(
-                fit: BoxFit.contain,
-                child: SizedBox(
-                  width: _controller!.value.size.width,
-                  height: _controller!.value.size.height,
-                  child: vp.VideoPlayer(_controller!),
                 ),
               )
-            else if (_error != null)
-              Center(
-                child: Text(
-                  _error!,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelSmall!.copyWith(color: tokens.danger),
+            else if (_ready && _videoController != null && _controlsHidden)
+              Positioned(
+                right: AppSpacing.xs + AppSpacing.xxs,
+                bottom: AppSpacing.xs + AppSpacing.xxs,
+                child: IgnorePointer(
+                  ignoring: !showControls,
+                  child: AnimatedOpacity(
+                    opacity: showControls ? 1.0 : 0.0,
+                    duration: AppMotion.hover,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: tokens.panelElevated.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        border: Border.all(color: tokens.panelBorder),
+                      ),
+                      child: UiIconButton(
+                        key: const ValueKey('video-card-show-controls'),
+                        icon: LucideIcons.eye,
+                        tooltip: 'Show controls',
+                        size: UiButtonSize.sm,
+                        onPressed: () =>
+                            setState(() => _controlsHidden = false),
+                      ),
+                    ),
+                  ),
                 ),
-              )
-            else
-              const Center(
-                child: UiProgressIndicator(semanticsLabel: 'Loading video'),
               ),
             if (_ready && _controller != null && widget.onDownload != null)
               Positioned(
                 top: AppSpacing.xs + AppSpacing.xxs,
                 right: AppSpacing.xs + AppSpacing.xxs,
-                child: UiIconButton(
-                  icon: Icons.download_outlined,
-                  tooltip: 'Download video',
-                  onPressed: widget.onDownload,
+                child: IgnorePointer(
+                  ignoring: !showControls,
+                  child: AnimatedOpacity(
+                    opacity: showControls ? 1.0 : 0.0,
+                    duration: AppMotion.hover,
+                    child: UiIconButton(
+                      icon: LucideIcons.arrowDownToLine,
+                      tooltip: 'Download video',
+                      onPressed: widget.onDownload,
+                    ),
+                  ),
                 ),
               ),
             if (_ready && _controller != null)
@@ -535,13 +695,22 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
                 left: AppSpacing.sm,
                 right: AppSpacing.sm,
                 bottom: AppSpacing.sm,
-                child: vp.VideoProgressIndicator(
-                  _controller!,
-                  allowScrubbing: true,
-                  colors: vp.VideoProgressColors(
-                    playedColor: tokens.accent,
-                    bufferedColor: tokens.videoBuffered,
-                    backgroundColor: tokens.panelBorder.withValues(alpha: 0.5),
+                child: IgnorePointer(
+                  ignoring: !showControls,
+                  child: AnimatedOpacity(
+                    opacity: showControls ? 1.0 : 0.0,
+                    duration: AppMotion.hover,
+                    child: vp.VideoProgressIndicator(
+                      _controller!,
+                      allowScrubbing: true,
+                      colors: vp.VideoProgressColors(
+                        playedColor: tokens.accent,
+                        bufferedColor: tokens.videoBuffered,
+                        backgroundColor: tokens.panelBorder.withValues(
+                          alpha: 0.5,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -550,4 +719,159 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
       ),
     );
   }
+}
+
+/// Compact inline video control bar with slidable duration scrubber and hide toggle.
+class InlineVideoControlsBar extends StatelessWidget {
+  final bool playing;
+  final VoidCallback onPlayPause;
+  final Duration position;
+  final Duration duration;
+  final ValueChanged<Duration> onSeek;
+  final double volume;
+  final ValueChanged<double> onVolumeChanged;
+  final bool isLooping;
+  final VoidCallback onToggleLoop;
+  final VoidCallback? onDownload;
+  final VoidCallback? onOpenPlayer;
+  final VoidCallback? onHideControls;
+
+  const InlineVideoControlsBar({
+    super.key,
+    required this.playing,
+    required this.onPlayPause,
+    required this.position,
+    required this.duration,
+    required this.onSeek,
+    required this.volume,
+    required this.onVolumeChanged,
+    required this.isLooping,
+    required this.onToggleLoop,
+    this.onDownload,
+    this.onOpenPlayer,
+    this.onHideControls,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final totalMs = duration.inMilliseconds;
+    final clampedPosMs = totalMs > 0
+        ? position.inMilliseconds.clamp(0, totalMs)
+        : 0;
+    final progress = totalMs > 0 ? clampedPosMs / totalMs : 0.0;
+    final muted = volume <= 0;
+    final timeStyle = Theme.of(context).textTheme.labelSmall!.copyWith(
+      color: tokens.textMuted,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.panelElevated.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(AppRadius.control),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xs,
+          vertical: AppSpacing.xxs,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Text(
+                  _formatVideoDuration(Duration(milliseconds: clampedPosMs)),
+                  style: timeStyle,
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: UiSlider(
+                    key: const ValueKey('video-card-seek-slider'),
+                    value: progress.clamp(0.0, 1.0),
+                    onChanged: totalMs > 0
+                        ? (value) => onSeek(
+                            Duration(milliseconds: (value * totalMs).round()),
+                          )
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Text(_formatVideoDuration(duration), style: timeStyle),
+              ],
+            ),
+            Row(
+              children: [
+                UiIconButton(
+                  key: const ValueKey('video-card-play-pause'),
+                  icon: playing ? LucideIcons.pause : LucideIcons.play,
+                  tooltip: playing ? 'Pause video' : 'Play video',
+                  size: UiButtonSize.sm,
+                  onPressed: onPlayPause,
+                ),
+                UiIconButton(
+                  icon: muted ? LucideIcons.volumeX : LucideIcons.volume2,
+                  tooltip: muted ? 'Unmute video' : 'Mute video',
+                  size: UiButtonSize.sm,
+                  onPressed: () => onVolumeChanged(muted ? 100 : 0),
+                ),
+                SizedBox(
+                  width: 72,
+                  child: UiSlider(
+                    value: (volume / 100).clamp(0.0, 1.0),
+                    onChanged: (value) => onVolumeChanged(value * 100),
+                  ),
+                ),
+                const Spacer(),
+                UiIconButton(
+                  key: const ValueKey('video-card-loop-toggle'),
+                  icon: LucideIcons.repeat,
+                  tooltip: isLooping ? 'Disable Loop' : 'Loop Video',
+                  size: UiButtonSize.sm,
+                  selected: isLooping,
+                  onPressed: onToggleLoop,
+                ),
+                if (onDownload != null)
+                  UiIconButton(
+                    icon: LucideIcons.arrowDownToLine,
+                    tooltip: 'Download video',
+                    size: UiButtonSize.sm,
+                    onPressed: onDownload,
+                  ),
+                if (onOpenPlayer != null)
+                  UiIconButton(
+                    icon: LucideIcons.maximize2,
+                    tooltip: 'Open full player',
+                    size: UiButtonSize.sm,
+                    onPressed: onOpenPlayer,
+                  ),
+                if (onHideControls != null)
+                  UiIconButton(
+                    key: const ValueKey('video-card-hide-controls'),
+                    icon: LucideIcons.eyeOff,
+                    tooltip: 'Hide controls',
+                    size: UiButtonSize.sm,
+                    onPressed: onHideControls,
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _formatVideoDuration(Duration duration) {
+  final totalSeconds = duration.inSeconds.clamp(0, 359999);
+  final hours = totalSeconds ~/ 3600;
+  final minutes = (totalSeconds % 3600) ~/ 60;
+  final seconds = totalSeconds % 60;
+  final mm = minutes.toString().padLeft(2, '0');
+  final ss = seconds.toString().padLeft(2, '0');
+  if (hours > 0) {
+    return '$hours:$mm:$ss';
+  }
+  return '$mm:$ss';
 }

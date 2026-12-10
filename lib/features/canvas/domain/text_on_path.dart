@@ -26,6 +26,24 @@ class TextPathGlyphPlacement {
 class TextOnPathLayout {
   const TextOnPathLayout._();
 
+  /// Returns one stable label anchor on the path without rotating the label.
+  static Offset? horizontalAnchor({
+    required Path path,
+    required double position,
+    double normalOffset = 0.0,
+  }) {
+    final metric = _longestMetric(path);
+    if (metric == null || metric.length <= 0) return null;
+    final safePosition = position.isFinite
+        ? position.clamp(0.0, 1.0).toDouble()
+        : 0.5;
+    final tangent = metric.getTangentForOffset(safePosition * metric.length);
+    if (tangent == null) return null;
+    final normal = Offset(-math.sin(tangent.angle), math.cos(tangent.angle));
+    final safeNormalOffset = normalOffset.isFinite ? normalOffset : 0.0;
+    return tangent.position + normal * safeNormalOffset;
+  }
+
   static List<TextPathGlyphPlacement> layout({
     required String text,
     required Path path,
@@ -33,6 +51,7 @@ class TextOnPathLayout {
     List<TextStyle>? glyphStyles,
     TextPathAlignment alignment = TextPathAlignment.start,
     double offset = 0.0,
+    double normalOffset = 0.0,
     bool reversed = false,
   }) {
     final glyphs = text
@@ -81,10 +100,14 @@ class TextOnPathLayout {
       final safeDistance = centerDistance.clamp(0.0, metric.length);
       final tangent = metric.getTangentForOffset(safeDistance);
       if (tangent != null) {
+        final normal = Offset(
+          -math.sin(tangent.angle),
+          math.cos(tangent.angle),
+        );
         result.add(
           TextPathGlyphPlacement(
             glyph: glyphs[index],
-            position: tangent.position,
+            position: tangent.position + normal * normalOffset,
             angle: tangent.angle + (reversed ? math.pi : 0.0),
             width: measurement.width,
             height: measurement.height,

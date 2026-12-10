@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
@@ -28,51 +30,95 @@ class NotesContextPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.appTokens;
     final metadata = parseNoteMarkdownMetadata(note.markdownContent);
     final links = index.backlinksFor(note.id);
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(AppSpacing.xl),
       children: [
-        Text(
-          'Backlinks (${links.length})',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
+        UiSectionHeader(title: 'Backlinks (${links.length})'),
         ...links.map(
-          (item) => ListTile(
-            title: Text(item.title),
+          (item) => AppInteractiveRow(
             onTap: () => onOpen?.call(item),
+            child: Text(item.title, style: TextStyle(color: tokens.text)),
           ),
         ),
-        const Divider(),
-        Text('Tags', style: Theme.of(context).textTheme.titleMedium),
-        Wrap(
-          spacing: 6,
-          children: metadata.tags.map((tag) => Chip(label: Text(tag))).toList(),
+        const AppDivider(
+          padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
         ),
-        const Divider(),
-        Text('Properties', style: Theme.of(context).textTheme.titleMedium),
+        const UiSectionHeader(title: 'Tags'),
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.xs,
+          children: metadata.tags
+              .map((tag) => UiBadge(tag, variant: UiBadgeVariant.secondary))
+              .toList(),
+        ),
+        const AppDivider(
+          padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        ),
+        const UiSectionHeader(title: 'Properties'),
         if (metadata.parseError != null)
           const Text('Malformed YAML frontmatter'),
         if (metadata.yaml is Map)
           ...(metadata.yaml as Map).entries.map(
-            (entry) => ListTile(
-              dense: true,
-              title: Text('${entry.key}'),
-              subtitle: Text(_propertyValue(entry.value)),
+            (entry) => Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.sm,
+                vertical: AppSpacing.xs,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('${entry.key}', style: TextStyle(color: tokens.text)),
+                  Text(
+                    _propertyValue(entry.value),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                  ),
+                ],
+              ),
             ),
           )
         else if (metadata.yaml != null)
-          ListTile(
-            dense: true,
-            title: const Text('Frontmatter'),
-            subtitle: Text(_propertyValue(metadata.yaml)),
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Frontmatter', style: TextStyle(color: tokens.text)),
+                Text(
+                  _propertyValue(metadata.yaml),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                ),
+              ],
+            ),
           ),
-        const Divider(),
-        Text('Outline', style: Theme.of(context).textTheme.titleMedium),
+        const AppDivider(
+          padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        ),
+        const UiSectionHeader(title: 'Outline'),
         ...RegExp(r'^#{1,6}\s+(.+)$', multiLine: true)
             .allMatches(metadata.body)
             .map(
-              (match) => ListTile(dense: true, title: Text(match.group(1)!)),
+              (match) => Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs,
+                ),
+                child: Text(
+                  match.group(1)!,
+                  style: TextStyle(color: tokens.text),
+                ),
+              ),
             ),
       ],
     );

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/data/remote/backend_config.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/home/presentation/widgets/backend_settings_dialog.dart';
@@ -8,6 +10,7 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/features/home/presentation/widgets/collaboration_profile_dialog.dart';
 import 'package:varian/features/home/presentation/widgets/home_library_widgets.dart';
+import 'package:varian/features/onboarding/state/onboarding_provider.dart';
 
 import '../../test_app.dart';
 
@@ -95,9 +98,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     var confirmed = false;
+    const projectName =
+        'Long creative project name that must remain visible in the delete confirmation';
     final project = LocalProjectMetadata(
       id: 'local-delete-fixture',
-      name: 'Local delete fixture',
+      name: projectName,
       createdAt: timestamp,
       updatedAt: timestamp,
     );
@@ -125,7 +130,9 @@ void main() {
     await tester.tap(find.text('Open project delete'));
     await tester.pumpAndSettle();
 
-    expect(find.text('“Local delete fixture”'), findsOneWidget);
+    final projectNameText = find.text('“$projectName”');
+    expect(projectNameText, findsOneWidget);
+    expect(tester.widget<Text>(projectNameText).maxLines, isNull);
     expect(find.byType(DeleteProjectDialog), findsOneWidget);
     expect(confirmed, isFalse);
     expect(tester.takeException(), isNull);
@@ -149,6 +156,89 @@ void main() {
   });
 
   testWidgets(
+    'workspace help resumes onboarding in compact RTL at large text scale',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 480);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await container.read(onboardingProvider.notifier).load();
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: const TextScaler.linear(2)),
+                child: const Directionality(
+                  textDirection: TextDirection.rtl,
+                  child: WorkspaceHelpButton(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('workspace-help-button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        Directionality.of(tester.element(find.byType(WorkspaceHelpButton))),
+        TextDirection.rtl,
+      );
+      expect(
+        MediaQuery.textScalerOf(
+          tester.element(find.byType(WorkspaceHelpButton)),
+        ).scale(14),
+        28,
+      );
+      final quickStart = find.text('Quick start');
+      expect(quickStart, findsOneWidget);
+      final quickStartBounds = tester.getRect(quickStart);
+      expect(quickStartBounds.left, greaterThanOrEqualTo(0));
+      expect(quickStartBounds.right, lessThanOrEqualTo(320));
+      expect(quickStartBounds.top, greaterThanOrEqualTo(0));
+      expect(quickStartBounds.bottom, lessThanOrEqualTo(480));
+
+      final resumeButton = find.byKey(
+        const ValueKey('resume-onboarding-button'),
+      );
+      final menuScrollView = find.byKey(
+        const ValueKey('workspace-help-scroll-view'),
+      );
+      expect(menuScrollView, findsOneWidget);
+      expect(
+        tester.getSize(menuScrollView).height,
+        lessThanOrEqualTo(AppOverlaySize.menuMaxHeight),
+      );
+      await tester.ensureVisible(resumeButton);
+      final resumeBounds = tester.getRect(resumeButton);
+      expect(resumeBounds.left, greaterThanOrEqualTo(0));
+      expect(resumeBounds.right, lessThanOrEqualTo(320));
+      expect(resumeBounds.top, greaterThanOrEqualTo(0));
+      expect(resumeBounds.bottom, lessThanOrEqualTo(480));
+      await tester.tap(resumeButton);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('onboarding-dialog')), findsOneWidget);
+      expect(find.text('Work locally first'), findsOneWidget);
+      expect(container.read(onboardingProvider).shouldShow, isTrue);
+      expect(container.read(onboardingProvider).step, 0);
+      final dialogBounds = tester.getRect(find.byType(UiDialog).last);
+      expect(dialogBounds.left, greaterThanOrEqualTo(0));
+      expect(dialogBounds.right, lessThanOrEqualTo(320));
+      expect(dialogBounds.top, greaterThanOrEqualTo(0));
+      expect(dialogBounds.bottom, lessThanOrEqualTo(480));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'collaboration profile dialog uses local identity and responsive width',
     (tester) async {
       tester.view.physicalSize = const Size(320, 480);
@@ -162,7 +252,10 @@ void main() {
 
       expect(find.text('COLLABORATION PROFILE'), findsOneWidget);
       expect(find.text('Display name'), findsOneWidget);
-      expect(tester.getSize(find.byType(Dialog)).width, lessThanOrEqualTo(320));
+      expect(
+        tester.getSize(find.byType(UiDialog)).width,
+        lessThanOrEqualTo(320),
+      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -204,7 +297,60 @@ void main() {
         labelSmallSize,
       );
     }
-    expect(tester.getSize(find.byType(Dialog)).width, lessThanOrEqualTo(320));
+    expect(tester.getSize(find.byType(UiDialog)).width, lessThanOrEqualTo(320));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('backend connection status wraps the full validation message', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          backendConfigProvider.overrideWith(
+            (ref) => _OfflineBackendConfigNotifier(),
+          ),
+          supabaseClientProvider.overrideWithValue(null),
+        ],
+        child: testApp(const BackendSettingsDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final apiKeyContainer = find.ancestor(
+      of: find.text('API Key'),
+      matching: find.byType(UiTextField),
+    );
+    final apiBaseUrlContainer = find.ancestor(
+      of: find.text('API Base URL'),
+      matching: find.byType(UiTextField),
+    );
+    final apiKey = find.descendant(
+      of: apiKeyContainer,
+      matching: find.byType(EditableText),
+    );
+    final apiBaseUrl = find.descendant(
+      of: apiBaseUrlContainer,
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(apiKey, 'local-fixture-key');
+    await tester.enterText(apiBaseUrl, 'not-an-http-url');
+
+    final testAction = find.text('Test AI API');
+    await tester.ensureVisible(testAction);
+    await tester.tap(testAction);
+    await tester.pumpAndSettle();
+
+    const validationMessage =
+        'AI base URL must be an http(s) URL without credentials, query parameters, or fragments.';
+    final status = find.text(validationMessage);
+    expect(status, findsOneWidget);
+    expect(tester.widget<Text>(status).overflow, isNull);
+    expect(tester.getSize(status).height, greaterThan(20));
     expect(tester.takeException(), isNull);
   });
 }

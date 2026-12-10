@@ -382,7 +382,9 @@ export function resolveAllowedOrigin(
     .split(",")
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
-  if (allowed.length === 0) return "*";
+  // Fail closed: an empty or wildcard allowlist grants no CORS origin.
+  // (Matches link-preview/cors.ts; the gateway still enforces JWT.)
+  if (allowed.length === 0 || allowed.includes("*")) return null;
   if (origin !== null && allowed.includes(origin)) return origin;
   return null;
 }

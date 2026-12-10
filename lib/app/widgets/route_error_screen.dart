@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -25,39 +26,59 @@ class RouteErrorScreen extends StatelessWidget {
         child: Center(
           child: SingleChildScrollView(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: UiSurface(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.link_off_outlined,
-                      size: 40,
-                      color: context.appTokens.warning,
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    ExcludeSemantics(
-                      child: Text(
-                        copy.routeErrorTitle,
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: AppStaggeredEntrance(
+                child: UiSurface(
+                  padding: const EdgeInsets.all(AppSpacing.xl),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: context.appTokens.warning.withValues(
+                            alpha: 0.12,
+                          ),
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          LucideIcons.link,
+                          size: 22,
+                          color: context.appTokens.warning,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      ExcludeSemantics(
+                        child: Text(
+                          copy.routeErrorTitle,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        copy.routeErrorDescription,
                         textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.titleLarge,
+                        style: AppTypography.body(
+                          context,
+                          color: context.appTokens.textMuted,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      copy.routeErrorDescription,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: context.appTokens.textMuted,
+                      const AppDivider(
+                        variant: AppDividerVariant.small,
+                        alignment: Alignment.center,
+                        padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
                       ),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    UiButton(
-                      onPressed: () => context.go('/'),
-                      prefix: const Icon(Icons.home_outlined),
-                      child: Text(copy.routeErrorHomeAction),
-                    ),
-                  ],
+                      UiButton(
+                        onPressed: () => context.go('/'),
+                        prefix: const Icon(LucideIcons.house),
+                        child: Text(copy.routeErrorHomeAction),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

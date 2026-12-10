@@ -88,7 +88,7 @@ class BackendConfig {
     this.supabaseAnonKey = SupabaseAppConfig.publishableKey,
     this.openAiApiKey = '',
     this.openAiBaseUrl = 'https://api.openai.com/v1',
-    this.openAiModel = 'gpt-4o-mini',
+    this.openAiModel = 'gpt-6.2-sol',
     this.openAiImageModel = 'gpt-image-2',
     this.imageApiMode = ImageApiMode.auto,
     this.imageEditApiMode = ImageEditApiMode.auto,
@@ -219,6 +219,22 @@ class BackendConfig {
     return uri.replace(host: '127.0.0.1').toString();
   }
 
+  static String normalizeApiKey(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed
+        .replaceFirst(RegExp(r'^bearer\s+', caseSensitive: false), '')
+        .trim();
+  }
+
+  static bool usesReasoningTokenParameters(String model) {
+    final normalized = model.trim().toLowerCase();
+    final tail = normalized.contains('/')
+        ? normalized.substring(normalized.lastIndexOf('/') + 1)
+        : normalized;
+    return RegExp(r'^(?:gpt-[56]|o[134])(?:[.\-\[]|$)').hasMatch(tail);
+  }
+
   static String normalizeOpenAiBaseUrl(String value) {
     final raw = value.trim();
     if (raw.isEmpty) {
@@ -246,6 +262,13 @@ class BackendConfig {
     }
 
     var path = uri.path.replaceFirst(RegExp(r'/+$'), '');
+    path = path.replaceFirst(
+      RegExp(
+        r'/(?:chat/completions|responses|models|images/generations|images/edits)$',
+        caseSensitive: false,
+      ),
+      '',
+    );
     if (path.isEmpty) path = '/v1';
     return uri.replace(path: path).toString().replaceFirst(RegExp(r'/+$'), '');
   }
@@ -274,7 +297,7 @@ class BackendConfig {
 
   BackendConfig normalized() => copyWith(
     openAiBaseUrl: normalizeOpenAiBaseUrl(openAiBaseUrl),
-    openAiApiKey: openAiApiKey.trim(),
+    openAiApiKey: normalizeApiKey(openAiApiKey),
     openAiModel: openAiModel.trim(),
     openAiImageModel: openAiImageModel.trim().isEmpty
         ? 'gpt-image-2'
@@ -355,11 +378,11 @@ class BackendConfig {
     );
   }
 
-  /// Test an OpenAI-compatible endpoint and the configured chat model.
-  Future<List<String>> discoverImageModels([
-    http.Client? injectedClient,
-  ]) async {
-    if (openAiApiKey.trim().isEmpty) return const [];
+  /// Discover advertised chat/reasoning models from an OpenAI-compatible
+  /// `/models` endpoint.
+  Future<List<String>> discoverChatModels([http.Client? injectedClient]) async {
+    final apiKey = normalizeApiKey(openAiApiKey);
+    if (apiKey.isEmpty) return const [];
 
     final client = injectedClient ?? http.Client();
     try {
@@ -367,7 +390,53 @@ class BackendConfig {
       final response = await client
           .get(
             Uri.parse('$baseUrl/models'),
-            headers: {'Authorization': 'Bearer ${openAiApiKey.trim()}'},
+            headers: {'Authorization': 'Bearer $apiKey'},
+          )
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return const [];
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map || decoded['data'] is! List) return const [];
+
+      final models = <String>[];
+      for (final item in decoded['data'] as List) {
+        if (item is! Map) continue;
+        final id = item['id']?.toString().trim();
+        if (id == null || id.isEmpty) continue;
+        final lower = id.toLowerCase();
+        if (_looksLikeImageModel(id) ||
+            lower.contains('embedding') ||
+            lower.contains('whisper') ||
+            lower.contains('tts') ||
+            lower.contains('moderation') ||
+            lower.contains('audio-')) {
+          continue;
+        }
+        models.add(id);
+      }
+      return models.toSet().toList()..sort();
+    } catch (_) {
+      return const [];
+    } finally {
+      if (injectedClient == null) client.close();
+    }
+  }
+
+  /// Test an OpenAI-compatible endpoint and the configured chat model.
+  Future<List<String>> discoverImageModels([
+    http.Client? injectedClient,
+  ]) async {
+    final apiKey = normalizeApiKey(openAiApiKey);
+    if (apiKey.isEmpty) return const [];
+
+    final client = injectedClient ?? http.Client();
+    try {
+      final baseUrl = _requestBaseUrl();
+      final response = await client
+          .get(
+            Uri.parse('$baseUrl/models'),
+            headers: {'Authorization': 'Bearer $apiKey'},
           )
           .timeout(const Duration(seconds: 10));
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -414,8 +483,11 @@ class BackendConfig {
         id.contains('midjourney');
   }
 
-  Future<(bool, String?)> testOpenAiConnection() async {
-    if (openAiApiKey.trim().isEmpty) {
+  Future<(bool, String?)> testOpenAiConnection([
+    http.Client? injectedClient,
+  ]) async {
+    final apiKey = normalizeApiKey(openAiApiKey);
+    if (apiKey.isEmpty) {
       return (false, 'OpenAI API Key is empty.');
     }
 
@@ -426,10 +498,10 @@ class BackendConfig {
       return (false, error.message);
     }
 
-    final client = http.Client();
+    final client = injectedClient ?? http.Client();
     try {
       final headers = {
-        'Authorization': 'Bearer ${openAiApiKey.trim()}',
+        'Authorization': 'Bearer $apiKey',
         'Content-Type': 'application/json',
       };
       final modelsResponse = await client
@@ -439,25 +511,63 @@ class BackendConfig {
       if (modelsResponse.statusCode >= 200 && modelsResponse.statusCode < 300) {
         return (true, null);
       }
-
+      if (modelsResponse.statusCode == 401) {
+        return (
+          false,
+          'AI provider rejected the API key (HTTP 401). Check the key in backend settings.',
+        );
+      }
       // Some local providers do not implement /models. Verify the configured
-      // model through the smallest chat request instead.
-      final chatResponse = await client
-          .post(
-            Uri.parse('$baseUrl/chat/completions'),
-            headers: headers,
-            body: jsonEncode({
-              'model': openAiModel.trim(),
-              'messages': [
-                {'role': 'user', 'content': 'ping'},
-              ],
-              'max_tokens': 1,
-            }),
-          )
-          .timeout(const Duration(seconds: 10));
+      // model through a minimal chat request instead.
+      final model = openAiModel.trim();
+      final preferCompletionTokens = usesReasoningTokenParameters(model);
+      Future<http.Response> sendProbe({required bool useCompletionTokens}) =>
+          client
+              .post(
+                Uri.parse('$baseUrl/chat/completions'),
+                headers: headers,
+                body: jsonEncode({
+                  'model': model,
+                  'messages': [
+                    {'role': 'user', 'content': 'ping'},
+                  ],
+                  if (useCompletionTokens)
+                    'max_completion_tokens': 16
+                  else
+                    'max_tokens': 16,
+                }),
+              )
+              .timeout(const Duration(seconds: 10));
+
+      var chatResponse = await sendProbe(
+        useCompletionTokens: preferCompletionTokens,
+      );
+      if (chatResponse.statusCode == 400) {
+        final lowerBody = chatResponse.body.toLowerCase();
+        if (!preferCompletionTokens &&
+            lowerBody.contains('max_completion_tokens')) {
+          chatResponse = await sendProbe(useCompletionTokens: true);
+        } else if (preferCompletionTokens &&
+            lowerBody.contains('max_completion_tokens') &&
+            lowerBody.contains('unsupported')) {
+          chatResponse = await sendProbe(useCompletionTokens: false);
+        }
+      }
 
       if (chatResponse.statusCode >= 200 && chatResponse.statusCode < 300) {
         return (true, null);
+      }
+      if (chatResponse.statusCode == 401) {
+        return (
+          false,
+          'AI provider rejected the API key (HTTP 401). Check the key in backend settings.',
+        );
+      }
+      if (chatResponse.statusCode == 403) {
+        return (
+          false,
+          'AI provider denied access (HTTP 403). Check key permissions and model access.',
+        );
       }
 
       final detail = chatResponse.body.trim().isEmpty
@@ -482,7 +592,7 @@ class BackendConfig {
         'AI endpoint connection failed. Verify the URL and server.',
       );
     } finally {
-      client.close();
+      if (injectedClient == null) client.close();
     }
   }
 }
@@ -515,6 +625,38 @@ Future<void> clearAccountScopedBackendConfig({
     }
     await prefs.remove('cfg_user_name');
     await prefs.remove('cfg_user_name_owner');
+    // Provider secrets are account-scoped on native: the entries below
+    // mirror the keys written by _saveConfigUnlocked. On web there is no
+    // secure storage persistence (session variables cleared by
+    // clearWebBackendConfigSession), so this is a no-op there.
+    if (!kIsWeb) {
+      const secureStorage = FlutterSecureStorage();
+      for (final key in const [
+        'openai_api_key',
+        'video_api_key',
+        'video_bridge_token',
+        'wan_hf_token',
+        'three_d_api_key',
+      ]) {
+        try {
+          await secureStorage.delete(key: key);
+        } catch (_) {
+          // Best effort: a broken platform channel must not block the
+          // rest of account cleanup.
+        }
+      }
+    }
+    // Legacy plaintext copies of the same secrets, removed on load in
+    // current builds but cleared here for older installs.
+    for (final legacyKey in const [
+      'cfg_openai_key',
+      'cfg_video_key',
+      'cfg_video_bridge_token',
+      'cfg_wan_hf_token',
+      'cfg_three_d_api_key',
+    ]) {
+      await prefs.remove(legacyKey);
+    }
   });
 }
 
@@ -614,6 +756,20 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
         : savedUserOwner == currentAccountId
         ? savedUserName
         : 'Architect';
+    const defaultOpenAiBaseUrl = 'https://api.openai.com/v1';
+    final savedOpenAiBaseUrl =
+        prefs.getString('cfg_openai_base') ?? defaultOpenAiBaseUrl;
+    final savedOpenAiModel = prefs.getString('cfg_openai_model');
+    final usesDefaultOpenAiEndpoint =
+        savedOpenAiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '') ==
+        defaultOpenAiBaseUrl;
+    final openAiModel =
+        savedOpenAiModel == null ||
+            savedOpenAiModel.trim().isEmpty ||
+            (usesDefaultOpenAiEndpoint &&
+                savedOpenAiModel.trim() == 'gpt-4o-mini')
+        ? 'gpt-6.2-sol'
+        : savedOpenAiModel;
     final loaded = BackendConfig(
       supabaseUrl: savedSupabaseUrl.trim().isEmpty
           ? SupabaseAppConfig.url
@@ -622,9 +778,8 @@ class BackendConfigNotifier extends StateNotifier<BackendConfig> {
           ? SupabaseAppConfig.publishableKey
           : savedSupabaseKey,
       openAiApiKey: openAiApiKey,
-      openAiBaseUrl:
-          prefs.getString('cfg_openai_base') ?? 'https://api.openai.com/v1',
-      openAiModel: prefs.getString('cfg_openai_model') ?? 'gpt-4o-mini',
+      openAiBaseUrl: savedOpenAiBaseUrl,
+      openAiModel: openAiModel,
       openAiImageModel:
           prefs.getString('cfg_openai_image_model') ?? 'gpt-image-2',
       imageApiMode: BackendConfig.parseImageApiMode(

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 import '../../../app/responsive.dart';
@@ -69,7 +70,6 @@ class _ProjectTemplateSaveDialogState extends State<ProjectTemplateSaveDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.appTokens;
     return UiDialog(
       semanticsLabel: 'Save selection as template',
       constraints: AppResponsive.dialogConstraints(
@@ -85,13 +85,16 @@ class _ProjectTemplateSaveDialogState extends State<ProjectTemplateSaveDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('SAVE SELECTION AS TEMPLATE', style: style.titleTextStyle),
+              const AppDialogHeader(
+                title: 'SAVE SELECTION AS TEMPLATE',
+                icon: LucideIcons.bookmark,
+              ),
               const SizedBox(height: AppSpacing.sm),
               Text(
                 'Selection, hierarchy, and connector relationships are stored with fresh IDs on insertion.',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+                style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                  color: context.appTokens.textMuted,
+                ),
               ),
               const SizedBox(height: AppSpacing.lg),
               UiTextField(
@@ -139,7 +142,7 @@ class _ProjectTemplateSaveDialogState extends State<ProjectTemplateSaveDialog> {
                     onPressed: _nameController.text.trim().isEmpty
                         ? null
                         : () => _save(dialogContext),
-                    prefix: const Icon(Icons.save_outlined, size: 16),
+                    prefix: const Icon(LucideIcons.save, size: 16),
                     child: const Text('Save template'),
                   ),
                 ],
@@ -216,10 +219,7 @@ class SavedProjectTemplatePickerDialog extends StatelessWidget {
                             Navigator.of(dialogContext).pop(template),
                         child: Row(
                           children: [
-                            const Icon(
-                              Icons.dashboard_customize_outlined,
-                              size: 18,
-                            ),
+                            const Icon(LucideIcons.layoutGrid, size: 18),
                             const SizedBox(
                               width: AppSpacing.sm + AppSpacing.xxs,
                             ),

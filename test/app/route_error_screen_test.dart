@@ -17,6 +17,7 @@ import 'package:varian/domain/models/document.dart';
 import 'package:varian/features/canvas/presentation/secure_share_screen.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/home/presentation/home_screen.dart';
+import 'package:varian/features/landing/presentation/landing_screen.dart';
 
 void main() {
   testWidgets('unmatched route has a safe compact error and home recovery', (
@@ -250,6 +251,38 @@ void main() {
         );
         expectOneWindowFrame();
         expect(tester.takeException(), isNull);
+
+        // Notes run in 100% local-only mode (notesLocalOnlyModeProvider
+        // defaults true, commit 8691a42c): _canAccessNotesRoutes grants
+        // access without a session, so these routes render directly
+        // instead of redirecting to /auth. Verify each notes route is
+        // reachable unauthenticated, contains no auth gate, and keeps
+        // exactly one window frame.
+        const localNotesRoutes = <String>[
+          '/notes/canvas?projectId=local-notes',
+          '/notes/canvas/local-board?projectId=local-notes',
+          '/notes/templates?projectId=local-notes',
+          '/notes/trash',
+          '/notes/graph',
+          '/notes',
+          '/notes/local-note?anchor=heading-one',
+        ];
+        for (final route in localNotesRoutes) {
+          router.go(route);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pumpAndSettle();
+          final pathOnly = Uri.parse(route).path;
+          expect(
+            router.routeInformationProvider.value.uri.path,
+            pathOnly,
+            reason: 'Local-only notes route $route should not redirect.',
+          );
+          expect(find.text(copy.authSignInTitle), findsNothing);
+          expect(tester.takeException(), isNull);
+          expectOneWindowFrame();
+        }
+
         router.go('/join?roomId=123456');
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
@@ -359,7 +392,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         expect(find.byType(RouteErrorScreen), findsNothing);
+        // The apex root now opens the guest canvas directly; the landing
+        // serves on the plus host (and at /plus on this host).
         expect(find.byType(CanvasScreen), findsOneWidget);
+        expect(find.byType(LandingScreen), findsNothing);
         expect(find.byType(HomeScreen), findsNothing);
         expect(router.routeInformationProvider.value.uri.path, '/');
         expect(tester.takeException(), isNull);

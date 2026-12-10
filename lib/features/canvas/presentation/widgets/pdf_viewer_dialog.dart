@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -60,16 +61,18 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
     final tokens = _isDarkTheme ? AppTokens.dark : AppTokens.light;
     return Theme(
       data: AppTheme.materialThemeFor(tokens),
-      child: Dialog.fullscreen(
+      child: Scaffold(
         backgroundColor: tokens.canvas,
-        child: Column(
-          children: [
-            _buildHeader(context, tokens),
-            Divider(height: AppBorder.thin, color: tokens.panelBorder),
-            Expanded(child: _buildBody(context, tokens)),
-            Divider(height: AppBorder.thin, color: tokens.panelBorder),
-            _buildBottomToolbar(context, tokens),
-          ],
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildHeader(context, tokens),
+              Divider(height: AppBorder.thin, color: tokens.panelBorder),
+              Expanded(child: _buildBody(context, tokens)),
+              Divider(height: AppBorder.thin, color: tokens.panelBorder),
+              _buildBottomToolbar(context, tokens),
+            ],
+          ),
         ),
       ),
     );
@@ -122,19 +125,27 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            widget.payload.fileName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
+          Tooltip(
+            message: widget.payload.fileName,
+            child: Text(
+              widget.payload.fileName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w700),
+            ),
           ),
-          Text(
-            '${widget.payload.fileSizeText} • PDF Viewer',
-            style: Theme.of(
-              context,
-            ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+          Tooltip(
+            message: '${widget.payload.fileSizeText} • PDF Viewer',
+            child: Text(
+              '${widget.payload.fileSizeText} • PDF Viewer',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+            ),
           ),
         ],
       ),
@@ -144,9 +155,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
         tooltip: _isSinglePageMode
             ? 'Switch to Continuous Scroll'
             : 'Switch to Single Page Mode',
-        icon: _isSinglePageMode
-            ? Icons.auto_stories_outlined
-            : Icons.view_day_outlined,
+        icon: _isSinglePageMode ? LucideIcons.book : LucideIcons.squareDashed,
         tokens: tokens,
         onPressed: () {
           setState(() => _isSinglePageMode = !_isSinglePageMode);
@@ -157,7 +166,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
       ),
       _iconAction(
         tooltip: 'Open in External Application',
-        icon: Icons.open_in_new,
+        icon: LucideIcons.externalLink,
         tokens: tokens,
         onPressed: _openExternal,
       ),
@@ -165,15 +174,13 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
         tooltip: _isDarkTheme
             ? 'Switch to Light Theme'
             : 'Switch to Dark Theme',
-        icon: _isDarkTheme
-            ? Icons.light_mode_outlined
-            : Icons.dark_mode_outlined,
+        icon: _isDarkTheme ? LucideIcons.sun : LucideIcons.moon,
         tokens: tokens,
         onPressed: () => setState(() => _isDarkTheme = !_isDarkTheme),
       ),
       _iconAction(
         tooltip: 'Close',
-        icon: Icons.close,
+        icon: LucideIcons.x,
         tokens: tokens,
         onPressed: () => Navigator.of(context).pop(),
       ),
@@ -235,19 +242,24 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.xl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline, color: tokens.danger, size: 40),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
-              ),
-            ],
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(LucideIcons.circleAlert, color: tokens.danger, size: 40),
+                const SizedBox(height: AppSpacing.md),
+                Tooltip(
+                  message: _errorMessage!,
+                  child: Text(
+                    _errorMessage!,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -268,11 +280,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.picture_as_pdf_outlined,
-            color: tokens.textMuted,
-            size: 48,
-          ),
+          Icon(LucideIcons.fileText, color: tokens.textMuted, size: 48),
           const SizedBox(height: AppSpacing.md),
           Text(
             'No PDF source data found.',
@@ -314,7 +322,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.picture_as_pdf_outlined, color: tokens.danger, size: 48),
+            Icon(LucideIcons.fileText, color: tokens.danger, size: 48),
             const SizedBox(height: AppSpacing.md),
             Text(
               'Failed to render PDF in-app.',
@@ -324,19 +332,22 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
               ),
             ),
             const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
-            Text(
-              'Error: $error',
-              textAlign: TextAlign.center,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(
-                context,
-              ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+            Tooltip(
+              message: 'Error: $error',
+              child: Text(
+                'Error: $error',
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+              ),
             ),
             const SizedBox(height: AppSpacing.lg),
             _textAction(
               label: 'Open in System App / Browser',
-              icon: Icons.open_in_new,
+              icon: LucideIcons.externalLink,
               onPressed: _openExternal,
               tokens: tokens,
             ),
@@ -352,7 +363,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
       children: [
         _iconAction(
           tooltip: 'Previous Page',
-          icon: Icons.navigate_before,
+          icon: LucideIcons.chevronLeft,
           tokens: tokens,
           onPressed: _currentPage > 1
               ? () {
@@ -373,7 +384,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
         ),
         _iconAction(
           tooltip: 'Next Page',
-          icon: Icons.navigate_next,
+          icon: LucideIcons.chevronRight,
           tokens: tokens,
           onPressed: _currentPage < _pageCount
               ? () {
@@ -395,7 +406,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
       children: [
         _iconAction(
           tooltip: 'Zoom Out',
-          icon: Icons.zoom_out,
+          icon: LucideIcons.zoomOut,
           tokens: tokens,
           onPressed: () {
             setState(() => _zoomLevel = (_zoomLevel / 1.25).clamp(0.5, 4.0));
@@ -413,7 +424,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
         ),
         _iconAction(
           tooltip: 'Zoom In',
-          icon: Icons.zoom_in,
+          icon: LucideIcons.zoomIn,
           tokens: tokens,
           onPressed: () {
             setState(() => _zoomLevel = (_zoomLevel * 1.25).clamp(0.5, 4.0));
@@ -422,7 +433,7 @@ class _PdfViewerDialogState extends State<PdfViewerDialog> {
         ),
         _textAction(
           label: 'Reset',
-          icon: Icons.fit_screen,
+          icon: LucideIcons.focus,
           tokens: tokens,
           onPressed: () {
             setState(() {

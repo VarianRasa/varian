@@ -1,4 +1,8 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
+import 'package:varian/app/responsive.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/note_markdown_properties.dart';
 
@@ -43,17 +47,17 @@ class _NotesPropertiesPanelState extends State<NotesPropertiesPanel> {
               ),
             ),
             if (!malformed)
-              IconButton(
+              UiIconButton(
                 key: const ValueKey('notes-property-add'),
                 tooltip: 'Add property',
                 onPressed: _addProperty,
-                icon: const Icon(Icons.add),
+                icon: shadcn.LucideIcons.plus,
               ),
           ],
         ),
         if (malformed)
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
             child: Text(
               'Malformed YAML frontmatter. Fix it in Markdown source before editing Properties.',
               key: ValueKey('notes-properties-malformed'),
@@ -61,7 +65,7 @@ class _NotesPropertiesPanelState extends State<NotesPropertiesPanel> {
           )
         else if (properties.isEmpty)
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
             child: Text('No Properties yet.'),
           )
         else
@@ -69,28 +73,54 @@ class _NotesPropertiesPanelState extends State<NotesPropertiesPanel> {
             child: ListView(
               children: [
                 for (final entry in properties.entries)
-                  ListTile(
+                  Padding(
                     key: ValueKey('notes-property-${entry.key}'),
-                    dense: true,
-                    title: Text('${entry.key}'),
-                    subtitle: Text(_displayValue(entry.value)),
-                    trailing: Wrap(
-                      spacing: 0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs,
+                    ),
+                    child: Row(
                       children: [
-                        IconButton(
-                          key: ValueKey('notes-property-edit-${entry.key}'),
-                          tooltip: 'Edit ${entry.key}',
-                          onPressed: () => _editProperty(
-                            key: '${entry.key}',
-                            value: entry.value,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${entry.key}',
+                                style: TextStyle(color: context.appTokens.text),
+                              ),
+                              Text(
+                                _displayValue(entry.value),
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: context.appTokens.textMuted,
+                                    ),
+                              ),
+                            ],
                           ),
-                          icon: const Icon(Icons.edit_outlined),
                         ),
-                        IconButton(
-                          key: ValueKey('notes-property-remove-${entry.key}'),
-                          tooltip: 'Remove ${entry.key}',
-                          onPressed: () => _removeProperty('${entry.key}'),
-                          icon: const Icon(Icons.close),
+                        Wrap(
+                          spacing: 0,
+                          children: [
+                            UiIconButton(
+                              key: ValueKey('notes-property-edit-${entry.key}'),
+                              tooltip: 'Edit ${entry.key}',
+                              onPressed: () => _editProperty(
+                                key: '${entry.key}',
+                                value: entry.value,
+                              ),
+                              icon: shadcn.LucideIcons.pencil,
+                            ),
+                            UiIconButton(
+                              key: ValueKey(
+                                'notes-property-remove-${entry.key}',
+                              ),
+                              tooltip: 'Remove ${entry.key}',
+                              onPressed: () => _removeProperty('${entry.key}'),
+                              icon: shadcn.LucideIcons.x,
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -100,7 +130,7 @@ class _NotesPropertiesPanelState extends State<NotesPropertiesPanel> {
           ),
         if (_message != null)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.only(top: AppSpacing.md),
             child: Text(
               _message!,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -116,7 +146,7 @@ class _NotesPropertiesPanelState extends State<NotesPropertiesPanel> {
     final metadata = parseNoteMarkdownMetadata(_markdown);
     if (metadata.parseError != null) return;
     final properties = metadata.yaml is Map ? metadata.yaml as Map : const {};
-    final draft = await showDialog<_PropertyDraft>(
+    final draft = await showUiDialog<_PropertyDraft>(
       context: context,
       builder: (context) => _PropertyEditorDialog(
         keyName: key,
@@ -206,65 +236,77 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.keyName == null ? 'Add property' : 'Edit property'),
-    content: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const ValueKey('note-property-key-input'),
-            controller: _keyController,
-            enabled: widget.keyName == null,
-            autofocus: widget.keyName == null,
-            decoration: const InputDecoration(labelText: 'Name'),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<NotePropertyType>(
-            key: const ValueKey('note-property-type-input'),
-            initialValue: _type,
-            decoration: const InputDecoration(labelText: 'Type'),
-            items: [
-              for (final type in NotePropertyType.values)
-                DropdownMenuItem(value: type, child: Text(_typeLabel(type))),
-            ],
-            onChanged: (type) {
-              if (type != null) setState(() => _type = type);
-            },
-          ),
-          if (_type == NotePropertyType.checkbox)
-            SwitchListTile(
-              key: const ValueKey('note-property-checkbox-input'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Value'),
-              value: _checkboxValue,
-              onChanged: (value) => setState(() => _checkboxValue = value),
-            )
-          else
-            TextField(
-              key: const ValueKey('note-property-value-input'),
-              controller: _valueController,
-              keyboardType: _type == NotePropertyType.number
-                  ? const TextInputType.numberWithOptions(
-                      decimal: true,
-                      signed: true,
-                    )
-                  : TextInputType.multiline,
-              minLines:
-                  _type == NotePropertyType.list ||
-                      _type == NotePropertyType.tags ||
-                      _type == NotePropertyType.aliases
-                  ? 3
-                  : 1,
-              maxLines:
-                  _type == NotePropertyType.list ||
-                      _type == NotePropertyType.tags ||
-                      _type == NotePropertyType.aliases
-                  ? 6
-                  : 3,
-              decoration: InputDecoration(
-                labelText: _type == NotePropertyType.dateTime
+  Widget build(BuildContext context) {
+    final heading = widget.keyName == null ? 'Add property' : 'Edit property';
+    return UiDialog(
+      semanticsLabel: heading,
+      constraints: AppResponsive.dialogConstraints(context, maxWidth: 440),
+      builder: (context, _) => SingleChildScrollView(
+        padding: AppResponsive.dialogPadding(context),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AppDialogHeader(
+              title: heading,
+              icon: shadcn.LucideIcons.slidersHorizontal,
+              onClose: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              key: const ValueKey('note-property-key-input'),
+              controller: _keyController,
+              enabled: widget.keyName == null,
+              autofocus: widget.keyName == null,
+              label: 'Name',
+            ),
+            const SizedBox(height: AppSpacing.md),
+            UiSelect<NotePropertyType>(
+              key: const ValueKey('note-property-type-input'),
+              label: 'Type',
+              value: _type,
+              items: {
+                for (final type in NotePropertyType.values)
+                  _typeLabel(type): type,
+              },
+              onChanged: (type) {
+                if (type != null) setState(() => _type = type);
+              },
+            ),
+            if (_type == NotePropertyType.checkbox)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                child: UiSwitch(
+                  key: const ValueKey('note-property-checkbox-input'),
+                  value: _checkboxValue,
+                  onChange: (value) => setState(() => _checkboxValue = value),
+                  label: const Text('Value'),
+                ),
+              )
+            else ...[
+              const SizedBox(height: AppSpacing.md),
+              UiTextField(
+                key: const ValueKey('note-property-value-input'),
+                controller: _valueController,
+                keyboardType: _type == NotePropertyType.number
+                    ? const TextInputType.numberWithOptions(
+                        decimal: true,
+                        signed: true,
+                      )
+                    : TextInputType.multiline,
+                minLines:
+                    _type == NotePropertyType.list ||
+                        _type == NotePropertyType.tags ||
+                        _type == NotePropertyType.aliases
+                    ? 3
+                    : 1,
+                maxLines:
+                    _type == NotePropertyType.list ||
+                        _type == NotePropertyType.tags ||
+                        _type == NotePropertyType.aliases
+                    ? 6
+                    : 3,
+                label: _type == NotePropertyType.dateTime
                     ? 'ISO date-time'
                     : _type == NotePropertyType.list ||
                           _type == NotePropertyType.tags ||
@@ -272,30 +314,40 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
                     ? 'One value per line'
                     : 'Value',
               ),
-            ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              UiAlert(
+                title: _error!,
+                icon: shadcn.LucideIcons.circleAlert,
+                variant: UiAlertVariant.destructive,
+                liveRegion: true,
               ),
+            ],
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
             ),
-        ],
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              children: [
+                UiButton(
+                  variant: UiButtonVariant.ghost,
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
+                ),
+                UiButton(
+                  key: const ValueKey('note-property-save'),
+                  onPressed: _save,
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        key: const ValueKey('note-property-save'),
-        onPressed: _save,
-        child: const Text('Save'),
-      ),
-    ],
-  );
+    );
+  }
 
   void _save() {
     final key = _keyController.text;

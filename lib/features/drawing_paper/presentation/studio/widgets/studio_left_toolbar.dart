@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/theme.dart';
@@ -21,7 +22,7 @@ class StudioLeftToolbar extends ConsumerWidget {
     return Container(
       width: 52,
       decoration: BoxDecoration(
-        color: tokens.panel,
+        color: tokens.canvas,
         border: Border(
           right: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
@@ -30,31 +31,31 @@ class StudioLeftToolbar extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
         children: [
           _ToolButton(
-            icon: Icons.pan_tool_outlined,
+            icon: shadcn.LucideIcons.hand,
             label: 'Hand / Pan Paper (H / Space)',
             isActive: state.activeTool == StudioTool.hand,
             onTap: () => notifier.setTool(StudioTool.hand),
           ),
           _ToolButton(
-            icon: Icons.draw_outlined,
+            icon: shadcn.LucideIcons.pen,
             label: 'Pen & Brushes (B)',
             isActive: state.activeTool == StudioTool.brush,
             onTap: () => notifier.setTool(StudioTool.brush),
           ),
           _ToolButton(
-            icon: Icons.auto_fix_normal_outlined,
+            icon: shadcn.LucideIcons.wandSparkles,
             label: 'Eraser (E)',
             isActive: state.activeTool == StudioTool.eraser,
             onTap: () => notifier.setTool(StudioTool.eraser),
           ),
           _ToolButton(
-            icon: Icons.format_color_fill_outlined,
+            icon: shadcn.LucideIcons.brush,
             label: 'Bucket Fill',
             isActive: state.activeTool == StudioTool.bucketFill,
             onTap: () => notifier.setTool(StudioTool.bucketFill),
           ),
           _ToolButton(
-            icon: Icons.blur_on_outlined,
+            icon: shadcn.LucideIcons.grid3x3,
             label: 'Smudge & Blend',
             isActive: state.activeTool == StudioTool.smudge,
             onTap: () => notifier.setTool(StudioTool.smudge),
@@ -65,25 +66,25 @@ class StudioLeftToolbar extends ConsumerWidget {
             thickness: AppBorder.thin,
           ),
           _ToolButton(
-            icon: Icons.crop_free,
+            icon: shadcn.LucideIcons.scan,
             label: 'Lasso / Pixel Selection',
             isActive: state.activeTool == StudioTool.selection,
             onTap: () => notifier.setTool(StudioTool.selection),
           ),
           _ToolButton(
-            icon: Icons.near_me_outlined,
+            icon: shadcn.LucideIcons.navigation,
             label: 'Select Items (V): move, resize, rotate, copy, delete',
             isActive: state.activeTool == StudioTool.itemSelection,
             onTap: () => notifier.setTool(StudioTool.itemSelection),
           ),
           _ToolButton(
-            icon: Icons.transform_outlined,
+            icon: shadcn.LucideIcons.crop,
             label: 'Transform & Warp',
             isActive: state.activeTool == StudioTool.transform,
             onTap: () => notifier.setTool(StudioTool.transform),
           ),
           _ToolButton(
-            icon: Icons.straighten_outlined,
+            icon: shadcn.LucideIcons.slidersHorizontal,
             label: 'Rulers & Guides',
             isActive: state.activeTool == StudioTool.ruler,
             onTap: () => notifier.setTool(StudioTool.ruler),
@@ -94,31 +95,31 @@ class StudioLeftToolbar extends ConsumerWidget {
             thickness: AppBorder.thin,
           ),
           _ToolButton(
-            icon: Icons.dashboard_outlined,
+            icon: shadcn.LucideIcons.layoutGrid,
             label: 'Manga Comic Panels',
             isActive: state.activeTool == StudioTool.mangaPanel,
             onTap: () => notifier.setTool(StudioTool.mangaPanel),
           ),
           _ToolButton(
-            icon: Icons.chat_bubble_outline,
+            icon: shadcn.LucideIcons.messageSquare,
             label: 'Speech Balloons',
             isActive: state.activeTool == StudioTool.speechBalloon,
             onTap: () => notifier.setTool(StudioTool.speechBalloon),
           ),
           _ToolButton(
-            icon: Icons.title,
+            icon: shadcn.LucideIcons.type,
             label: 'Text Object (T)',
             isActive: state.activeTool == StudioTool.text,
             onTap: () => notifier.setTool(StudioTool.text),
           ),
           _ToolButton(
-            icon: Icons.category_outlined,
+            icon: shadcn.LucideIcons.layoutGrid,
             label: 'Shapes (Line/Rect/Ellipse/Polygon)',
             isActive: state.activeTool == StudioTool.shapes,
             onTap: () => notifier.setTool(StudioTool.shapes),
           ),
           _ToolButton(
-            icon: Icons.colorize_outlined,
+            icon: shadcn.LucideIcons.pipette,
             label: 'Eyedropper',
             isActive: state.activeTool == StudioTool.eyedropper,
             onTap: () => notifier.setTool(StudioTool.eyedropper),

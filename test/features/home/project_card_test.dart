@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/features/home/presentation/widgets/project_card.dart';
 
@@ -39,10 +40,10 @@ void main() {
     );
 
     expect(
-      find.byWidgetPredicate((widget) => widget is PopupMenuButton),
+      find.byWidgetPredicate((widget) => widget is UiMenuButton),
       findsOneWidget,
     );
-    await tester.tap(find.bySemanticsLabel('Project actions'));
+    await tester.tap(find.byTooltip('Project actions'));
     await tester.pumpAndSettle();
 
     expect(find.text('Rename'), findsOneWidget);
@@ -73,7 +74,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.bySemanticsLabel('Project actions'));
+    await tester.tap(find.byTooltip('Project actions'));
     await tester.pumpAndSettle();
 
     expect(find.text('Adopt to cloud'), findsOneWidget);
@@ -102,7 +103,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.bySemanticsLabel('Project actions'));
+    await tester.tap(find.byTooltip('Project actions'));
     await tester.pumpAndSettle();
 
     expect(find.text('Adopt to cloud'), findsNothing);
@@ -140,12 +141,99 @@ void main() {
       ),
     );
 
-    await tester.tap(find.bySemanticsLabel('Project actions'));
+    await tester.tap(find.byTooltip('Project actions'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Rename'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(UiDialog), findsOneWidget);
     expect(find.text('Rename document'), findsOneWidget);
   });
+
+  testWidgets('project card keeps long names readable at 200% text scale', (
+    tester,
+  ) async {
+    final longName = List.filled(12, 'Creative project').join(' ');
+    const cloudDeletionStatus =
+        'Cloud deletion is waiting for the remote project cleanup operation';
+    await tester.pumpWidget(
+      wrap(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: SizedBox(
+            width: 320,
+            height: 300,
+            child: ProjectCard(
+              project: project.copyWith(
+                name: longName,
+                collaborationRoomCode: 'room-with-a-long-code',
+                collaborationRole: 'editor',
+              ),
+              onTap: () {},
+              onDelete: () {},
+              onRename: (_) {},
+              cloudDeletionStatusLabel: cloudDeletionStatus,
+              cloudDeletionFailed: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text(longName), findsOneWidget);
+    expect(find.byTooltip(longName), findsOneWidget);
+    expect(find.byTooltip(cloudDeletionStatus), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Tooltip &&
+            widget.message?.contains('room-with-a-long-code') == true,
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'project card collapses hover motion when animations are disabled',
+    (tester) async {
+      Future<Duration> cardHoverDuration({
+        required bool disableAnimations,
+      }) async {
+        await tester.pumpWidget(
+          wrap(
+            MediaQuery(
+              data: MediaQueryData(disableAnimations: disableAnimations),
+              child: SizedBox(
+                width: 320,
+                height: 300,
+                child: ProjectCard(
+                  project: project,
+                  onTap: () {},
+                  onDelete: () {},
+                  onRename: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        final container = tester.widget<AnimatedContainer>(
+          find
+              .descendant(
+                of: find.byType(ProjectCard),
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        return container.duration;
+      }
+
+      expect(
+        await cardHoverDuration(disableAnimations: false),
+        AppMotion.hover,
+      );
+      expect(await cardHoverDuration(disableAnimations: true), Duration.zero);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

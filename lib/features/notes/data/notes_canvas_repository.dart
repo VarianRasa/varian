@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/data/remote/supabase_service.dart';
+import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_canvas_repository.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board_state.dart';
 import 'package:varian/features/notes/domain/notes_canvas_document.dart';
@@ -8,6 +11,17 @@ import 'package:varian/features/notes/domain/notes_canvas_operation.dart';
 import 'package:varian/features/notes/data/notes_canvas_sync_transport.dart';
 
 final notesCanvasRepositoryProvider = Provider<NotesCanvasRepository>((ref) {
+  if (ref.watch(notesLocalOnlyModeProvider)) {
+    return LocalNotesCanvasRepository(
+      resolveAccountId: () {
+        final user =
+            ref.read(authUserProvider).asData?.value ??
+            ref.read(supabaseClientProvider)?.auth.currentSession?.user ??
+            ref.read(supabaseClientProvider)?.auth.currentUser;
+        return localNotesAccountIdForUser(user);
+      },
+    );
+  }
   final client = ref.watch(supabaseClientProvider);
   if (client == null) throw StateError('Notes require a configured account.');
   return NotesCanvasRepository(client);

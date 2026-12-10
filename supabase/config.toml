@@ -44,3 +44,10 @@ port = 54332
 
 [inbucket]
 port = 54333
+
+[auth.email]
+# Match hosted behaviour (mailer_autoconfirm=false): signup returns no
+# session and the user must confirm via the Mailpit email. This makes the
+# browser E2E journey exercise the same auth contract as production instead
+# of silently auto-confirming locally (CI run 48377595085).
+enable_confirmations = true

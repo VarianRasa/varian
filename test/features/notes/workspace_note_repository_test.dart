@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
+import 'package:varian/features/notes/domain/note_bookmark.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/domain/workspace_note_version.dart';
@@ -54,9 +55,13 @@ http.Response _noRows(http.Request request) => http.Response(
   headers: {'content-type': 'application/json'},
 );
 
-http.Response _response(Object body, http.Request request) => http.Response(
+http.Response _response(
+  Object body,
+  http.Request request, {
+  int statusCode = 200,
+}) => http.Response(
   jsonEncode(body),
-  200,
+  statusCode,
   request: request,
   headers: {'content-type': 'application/json', 'content-range': '0-0/1'},
 );
@@ -1630,6 +1635,145 @@ void main() {
     );
     expect(requests, hasLength(2));
   });
+
+  test('setBookmark uses composite identity conflict resolution', () async {
+    final requests = <http.Request>[];
+    final noteId = '550e8400-e29b-41d4-a716-446655440000';
+    final client = SupabaseClient(
+      'https://example.supabase.co',
+      'test-publishable-key',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        final path = request.url.path;
+        if (path.endsWith('/workspace_notes') && request.method == 'GET') {
+          return _response([
+            {'id': noteId},
+          ], request);
+        }
+        if (path.endsWith('/workspace_note_bookmarks') &&
+            request.method == 'POST') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(
+            request.url.queryParameters['on_conflict'],
+            'user_id,identity_key',
+          );
+          expect(
+            request.headers['prefer'],
+            contains('resolution=merge-duplicates'),
+          );
+          return _response({
+            'id': body['id'],
+            'note_id': body['note_id'],
+            'bookmark_type': body['bookmark_type'],
+            'fragment': body['fragment'],
+            'block_id': body['block_id'],
+            'label': body['label'],
+            'search_query': body['search_query'],
+            'created_at': '2026-12-08T00:00:00Z',
+          }, request);
+        }
+        return _response([], request);
+      }),
+    );
+    addTearDown(client.dispose);
+    await _authenticate(client);
+    final repository = WorkspaceNoteRepository(client);
+
+    final stored = await repository.setBookmark(
+      bookmark: WorkspaceNoteBookmark(
+        id: 'b2',
+        type: WorkspaceNoteBookmarkType.heading,
+        noteId: noteId,
+        fragment: 'intro',
+        label: 'Updated Intro',
+      ),
+      expectedAccountId: 'owner-a',
+    );
+
+    expect(stored.label, 'Updated Intro');
+    expect(stored.id, 'b2');
+    expect(requests.map((request) => request.method), ['GET', 'POST']);
+  });
+
+  test(
+    'bookmark writes and reads stay isolated to the signed-in account',
+    () async {
+      final requests = <http.Request>[];
+      final noteId = '550e8400-e29b-41d4-a716-446655440000';
+      final client = SupabaseClient(
+        'https://example.supabase.co',
+        'test-publishable-key',
+        httpClient: MockClient((request) async {
+          requests.add(request);
+          final path = request.url.path;
+          if (path.endsWith('/workspace_notes') && request.method == 'GET') {
+            return _response([
+              {'id': noteId},
+            ], request);
+          }
+          if (path.endsWith('/workspace_note_bookmarks') &&
+              request.method == 'GET') {
+            return _response([
+              {
+                'id': 'b1',
+                'note_id': noteId,
+                'bookmark_type': 'heading',
+                'fragment': 'intro',
+                'block_id': null,
+                'label': 'Intro',
+                'search_query': null,
+                'created_at': '2026-12-08T00:00:00Z',
+              },
+            ], request);
+          }
+          if (path.endsWith('/workspace_note_bookmarks') &&
+              request.method == 'POST') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            return _response({
+              'id': body['id'],
+              'note_id': body['note_id'],
+              'bookmark_type': body['bookmark_type'],
+              'fragment': body['fragment'],
+              'block_id': body['block_id'],
+              'label': body['label'],
+              'search_query': body['search_query'],
+              'created_at': '2026-12-08T00:00:00Z',
+            }, request);
+          }
+          return _response([], request);
+        }),
+      );
+      addTearDown(client.dispose);
+      await _authenticate(client);
+      final repository = WorkspaceNoteRepository(client);
+
+      final stored = await repository.setBookmark(
+        bookmark: WorkspaceNoteBookmark(
+          id: 'b1',
+          type: WorkspaceNoteBookmarkType.heading,
+          noteId: noteId,
+          fragment: 'intro',
+          label: 'Updated intro',
+        ),
+        expectedAccountId: 'owner-a',
+      );
+      expect(stored.label, 'Updated intro');
+      // Note existence check followed by one atomic conflict-aware upsert.
+      expect(requests, hasLength(2));
+      expect(requests[1].method, 'POST');
+      expect(
+        requests[1].url.queryParameters['on_conflict'],
+        'user_id,identity_key',
+      );
+      await _authenticate(client, accountId: 'owner-b');
+      final requestCount = requests.length;
+      await expectLater(
+        repository.listBookmarks(expectedAccountId: 'owner-a'),
+        throwsStateError,
+      );
+      expect(requests, hasLength(requestCount));
+    },
+  );
 
   test('project note writes require editor capability', () async {
     final now = DateTime.utc(2026);

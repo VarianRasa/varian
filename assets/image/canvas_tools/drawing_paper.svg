@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 44" fill="none">
+  <defs>
+    <linearGradient id="pad" x1="6" y1="6" x2="30" y2="42" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" />
+      <stop offset="1" stop-color="#CBD5E1" />
+    </linearGradient>
+    <linearGradient id="accent" x1="10" y1="16" x2="26" y2="34" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#818CF8" />
+      <stop offset="1" stop-color="#4F46E5" />
+    </linearGradient>
+  </defs>
+  <rect x="6" y="7" width="24" height="35" rx="3.5" transform="translate(1 1.2)" fill="#0F172A" opacity=".26" />
+  <rect x="6" y="7" width="24" height="35" rx="3.5" fill="url(#pad)" stroke="#475569" stroke-width="1.1" />
+  <!-- Spiral binding -->
+  <path d="M11 4v6M15.5 4v6M20.5 4v6M25 4v6" stroke="#334155" stroke-width="2" stroke-linecap="round" />
+  <!-- Sketch wave -->
+  <path d="M11 26c3-7 6 7 9 0s4 4 6-2" stroke="url(#accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M11 33h14" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round" />
+</svg>

@@ -2,12 +2,53 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/ai/domain/ai_workflow_contract.dart';
 import 'package:varian/features/ai/presentation/ai_workflow_dialogs.dart';
 import '../../test_app.dart';
 
 void main() {
+  testWidgets('Blueprint mask editor uses the canvas color tokens', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await loadVarianGoldenAssets(tester);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          Builder(
+            builder: (context) => UiButton(
+              onPressed: () => showUiDialog<void>(
+                context: context,
+                builder: (_) => const AIMaskEditorDialog(
+                  initialMask: AIMaskDocument(
+                    width: 100,
+                    height: 80,
+                    operation: AIMaskOperation.inpaint,
+                  ),
+                ),
+              ),
+              child: const Text('Edit mask'),
+            ),
+          ),
+          data: AppTheme.themeForPalette(AppColorTheme.blueprint),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Edit mask'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    await expectLater(
+      find.byType(UiDialog).last,
+      matchesGoldenFile('../quality/goldens/ai_mask_editor_blueprint.png'),
+    );
+  });
+
   testWidgets('keyboard draws and commits a mask stroke in a short viewport', (
     tester,
   ) async {
@@ -45,11 +86,11 @@ void main() {
     final drawingArea = find.bySemanticsLabel('Mask drawing area');
     expect(drawingArea, findsOneWidget);
     expect(
-      tester.getSize(find.byType(Dialog).last).height,
+      tester.getSize(find.byType(UiDialog).last).height,
       lessThanOrEqualTo(420),
     );
     const viewport = Rect.fromLTWH(0, 0, 360, 420);
-    final dialog = tester.getRect(find.byType(Dialog).last);
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(viewport.left));
     expect(dialog.right, lessThanOrEqualTo(viewport.right));
     expect(dialog.top, greaterThanOrEqualTo(viewport.top));
@@ -123,13 +164,9 @@ void main() {
     await tester.pumpAndSettle();
 
     const keyboardTop = 420.0;
-    final dialogSurface = find.descendant(
-      of: find.byType(Dialog).last,
-      matching: find.byWidgetPredicate(
-        (widget) => widget is Material && widget.shape != null,
-      ),
-    );
-    final dialog = tester.getRect(dialogSurface);
+    // UiDialog renders a shadcn SurfaceCard (no Material card surface).
+    // Measure the UiDialog itself as the dialog bounds.
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(0));
     expect(dialog.right, lessThanOrEqualTo(360));
     expect(dialog.top, greaterThanOrEqualTo(0));

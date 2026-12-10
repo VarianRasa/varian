@@ -9,10 +9,12 @@ import 'notes_local_store.dart';
 
 class WorkspaceNoteAttachmentRepository {
   WorkspaceNoteAttachmentRepository({
-    required this._client,
-    required this._localStore,
-    required this._keyForAccount,
-  });
+    required SupabaseClient client,
+    required NotesLocalStore localStore,
+    required Future<Uint8List?> Function(String accountId) keyForAccount,
+  }) : _client = client, // ignore: prefer_initializing_formals
+       _localStore = localStore, // ignore: prefer_initializing_formals
+       _keyForAccount = keyForAccount; // ignore: prefer_initializing_formals
 
   static const bucket = 'workspace-note-assets';
 

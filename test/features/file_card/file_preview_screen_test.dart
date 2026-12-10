@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_type.dart';
@@ -103,6 +104,32 @@ void main() {
     expect(find.text('TXT • 12 KB'), findsOneWidget);
   });
 
+  testWidgets('long file names remain discoverable in a compact header', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const fileName =
+        'Quarterly-creative-review-assets-master-file-version-2026.txt';
+
+    await tester.pumpWidget(
+      screen(
+        FilePayload(
+          fileName: fileName,
+          fileExtension: 'TXT',
+          fileSizeText: '12 KB',
+          base64Data: base64Encode(utf8.encode('hello')),
+        ),
+        FilePreviewType.text,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip(fileName), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shows an error when no source is available', (tester) async {
     await tester.pumpWidget(
       screen(
@@ -181,6 +208,12 @@ void main() {
 
     expect(find.text('Proposal Skripsi'), findsOneWidget);
     expect(find.text('OPEN EXTERNALLY'), findsOneWidget);
+    final editorText = tester.widget<EditableText>(
+      find.byType(EditableText).first,
+    );
+    expect(editorText.style.fontFamily, AppTypography.primaryFamily);
+    expect(editorText.style.fontSize, AppTypography.bodySize);
+    expect(editorText.style.height, 1.5);
   });
 
   testWidgets('shows an external fallback action for unsupported files', (

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/supabase_bootstrap.dart';
@@ -105,6 +106,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: SecureShareScreen(
           projectId: projectId,
           token: token,
@@ -159,6 +161,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: SecureShareScreen(
           projectId: 'cold-share-project',
           token: 'fixture-share-token',

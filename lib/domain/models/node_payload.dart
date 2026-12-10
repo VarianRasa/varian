@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'component_payload.dart';
 import 'connector_edge.dart';
@@ -19,6 +20,7 @@ export 'image_editing.dart';
 enum NodeType {
   text,
   stickyNote,
+  stickyStack,
   rectangle,
   ellipse,
   line,
@@ -45,6 +47,8 @@ enum NodeType {
   document,
   embed,
   mermaid,
+  mindMap,
+  mindMapNode,
   // Infinite Board - Creative
   sketchCard,
   annotatedImage,
@@ -54,6 +58,16 @@ enum NodeType {
   tableGrid,
   todoList,
   chart,
+  codeBlock,
+  flipCard,
+  actionButton,
+  matrix2x2,
+  timeline,
+  poll,
+  alignmentScale,
+  spinnerWheel,
+  aiFlowNode,
+  mathNode,
 }
 
 abstract class NodePayload {
@@ -76,6 +90,8 @@ abstract class NodePayload {
         return TextPayload.fromJson(json);
       case NodeType.stickyNote:
         return StickyNotePayload.fromJson(json);
+      case NodeType.stickyStack:
+        return StickyStackPayload.fromJson(json);
       case NodeType.rectangle:
       case NodeType.ellipse:
       case NodeType.line:
@@ -118,6 +134,10 @@ abstract class NodePayload {
         return EmbedPayload.fromJson(json);
       case NodeType.mermaid:
         return MermaidPayload.fromJson(json);
+      case NodeType.mindMap:
+        return MindMapPayload.fromJson(json);
+      case NodeType.mindMapNode:
+        return MindMapNodePayload.fromJson(json);
       case NodeType.sketchCard:
         return SketchCardPayload.fromJson(json);
       case NodeType.annotatedImage:
@@ -132,6 +152,26 @@ abstract class NodePayload {
         return TodoListPayload.fromJson(json);
       case NodeType.chart:
         return ChartPayload.fromJson(json);
+      case NodeType.codeBlock:
+        return CodeBlockPayload.fromJson(json);
+      case NodeType.flipCard:
+        return FlipCardPayload.fromJson(json);
+      case NodeType.actionButton:
+        return ActionButtonPayload.fromJson(json);
+      case NodeType.matrix2x2:
+        return Matrix2x2Payload.fromJson(json);
+      case NodeType.timeline:
+        return TimelinePayload.fromJson(json);
+      case NodeType.poll:
+        return PollPayload.fromJson(json);
+      case NodeType.alignmentScale:
+        return AlignmentScalePayload.fromJson(json);
+      case NodeType.spinnerWheel:
+        return SpinnerWheelPayload.fromJson(json);
+      case NodeType.aiFlowNode:
+        return AiFlowNodePayload.fromJson(json);
+      case NodeType.mathNode:
+        return MathNodePayload.fromJson(json);
     }
   }
 }
@@ -174,6 +214,7 @@ class TextPayload extends NodePayload {
   final bool spellCheckEnabled;
   final String? textPathNodeId;
   final double textPathOffset;
+  final double textPathNormalOffset;
   final bool textPathReversed;
   final TextPathAlignment textPathAlignment;
 
@@ -214,17 +255,23 @@ class TextPayload extends NodePayload {
     this.spellCheckEnabled = true,
     this.textPathNodeId,
     this.textPathOffset = 0.0,
+    double textPathNormalOffset = 12.0,
     this.textPathReversed = false,
     this.textPathAlignment = TextPathAlignment.start,
     this.strokeColor,
     this.strokeWidth = 0.0,
     this.shadowColor,
-    this.shadowBlurRadius = 0.0,
+    double shadowBlurRadius = 0.0,
     this.shadowOffset = const Offset(0, 2),
     this.backgroundColor,
     this.backgroundRadius = 4.0,
     this.backgroundPadding = 8.0,
-  });
+  }) : textPathNormalOffset = textPathNormalOffset.isFinite
+           ? textPathNormalOffset.clamp(-10000.0, 10000.0).toDouble()
+           : 12.0,
+       shadowBlurRadius = shadowBlurRadius.isFinite
+           ? shadowBlurRadius.clamp(0.0, 1000.0).toDouble()
+           : 0.0;
 
   bool get isRichText =>
       renderMode == TextRenderMode.rich ||
@@ -282,6 +329,8 @@ class TextPayload extends NodePayload {
       spellCheckEnabled: json['spellCheckEnabled'] as bool? ?? true,
       textPathNodeId: json['textPathNodeId'] as String?,
       textPathOffset: (json['textPathOffset'] as num?)?.toDouble() ?? 0.0,
+      textPathNormalOffset:
+          (json['textPathNormalOffset'] as num?)?.toDouble() ?? 12.0,
       textPathReversed: json['textPathReversed'] as bool? ?? false,
       textPathAlignment: TextPathAlignment.values.firstWhere(
         (e) => e.name == json['textPathAlignment'],
@@ -351,6 +400,7 @@ class TextPayload extends NodePayload {
     'spellCheckEnabled': spellCheckEnabled,
     'textPathNodeId': textPathNodeId,
     'textPathOffset': textPathOffset,
+    'textPathNormalOffset': textPathNormalOffset,
     'textPathReversed': textPathReversed,
     'textPathAlignment': textPathAlignment.name,
     'strokeColor': strokeColor?.toARGB32(),
@@ -396,6 +446,7 @@ class TextPayload extends NodePayload {
     spellCheckEnabled: spellCheckEnabled,
     textPathNodeId: textPathNodeId,
     textPathOffset: textPathOffset,
+    textPathNormalOffset: textPathNormalOffset,
     textPathReversed: textPathReversed,
     textPathAlignment: textPathAlignment,
     strokeColor: strokeColor,
@@ -431,6 +482,7 @@ class TextPayload extends NodePayload {
     bool? spellCheckEnabled,
     Object? textPathNodeId = _unset,
     double? textPathOffset,
+    double? textPathNormalOffset,
     bool? textPathReversed,
     TextPathAlignment? textPathAlignment,
     Color? strokeColor,
@@ -470,6 +522,7 @@ class TextPayload extends NodePayload {
           ? this.textPathNodeId
           : textPathNodeId as String?,
       textPathOffset: textPathOffset ?? this.textPathOffset,
+      textPathNormalOffset: textPathNormalOffset ?? this.textPathNormalOffset,
       textPathReversed: textPathReversed ?? this.textPathReversed,
       textPathAlignment: textPathAlignment ?? this.textPathAlignment,
       strokeColor: clearStrokeColor ? null : (strokeColor ?? this.strokeColor),
@@ -569,7 +622,7 @@ class StickyNotePayload extends NodePayload {
   }
 }
 
-enum StrokeStyle { solid, dashed, dotted }
+enum StrokeStyle { solid, dashed, dotted, draw }
 
 enum LineMarker { none, arrow, circle, diamond }
 
@@ -582,8 +635,10 @@ class ShapePayload extends NodePayload {
   final Color? fillGradientEnd;
   final FillType fillType;
   final double fillOpacity;
+  final bool patternFill;
   final Color stroke;
   final double strokeWidth;
+  final double lastStrokeWidth;
   final double cornerRadius;
   final bool independentCorners;
   final double topLeftRadius;
@@ -599,9 +654,16 @@ class ShapePayload extends NodePayload {
   final String label;
   final Color labelColor;
   final double labelFontSize;
+  final String labelFontFamily;
+  final TextAlign labelTextAlign;
+  final double labelPosition;
+  final double labelOffset;
   final double startAngle;
   final double sweepAngle;
   final double innerRadiusRatio;
+  final int polygonSides;
+  final int starPointCount;
+  final double starInnerRadiusRatio;
   final String branchTop;
   final String branchRight;
   final String branchBottom;
@@ -619,7 +681,11 @@ class ShapePayload extends NodePayload {
   final LineMarker startMarker;
   final LineMarker endMarker;
   final LineRouting lineRouting;
+
+  /// Intermediate elbow vertices, stored as ratios of the node bounds.
+  final List<Offset> orthogonalWaypoints;
   final double curveDepth;
+  final double curveTangentOffset;
 
   /// Stable shape key used by the native diagram catalog.
   final String? diagramShapeId;
@@ -633,8 +699,10 @@ class ShapePayload extends NodePayload {
     this.fillGradientEnd,
     this.fillType = FillType.solid,
     this.fillOpacity = 1.0,
+    this.patternFill = false,
     this.stroke = const Color(0xFF60A5FA),
     this.strokeWidth = 2.0,
+    this.lastStrokeWidth = 2.0,
     this.cornerRadius = 4.0, // Tactile Braun corner
     this.independentCorners = false,
     double? topLeftRadius,
@@ -650,9 +718,16 @@ class ShapePayload extends NodePayload {
     this.label = '',
     this.labelColor = Colors.white,
     this.labelFontSize = 14.0,
+    this.labelFontFamily = 'Inter',
+    this.labelTextAlign = TextAlign.center,
+    double labelPosition = 0.5,
+    double labelOffset = 12.0,
     this.startAngle = 0.0,
     this.sweepAngle = 360.0,
     this.innerRadiusRatio = 0.0,
+    this.polygonSides = 6,
+    this.starPointCount = 5,
+    this.starInnerRadiusRatio = 0.46,
     this.branchTop = '',
     this.branchRight = '',
     this.branchBottom = '',
@@ -670,11 +745,16 @@ class ShapePayload extends NodePayload {
     this.startMarker = LineMarker.none,
     this.endMarker = LineMarker.none,
     this.lineRouting = LineRouting.straight,
+    List<Offset> orthogonalWaypoints = const [],
     this.curveDepth = 0.25,
+    this.curveTangentOffset = 0.0,
     this.diagramShapeId,
     this.rawDrawioStyle,
     this.rawDrawioCellXml,
-  }) : topLeftRadius = topLeftRadius ?? cornerRadius,
+  }) : orthogonalWaypoints = List<Offset>.unmodifiable(orthogonalWaypoints),
+       labelPosition = _normalizeLabelPosition(labelPosition),
+       labelOffset = _normalizeLabelOffset(labelOffset),
+       topLeftRadius = topLeftRadius ?? cornerRadius,
        topRightRadius = topRightRadius ?? cornerRadius,
        bottomRightRadius = bottomRightRadius ?? cornerRadius,
        bottomLeftRadius = bottomLeftRadius ?? cornerRadius;
@@ -693,8 +773,14 @@ class ShapePayload extends NodePayload {
         orElse: () => FillType.solid,
       ),
       fillOpacity: (json['fillOpacity'] as num?)?.toDouble() ?? 1.0,
+      patternFill: json['patternFill'] == true,
       stroke: Color((json['stroke'] as num?)?.toInt() ?? 0xFF818CF8),
       strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 2.0,
+      lastStrokeWidth:
+          (json['lastStrokeWidth'] as num?)?.toDouble() ??
+          (((json['strokeWidth'] as num?)?.toDouble() ?? 0) > 0
+              ? (json['strokeWidth'] as num).toDouble()
+              : 2.0),
       cornerRadius: uniformRadius,
       independentCorners: json['independentCorners'] as bool? ?? false,
       topLeftRadius:
@@ -717,9 +803,26 @@ class ShapePayload extends NodePayload {
       label: json['label'] as String? ?? '',
       labelColor: Color((json['labelColor'] as num?)?.toInt() ?? 0xFFFFFFFF),
       labelFontSize: (json['labelFontSize'] as num?)?.toDouble() ?? 14.0,
+      labelFontFamily: json['labelFontFamily'] as String? ?? 'Inter',
+      labelTextAlign: TextAlign.values.firstWhere(
+        (e) => e.name == json['labelTextAlign'],
+        orElse: () => TextAlign.center,
+      ),
+      labelPosition: (json['labelPosition'] as num?)?.toDouble() ?? 0.5,
+      labelOffset: (json['labelOffset'] as num?)?.toDouble() ?? 12.0,
       startAngle: (json['startAngle'] as num?)?.toDouble() ?? 0.0,
       sweepAngle: (json['sweepAngle'] as num?)?.toDouble() ?? 360.0,
       innerRadiusRatio: (json['innerRadiusRatio'] as num?)?.toDouble() ?? 0.0,
+      polygonSides: ((json['polygonSides'] as num?)?.toInt() ?? 6)
+          .clamp(3, 12)
+          .toInt(),
+      starPointCount: ((json['starPointCount'] as num?)?.toInt() ?? 5)
+          .clamp(3, 16)
+          .toInt(),
+      starInnerRadiusRatio:
+          ((json['starInnerRadiusRatio'] as num?)?.toDouble() ?? 0.46)
+              .clamp(0.1, 0.9)
+              .toDouble(),
       branchTop: json['branchTop'] as String? ?? '',
       branchRight: json['branchRight'] as String? ?? '',
       branchBottom: json['branchBottom'] as String? ?? '',
@@ -746,11 +849,31 @@ class ShapePayload extends NodePayload {
         (e) => e.name == json['lineRouting'],
         orElse: () => LineRouting.straight,
       ),
+      orthogonalWaypoints: _readOrthogonalWaypoints(
+        json['orthogonalWaypoints'],
+      ),
       curveDepth: (json['curveDepth'] as num?)?.toDouble() ?? 0.25,
+      curveTangentOffset:
+          (json['curveTangentOffset'] as num?)?.toDouble() ?? 0.0,
       diagramShapeId: json['diagramShapeId'] as String?,
       rawDrawioStyle: json['rawDrawioStyle'] as String?,
       rawDrawioCellXml: json['rawDrawioCellXml'] as String?,
     );
+  }
+
+  static List<Offset> _readOrthogonalWaypoints(dynamic value) {
+    if (value is! List) return const [];
+    return value
+        .whereType<Map>()
+        .map((point) {
+          final x = point['x'];
+          final y = point['y'];
+          if (x is! num || y is! num) return null;
+          final offset = Offset(x.toDouble(), y.toDouble());
+          return offset.dx.isFinite && offset.dy.isFinite ? offset : null;
+        })
+        .whereType<Offset>()
+        .toList(growable: false);
   }
 
   @override
@@ -759,8 +882,10 @@ class ShapePayload extends NodePayload {
     'fillGradientEnd': fillGradientEnd?.toARGB32(),
     'fillType': fillType.name,
     'fillOpacity': fillOpacity,
+    if (patternFill) 'patternFill': true,
     'stroke': stroke.toARGB32(),
     'strokeWidth': strokeWidth,
+    'lastStrokeWidth': lastStrokeWidth,
     'cornerRadius': cornerRadius,
     'independentCorners': independentCorners,
     'topLeftRadius': topLeftRadius,
@@ -776,9 +901,17 @@ class ShapePayload extends NodePayload {
     'label': label,
     'labelColor': labelColor.toARGB32(),
     'labelFontSize': labelFontSize,
+    if (labelFontFamily != 'Inter') 'labelFontFamily': labelFontFamily,
+    if (labelTextAlign != TextAlign.center)
+      'labelTextAlign': labelTextAlign.name,
+    'labelPosition': labelPosition,
+    'labelOffset': labelOffset,
     'startAngle': startAngle,
     'sweepAngle': sweepAngle,
     'innerRadiusRatio': innerRadiusRatio,
+    if (diagramShapeId == 'polygon') 'polygonSides': polygonSides,
+    if (diagramShapeId == 'star') 'starPointCount': starPointCount,
+    if (diagramShapeId == 'star') 'starInnerRadiusRatio': starInnerRadiusRatio,
     'branchTop': branchTop,
     'branchRight': branchRight,
     'branchBottom': branchBottom,
@@ -796,7 +929,11 @@ class ShapePayload extends NodePayload {
     'startMarker': startMarker.name,
     'endMarker': endMarker.name,
     'lineRouting': lineRouting.name,
+    'orthogonalWaypoints': [
+      for (final point in orthogonalWaypoints) {'x': point.dx, 'y': point.dy},
+    ],
     'curveDepth': curveDepth,
+    if (curveTangentOffset != 0.0) 'curveTangentOffset': curveTangentOffset,
     if (diagramShapeId != null) 'diagramShapeId': diagramShapeId,
     if (rawDrawioStyle != null) 'rawDrawioStyle': rawDrawioStyle,
     if (rawDrawioCellXml != null) 'rawDrawioCellXml': rawDrawioCellXml,
@@ -808,8 +945,10 @@ class ShapePayload extends NodePayload {
     fillGradientEnd: fillGradientEnd,
     fillType: fillType,
     fillOpacity: fillOpacity,
+    patternFill: patternFill,
     stroke: stroke,
     strokeWidth: strokeWidth,
+    lastStrokeWidth: lastStrokeWidth,
     cornerRadius: cornerRadius,
     independentCorners: independentCorners,
     topLeftRadius: topLeftRadius,
@@ -825,9 +964,16 @@ class ShapePayload extends NodePayload {
     label: label,
     labelColor: labelColor,
     labelFontSize: labelFontSize,
+    labelFontFamily: labelFontFamily,
+    labelTextAlign: labelTextAlign,
+    labelPosition: labelPosition,
+    labelOffset: labelOffset,
     startAngle: startAngle,
     sweepAngle: sweepAngle,
     innerRadiusRatio: innerRadiusRatio,
+    polygonSides: polygonSides,
+    starPointCount: starPointCount,
+    starInnerRadiusRatio: starInnerRadiusRatio,
     branchTop: branchTop,
     branchRight: branchRight,
     branchBottom: branchBottom,
@@ -845,7 +991,9 @@ class ShapePayload extends NodePayload {
     startMarker: startMarker,
     endMarker: endMarker,
     lineRouting: lineRouting,
+    orthogonalWaypoints: orthogonalWaypoints,
     curveDepth: curveDepth,
+    curveTangentOffset: curveTangentOffset,
     diagramShapeId: diagramShapeId,
     rawDrawioStyle: rawDrawioStyle,
     rawDrawioCellXml: rawDrawioCellXml,
@@ -856,8 +1004,10 @@ class ShapePayload extends NodePayload {
     Color? fillGradientEnd,
     FillType? fillType,
     double? fillOpacity,
+    bool? patternFill,
     Color? stroke,
     double? strokeWidth,
+    double? lastStrokeWidth,
     double? cornerRadius,
     bool? independentCorners,
     double? topLeftRadius,
@@ -873,9 +1023,16 @@ class ShapePayload extends NodePayload {
     String? label,
     Color? labelColor,
     double? labelFontSize,
+    String? labelFontFamily,
+    TextAlign? labelTextAlign,
+    double? labelPosition,
+    double? labelOffset,
     double? startAngle,
     double? sweepAngle,
     double? innerRadiusRatio,
+    int? polygonSides,
+    int? starPointCount,
+    double? starInnerRadiusRatio,
     String? branchTop,
     String? branchRight,
     String? branchBottom,
@@ -893,7 +1050,9 @@ class ShapePayload extends NodePayload {
     LineMarker? startMarker,
     LineMarker? endMarker,
     LineRouting? lineRouting,
+    List<Offset>? orthogonalWaypoints,
     double? curveDepth,
+    double? curveTangentOffset,
     String? diagramShapeId,
     String? rawDrawioStyle,
     String? rawDrawioCellXml,
@@ -904,8 +1063,10 @@ class ShapePayload extends NodePayload {
       fillGradientEnd: fillGradientEnd ?? this.fillGradientEnd,
       fillType: fillType ?? this.fillType,
       fillOpacity: fillOpacity ?? this.fillOpacity,
+      patternFill: patternFill ?? this.patternFill,
       stroke: stroke ?? this.stroke,
       strokeWidth: strokeWidth ?? this.strokeWidth,
+      lastStrokeWidth: lastStrokeWidth ?? this.lastStrokeWidth,
       cornerRadius: nextCornerRadius,
       independentCorners: independentCorners ?? this.independentCorners,
       topLeftRadius:
@@ -929,9 +1090,16 @@ class ShapePayload extends NodePayload {
       label: label ?? this.label,
       labelColor: labelColor ?? this.labelColor,
       labelFontSize: labelFontSize ?? this.labelFontSize,
+      labelFontFamily: labelFontFamily ?? this.labelFontFamily,
+      labelTextAlign: labelTextAlign ?? this.labelTextAlign,
+      labelPosition: labelPosition ?? this.labelPosition,
+      labelOffset: labelOffset ?? this.labelOffset,
       startAngle: startAngle ?? this.startAngle,
       sweepAngle: sweepAngle ?? this.sweepAngle,
       innerRadiusRatio: innerRadiusRatio ?? this.innerRadiusRatio,
+      polygonSides: polygonSides ?? this.polygonSides,
+      starPointCount: starPointCount ?? this.starPointCount,
+      starInnerRadiusRatio: starInnerRadiusRatio ?? this.starInnerRadiusRatio,
       branchTop: branchTop ?? this.branchTop,
       branchRight: branchRight ?? this.branchRight,
       branchBottom: branchBottom ?? this.branchBottom,
@@ -949,12 +1117,20 @@ class ShapePayload extends NodePayload {
       startMarker: startMarker ?? this.startMarker,
       endMarker: endMarker ?? this.endMarker,
       lineRouting: lineRouting ?? this.lineRouting,
+      orthogonalWaypoints: orthogonalWaypoints ?? this.orthogonalWaypoints,
       curveDepth: curveDepth ?? this.curveDepth,
+      curveTangentOffset: curveTangentOffset ?? this.curveTangentOffset,
       diagramShapeId: diagramShapeId ?? this.diagramShapeId,
       rawDrawioStyle: rawDrawioStyle ?? this.rawDrawioStyle,
       rawDrawioCellXml: rawDrawioCellXml ?? this.rawDrawioCellXml,
     );
   }
+
+  static double _normalizeLabelPosition(double value) =>
+      value.isFinite ? value.clamp(0.0, 1.0).toDouble() : 0.5;
+
+  static double _normalizeLabelOffset(double value) =>
+      value.isFinite ? value.clamp(-10000.0, 10000.0).toDouble() : 12.0;
 }
 
 class ImagePayload extends NodePayload {
@@ -975,6 +1151,9 @@ class ImagePayload extends NodePayload {
   final String? url;
   final String fit; // 'contain', 'cover', 'fill', 'fitWidth', 'fitHeight'
   final String? caption;
+  final String? description;
+  final bool showDescription;
+  final String descriptionPlacement; // 'inside' | 'outside'
   final double cropX;
   final double cropY;
   final double cropWidth;
@@ -1027,6 +1206,9 @@ class ImagePayload extends NodePayload {
     this.url,
     this.fit = 'cover',
     this.caption,
+    this.description,
+    this.showDescription = false,
+    this.descriptionPlacement = 'outside',
     this.cropX = 0.0,
     this.cropY = 0.0,
     this.cropWidth = 1.0,
@@ -1082,6 +1264,12 @@ class ImagePayload extends NodePayload {
       url: null,
       fit: json['fit'] as String? ?? 'cover',
       caption: json['caption'] as String?,
+      description: json['description'] as String?,
+      showDescription: json['showDescription'] as bool? ?? false,
+      descriptionPlacement:
+          (json['descriptionPlacement'] as String?) == 'inside'
+          ? 'inside'
+          : 'outside',
       cropX: (json['cropX'] as num?)?.toDouble() ?? 0.0,
       cropY: (json['cropY'] as num?)?.toDouble() ?? 0.0,
       cropWidth: (json['cropWidth'] as num?)?.toDouble() ?? 1.0,
@@ -1146,6 +1334,10 @@ class ImagePayload extends NodePayload {
     if (byteLength case final value? when value > 0) 'byteLength': value,
     'fit': fit,
     'caption': caption,
+    if (description != null) 'description': description,
+    if (showDescription) 'showDescription': true,
+    if (descriptionPlacement != 'outside')
+      'descriptionPlacement': descriptionPlacement,
     'cropX': cropX,
     'cropY': cropY,
     'cropWidth': cropWidth,
@@ -1192,6 +1384,9 @@ class ImagePayload extends NodePayload {
     url: url,
     fit: fit,
     caption: caption,
+    description: description,
+    showDescription: showDescription,
+    descriptionPlacement: descriptionPlacement,
     cropX: cropX,
     cropY: cropY,
     cropWidth: cropWidth,
@@ -1237,6 +1432,10 @@ class ImagePayload extends NodePayload {
     String? url,
     String? fit,
     String? caption,
+    String? description,
+    bool? showDescription,
+    String? descriptionPlacement,
+    bool clearDescription = false,
     double? cropX,
     double? cropY,
     double? cropWidth,
@@ -1288,6 +1487,9 @@ class ImagePayload extends NodePayload {
       url: clearUrl ? null : (url ?? this.url),
       fit: fit ?? this.fit,
       caption: caption ?? this.caption,
+      description: clearDescription ? null : (description ?? this.description),
+      showDescription: showDescription ?? this.showDescription,
+      descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
       cropX: cropX ?? this.cropX,
       cropY: cropY ?? this.cropY,
       cropWidth: cropWidth ?? this.cropWidth,
@@ -1344,6 +1546,445 @@ enum AutoLayoutDirection { none, horizontal, vertical }
 
 enum AutoLayoutAlign { start, center, end, spaceBetween }
 
+enum FrameLayoutGridType { grid, columns, rows }
+
+enum FrameFlow { freeform, horizontal, vertical, grid }
+
+enum FrameStrokePosition { inside, center, outside }
+
+enum FrameEffectType { dropShadow, innerShadow, layerBlur, backgroundBlur }
+
+enum FrameShaderPreset { none, noise }
+
+enum FrameExportFormat { png, jpeg, svg, pdf }
+
+class FrameFill {
+  final Color color;
+  final Color? gradientEnd;
+  final double opacity;
+  final bool visible;
+  final String blendMode;
+  final String? tokenId;
+
+  const FrameFill({
+    required this.color,
+    this.gradientEnd,
+    this.opacity = 1,
+    this.visible = true,
+    this.blendMode = 'normal',
+    this.tokenId,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'color': color.toARGB32(),
+    if (gradientEnd != null) 'gradientEnd': gradientEnd!.toARGB32(),
+    'opacity': opacity,
+    'visible': visible,
+    'blendMode': blendMode,
+    if (tokenId != null) 'tokenId': tokenId,
+  };
+
+  factory FrameFill.fromJson(Map<String, dynamic> json) => FrameFill(
+    color: Color((json['color'] as num?)?.toInt() ?? 0x00000000),
+    gradientEnd: json['gradientEnd'] == null
+        ? null
+        : Color((json['gradientEnd'] as num).toInt()),
+    opacity: _clampFrameGrid(
+      (json['opacity'] as num?)?.toDouble() ?? 1,
+      0,
+      1,
+      1,
+    ),
+    visible: json['visible'] as bool? ?? true,
+    blendMode: json['blendMode'] as String? ?? 'normal',
+    tokenId: json['tokenId'] as String?,
+  );
+}
+
+class FrameStroke {
+  final Color color;
+  final double opacity;
+  final bool visible;
+  final String blendMode;
+  final double weight;
+  final FrameStrokePosition position;
+  final double? topWeight;
+  final double? rightWeight;
+  final double? bottomWeight;
+  final double? leftWeight;
+  final List<double> dashPattern;
+  final String? tokenId;
+
+  FrameStroke({
+    required this.color,
+    this.opacity = 1,
+    this.visible = true,
+    this.blendMode = 'normal',
+    this.weight = 1,
+    this.position = FrameStrokePosition.inside,
+    this.topWeight,
+    this.rightWeight,
+    this.bottomWeight,
+    this.leftWeight,
+    this.dashPattern = const [],
+    this.tokenId,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'color': color.toARGB32(),
+    'opacity': opacity,
+    'visible': visible,
+    'blendMode': blendMode,
+    'weight': weight,
+    'position': position.name,
+    if (topWeight != null) 'topWeight': topWeight,
+    if (rightWeight != null) 'rightWeight': rightWeight,
+    if (bottomWeight != null) 'bottomWeight': bottomWeight,
+    if (leftWeight != null) 'leftWeight': leftWeight,
+    'dashPattern': dashPattern,
+    if (tokenId != null) 'tokenId': tokenId,
+  };
+
+  factory FrameStroke.fromJson(Map<String, dynamic> json) => FrameStroke(
+    color: Color((json['color'] as num?)?.toInt() ?? 0x00000000),
+    opacity: _clampFrameGrid(
+      (json['opacity'] as num?)?.toDouble() ?? 1,
+      0,
+      1,
+      1,
+    ),
+    visible: json['visible'] as bool? ?? true,
+    blendMode: json['blendMode'] as String? ?? 'normal',
+    weight: _clampFrameGrid(
+      (json['weight'] as num?)?.toDouble() ?? 1,
+      0,
+      1000,
+      1,
+    ),
+    position: FrameStrokePosition.values.firstWhere(
+      (value) => value.name == json['position'],
+      orElse: () => FrameStrokePosition.inside,
+    ),
+    topWeight: (json['topWeight'] as num?)?.toDouble(),
+    rightWeight: (json['rightWeight'] as num?)?.toDouble(),
+    bottomWeight: (json['bottomWeight'] as num?)?.toDouble(),
+    leftWeight: (json['leftWeight'] as num?)?.toDouble(),
+    dashPattern: (json['dashPattern'] as List<dynamic>? ?? const [])
+        .whereType<num>()
+        .map((value) => value.toDouble())
+        .toList(growable: false),
+    tokenId: json['tokenId'] as String?,
+  );
+}
+
+class FrameEffect {
+  final FrameEffectType type;
+  final double blurRadius;
+  final Color color;
+  final double opacity;
+  final double offsetX;
+  final double offsetY;
+  final bool visible;
+
+  FrameEffect({
+    required this.type,
+    double blurRadius = 0,
+    this.color = const Color(0x66000000),
+    double opacity = 1,
+    double offsetX = 0,
+    double offsetY = 0,
+    this.visible = true,
+  }) : blurRadius = _clampFrameGrid(blurRadius, 0, 1000, 0),
+       opacity = _clampFrameGrid(opacity, 0, 1, 1),
+       offsetX = _clampFrameGrid(offsetX, -10000, 10000, 0),
+       offsetY = _clampFrameGrid(offsetY, -10000, 10000, 0);
+
+  Map<String, dynamic> toJson() => {
+    'type': type.name,
+    'blurRadius': blurRadius,
+    'color': color.toARGB32(),
+    'opacity': opacity,
+    'offsetX': offsetX,
+    'offsetY': offsetY,
+    'visible': visible,
+  };
+
+  factory FrameEffect.fromJson(Map<String, dynamic> json) => FrameEffect(
+    type: FrameEffectType.values.firstWhere(
+      (value) => value.name == json['type'],
+      orElse: () => FrameEffectType.dropShadow,
+    ),
+    blurRadius: _clampFrameGrid(
+      (json['blurRadius'] as num?)?.toDouble() ?? 0,
+      0,
+      1000,
+      0,
+    ),
+    color: Color((json['color'] as num?)?.toInt() ?? 0x66000000),
+    opacity: _clampFrameGrid(
+      (json['opacity'] as num?)?.toDouble() ?? 1,
+      0,
+      1,
+      1,
+    ),
+    offsetX: _clampFrameGrid(
+      (json['offsetX'] as num?)?.toDouble() ?? 0,
+      -10000,
+      10000,
+      0,
+    ),
+    offsetY: _clampFrameGrid(
+      (json['offsetY'] as num?)?.toDouble() ?? 0,
+      -10000,
+      10000,
+      0,
+    ),
+    visible: json['visible'] as bool? ?? true,
+  );
+}
+
+class FrameCornerRadii {
+  final double topLeft;
+  final double topRight;
+  final double bottomRight;
+  final double bottomLeft;
+
+  const FrameCornerRadii({
+    this.topLeft = 0,
+    this.topRight = 0,
+    this.bottomRight = 0,
+    this.bottomLeft = 0,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'topLeft': topLeft,
+    'topRight': topRight,
+    'bottomRight': bottomRight,
+    'bottomLeft': bottomLeft,
+  };
+
+  factory FrameCornerRadii.fromJson(Map<String, dynamic> json) =>
+      FrameCornerRadii(
+        topLeft: _clampFrameGrid(
+          (json['topLeft'] as num?)?.toDouble() ?? 0,
+          0,
+          10000,
+          0,
+        ),
+        topRight: _clampFrameGrid(
+          (json['topRight'] as num?)?.toDouble() ?? 0,
+          0,
+          10000,
+          0,
+        ),
+        bottomRight: _clampFrameGrid(
+          (json['bottomRight'] as num?)?.toDouble() ?? 0,
+          0,
+          10000,
+          0,
+        ),
+        bottomLeft: _clampFrameGrid(
+          (json['bottomLeft'] as num?)?.toDouble() ?? 0,
+          0,
+          10000,
+          0,
+        ),
+      );
+}
+
+class Frame3DTransform {
+  final double rotationX;
+  final double rotationY;
+  final double perspective;
+
+  const Frame3DTransform({
+    this.rotationX = 0,
+    this.rotationY = 0,
+    this.perspective = 0,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'rotationX': rotationX,
+    'rotationY': rotationY,
+    'perspective': perspective,
+  };
+
+  factory Frame3DTransform.fromJson(Map<String, dynamic> json) =>
+      Frame3DTransform(
+        rotationX: _clampFrameGrid(
+          (json['rotationX'] as num?)?.toDouble() ?? 0,
+          -math.pi,
+          math.pi,
+          0,
+        ),
+        rotationY: _clampFrameGrid(
+          (json['rotationY'] as num?)?.toDouble() ?? 0,
+          -math.pi,
+          math.pi,
+          0,
+        ),
+        perspective: _clampFrameGrid(
+          (json['perspective'] as num?)?.toDouble() ?? 0,
+          0,
+          0.01,
+          0,
+        ),
+      );
+}
+
+class FrameShaderSettings {
+  final FrameShaderPreset preset;
+  final Map<String, double> parameters;
+
+  FrameShaderSettings({
+    this.preset = FrameShaderPreset.none,
+    Map<String, double> parameters = const {},
+  }) : parameters = Map<String, double>.unmodifiable({
+         for (final entry in parameters.entries.take(16))
+           entry.key.trim().isEmpty
+               ? 'amount'
+               : entry.key.trim().substring(
+                   0,
+                   entry.key.trim().length.clamp(0, 64),
+                 ): _clampFrameGrid(
+             entry.value,
+             0,
+             1,
+             0,
+           ),
+       });
+
+  Map<String, dynamic> toJson() => {
+    'preset': preset.name,
+    'parameters': parameters,
+  };
+
+  factory FrameShaderSettings.fromJson(Map<String, dynamic> json) {
+    final raw = json['parameters'];
+    final parameters = <String, double>{};
+    if (raw is Map) {
+      for (final entry in raw.entries) {
+        if (entry.key is String && entry.value is num) {
+          parameters[entry.key as String] = _clampFrameGrid(
+            (entry.value as num).toDouble(),
+            0,
+            1,
+            0,
+          );
+        }
+      }
+    }
+    return FrameShaderSettings(
+      preset: FrameShaderPreset.values.firstWhere(
+        (value) => value.name == json['preset'],
+        orElse: () => FrameShaderPreset.none,
+      ),
+      parameters: parameters,
+    );
+  }
+}
+
+class FrameLayoutGuide {
+  final FrameLayoutGridType type;
+  final bool visible;
+  final Color color;
+  final double opacity;
+  final double size;
+  final int count;
+  final double gutter;
+  final double margin;
+
+  const FrameLayoutGuide({
+    this.type = FrameLayoutGridType.grid,
+    this.visible = true,
+    this.color = const Color(0xFF2D7FF9),
+    this.opacity = 0.16,
+    this.size = 8,
+    this.count = 12,
+    this.gutter = 16,
+    this.margin = 24,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'type': type.name,
+    'visible': visible,
+    'color': color.toARGB32(),
+    'opacity': opacity,
+    'size': size,
+    'count': count,
+    'gutter': gutter,
+    'margin': margin,
+  };
+
+  factory FrameLayoutGuide.fromJson(Map<String, dynamic> json) =>
+      FrameLayoutGuide(
+        type: FrameLayoutGridType.values.firstWhere(
+          (value) => value.name == json['type'],
+          orElse: () => FrameLayoutGridType.grid,
+        ),
+        visible: json['visible'] as bool? ?? true,
+        color: Color((json['color'] as num?)?.toInt() ?? 0xFF2D7FF9),
+        opacity: _clampFrameGrid(
+          (json['opacity'] as num?)?.toDouble() ?? 0.16,
+          0,
+          1,
+          0.16,
+        ),
+        size: _clampFrameGrid(
+          (json['size'] as num?)?.toDouble() ?? 8,
+          2,
+          256,
+          8,
+        ),
+        count: ((json['count'] as num?)?.toInt() ?? 12).clamp(1, 24),
+        gutter: _clampFrameGrid(
+          (json['gutter'] as num?)?.toDouble() ?? 16,
+          0,
+          1000,
+          16,
+        ),
+        margin: _clampFrameGrid(
+          (json['margin'] as num?)?.toDouble() ?? 24,
+          0,
+          1000,
+          24,
+        ),
+      );
+}
+
+class FrameExportSettings {
+  final FrameExportFormat format;
+  final double scale;
+  final String suffix;
+
+  const FrameExportSettings({
+    this.format = FrameExportFormat.png,
+    this.scale = 1,
+    this.suffix = '',
+  });
+
+  Map<String, dynamic> toJson() => {
+    'format': format.name,
+    'scale': scale,
+    'suffix': suffix,
+  };
+
+  factory FrameExportSettings.fromJson(Map<String, dynamic> json) =>
+      FrameExportSettings(
+        format: FrameExportFormat.values.firstWhere(
+          (value) => value.name == json['format'],
+          orElse: () => FrameExportFormat.png,
+        ),
+        scale: _clampFrameGrid(
+          (json['scale'] as num?)?.toDouble() ?? 1,
+          0.25,
+          8,
+          1,
+        ),
+        suffix: json['suffix'] as String? ?? '',
+      );
+}
+
 class FramePayload extends NodePayload {
   final String name;
   final Color background;
@@ -1356,6 +1997,18 @@ class FramePayload extends NodePayload {
   final bool hasShadow;
   final double shadowBlur;
   final Color shadowColor;
+  final double shadowOffsetX;
+  final double shadowOffsetY;
+
+  // Canvas-only Figma-style layout grid shown while this frame is selected.
+  final bool showLayoutGrid;
+  final FrameLayoutGridType layoutGridType;
+  final double layoutGridSize;
+  final int layoutGridCount;
+  final double layoutGridGutter;
+  final double layoutGridMargin;
+  final Color layoutGridColor;
+  final double layoutGridOpacity;
 
   // Auto-Layout properties
   final AutoLayoutDirection layoutDirection;
@@ -1372,6 +2025,19 @@ class FramePayload extends NodePayload {
   final String? rawDrawioStyle;
   final String? rawDrawioCellXml;
 
+  /// Null means this is a legacy payload; an explicit empty list means cleared.
+  final List<FrameFill>? fills;
+  final List<FrameStroke>? strokes;
+  final List<FrameEffect>? effects;
+  final FrameFlow flow;
+  final int gridColumnCount;
+  final FrameCornerRadii? cornerRadii;
+  final Frame3DTransform? transform3d;
+  final FrameShaderSettings? shader;
+  final List<FrameLayoutGuide>? layoutGuides;
+  final List<FrameExportSettings>? exportSettings;
+  final bool hasExplicitFlow;
+
   FramePayload({
     this.name = 'Frame',
     this.background = const Color(0xFF1E293B),
@@ -1384,6 +2050,16 @@ class FramePayload extends NodePayload {
     this.hasShadow = false,
     this.shadowBlur = 12.0,
     this.shadowColor = const Color(0x66000000),
+    this.shadowOffsetX = 0.0,
+    this.shadowOffsetY = 4.0,
+    this.showLayoutGrid = false,
+    this.layoutGridType = FrameLayoutGridType.grid,
+    double layoutGridSize = 8.0,
+    int layoutGridCount = 12,
+    double layoutGridGutter = 16.0,
+    double layoutGridMargin = 24.0,
+    this.layoutGridColor = const Color(0xFF2D7FF9),
+    double layoutGridOpacity = 0.16,
     this.layoutDirection = AutoLayoutDirection.none,
     this.itemSpacing = 16.0,
     this.paddingLeft = 16.0,
@@ -1395,9 +2071,97 @@ class FramePayload extends NodePayload {
     this.isLandscape = false,
     this.rawDrawioStyle,
     this.rawDrawioCellXml,
-  });
+    this.fills,
+    this.strokes,
+    this.effects,
+    FrameFlow? flow,
+    int gridColumnCount = 2,
+    this.cornerRadii,
+    this.transform3d,
+    this.shader,
+    this.layoutGuides,
+    this.exportSettings,
+    bool? hasExplicitFlow,
+  }) : flow =
+           flow ??
+           switch (layoutDirection) {
+             AutoLayoutDirection.none => FrameFlow.freeform,
+             AutoLayoutDirection.horizontal => FrameFlow.horizontal,
+             AutoLayoutDirection.vertical => FrameFlow.vertical,
+           },
+       hasExplicitFlow =
+           hasExplicitFlow ??
+           (flow != null || layoutDirection != AutoLayoutDirection.none),
+       gridColumnCount = gridColumnCount.clamp(1, 24).toInt(),
+       layoutGridSize = _clampFrameGrid(layoutGridSize, 2.0, 256.0, 8.0),
+       layoutGridCount = layoutGridCount.clamp(1, 24).toInt(),
+       layoutGridGutter = _clampFrameGrid(layoutGridGutter, 0.0, 1000.0, 16.0),
+       layoutGridMargin = _clampFrameGrid(layoutGridMargin, 0.0, 1000.0, 24.0),
+       layoutGridOpacity = _clampFrameGrid(layoutGridOpacity, 0.0, 1.0, 0.16);
 
   String get title => name;
+
+  FrameFlow get effectiveFlow {
+    if (hasExplicitFlow) return flow;
+    return switch (layoutDirection) {
+      AutoLayoutDirection.none => FrameFlow.freeform,
+      AutoLayoutDirection.horizontal => FrameFlow.horizontal,
+      AutoLayoutDirection.vertical => FrameFlow.vertical,
+    };
+  }
+
+  List<FrameFill> get effectiveFills =>
+      fills ??
+      [
+        FrameFill(
+          color: background,
+          gradientEnd: backgroundGradientEnd,
+          visible: background.a > 0,
+        ),
+      ];
+
+  List<FrameStroke> get effectiveStrokes =>
+      strokes ??
+      (borderWidth <= 0
+          ? const []
+          : [
+              FrameStroke(
+                color: borderColor,
+                weight: borderWidth,
+                dashPattern: isDashedBorder ? const [4, 2] : const [],
+              ),
+            ]);
+
+  List<FrameEffect> get effectiveEffects =>
+      effects ??
+      (hasShadow
+          ? [
+              FrameEffect(
+                type: FrameEffectType.dropShadow,
+                blurRadius: shadowBlur,
+                color: shadowColor,
+                offsetX: shadowOffsetX,
+                offsetY: shadowOffsetY,
+              ),
+            ]
+          : const []);
+
+  List<FrameLayoutGuide> get effectiveLayoutGuides =>
+      layoutGuides ??
+      (showLayoutGrid
+          ? [
+              FrameLayoutGuide(
+                type: layoutGridType,
+                visible: true,
+                color: layoutGridColor,
+                opacity: layoutGridOpacity,
+                size: layoutGridSize,
+                count: layoutGridCount,
+                gutter: layoutGridGutter,
+                margin: layoutGridMargin,
+              ),
+            ]
+          : const []);
 
   factory FramePayload.fromJson(Map<String, dynamic> json) {
     return FramePayload(
@@ -1414,6 +2178,22 @@ class FramePayload extends NodePayload {
       hasShadow: json['hasShadow'] as bool? ?? false,
       shadowBlur: (json['shadowBlur'] as num?)?.toDouble() ?? 12.0,
       shadowColor: Color((json['shadowColor'] as num?)?.toInt() ?? 0x66000000),
+      shadowOffsetX: (json['shadowOffsetX'] as num?)?.toDouble() ?? 0.0,
+      shadowOffsetY: (json['shadowOffsetY'] as num?)?.toDouble() ?? 4.0,
+      showLayoutGrid: json['showLayoutGrid'] as bool? ?? false,
+      layoutGridType: FrameLayoutGridType.values.firstWhere(
+        (type) => type.name == (json['layoutGridType'] as String?),
+        orElse: () => FrameLayoutGridType.grid,
+      ),
+      layoutGridSize: (json['layoutGridSize'] as num?)?.toDouble() ?? 8.0,
+      layoutGridCount: (json['layoutGridCount'] as num?)?.toInt() ?? 12,
+      layoutGridGutter: (json['layoutGridGutter'] as num?)?.toDouble() ?? 16.0,
+      layoutGridMargin: (json['layoutGridMargin'] as num?)?.toDouble() ?? 24.0,
+      layoutGridColor: Color(
+        (json['layoutGridColor'] as num?)?.toInt() ?? 0xFF2D7FF9,
+      ),
+      layoutGridOpacity:
+          (json['layoutGridOpacity'] as num?)?.toDouble() ?? 0.16,
       layoutDirection: AutoLayoutDirection.values.firstWhere(
         (e) => e.name == (json['layoutDirection'] as String?),
         orElse: () => AutoLayoutDirection.none,
@@ -1431,6 +2211,48 @@ class FramePayload extends NodePayload {
       isLandscape: json['isLandscape'] as bool? ?? false,
       rawDrawioStyle: json['rawDrawioStyle'] as String?,
       rawDrawioCellXml: json['rawDrawioCellXml'] as String?,
+      fills: _readFramePaintList<FrameFill>(json, 'fills', FrameFill.fromJson),
+      strokes: _readFramePaintList<FrameStroke>(
+        json,
+        'strokes',
+        FrameStroke.fromJson,
+      ),
+      effects: _readFramePaintList<FrameEffect>(
+        json,
+        'effects',
+        FrameEffect.fromJson,
+      ),
+      flow: FrameFlow.values.firstWhere(
+        (value) => value.name == json['flow'],
+        orElse: () => FrameFlow.freeform,
+      ),
+      hasExplicitFlow: json.containsKey('flow'),
+      gridColumnCount: (json['gridColumnCount'] as num?)?.toInt() ?? 2,
+      cornerRadii: json['cornerRadii'] is Map
+          ? FrameCornerRadii.fromJson(
+              Map<String, dynamic>.from(json['cornerRadii'] as Map),
+            )
+          : null,
+      transform3d: json['transform3d'] is Map
+          ? Frame3DTransform.fromJson(
+              Map<String, dynamic>.from(json['transform3d'] as Map),
+            )
+          : null,
+      shader: json['shader'] is Map
+          ? FrameShaderSettings.fromJson(
+              Map<String, dynamic>.from(json['shader'] as Map),
+            )
+          : null,
+      layoutGuides: _readFramePaintList<FrameLayoutGuide>(
+        json,
+        'layoutGuides',
+        FrameLayoutGuide.fromJson,
+      ),
+      exportSettings: _readFramePaintList<FrameExportSettings>(
+        json,
+        'exportSettings',
+        FrameExportSettings.fromJson,
+      ),
     );
   }
 
@@ -1448,6 +2270,16 @@ class FramePayload extends NodePayload {
     'hasShadow': hasShadow,
     'shadowBlur': shadowBlur,
     'shadowColor': shadowColor.toARGB32(),
+    'shadowOffsetX': shadowOffsetX,
+    'shadowOffsetY': shadowOffsetY,
+    'showLayoutGrid': showLayoutGrid,
+    'layoutGridType': layoutGridType.name,
+    'layoutGridSize': layoutGridSize,
+    'layoutGridCount': layoutGridCount,
+    'layoutGridGutter': layoutGridGutter,
+    'layoutGridMargin': layoutGridMargin,
+    'layoutGridColor': layoutGridColor.toARGB32(),
+    'layoutGridOpacity': layoutGridOpacity,
     'layoutDirection': layoutDirection.name,
     'itemSpacing': itemSpacing,
     'paddingLeft': paddingLeft,
@@ -1459,6 +2291,20 @@ class FramePayload extends NodePayload {
     'isLandscape': isLandscape,
     if (rawDrawioStyle != null) 'rawDrawioStyle': rawDrawioStyle,
     if (rawDrawioCellXml != null) 'rawDrawioCellXml': rawDrawioCellXml,
+    if (fills != null) 'fills': fills!.map((value) => value.toJson()).toList(),
+    if (strokes != null)
+      'strokes': strokes!.map((value) => value.toJson()).toList(),
+    if (effects != null)
+      'effects': effects!.map((value) => value.toJson()).toList(),
+    if (hasExplicitFlow) 'flow': flow.name,
+    'gridColumnCount': gridColumnCount,
+    if (cornerRadii != null) 'cornerRadii': cornerRadii!.toJson(),
+    if (transform3d != null) 'transform3d': transform3d!.toJson(),
+    if (shader != null) 'shader': shader!.toJson(),
+    if (layoutGuides != null)
+      'layoutGuides': layoutGuides!.map((value) => value.toJson()).toList(),
+    if (exportSettings != null)
+      'exportSettings': exportSettings!.map((value) => value.toJson()).toList(),
   };
 
   @override
@@ -1474,6 +2320,16 @@ class FramePayload extends NodePayload {
     hasShadow: hasShadow,
     shadowBlur: shadowBlur,
     shadowColor: shadowColor,
+    shadowOffsetX: shadowOffsetX,
+    shadowOffsetY: shadowOffsetY,
+    showLayoutGrid: showLayoutGrid,
+    layoutGridType: layoutGridType,
+    layoutGridSize: layoutGridSize,
+    layoutGridCount: layoutGridCount,
+    layoutGridGutter: layoutGridGutter,
+    layoutGridMargin: layoutGridMargin,
+    layoutGridColor: layoutGridColor,
+    layoutGridOpacity: layoutGridOpacity,
     layoutDirection: layoutDirection,
     itemSpacing: itemSpacing,
     paddingLeft: paddingLeft,
@@ -1485,6 +2341,17 @@ class FramePayload extends NodePayload {
     isLandscape: isLandscape,
     rawDrawioStyle: rawDrawioStyle,
     rawDrawioCellXml: rawDrawioCellXml,
+    fills: _copyFramePaintList(fills),
+    strokes: _copyFramePaintList(strokes),
+    effects: _copyFramePaintList(effects),
+    flow: flow,
+    gridColumnCount: gridColumnCount,
+    cornerRadii: cornerRadii,
+    transform3d: transform3d,
+    shader: shader,
+    layoutGuides: _copyFramePaintList(layoutGuides),
+    exportSettings: _copyFramePaintList(exportSettings),
+    hasExplicitFlow: hasExplicitFlow,
   );
 
   FramePayload copyWith({
@@ -1500,6 +2367,16 @@ class FramePayload extends NodePayload {
     bool? hasShadow,
     double? shadowBlur,
     Color? shadowColor,
+    double? shadowOffsetX,
+    double? shadowOffsetY,
+    bool? showLayoutGrid,
+    FrameLayoutGridType? layoutGridType,
+    double? layoutGridSize,
+    int? layoutGridCount,
+    double? layoutGridGutter,
+    double? layoutGridMargin,
+    Color? layoutGridColor,
+    double? layoutGridOpacity,
     AutoLayoutDirection? layoutDirection,
     double? itemSpacing,
     double? paddingLeft,
@@ -1511,21 +2388,109 @@ class FramePayload extends NodePayload {
     bool? isLandscape,
     String? rawDrawioStyle,
     String? rawDrawioCellXml,
+    List<FrameFill>? fills,
+    List<FrameStroke>? strokes,
+    List<FrameEffect>? effects,
+    bool clearFills = false,
+    bool clearStrokes = false,
+    bool clearEffects = false,
+    FrameFlow? flow,
+    int? gridColumnCount,
+    FrameCornerRadii? cornerRadii,
+    Frame3DTransform? transform3d,
+    FrameShaderSettings? shader,
+    List<FrameLayoutGuide>? layoutGuides,
+    List<FrameExportSettings>? exportSettings,
+    bool clearLayoutGuides = false,
+    bool clearExportSettings = false,
+    bool? hasExplicitFlow,
   }) {
+    final nextFills = clearFills ? const <FrameFill>[] : (fills ?? this.fills);
+    final fillsEdited = clearFills || fills != null;
+    final nextStrokes = clearStrokes
+        ? const <FrameStroke>[]
+        : (strokes ?? this.strokes);
+    final strokesEdited = clearStrokes || strokes != null;
+    final nextEffects = clearEffects
+        ? const <FrameEffect>[]
+        : (effects ?? this.effects);
+    final effectsEdited = clearEffects || effects != null;
     return FramePayload(
       name: name ?? this.name,
-      background: background ?? this.background,
-      backgroundGradientEnd: (clearGradient ?? false)
-          ? null
-          : (backgroundGradientEnd ?? this.backgroundGradientEnd),
+      background: fillsEdited
+          ? (nextFills!.isEmpty
+                ? const Color(0x00000000)
+                : nextFills.first.color)
+          : (background ?? this.background),
+      backgroundGradientEnd: fillsEdited
+          ? (nextFills!.isEmpty ? null : nextFills.first.gradientEnd)
+          : ((clearGradient ?? false)
+                ? null
+                : (backgroundGradientEnd ?? this.backgroundGradientEnd)),
       clipContent: clipContent ?? this.clipContent,
       cornerRadius: cornerRadius ?? this.cornerRadius,
-      borderColor: borderColor ?? this.borderColor,
-      borderWidth: borderWidth ?? this.borderWidth,
-      isDashedBorder: isDashedBorder ?? this.isDashedBorder,
-      hasShadow: hasShadow ?? this.hasShadow,
-      shadowBlur: shadowBlur ?? this.shadowBlur,
-      shadowColor: shadowColor ?? this.shadowColor,
+      borderColor: strokesEdited
+          ? (nextStrokes!.isEmpty
+                ? const Color(0x00000000)
+                : nextStrokes.first.color)
+          : (borderColor ?? this.borderColor),
+      borderWidth: strokesEdited
+          ? (nextStrokes!.isEmpty ? 0 : nextStrokes.first.weight)
+          : (borderWidth ?? this.borderWidth),
+      isDashedBorder: strokesEdited
+          ? (nextStrokes!.isEmpty
+                ? false
+                : nextStrokes.first.dashPattern.isNotEmpty)
+          : (isDashedBorder ?? this.isDashedBorder),
+      hasShadow: effectsEdited
+          ? nextEffects!.any(
+              (effect) => effect.type == FrameEffectType.dropShadow,
+            )
+          : (hasShadow ?? this.hasShadow),
+      shadowBlur: effectsEdited
+          ? (nextEffects!
+                    .where(
+                      (effect) => effect.type == FrameEffectType.dropShadow,
+                    )
+                    .firstOrNull
+                    ?.blurRadius ??
+                0)
+          : (shadowBlur ?? this.shadowBlur),
+      shadowColor: effectsEdited
+          ? (nextEffects!
+                    .where(
+                      (effect) => effect.type == FrameEffectType.dropShadow,
+                    )
+                    .firstOrNull
+                    ?.color ??
+                const Color(0x00000000))
+          : (shadowColor ?? this.shadowColor),
+      shadowOffsetX: effectsEdited
+          ? (nextEffects!
+                    .where(
+                      (effect) => effect.type == FrameEffectType.dropShadow,
+                    )
+                    .firstOrNull
+                    ?.offsetX ??
+                0)
+          : (shadowOffsetX ?? this.shadowOffsetX),
+      shadowOffsetY: effectsEdited
+          ? (nextEffects!
+                    .where(
+                      (effect) => effect.type == FrameEffectType.dropShadow,
+                    )
+                    .firstOrNull
+                    ?.offsetY ??
+                0)
+          : (shadowOffsetY ?? this.shadowOffsetY),
+      showLayoutGrid: showLayoutGrid ?? this.showLayoutGrid,
+      layoutGridType: layoutGridType ?? this.layoutGridType,
+      layoutGridSize: layoutGridSize ?? this.layoutGridSize,
+      layoutGridCount: layoutGridCount ?? this.layoutGridCount,
+      layoutGridGutter: layoutGridGutter ?? this.layoutGridGutter,
+      layoutGridMargin: layoutGridMargin ?? this.layoutGridMargin,
+      layoutGridColor: layoutGridColor ?? this.layoutGridColor,
+      layoutGridOpacity: layoutGridOpacity ?? this.layoutGridOpacity,
       layoutDirection: layoutDirection ?? this.layoutDirection,
       itemSpacing: itemSpacing ?? this.itemSpacing,
       paddingLeft: paddingLeft ?? this.paddingLeft,
@@ -1537,9 +2502,62 @@ class FramePayload extends NodePayload {
       isLandscape: isLandscape ?? this.isLandscape,
       rawDrawioStyle: rawDrawioStyle ?? this.rawDrawioStyle,
       rawDrawioCellXml: rawDrawioCellXml ?? this.rawDrawioCellXml,
+      fills: _syncFills(nextFills),
+      strokes: _syncStrokes(nextStrokes),
+      effects: _syncEffects(nextEffects),
+      flow: flow ?? effectiveFlow,
+      hasExplicitFlow:
+          hasExplicitFlow ?? (this.hasExplicitFlow || flow != null),
+      gridColumnCount: gridColumnCount ?? this.gridColumnCount,
+      cornerRadii: cornerRadii ?? this.cornerRadii,
+      transform3d: transform3d ?? this.transform3d,
+      shader: shader ?? this.shader,
+      layoutGuides: clearLayoutGuides
+          ? const []
+          : _copyFramePaintList(layoutGuides ?? this.layoutGuides),
+      exportSettings: clearExportSettings
+          ? const []
+          : _copyFramePaintList(exportSettings ?? this.exportSettings),
     );
   }
 }
+
+List<T>? _readFramePaintList<T>(
+  Map<String, dynamic> json,
+  String key,
+  T Function(Map<String, dynamic>) fromJson,
+) {
+  if (!json.containsKey(key) || json[key] == null) {
+    return null;
+  }
+  final value = json[key];
+  if (value is! List) {
+    throw FormatException('Frame $key must be a list.');
+  }
+  return value
+      .map((item) {
+        if (item is! Map) {
+          throw FormatException('Frame $key items must be maps.');
+        }
+        return fromJson(Map<String, dynamic>.from(item));
+      })
+      .toList(growable: false);
+}
+
+List<T>? _copyFramePaintList<T>(List<T>? value) =>
+    value == null ? null : List<T>.unmodifiable(value);
+
+List<FrameFill>? _syncFills(List<FrameFill>? values) =>
+    _copyFramePaintList(values);
+
+List<FrameStroke>? _syncStrokes(List<FrameStroke>? values) =>
+    _copyFramePaintList(values);
+
+List<FrameEffect>? _syncEffects(List<FrameEffect>? values) =>
+    _copyFramePaintList(values);
+
+double _clampFrameGrid(double value, double min, double max, double fallback) =>
+    value.isFinite ? value.clamp(min, max).toDouble() : fallback;
 
 class GroupPayload extends NodePayload {
   final String name;
@@ -1618,6 +2636,8 @@ class FilePayload extends NodePayload {
   final String? base64Data;
   final String? remoteUrl;
   final String? description;
+  final bool showDescription;
+  final String descriptionPlacement;
   final Color? customBadgeColor;
   final Color backgroundColor;
   final Color borderColor;
@@ -1627,6 +2647,7 @@ class FilePayload extends NodePayload {
   final Color shadowColor;
   final double shadowBlur;
   final PdfAnnotationData pdfAnnotations;
+  final bool isPinned;
 
   FilePayload({
     this.fileName = 'Document.pdf',
@@ -1639,6 +2660,8 @@ class FilePayload extends NodePayload {
     this.base64Data,
     this.remoteUrl,
     this.description,
+    this.showDescription = false,
+    this.descriptionPlacement = 'outside',
     this.customBadgeColor,
     this.backgroundColor = const Color(0xFF22242A),
     this.borderColor = const Color(0xFF373A44),
@@ -1648,6 +2671,7 @@ class FilePayload extends NodePayload {
     this.shadowColor = const Color(0x33000000),
     this.shadowBlur = 8.0,
     this.pdfAnnotations = const PdfAnnotationData(),
+    this.isPinned = false,
   });
 
   factory FilePayload.fromJson(Map<String, dynamic> json) => FilePayload(
@@ -1665,6 +2689,10 @@ class FilePayload extends NodePayload {
     base64Data: null,
     remoteUrl: null,
     description: json['description'] as String?,
+    showDescription: json['showDescription'] as bool? ?? false,
+    descriptionPlacement: (json['descriptionPlacement'] as String?) == 'inside'
+        ? 'inside'
+        : 'outside',
     customBadgeColor: json['customBadgeColor'] != null
         ? Color(json['customBadgeColor'] as int)
         : null,
@@ -1684,6 +2712,7 @@ class FilePayload extends NodePayload {
     pdfAnnotations: PdfAnnotationData.fromJson(
       json['pdfAnnotations'] as Map<String, dynamic>?,
     ),
+    isPinned: json['isPinned'] as bool? ?? false,
   );
 
   @override
@@ -1696,6 +2725,9 @@ class FilePayload extends NodePayload {
     'storagePath': ?durableAssetReference(storagePath),
     // Local paths, inline bytes, and runtime delivery URLs are omitted.
     'description': description,
+    if (showDescription) 'showDescription': true,
+    if (descriptionPlacement != 'outside')
+      'descriptionPlacement': descriptionPlacement,
     'customBadgeColor': customBadgeColor?.toARGB32(),
     'backgroundColor': backgroundColor.toARGB32(),
     'borderColor': borderColor.toARGB32(),
@@ -1705,6 +2737,7 @@ class FilePayload extends NodePayload {
     'shadowColor': shadowColor.toARGB32(),
     'shadowBlur': shadowBlur,
     'pdfAnnotations': pdfAnnotations.toJson(),
+    'isPinned': isPinned,
   };
 
   @override
@@ -1719,6 +2752,8 @@ class FilePayload extends NodePayload {
     base64Data: base64Data,
     remoteUrl: remoteUrl,
     description: description,
+    showDescription: showDescription,
+    descriptionPlacement: descriptionPlacement,
     customBadgeColor: customBadgeColor,
     backgroundColor: backgroundColor,
     borderColor: borderColor,
@@ -1728,6 +2763,7 @@ class FilePayload extends NodePayload {
     shadowColor: shadowColor,
     shadowBlur: shadowBlur,
     pdfAnnotations: pdfAnnotations,
+    isPinned: isPinned,
   );
 
   FilePayload copyWith({
@@ -1741,6 +2777,9 @@ class FilePayload extends NodePayload {
     String? base64Data,
     String? remoteUrl,
     String? description,
+    bool clearDescription = false,
+    bool? showDescription,
+    String? descriptionPlacement,
     Color? customBadgeColor,
     bool clearBadgeColor = false,
     Color? backgroundColor,
@@ -1751,6 +2790,7 @@ class FilePayload extends NodePayload {
     Color? shadowColor,
     double? shadowBlur,
     PdfAnnotationData? pdfAnnotations,
+    bool? isPinned,
     bool clearPdfAnnotations = false,
     bool clearArtifactReference = false,
     bool clearStoragePath = false,
@@ -1772,7 +2812,9 @@ class FilePayload extends NodePayload {
       localPath: clearLocalPath ? null : localPath ?? this.localPath,
       base64Data: clearBase64Data ? null : base64Data ?? this.base64Data,
       remoteUrl: clearRemoteUrl ? null : remoteUrl ?? this.remoteUrl,
-      description: description ?? this.description,
+      description: clearDescription ? null : (description ?? this.description),
+      showDescription: showDescription ?? this.showDescription,
+      descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
       customBadgeColor: clearBadgeColor
           ? null
           : (customBadgeColor ?? this.customBadgeColor),
@@ -1786,6 +2828,7 @@ class FilePayload extends NodePayload {
       pdfAnnotations: clearPdfAnnotations
           ? const PdfAnnotationData()
           : (pdfAnnotations ?? this.pdfAnnotations),
+      isPinned: isPinned ?? this.isPinned,
     );
   }
 }
@@ -1937,6 +2980,8 @@ class EmbedPayload extends NodePayload {
   final String url;
   final String? title;
   final String? description;
+  final bool showDescription;
+  final String descriptionPlacement;
   final String? thumbnailUrl;
 
   EmbedPayload({
@@ -1944,6 +2989,8 @@ class EmbedPayload extends NodePayload {
     this.url = '',
     this.title = '',
     this.description,
+    this.showDescription = false,
+    this.descriptionPlacement = 'outside',
     this.thumbnailUrl,
   });
 
@@ -1952,6 +2999,10 @@ class EmbedPayload extends NodePayload {
     url: json['url'] as String? ?? '',
     title: json['title'] as String?,
     description: json['description'] as String?,
+    showDescription: json['showDescription'] as bool? ?? false,
+    descriptionPlacement: (json['descriptionPlacement'] as String?) == 'inside'
+        ? 'inside'
+        : 'outside',
     thumbnailUrl: json['thumbnailUrl'] as String?,
   );
 
@@ -1961,6 +3012,9 @@ class EmbedPayload extends NodePayload {
     'url': url,
     'title': title,
     'description': description,
+    if (showDescription) 'showDescription': true,
+    if (descriptionPlacement != 'outside')
+      'descriptionPlacement': descriptionPlacement,
     'thumbnailUrl': thumbnailUrl,
   };
 
@@ -1970,6 +3024,8 @@ class EmbedPayload extends NodePayload {
     url: url,
     title: title,
     description: description,
+    showDescription: showDescription,
+    descriptionPlacement: descriptionPlacement,
     thumbnailUrl: thumbnailUrl,
   );
 
@@ -1978,13 +3034,18 @@ class EmbedPayload extends NodePayload {
     String? url,
     String? title,
     String? description,
+    bool clearDescription = false,
+    bool? showDescription,
+    String? descriptionPlacement,
     String? thumbnailUrl,
   }) {
     return EmbedPayload(
       provider: provider ?? this.provider,
       url: url ?? this.url,
       title: title ?? this.title,
-      description: description ?? this.description,
+      description: clearDescription ? null : (description ?? this.description),
+      showDescription: showDescription ?? this.showDescription,
+      descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
       thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
     );
   }
@@ -2197,6 +3258,9 @@ class LinkPayload extends NodePayload {
   final String title;
   final String url;
   final String? description;
+  final String? userDescription;
+  final bool showDescription;
+  final String descriptionPlacement;
   final String? faviconUrl;
   final String? imageUrl;
   final String? siteName;
@@ -2204,11 +3268,15 @@ class LinkPayload extends NodePayload {
   final LinkPreviewStatus previewStatus;
   final String? previewError;
   final String? mediaType;
+  final bool isLooping;
 
   LinkPayload({
     this.title = '',
     this.url = '',
     this.description,
+    this.userDescription,
+    this.showDescription = false,
+    this.descriptionPlacement = 'outside',
     this.faviconUrl,
     this.imageUrl,
     this.siteName,
@@ -2216,6 +3284,7 @@ class LinkPayload extends NodePayload {
     this.previewStatus = LinkPreviewStatus.idle,
     this.previewError,
     this.mediaType = 'webpage',
+    this.isLooping = true,
   });
 
   factory LinkPayload.fromJson(Map<String, dynamic> json) {
@@ -2227,6 +3296,12 @@ class LinkPayload extends NodePayload {
       title: json['title'] as String? ?? 'Resource Link',
       url: json['url'] as String? ?? 'https://example.com',
       description: json['description'] as String?,
+      userDescription: json['userDescription'] as String?,
+      showDescription: json['showDescription'] as bool? ?? false,
+      descriptionPlacement:
+          (json['descriptionPlacement'] as String?) == 'inside'
+          ? 'inside'
+          : 'outside',
       faviconUrl: json['faviconUrl'] as String?,
       imageUrl: json['imageUrl'] as String?,
       siteName: json['siteName'] as String?,
@@ -2236,6 +3311,7 @@ class LinkPayload extends NodePayload {
           : status,
       previewError: json['previewError'] as String?,
       mediaType: json['mediaType'] as String? ?? 'webpage',
+      isLooping: json['isLooping'] as bool? ?? true,
     );
   }
 
@@ -2244,6 +3320,10 @@ class LinkPayload extends NodePayload {
     'title': title,
     'url': url,
     'description': description,
+    if (userDescription != null) 'userDescription': userDescription,
+    if (showDescription) 'showDescription': true,
+    if (descriptionPlacement != 'outside')
+      'descriptionPlacement': descriptionPlacement,
     'faviconUrl': faviconUrl,
     'imageUrl': imageUrl,
     'siteName': siteName,
@@ -2251,12 +3331,16 @@ class LinkPayload extends NodePayload {
     'previewStatus': previewStatus.name,
     'previewError': previewError,
     'mediaType': mediaType,
+    'isLooping': isLooping,
   };
 
   LinkPayload copyWith({
     String? title,
     String? url,
     String? description,
+    String? userDescription,
+    bool? showDescription,
+    String? descriptionPlacement,
     String? faviconUrl,
     String? imageUrl,
     String? siteName,
@@ -2264,7 +3348,9 @@ class LinkPayload extends NodePayload {
     LinkPreviewStatus? previewStatus,
     String? previewError,
     String? mediaType,
+    bool? isLooping,
     bool clearDescription = false,
+    bool clearUserDescription = false,
     bool clearFaviconUrl = false,
     bool clearImageUrl = false,
     bool clearSiteName = false,
@@ -2274,6 +3360,11 @@ class LinkPayload extends NodePayload {
     title: title ?? this.title,
     url: url ?? this.url,
     description: clearDescription ? null : description ?? this.description,
+    userDescription: clearUserDescription
+        ? null
+        : (userDescription ?? this.userDescription),
+    showDescription: showDescription ?? this.showDescription,
+    descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
     faviconUrl: clearFaviconUrl ? null : faviconUrl ?? this.faviconUrl,
     imageUrl: clearImageUrl ? null : imageUrl ?? this.imageUrl,
     siteName: clearSiteName ? null : siteName ?? this.siteName,
@@ -2281,6 +3372,7 @@ class LinkPayload extends NodePayload {
     previewStatus: previewStatus ?? this.previewStatus,
     previewError: clearPreviewError ? null : previewError ?? this.previewError,
     mediaType: mediaType ?? this.mediaType,
+    isLooping: isLooping ?? this.isLooping,
   );
 
   LinkPayload clearPreview({required String url}) => copyWith(
@@ -2319,7 +3411,11 @@ class VideoPayload extends NodePayload {
   final String? videoPath;
   final String? videoArtifactReference;
   final String? caption;
+  final String? description;
+  final bool showDescription;
+  final String descriptionPlacement;
   final bool isPlaying;
+  final bool isLooping;
   final int? durationMs;
   final int? videoWidth;
   final int? videoHeight;
@@ -2340,7 +3436,11 @@ class VideoPayload extends NodePayload {
     this.videoPath,
     this.videoArtifactReference,
     this.caption,
+    this.description,
+    this.showDescription = false,
+    this.descriptionPlacement = 'outside',
     this.isPlaying = false,
+    this.isLooping = true,
     this.durationMs,
     this.videoWidth,
     this.videoHeight,
@@ -2370,7 +3470,13 @@ class VideoPayload extends NodePayload {
       json['videoArtifactReference'] as String?,
     ),
     caption: json['caption'] as String?,
+    description: json['description'] as String?,
+    showDescription: json['showDescription'] as bool? ?? false,
+    descriptionPlacement: (json['descriptionPlacement'] as String?) == 'inside'
+        ? 'inside'
+        : 'outside',
     isPlaying: false,
+    isLooping: json['isLooping'] as bool? ?? true,
     durationMs: (json['durationMs'] as num?)?.toInt(),
     videoWidth: (json['videoWidth'] as num?)?.toInt(),
     videoHeight: (json['videoHeight'] as num?)?.toInt(),
@@ -2399,6 +3505,11 @@ class VideoPayload extends NodePayload {
       videoArtifactReference,
     ),
     'caption': caption,
+    if (description != null) 'description': description,
+    if (showDescription) 'showDescription': true,
+    if (descriptionPlacement != 'outside')
+      'descriptionPlacement': descriptionPlacement,
+    'isLooping': isLooping,
     // Playback state, delivery URLs, local paths, and temporary flags are runtime-only.
     if (durationMs != null) 'durationMs': durationMs,
     'videoWidth': videoWidth,
@@ -2416,7 +3527,11 @@ class VideoPayload extends NodePayload {
     videoPath: videoPath,
     videoArtifactReference: videoArtifactReference,
     caption: caption,
+    description: description,
+    showDescription: showDescription,
+    descriptionPlacement: descriptionPlacement,
     isPlaying: isPlaying,
+    isLooping: isLooping,
     durationMs: durationMs,
     videoWidth: videoWidth,
     videoHeight: videoHeight,
@@ -2438,7 +3553,12 @@ class VideoPayload extends NodePayload {
     Object? videoPath = _sentinel,
     Object? videoArtifactReference = _sentinel,
     String? caption,
+    String? description,
+    bool clearDescription = false,
+    bool? showDescription,
+    String? descriptionPlacement,
     bool? isPlaying,
+    bool? isLooping,
     int? durationMs,
     int? videoWidth,
     int? videoHeight,
@@ -2465,7 +3585,11 @@ class VideoPayload extends NodePayload {
           ? this.videoArtifactReference
           : videoArtifactReference as String?,
       caption: caption ?? this.caption,
+      description: clearDescription ? null : (description ?? this.description),
+      showDescription: showDescription ?? this.showDescription,
+      descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
       isPlaying: isPlaying ?? this.isPlaying,
+      isLooping: isLooping ?? this.isLooping,
       durationMs: durationMs ?? this.durationMs,
       videoWidth: videoWidth ?? this.videoWidth,
       videoHeight: videoHeight ?? this.videoHeight,
@@ -2494,6 +3618,8 @@ class AudioPayload extends NodePayload {
   final String trackName;
   final String artist;
   final String description;
+  final bool showDescription;
+  final String descriptionPlacement;
   final String durationText;
   final int? durationSeconds;
 
@@ -2517,6 +3643,8 @@ class AudioPayload extends NodePayload {
     this.trackName = 'Audio Voiceover / BGM',
     this.artist = '',
     this.description = '',
+    this.showDescription = false,
+    this.descriptionPlacement = 'outside',
     this.durationText = '01:20',
     this.durationSeconds,
     this.assetId,
@@ -2542,6 +3670,10 @@ class AudioPayload extends NodePayload {
     trackName: json['trackName'] as String? ?? 'Audio Voiceover / BGM',
     artist: json['artist'] as String? ?? '',
     description: json['description'] as String? ?? '',
+    showDescription: json['showDescription'] as bool? ?? false,
+    descriptionPlacement: (json['descriptionPlacement'] as String?) == 'inside'
+        ? 'inside'
+        : 'outside',
     durationText: json['durationText'] as String? ?? '01:20',
     durationSeconds: (json['durationSeconds'] as num?)?.toInt(),
     assetId: json['assetId'] as String?,
@@ -2554,8 +3686,8 @@ class AudioPayload extends NodePayload {
     audioPath: null,
     audioUrl: null,
     isPlaying: false,
-    isLooping: false,
-    playbackSpeed: 1.0,
+    isLooping: json['isLooping'] as bool? ?? false,
+    playbackSpeed: (json['playbackSpeed'] as num?)?.toDouble() ?? 1.0,
     mediaTimeline: json['mediaTimeline'] is Map
         ? MediaTimeline.fromJson(
             Map<String, dynamic>.from(json['mediaTimeline'] as Map),
@@ -2568,6 +3700,9 @@ class AudioPayload extends NodePayload {
     'trackName': trackName,
     'artist': artist,
     'description': description,
+    if (showDescription) 'showDescription': true,
+    if (descriptionPlacement != 'outside')
+      'descriptionPlacement': descriptionPlacement,
     'durationText': durationText,
     'durationSeconds': durationSeconds,
     if (assetId != null) 'assetId': assetId,
@@ -2575,6 +3710,8 @@ class AudioPayload extends NodePayload {
     'audioArtifactReference': ?validMediaArtifactReference(
       audioArtifactReference,
     ),
+    'isLooping': isLooping,
+    'playbackSpeed': playbackSpeed,
     // Audio paths, playback state, and signed/runtime URLs are transient.
     'mediaTimeline': mediaTimeline?.toPersistenceJson(),
   };
@@ -2584,6 +3721,8 @@ class AudioPayload extends NodePayload {
     trackName: trackName,
     artist: artist,
     description: description,
+    showDescription: showDescription,
+    descriptionPlacement: descriptionPlacement,
     durationText: durationText,
     durationSeconds: durationSeconds,
     assetId: assetId,
@@ -2601,6 +3740,8 @@ class AudioPayload extends NodePayload {
     String? trackName,
     String? artist,
     String? description,
+    bool? showDescription,
+    String? descriptionPlacement,
     String? durationText,
     int? durationSeconds,
     String? assetId,
@@ -2618,6 +3759,8 @@ class AudioPayload extends NodePayload {
       durationText: durationText ?? this.durationText,
       artist: artist ?? this.artist,
       description: description ?? this.description,
+      showDescription: showDescription ?? this.showDescription,
+      descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
       durationSeconds: durationSeconds ?? this.durationSeconds,
       assetId: assetId ?? this.assetId,
       storagePath: storagePath == _sentinel
@@ -2646,6 +3789,9 @@ class MapPayload extends NodePayload {
   final double latitude;
   final double longitude;
   final double zoomLevel;
+  final String mapStyle;
+  final String? description;
+  final bool showDescription;
 
   MapPayload({
     this.locationTitle = 'Design Headquarters',
@@ -2653,6 +3799,9 @@ class MapPayload extends NodePayload {
     double latitude = 35.6762,
     double longitude = 139.6503,
     double zoomLevel = 12.0,
+    this.mapStyle = 'street',
+    this.description,
+    this.showDescription = false,
   }) : latitude = isValidLatitude(latitude) ? latitude : 0.0,
        longitude = isValidLongitude(longitude) ? longitude : 0.0,
        zoomLevel = isValidZoom(zoomLevel) ? zoomLevel : 12.0;
@@ -2672,6 +3821,9 @@ class MapPayload extends NodePayload {
     latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
     longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
     zoomLevel: (json['zoomLevel'] as num?)?.toDouble() ?? 12.0,
+    mapStyle: json['mapStyle'] as String? ?? 'street',
+    description: json['description'] as String?,
+    showDescription: json['showDescription'] as bool? ?? false,
   );
 
   @override
@@ -2681,6 +3833,9 @@ class MapPayload extends NodePayload {
     'latitude': latitude,
     'longitude': longitude,
     'zoomLevel': zoomLevel,
+    if (mapStyle != 'street') 'mapStyle': mapStyle,
+    if (description != null) 'description': description,
+    if (showDescription) 'showDescription': showDescription,
   };
 
   @override
@@ -2690,6 +3845,30 @@ class MapPayload extends NodePayload {
     latitude: latitude,
     longitude: longitude,
     zoomLevel: zoomLevel,
+    mapStyle: mapStyle,
+    description: description,
+    showDescription: showDescription,
+  );
+
+  MapPayload copyWith({
+    String? locationTitle,
+    String? address,
+    double? latitude,
+    double? longitude,
+    double? zoomLevel,
+    String? mapStyle,
+    String? description,
+    bool? showDescription,
+    bool clearDescription = false,
+  }) => MapPayload(
+    locationTitle: locationTitle ?? this.locationTitle,
+    address: address ?? this.address,
+    latitude: latitude ?? this.latitude,
+    longitude: longitude ?? this.longitude,
+    zoomLevel: zoomLevel ?? this.zoomLevel,
+    mapStyle: mapStyle ?? this.mapStyle,
+    description: clearDescription ? null : (description ?? this.description),
+    showDescription: showDescription ?? this.showDescription,
   );
 }
 
@@ -3011,6 +4190,27 @@ class AnnotatedImagePayload extends NodePayload {
 
 enum ColumnCardPriority { none, low, medium, high }
 
+enum TShirtSize {
+  xs,
+  s,
+  m,
+  l,
+  xl;
+
+  String get label => name.toUpperCase();
+
+  static TShirtSize? tryParse(Object? raw) {
+    if (raw == null) return null;
+    if (raw is TShirtSize) return raw;
+    final normalized = raw.toString().trim().toLowerCase();
+    if (normalized.isEmpty) return null;
+    for (final value in TShirtSize.values) {
+      if (value.name == normalized) return value;
+    }
+    return null;
+  }
+}
+
 class ColumnCardItem {
   final String id;
   final String title;
@@ -3021,6 +4221,9 @@ class ColumnCardItem {
   final String? dueDate;
   final String? assignee;
   final Color? cardColor;
+  final int? storyPoints;
+  final TShirtSize? tshirtSize;
+  final String? statusTag;
 
   const ColumnCardItem({
     required this.id,
@@ -3032,6 +4235,9 @@ class ColumnCardItem {
     this.dueDate,
     this.assignee,
     this.cardColor,
+    this.storyPoints,
+    this.tshirtSize,
+    this.statusTag,
   });
 
   factory ColumnCardItem.fromJson(Map<String, dynamic> json) => ColumnCardItem(
@@ -3051,6 +4257,9 @@ class ColumnCardItem {
     cardColor: json['cardColor'] != null
         ? Color((json['cardColor'] as num).toInt())
         : null,
+    storyPoints: (json['storyPoints'] as num?)?.toInt(),
+    tshirtSize: TShirtSize.tryParse(json['tshirtSize']),
+    statusTag: json['statusTag'] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -3063,6 +4272,9 @@ class ColumnCardItem {
     'dueDate': dueDate,
     'assignee': assignee,
     'cardColor': cardColor?.toARGB32(),
+    if (storyPoints != null) 'storyPoints': storyPoints,
+    if (tshirtSize != null) 'tshirtSize': tshirtSize!.name,
+    if (statusTag != null) 'statusTag': statusTag,
   };
 
   ColumnCardItem copyWith({
@@ -3074,7 +4286,15 @@ class ColumnCardItem {
     List<String>? tags,
     String? dueDate,
     String? assignee,
+    bool clearAssignee = false,
     Color? cardColor,
+    bool clearCardColor = false,
+    int? storyPoints,
+    bool clearStoryPoints = false,
+    TShirtSize? tshirtSize,
+    bool clearTshirtSize = false,
+    String? statusTag,
+    bool clearStatusTag = false,
   }) {
     return ColumnCardItem(
       id: id ?? this.id,
@@ -3084,8 +4304,11 @@ class ColumnCardItem {
       priority: priority ?? this.priority,
       tags: tags ?? this.tags,
       dueDate: dueDate ?? this.dueDate,
-      assignee: assignee ?? this.assignee,
-      cardColor: cardColor ?? this.cardColor,
+      assignee: clearAssignee ? null : (assignee ?? this.assignee),
+      cardColor: clearCardColor ? null : (cardColor ?? this.cardColor),
+      storyPoints: clearStoryPoints ? null : (storyPoints ?? this.storyPoints),
+      tshirtSize: clearTshirtSize ? null : (tshirtSize ?? this.tshirtSize),
+      statusTag: clearStatusTag ? null : (statusTag ?? this.statusTag),
     );
   }
 }
@@ -3106,6 +4329,10 @@ class ColumnPayload extends NodePayload {
 
   // Compatibility getter for legacy callers
   List<String> get itemTitles => cards.map((c) => c.title).toList();
+
+  /// Total story points across all cards in this column.
+  int get totalStoryPoints =>
+      cards.fold(0, (sum, card) => sum + (card.storyPoints ?? 0));
 
   ColumnPayload({
     this.headerTitle = 'In Progress',
@@ -4391,4 +5618,1985 @@ class TodoListPayload extends NodePayload {
       showProgressBar: showProgressBar ?? this.showProgressBar,
     );
   }
+}
+
+/// Persisted content and tree position for a native mind-map node.
+class MindMapPayload extends NodePayload {
+  final String text;
+  final String? parentNodeId;
+  final int order;
+
+  MindMapPayload({
+    required this.text,
+    this.parentNodeId,
+    this.order = 0,
+    super.hotspotTargetFrameId,
+  });
+
+  factory MindMapPayload.fromJson(Map<String, dynamic> json) {
+    final text = json['text'];
+    final parentNodeId = json['parentNodeId'];
+    final order = json['order'];
+    final hotspotTargetFrameId = json['hotspotTargetFrameId'];
+    return MindMapPayload(
+      text: text is String ? text : '',
+      parentNodeId: parentNodeId is String ? parentNodeId : null,
+      order: order is num && order.isFinite ? order.toInt() : 0,
+      hotspotTargetFrameId: hotspotTargetFrameId is String
+          ? hotspotTargetFrameId
+          : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'text': text,
+    'parentNodeId': parentNodeId,
+    'order': order,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  MindMapPayload clone() => MindMapPayload(
+    text: text,
+    parentNodeId: parentNodeId,
+    order: order,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  MindMapPayload copyWith({String? text}) => MindMapPayload(
+    text: text ?? this.text,
+    parentNodeId: parentNodeId,
+    order: order,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+}
+
+enum MindMapSide { root, left, right }
+
+/// Rich native mind-map node payload supporting balanced left/right trees,
+/// branch colors, depth tracking, and collapsible subtrees.
+class MindMapNodePayload extends NodePayload {
+  static const Object _unset = Object();
+
+  final String text;
+  final Color branchColor;
+  final int depth;
+  final MindMapSide side;
+  final bool collapsed;
+  final String? parentMindMapNodeId;
+  final String? rootMindMapNodeId;
+
+  MindMapNodePayload({
+    this.text = 'Central Topic',
+    this.branchColor = const Color(0xFF3B82F6),
+    this.depth = 0,
+    this.side = MindMapSide.root,
+    this.collapsed = false,
+    this.parentMindMapNodeId,
+    this.rootMindMapNodeId,
+    super.hotspotTargetFrameId,
+  });
+
+  factory MindMapNodePayload.fromJson(Map<String, dynamic> json) {
+    final text = json['text'];
+    final branchColor = json['branchColor'];
+    final depth = json['depth'];
+    final sideName = json['side'];
+    final collapsed = json['collapsed'];
+    final parentId = json['parentMindMapNodeId'];
+    final rootId = json['rootMindMapNodeId'];
+    final hotspotTargetFrameId = json['hotspotTargetFrameId'];
+    return MindMapNodePayload(
+      text: text is String ? text : 'Central Topic',
+      branchColor: branchColor is num && branchColor.isFinite
+          ? Color(branchColor.toInt())
+          : const Color(0xFF3B82F6),
+      depth: depth is num && depth.isFinite ? depth.toInt().clamp(0, 100) : 0,
+      side: MindMapSide.values.firstWhere(
+        (e) => e.name == sideName,
+        orElse: () => MindMapSide.root,
+      ),
+      collapsed: collapsed is bool ? collapsed : false,
+      parentMindMapNodeId: parentId is String ? parentId : null,
+      rootMindMapNodeId: rootId is String ? rootId : null,
+      hotspotTargetFrameId: hotspotTargetFrameId is String
+          ? hotspotTargetFrameId
+          : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'text': text,
+    'branchColor': branchColor.toARGB32(),
+    'depth': depth,
+    'side': side.name,
+    'collapsed': collapsed,
+    if (parentMindMapNodeId != null) 'parentMindMapNodeId': parentMindMapNodeId,
+    if (rootMindMapNodeId != null) 'rootMindMapNodeId': rootMindMapNodeId,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  MindMapNodePayload clone() => MindMapNodePayload(
+    text: text,
+    branchColor: branchColor,
+    depth: depth,
+    side: side,
+    collapsed: collapsed,
+    parentMindMapNodeId: parentMindMapNodeId,
+    rootMindMapNodeId: rootMindMapNodeId,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  MindMapNodePayload copyWith({
+    String? text,
+    Color? branchColor,
+    int? depth,
+    MindMapSide? side,
+    bool? collapsed,
+    Object? parentMindMapNodeId = _unset,
+    Object? rootMindMapNodeId = _unset,
+    Object? hotspotTargetFrameId = _unset,
+  }) => MindMapNodePayload(
+    text: text ?? this.text,
+    branchColor: branchColor ?? this.branchColor,
+    depth: depth ?? this.depth,
+    side: side ?? this.side,
+    collapsed: collapsed ?? this.collapsed,
+    parentMindMapNodeId: parentMindMapNodeId == _unset
+        ? this.parentMindMapNodeId
+        : parentMindMapNodeId as String?,
+    rootMindMapNodeId: rootMindMapNodeId == _unset
+        ? this.rootMindMapNodeId
+        : rootMindMapNodeId as String?,
+    hotspotTargetFrameId: hotspotTargetFrameId == _unset
+        ? this.hotspotTargetFrameId
+        : hotspotTargetFrameId as String?,
+  );
+}
+
+/// Ordered sticky-note contents for a stack that can be drawn out one at a time.
+class StickyStackItem {
+  const StickyStackItem({
+    required this.id,
+    required this.text,
+    this.backgroundColor = const Color(0xFFFEF08A),
+    this.textColor = const Color(0xFF1E293B),
+  });
+
+  final String id;
+  final String text;
+  final Color backgroundColor;
+  final Color textColor;
+
+  static StickyStackItem? tryFromJson(Object? value) {
+    if (value is! Map) return null;
+    final id = value['id'];
+    if (id is! String || id.trim().isEmpty) return null;
+    final text = value['text'];
+    final background = value['backgroundColor'];
+    final foreground = value['textColor'];
+    return StickyStackItem(
+      id: id,
+      text: text is String ? text : '',
+      backgroundColor: background is num && background.isFinite
+          ? Color(background.toInt())
+          : const Color(0xFFFEF08A),
+      textColor: foreground is num && foreground.isFinite
+          ? Color(foreground.toInt())
+          : const Color(0xFF1E293B),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'text': text,
+    'backgroundColor': backgroundColor.toARGB32(),
+    'textColor': textColor.toARGB32(),
+  };
+
+  StickyStackItem copyWith({
+    String? text,
+    Color? backgroundColor,
+    Color? textColor,
+  }) => StickyStackItem(
+    id: id,
+    text: text ?? this.text,
+    backgroundColor: backgroundColor ?? this.backgroundColor,
+    textColor: textColor ?? this.textColor,
+  );
+}
+
+class StickyStackPayload extends NodePayload {
+  static const int maxItems = 64;
+
+  StickyStackPayload({
+    List<StickyStackItem> items = const [],
+    this.color = const Color(0xFFFEF08A),
+    this.label = 'Sticky Stack',
+    this.spawnCount = 0,
+    super.hotspotTargetFrameId,
+  }) : items = _boundedItems(items);
+
+  final List<StickyStackItem> items;
+  final Color color;
+  final String label;
+  final int spawnCount;
+
+  bool get isEmpty => items.isEmpty;
+  bool get isFull => items.length >= maxItems;
+  StickyStackItem? get nextItem => isEmpty ? null : items.first;
+
+  factory StickyStackPayload.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    final items = <StickyStackItem>[];
+    if (rawItems is Iterable) {
+      var inspected = 0;
+      for (final rawItem in rawItems) {
+        if (inspected++ >= maxItems) break;
+        final item = StickyStackItem.tryFromJson(rawItem);
+        if (item != null) items.add(item);
+      }
+    }
+    final rawColor = json['color'];
+    final rawLabel = json['label'];
+    final rawSpawnCount = json['spawnCount'];
+    final hotspotTargetFrameId = json['hotspotTargetFrameId'];
+    return StickyStackPayload(
+      items: items,
+      color: rawColor is num && rawColor.isFinite
+          ? Color(rawColor.toInt())
+          : const Color(0xFFFEF08A),
+      label: rawLabel is String ? rawLabel : 'Sticky Stack',
+      spawnCount: rawSpawnCount is num && rawSpawnCount.isFinite
+          ? rawSpawnCount.toInt().clamp(0, 1000000)
+          : 0,
+      hotspotTargetFrameId: hotspotTargetFrameId is String
+          ? hotspotTargetFrameId
+          : null,
+    );
+  }
+
+  StickyStackPayload consumeNext() =>
+      isEmpty ? this : copyWith(items: items.skip(1).toList(growable: false));
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(growable: false),
+    'color': color.toARGB32(),
+    'label': label,
+    'spawnCount': spawnCount,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  StickyStackPayload clone() => StickyStackPayload(
+    items: items,
+    color: color,
+    label: label,
+    spawnCount: spawnCount,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  StickyStackPayload copyWith({
+    List<StickyStackItem>? items,
+    Color? color,
+    String? label,
+    int? spawnCount,
+    String? hotspotTargetFrameId,
+  }) => StickyStackPayload(
+    items: items ?? this.items,
+    color: color ?? this.color,
+    label: label ?? this.label,
+    spawnCount: spawnCount ?? this.spawnCount,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+
+  static List<StickyStackItem> _boundedItems(List<StickyStackItem> source) {
+    final ids = <String>{};
+    final bounded = <StickyStackItem>[];
+    for (final item in source.take(maxItems)) {
+      if (item.id.trim().isEmpty || !ids.add(item.id)) continue;
+      bounded.add(item);
+    }
+    return List<StickyStackItem>.unmodifiable(bounded);
+  }
+}
+
+class CodeBlockPayload extends NodePayload {
+  final String code;
+  final String language;
+  final String title;
+  final bool showLineNumbers;
+
+  CodeBlockPayload({
+    this.code = '',
+    this.language = 'dart',
+    this.title = 'Code Block',
+    this.showLineNumbers = true,
+    super.hotspotTargetFrameId,
+  });
+
+  factory CodeBlockPayload.fromJson(Map<String, dynamic> json) {
+    final rawCode = json['code'];
+    final rawLanguage = json['language'];
+    final rawTitle = json['title'];
+    final rawShowLineNumbers = json['showLineNumbers'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+    return CodeBlockPayload(
+      code: rawCode is String ? rawCode : '',
+      language: rawLanguage is String && rawLanguage.trim().isNotEmpty
+          ? rawLanguage
+          : 'dart',
+      title: rawTitle is String ? rawTitle : 'Code Block',
+      showLineNumbers: rawShowLineNumbers is bool ? rawShowLineNumbers : true,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'code': code,
+    'language': language,
+    'title': title,
+    'showLineNumbers': showLineNumbers,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  CodeBlockPayload clone() => CodeBlockPayload(
+    code: code,
+    language: language,
+    title: title,
+    showLineNumbers: showLineNumbers,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  CodeBlockPayload copyWith({
+    String? code,
+    String? language,
+    String? title,
+    bool? showLineNumbers,
+    String? hotspotTargetFrameId,
+  }) => CodeBlockPayload(
+    code: code ?? this.code,
+    language: language ?? this.language,
+    title: title ?? this.title,
+    showLineNumbers: showLineNumbers ?? this.showLineNumbers,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class FlipCardPayload extends NodePayload {
+  final String frontText;
+  final String backText;
+  final bool isFlipped;
+  final Color frontColor;
+  final Color backColor;
+
+  FlipCardPayload({
+    this.frontText = 'Front',
+    this.backText = 'Back',
+    this.isFlipped = false,
+    this.frontColor = const Color(0xFFFEF08A),
+    this.backColor = const Color(0xFFDBEAFE),
+    super.hotspotTargetFrameId,
+  });
+
+  factory FlipCardPayload.fromJson(Map<String, dynamic> json) {
+    final rawFrontText = json['frontText'];
+    final rawBackText = json['backText'];
+    final rawIsFlipped = json['isFlipped'];
+    final rawFrontColor = json['frontColor'];
+    final rawBackColor = json['backColor'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+    return FlipCardPayload(
+      frontText: rawFrontText is String ? rawFrontText : 'Front',
+      backText: rawBackText is String ? rawBackText : 'Back',
+      isFlipped: rawIsFlipped is bool ? rawIsFlipped : false,
+      frontColor: rawFrontColor is num && rawFrontColor.isFinite
+          ? Color(rawFrontColor.toInt())
+          : const Color(0xFFFEF08A),
+      backColor: rawBackColor is num && rawBackColor.isFinite
+          ? Color(rawBackColor.toInt())
+          : const Color(0xFFDBEAFE),
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'frontText': frontText,
+    'backText': backText,
+    'isFlipped': isFlipped,
+    'frontColor': frontColor.toARGB32(),
+    'backColor': backColor.toARGB32(),
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  FlipCardPayload clone() => FlipCardPayload(
+    frontText: frontText,
+    backText: backText,
+    isFlipped: isFlipped,
+    frontColor: frontColor,
+    backColor: backColor,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  FlipCardPayload copyWith({
+    String? frontText,
+    String? backText,
+    bool? isFlipped,
+    Color? frontColor,
+    Color? backColor,
+    String? hotspotTargetFrameId,
+  }) => FlipCardPayload(
+    frontText: frontText ?? this.frontText,
+    backText: backText ?? this.backText,
+    isFlipped: isFlipped ?? this.isFlipped,
+    frontColor: frontColor ?? this.frontColor,
+    backColor: backColor ?? this.backColor,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+enum CanvasActionButtonType { jumpToFrame, jumpToBookmark, runCommand, openUrl }
+
+class ActionButtonStep {
+  final CanvasActionButtonType actionType;
+  final String? targetId;
+
+  static const Object _unset = Object();
+
+  const ActionButtonStep({
+    this.actionType = CanvasActionButtonType.jumpToFrame,
+    this.targetId,
+  });
+
+  factory ActionButtonStep.fromJson(Map<String, dynamic> json) {
+    final rawActionType = json['actionType'];
+    final actionType = CanvasActionButtonType.values.firstWhere(
+      (value) =>
+          value.name == rawActionType || value.toString() == rawActionType,
+      orElse: () => CanvasActionButtonType.jumpToFrame,
+    );
+    final rawTargetId = json['targetId'];
+    return ActionButtonStep(
+      actionType: actionType,
+      targetId: rawTargetId is String ? rawTargetId : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'actionType': actionType.name,
+    if (targetId != null) 'targetId': targetId,
+  };
+
+  ActionButtonStep copyWith({
+    CanvasActionButtonType? actionType,
+    Object? targetId = _unset,
+  }) => ActionButtonStep(
+    actionType: actionType ?? this.actionType,
+    targetId: targetId == _unset ? this.targetId : targetId as String?,
+  );
+
+  ActionButtonStep clone() => copyWith();
+}
+
+class ActionButtonPayload extends NodePayload {
+  static const int maxActionCount = 8;
+
+  final String label;
+  final CanvasActionButtonType actionType;
+  final String? targetId;
+  final Color accentColor;
+  final List<ActionButtonStep> additionalActions;
+
+  static const Object _unset = Object();
+
+  ActionButtonPayload({
+    this.label = 'Run Action',
+    this.actionType = CanvasActionButtonType.jumpToFrame,
+    this.targetId,
+    this.accentColor = const Color(0xFF2563EB),
+    List<ActionButtonStep> additionalActions = const [],
+    super.hotspotTargetFrameId,
+  }) : additionalActions = List.unmodifiable(
+         additionalActions.take(maxActionCount - 1),
+       );
+
+  factory ActionButtonPayload.fromJson(Map<String, dynamic> json) {
+    final rawLabel = json['label'];
+    final rawActionType = json['actionType'];
+    final rawTargetId = json['targetId'];
+    final rawAccentColor = json['accentColor'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+    final rawAdditionalActions = json['additionalActions'];
+    final parsedActionType = CanvasActionButtonType.values.firstWhere(
+      (value) =>
+          value.name == rawActionType || value.toString() == rawActionType,
+      orElse: () => CanvasActionButtonType.jumpToFrame,
+    );
+    return ActionButtonPayload(
+      label: rawLabel is String ? rawLabel : 'Run Action',
+      actionType: parsedActionType,
+      targetId: rawTargetId is String ? rawTargetId : null,
+      accentColor: rawAccentColor is num && rawAccentColor.isFinite
+          ? Color(rawAccentColor.toInt())
+          : const Color(0xFF2563EB),
+      additionalActions: rawAdditionalActions is List
+          ? rawAdditionalActions
+                .whereType<Map>()
+                .map(
+                  (action) => ActionButtonStep.fromJson(
+                    Map<String, dynamic>.from(action),
+                  ),
+                )
+                .toList(growable: false)
+          : const [],
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'actionType': actionType.name,
+    if (targetId != null) 'targetId': targetId,
+    'accentColor': accentColor.toARGB32(),
+    if (additionalActions.isNotEmpty)
+      'additionalActions': additionalActions
+          .map((action) => action.toJson())
+          .toList(growable: false),
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  ActionButtonPayload clone() => ActionButtonPayload(
+    label: label,
+    actionType: actionType,
+    targetId: targetId,
+    accentColor: accentColor,
+    additionalActions: additionalActions
+        .map((action) => action.clone())
+        .toList(growable: false),
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  ActionButtonPayload copyWith({
+    String? label,
+    CanvasActionButtonType? actionType,
+    Object? targetId = _unset,
+    Color? accentColor,
+    List<ActionButtonStep>? additionalActions,
+    String? hotspotTargetFrameId,
+  }) => ActionButtonPayload(
+    label: label ?? this.label,
+    actionType: actionType ?? this.actionType,
+    targetId: targetId == _unset ? this.targetId : targetId as String?,
+    accentColor: accentColor ?? this.accentColor,
+    additionalActions: additionalActions ?? this.additionalActions,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class Matrix2x2Payload extends NodePayload {
+  static const List<String> defaultQuadrantLabels = [
+    'Quick Wins',
+    'Major Projects',
+    'Fill-Ins',
+    'Thankless Tasks',
+  ];
+
+  static const List<Color> defaultQuadrantColors = [
+    Color(0xFFDCFCE7),
+    Color(0xFFDBEAFE),
+    Color(0xFFFEF9C3),
+    Color(0xFFFEE2E2),
+  ];
+
+  final String title;
+  final String xAxisLabel;
+  final String yAxisLabel;
+  final List<String> quadrantLabels;
+  final List<Color> quadrantColors;
+
+  Matrix2x2Payload({
+    this.title = 'Prioritization Matrix',
+    this.xAxisLabel = 'Effort',
+    this.yAxisLabel = 'Impact',
+    List<String>? quadrantLabels,
+    List<Color>? quadrantColors,
+    super.hotspotTargetFrameId,
+  }) : quadrantLabels = List<String>.unmodifiable(
+         _normalizeQuadrantLabels(quadrantLabels),
+       ),
+       quadrantColors = List<Color>.unmodifiable(
+         _normalizeQuadrantColors(quadrantColors),
+       );
+
+  static List<String> _normalizeQuadrantLabels(List<String>? raw) {
+    return List<String>.generate(4, (index) {
+      if (raw != null && index < raw.length) {
+        return raw[index];
+      }
+      return defaultQuadrantLabels[index];
+    });
+  }
+
+  static List<Color> _normalizeQuadrantColors(List<Color>? raw) {
+    return List<Color>.generate(4, (index) {
+      if (raw != null && index < raw.length) {
+        return raw[index];
+      }
+      return defaultQuadrantColors[index];
+    });
+  }
+
+  /// Pure spatial helper returning `0..3` for the quadrant containing
+  /// [worldPoint] relative to [nodeBounds]:
+  /// `0` = top-left, `1` = top-right, `2` = bottom-left, `3` = bottom-right.
+  static int quadrantIndexForPoint(Rect nodeBounds, Offset worldPoint) {
+    final center = nodeBounds.center;
+    final isRight = worldPoint.dx >= center.dx;
+    final isBottom = worldPoint.dy >= center.dy;
+    if (!isBottom && !isRight) return 0;
+    if (!isBottom && isRight) return 1;
+    if (isBottom && !isRight) return 2;
+    return 3;
+  }
+
+  factory Matrix2x2Payload.fromJson(Map<String, dynamic> json) {
+    final rawTitle = json['title'];
+    final rawXAxis = json['xAxisLabel'];
+    final rawYAxis = json['yAxisLabel'];
+    final rawLabels = json['quadrantLabels'];
+    final rawColors = json['quadrantColors'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedLabels = List<String>.generate(4, (index) {
+      if (rawLabels is List && index < rawLabels.length) {
+        final item = rawLabels[index];
+        if (item is String) return item;
+      }
+      return defaultQuadrantLabels[index];
+    });
+
+    final parsedColors = List<Color>.generate(4, (index) {
+      if (rawColors is List && index < rawColors.length) {
+        final item = rawColors[index];
+        if (item is num && item.isFinite) {
+          return Color(item.toInt());
+        }
+      }
+      return defaultQuadrantColors[index];
+    });
+
+    return Matrix2x2Payload(
+      title: rawTitle is String ? rawTitle : 'Prioritization Matrix',
+      xAxisLabel: rawXAxis is String ? rawXAxis : 'Effort',
+      yAxisLabel: rawYAxis is String ? rawYAxis : 'Impact',
+      quadrantLabels: parsedLabels,
+      quadrantColors: parsedColors,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'xAxisLabel': xAxisLabel,
+    'yAxisLabel': yAxisLabel,
+    'quadrantLabels': List<String>.from(quadrantLabels),
+    'quadrantColors': [for (final color in quadrantColors) color.toARGB32()],
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  Matrix2x2Payload clone() => Matrix2x2Payload(
+    title: title,
+    xAxisLabel: xAxisLabel,
+    yAxisLabel: yAxisLabel,
+    quadrantLabels: List<String>.from(quadrantLabels),
+    quadrantColors: List<Color>.from(quadrantColors),
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  Matrix2x2Payload copyWith({
+    String? title,
+    String? xAxisLabel,
+    String? yAxisLabel,
+    List<String>? quadrantLabels,
+    List<Color>? quadrantColors,
+    String? hotspotTargetFrameId,
+  }) => Matrix2x2Payload(
+    title: title ?? this.title,
+    xAxisLabel: xAxisLabel ?? this.xAxisLabel,
+    yAxisLabel: yAxisLabel ?? this.yAxisLabel,
+    quadrantLabels: quadrantLabels ?? List<String>.from(this.quadrantLabels),
+    quadrantColors: quadrantColors ?? List<Color>.from(this.quadrantColors),
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class TimelineItem {
+  final String id;
+  final String title;
+  final double startFraction;
+  final double endFraction;
+  final int lane;
+  final Color color;
+  final bool isMilestone;
+  final List<String> dependsOnIds;
+
+  TimelineItem({
+    required this.id,
+    required this.title,
+    required double startFraction,
+    required double endFraction,
+    int lane = 0,
+    this.color = const Color(0xFF2563EB),
+    this.isMilestone = false,
+    List<String> dependsOnIds = const [],
+  }) : startFraction = _clampFraction(startFraction, 0.0),
+       endFraction = _clampEndFraction(startFraction, endFraction),
+       lane = lane < 0 ? 0 : lane,
+       dependsOnIds = List<String>.unmodifiable(dependsOnIds);
+
+  static double _clampFraction(double value, double fallback) {
+    if (!value.isFinite) return fallback;
+    return value.clamp(0.0, 1.0).toDouble();
+  }
+
+  static double _clampEndFraction(double start, double end) {
+    final clampedStart = _clampFraction(start, 0.0);
+    final clampedEnd = _clampFraction(end, clampedStart);
+    return clampedEnd < clampedStart ? clampedStart : clampedEnd;
+  }
+
+  factory TimelineItem.fromJson(Map<String, dynamic> json) {
+    final rawId = json['id'];
+    final rawTitle = json['title'];
+    final rawStart = json['startFraction'];
+    final rawEnd = json['endFraction'];
+    final rawLane = json['lane'];
+    final rawColor = json['color'];
+    final rawMilestone = json['isMilestone'];
+    final rawDeps = json['dependsOnIds'];
+
+    final start = rawStart is num ? rawStart.toDouble() : 0.0;
+    final end = rawEnd is num ? rawEnd.toDouble() : start;
+    final lane = rawLane is num && rawLane.isFinite ? rawLane.toInt() : 0;
+    final deps = <String>[
+      if (rawDeps is List)
+        for (final dep in rawDeps)
+          if (dep is String && dep.isNotEmpty) dep,
+    ];
+
+    return TimelineItem(
+      id: rawId is String && rawId.isNotEmpty ? rawId : 'item',
+      title: rawTitle is String ? rawTitle : 'Untitled',
+      startFraction: start,
+      endFraction: end,
+      lane: lane,
+      color: rawColor is num && rawColor.isFinite
+          ? Color(rawColor.toInt())
+          : const Color(0xFF2563EB),
+      isMilestone: rawMilestone is bool ? rawMilestone : false,
+      dependsOnIds: deps,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'startFraction': startFraction,
+    'endFraction': endFraction,
+    'lane': lane,
+    'color': color.toARGB32(),
+    'isMilestone': isMilestone,
+    'dependsOnIds': List<String>.from(dependsOnIds),
+  };
+
+  TimelineItem clone() => TimelineItem(
+    id: id,
+    title: title,
+    startFraction: startFraction,
+    endFraction: endFraction,
+    lane: lane,
+    color: color,
+    isMilestone: isMilestone,
+    dependsOnIds: List<String>.from(dependsOnIds),
+  );
+
+  TimelineItem copyWith({
+    String? id,
+    String? title,
+    double? startFraction,
+    double? endFraction,
+    int? lane,
+    Color? color,
+    bool? isMilestone,
+    List<String>? dependsOnIds,
+  }) => TimelineItem(
+    id: id ?? this.id,
+    title: title ?? this.title,
+    startFraction: startFraction ?? this.startFraction,
+    endFraction: endFraction ?? this.endFraction,
+    lane: lane ?? this.lane,
+    color: color ?? this.color,
+    isMilestone: isMilestone ?? this.isMilestone,
+    dependsOnIds: dependsOnIds ?? List<String>.from(this.dependsOnIds),
+  );
+}
+
+class TimelinePayload extends NodePayload {
+  static const List<String> defaultPeriodLabels = ['Q1', 'Q2', 'Q3', 'Q4'];
+
+  static List<TimelineItem> starterItems() => [
+    TimelineItem(
+      id: 'discovery',
+      title: 'Discovery & Spec',
+      startFraction: 0.04,
+      endFraction: 0.28,
+      lane: 0,
+      color: const Color(0xFF2563EB),
+    ),
+    TimelineItem(
+      id: 'build',
+      title: 'Core Build',
+      startFraction: 0.26,
+      endFraction: 0.72,
+      lane: 1,
+      color: const Color(0xFF0D9488),
+      dependsOnIds: const ['discovery'],
+    ),
+    TimelineItem(
+      id: 'launch',
+      title: 'Launch Milestone',
+      startFraction: 0.82,
+      endFraction: 0.82,
+      lane: 2,
+      color: const Color(0xFFD97706),
+      isMilestone: true,
+      dependsOnIds: const ['build'],
+    ),
+  ];
+
+  final String title;
+  final List<String> periodLabels;
+  final List<TimelineItem> items;
+
+  TimelinePayload({
+    this.title = 'Project Roadmap',
+    List<String>? periodLabels,
+    List<TimelineItem>? items,
+    super.hotspotTargetFrameId,
+  }) : periodLabels = (periodLabels == null || periodLabels.isEmpty)
+           ? List<String>.unmodifiable(defaultPeriodLabels)
+           : List<String>.unmodifiable(periodLabels),
+       items = List<TimelineItem>.unmodifiable(items ?? starterItems());
+
+  factory TimelinePayload.fromJson(Map<String, dynamic> json) {
+    final rawTitle = json['title'];
+    final rawPeriods = json['periodLabels'];
+    final rawItems = json['items'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedPeriods = <String>[
+      if (rawPeriods is List)
+        for (final label in rawPeriods)
+          if (label is String && label.isNotEmpty) label,
+    ];
+
+    List<TimelineItem>? parsedItems;
+    if (rawItems is List) {
+      parsedItems = [
+        for (final entry in rawItems)
+          if (entry is Map)
+            TimelineItem.fromJson(Map<String, dynamic>.from(entry)),
+      ];
+    }
+
+    return TimelinePayload(
+      title: rawTitle is String ? rawTitle : 'Project Roadmap',
+      periodLabels: parsedPeriods.isEmpty ? null : parsedPeriods,
+      items: parsedItems,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'periodLabels': List<String>.from(periodLabels),
+    'items': [for (final item in items) item.toJson()],
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  TimelinePayload clone() => TimelinePayload(
+    title: title,
+    periodLabels: List<String>.from(periodLabels),
+    items: [for (final item in items) item.clone()],
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  TimelinePayload copyWith({
+    String? title,
+    List<String>? periodLabels,
+    List<TimelineItem>? items,
+    String? hotspotTargetFrameId,
+  }) => TimelinePayload(
+    title: title ?? this.title,
+    periodLabels: periodLabels ?? List<String>.from(this.periodLabels),
+    items: items ?? [for (final item in this.items) item.clone()],
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class PollOption {
+  final String id;
+  final String label;
+  final List<String> voterIds;
+
+  PollOption({
+    required this.id,
+    required this.label,
+    List<String> voterIds = const [],
+  }) : voterIds = List<String>.unmodifiable(
+         voterIds.where((id) => id.isNotEmpty).toSet(),
+       );
+
+  factory PollOption.fromJson(Map<String, dynamic> json) {
+    final rawId = json['id'];
+    final rawLabel = json['label'];
+    final rawVoters = json['voterIds'];
+    final voters = <String>[
+      if (rawVoters is List)
+        for (final entry in rawVoters)
+          if (entry is String && entry.isNotEmpty) entry,
+    ];
+    return PollOption(
+      id: rawId is String && rawId.isNotEmpty ? rawId : 'option',
+      label: rawLabel is String ? rawLabel : 'Option',
+      voterIds: voters,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'label': label,
+    'voterIds': List<String>.from(voterIds),
+  };
+
+  PollOption clone() =>
+      PollOption(id: id, label: label, voterIds: List<String>.from(voterIds));
+
+  PollOption copyWith({String? id, String? label, List<String>? voterIds}) =>
+      PollOption(
+        id: id ?? this.id,
+        label: label ?? this.label,
+        voterIds: voterIds ?? List<String>.from(this.voterIds),
+      );
+}
+
+class PollPayload extends NodePayload {
+  static List<PollOption> defaultOptions() => [
+    PollOption(id: 'opt-1', label: 'Option A'),
+    PollOption(id: 'opt-2', label: 'Option B'),
+    PollOption(id: 'opt-3', label: 'Option C'),
+  ];
+
+  final String question;
+  final List<PollOption> options;
+  final bool isAnonymous;
+  final bool allowMultiple;
+
+  PollPayload({
+    this.question = 'Team Poll',
+    List<PollOption>? options,
+    this.isAnonymous = false,
+    this.allowMultiple = false,
+    super.hotspotTargetFrameId,
+  }) : options = List<PollOption>.unmodifiable(
+         options == null || options.isEmpty ? defaultOptions() : options,
+       );
+
+  int get totalVotes =>
+      options.fold<int>(0, (sum, option) => sum + option.voterIds.length);
+
+  PollPayload withVote(String optionId, String userId) {
+    final trimmedUser = userId.trim();
+    if (trimmedUser.isEmpty) return clone();
+    final targetIndex = options.indexWhere((option) => option.id == optionId);
+    if (targetIndex < 0) return clone();
+
+    final alreadyVotedTarget = options[targetIndex].voterIds.contains(
+      trimmedUser,
+    );
+    final updatedOptions = <PollOption>[];
+    for (var i = 0; i < options.length; i++) {
+      final option = options[i];
+      if (allowMultiple) {
+        if (i == targetIndex) {
+          final nextVoters = List<String>.from(option.voterIds);
+          if (alreadyVotedTarget) {
+            nextVoters.remove(trimmedUser);
+          } else {
+            nextVoters.add(trimmedUser);
+          }
+          updatedOptions.add(option.copyWith(voterIds: nextVoters));
+        } else {
+          updatedOptions.add(option.clone());
+        }
+      } else {
+        final nextVoters = option.voterIds
+            .where((id) => id != trimmedUser)
+            .toList(growable: true);
+        if (i == targetIndex && !alreadyVotedTarget) {
+          nextVoters.add(trimmedUser);
+        }
+        updatedOptions.add(option.copyWith(voterIds: nextVoters));
+      }
+    }
+
+    return copyWith(options: updatedOptions);
+  }
+
+  factory PollPayload.fromJson(Map<String, dynamic> json) {
+    final rawQuestion = json['question'];
+    final rawOptions = json['options'];
+    final rawAnonymous = json['isAnonymous'];
+    final rawAllowMultiple = json['allowMultiple'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedOptions = <PollOption>[
+      if (rawOptions is List)
+        for (final entry in rawOptions)
+          if (entry is Map)
+            PollOption.fromJson(Map<String, dynamic>.from(entry)),
+    ];
+
+    return PollPayload(
+      question: rawQuestion is String && rawQuestion.isNotEmpty
+          ? rawQuestion
+          : 'Team Poll',
+      options: parsedOptions.isEmpty ? null : parsedOptions,
+      isAnonymous: rawAnonymous is bool ? rawAnonymous : false,
+      allowMultiple: rawAllowMultiple is bool ? rawAllowMultiple : false,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'question': question,
+    'options': [for (final option in options) option.toJson()],
+    'isAnonymous': isAnonymous,
+    'allowMultiple': allowMultiple,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  PollPayload clone() => PollPayload(
+    question: question,
+    options: [for (final option in options) option.clone()],
+    isAnonymous: isAnonymous,
+    allowMultiple: allowMultiple,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  PollPayload copyWith({
+    String? question,
+    List<PollOption>? options,
+    bool? isAnonymous,
+    bool? allowMultiple,
+    String? hotspotTargetFrameId,
+  }) => PollPayload(
+    question: question ?? this.question,
+    options: options ?? [for (final option in this.options) option.clone()],
+    isAnonymous: isAnonymous ?? this.isAnonymous,
+    allowMultiple: allowMultiple ?? this.allowMultiple,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+class AlignmentScaleQuestion {
+  final String id;
+  final String prompt;
+  final String minLabel;
+  final String maxLabel;
+  final Map<String, double> markersByUser;
+
+  AlignmentScaleQuestion({
+    required this.id,
+    this.prompt = 'How aligned are we?',
+    this.minLabel = 'Strongly Disagree',
+    this.maxLabel = 'Strongly Agree',
+    Map<String, double>? markersByUser,
+  }) : markersByUser = Map.unmodifiable({
+         if (markersByUser != null)
+           for (final entry in markersByUser.entries)
+             if (entry.key.trim().isNotEmpty)
+               entry.key.trim(): _clampPosition(entry.value),
+       });
+
+  static double _clampPosition(double value) =>
+      value.isFinite ? value.clamp(0.0, 1.0).toDouble() : 0.5;
+
+  double? get averagePosition {
+    if (markersByUser.isEmpty) return null;
+    return markersByUser.values.reduce((sum, value) => sum + value) /
+        markersByUser.length;
+  }
+
+  AlignmentScaleQuestion withMarker(String userId, double position) {
+    final user = userId.trim();
+    if (user.isEmpty) return clone();
+    return copyWith(
+      markersByUser: {...markersByUser, user: _clampPosition(position)},
+    );
+  }
+
+  AlignmentScaleQuestion clone() => AlignmentScaleQuestion(
+    id: id,
+    prompt: prompt,
+    minLabel: minLabel,
+    maxLabel: maxLabel,
+    markersByUser: markersByUser,
+  );
+
+  AlignmentScaleQuestion copyWith({
+    String? id,
+    String? prompt,
+    String? minLabel,
+    String? maxLabel,
+    Map<String, double>? markersByUser,
+  }) => AlignmentScaleQuestion(
+    id: id ?? this.id,
+    prompt: prompt ?? this.prompt,
+    minLabel: minLabel ?? this.minLabel,
+    maxLabel: maxLabel ?? this.maxLabel,
+    markersByUser: markersByUser ?? this.markersByUser,
+  );
+
+  factory AlignmentScaleQuestion.fromJson(Map<String, dynamic> json) {
+    final markers = <String, double>{};
+    final rawMarkers = json['markersByUser'];
+    if (rawMarkers is Map) {
+      for (final entry in rawMarkers.entries) {
+        if (entry.key is String && entry.value is num) {
+          markers[entry.key as String] = (entry.value as num).toDouble();
+        }
+      }
+    }
+    return AlignmentScaleQuestion(
+      id: json['id'] is String ? json['id'] as String : '',
+      prompt: json['prompt'] is String
+          ? json['prompt'] as String
+          : 'How aligned are we?',
+      minLabel: json['minLabel'] is String
+          ? json['minLabel'] as String
+          : 'Strongly Disagree',
+      maxLabel: json['maxLabel'] is String
+          ? json['maxLabel'] as String
+          : 'Strongly Agree',
+      markersByUser: markers,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'prompt': prompt,
+    'minLabel': minLabel,
+    'maxLabel': maxLabel,
+    'markersByUser': Map<String, double>.from(markersByUser),
+  };
+}
+
+class AlignmentScalePayload extends NodePayload {
+  final List<AlignmentScaleQuestion> questions;
+  final String activeQuestionId;
+  final String title;
+
+  AlignmentScalePayload({
+    String title = 'Alignment Scale',
+    String prompt = 'How aligned are we?',
+    String minLabel = 'Strongly Disagree',
+    String maxLabel = 'Strongly Agree',
+    Map<String, double>? markersByUser,
+    List<AlignmentScaleQuestion>? questions,
+    String? activeQuestionId,
+    String? hotspotTargetFrameId,
+  }) : this._fromNormalized(
+         normalizedQuestions: _normalizeQuestions(
+           questions,
+           prompt: prompt,
+           minLabel: minLabel,
+           maxLabel: maxLabel,
+           markersByUser: markersByUser,
+         ),
+         activeQuestionId: activeQuestionId,
+         title: title,
+         hotspotTargetFrameId: hotspotTargetFrameId,
+       );
+
+  AlignmentScalePayload._fromNormalized({
+    required List<AlignmentScaleQuestion> normalizedQuestions,
+    required String? activeQuestionId,
+    required this.title,
+    required super.hotspotTargetFrameId,
+  }) : questions = List.unmodifiable(normalizedQuestions),
+       activeQuestionId = _resolveActiveId(
+         normalizedQuestions,
+         activeQuestionId,
+       );
+
+  static List<AlignmentScaleQuestion> _normalizeQuestions(
+    List<AlignmentScaleQuestion>? source, {
+    required String prompt,
+    required String minLabel,
+    required String maxLabel,
+    required Map<String, double>? markersByUser,
+  }) {
+    final inputs = source == null || source.isEmpty
+        ? [
+            AlignmentScaleQuestion(
+              id: 'question-1',
+              prompt: prompt,
+              minLabel: minLabel,
+              maxLabel: maxLabel,
+              markersByUser: markersByUser,
+            ),
+          ]
+        : source;
+    final ids = <String>{};
+    return [
+      for (var i = 0; i < inputs.length; i++)
+        _normalizeQuestionId(inputs[i], i, ids),
+    ];
+  }
+
+  static AlignmentScaleQuestion _normalizeQuestionId(
+    AlignmentScaleQuestion question,
+    int index,
+    Set<String> ids,
+  ) {
+    var id = question.id.trim();
+    if (id.isEmpty || ids.contains(id)) id = 'question-${index + 1}';
+    var suffix = index + 1;
+    while (ids.contains(id)) {
+      id = 'question-${suffix++}';
+    }
+    ids.add(id);
+    return question.copyWith(id: id);
+  }
+
+  static String _resolveActiveId(
+    List<AlignmentScaleQuestion> source,
+    String? requested,
+  ) {
+    if (requested != null &&
+        source.any((question) => question.id == requested)) {
+      return requested;
+    }
+    return source.first.id;
+  }
+
+  AlignmentScaleQuestion get activeQuestion =>
+      questions.firstWhere((question) => question.id == activeQuestionId);
+
+  String get prompt => activeQuestion.prompt;
+  String get minLabel => activeQuestion.minLabel;
+  String get maxLabel => activeQuestion.maxLabel;
+  Map<String, double> get markersByUser => activeQuestion.markersByUser;
+  double? get averagePosition => activeQuestion.averagePosition;
+
+  AlignmentScalePayload withMarker(String userId, double position) =>
+      updateQuestion(
+        activeQuestionId,
+        (question) => question.withMarker(userId, position),
+      );
+
+  AlignmentScalePayload setActiveQuestion(String id) => copyWith(
+    activeQuestionId: questions.any((question) => question.id == id)
+        ? id
+        : activeQuestionId,
+  );
+
+  AlignmentScalePayload addQuestion({
+    String? id,
+    String prompt = 'New question',
+    String minLabel = 'Strongly Disagree',
+    String maxLabel = 'Strongly Agree',
+  }) {
+    final nextId = id ?? 'question-${questions.length + 1}';
+    if (questions.any((question) => question.id == nextId)) return clone();
+    return copyWith(
+      questions: [
+        ...questions,
+        AlignmentScaleQuestion(
+          id: nextId,
+          prompt: prompt,
+          minLabel: minLabel,
+          maxLabel: maxLabel,
+        ),
+      ],
+      activeQuestionId: nextId,
+    );
+  }
+
+  AlignmentScalePayload removeQuestion(String id) {
+    if (questions.length <= 1) return clone();
+    final remaining = questions.where((question) => question.id != id).toList();
+    return copyWith(
+      questions: remaining,
+      activeQuestionId: activeQuestionId == id
+          ? remaining.first.id
+          : activeQuestionId,
+    );
+  }
+
+  AlignmentScalePayload updateQuestion(
+    String id,
+    AlignmentScaleQuestion Function(AlignmentScaleQuestion) update,
+  ) => copyWith(
+    questions: [
+      for (final question in questions)
+        question.id == id ? update(question) : question.clone(),
+    ],
+  );
+
+  factory AlignmentScalePayload.fromJson(Map<String, dynamic> json) {
+    final rawQuestions = json['questions'];
+    final questions = <AlignmentScaleQuestion>[];
+    if (rawQuestions is List) {
+      for (final item in rawQuestions) {
+        if (item is Map) {
+          questions.add(
+            AlignmentScaleQuestion.fromJson(Map<String, dynamic>.from(item)),
+          );
+        }
+      }
+    }
+    final rawMarkers = json['markersByUser'];
+    final markers = <String, double>{};
+    if (rawMarkers is Map) {
+      for (final entry in rawMarkers.entries) {
+        if (entry.key is String && entry.value is num) {
+          markers[entry.key as String] = (entry.value as num).toDouble();
+        }
+      }
+    }
+    return AlignmentScalePayload(
+      prompt: json['prompt'] is String && (json['prompt'] as String).isNotEmpty
+          ? json['prompt'] as String
+          : 'How aligned are we?',
+      minLabel:
+          json['minLabel'] is String && (json['minLabel'] as String).isNotEmpty
+          ? json['minLabel'] as String
+          : 'Strongly Disagree',
+      maxLabel:
+          json['maxLabel'] is String && (json['maxLabel'] as String).isNotEmpty
+          ? json['maxLabel'] as String
+          : 'Strongly Agree',
+      markersByUser: markers,
+      questions: questions.isEmpty ? null : questions,
+      activeQuestionId: json['activeQuestionId'] is String
+          ? json['activeQuestionId'] as String
+          : null,
+      title: json['title'] is String
+          ? json['title'] as String
+          : 'Alignment Scale',
+      hotspotTargetFrameId: json['hotspotTargetFrameId'] is String
+          ? json['hotspotTargetFrameId'] as String
+          : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'prompt': prompt,
+    'minLabel': minLabel,
+    'maxLabel': maxLabel,
+    'markersByUser': Map<String, double>.from(markersByUser),
+    'questions': [for (final question in questions) question.toJson()],
+    'activeQuestionId': activeQuestionId,
+    'title': title,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  AlignmentScalePayload clone() => AlignmentScalePayload(
+    questions: [for (final question in questions) question.clone()],
+    activeQuestionId: activeQuestionId,
+    title: title,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  AlignmentScalePayload copyWith({
+    String? title,
+    String? prompt,
+    String? minLabel,
+    String? maxLabel,
+    Map<String, double>? markersByUser,
+    List<AlignmentScaleQuestion>? questions,
+    String? activeQuestionId,
+    String? hotspotTargetFrameId,
+  }) {
+    final nextActiveId = activeQuestionId ?? this.activeQuestionId;
+    final copiedQuestions = [
+      for (final question in questions ?? this.questions)
+        question.id == nextActiveId
+            ? question.copyWith(
+                prompt: prompt,
+                minLabel: minLabel,
+                maxLabel: maxLabel,
+                markersByUser: markersByUser,
+              )
+            : question.clone(),
+    ];
+    return AlignmentScalePayload._fromNormalized(
+      normalizedQuestions: copiedQuestions,
+      activeQuestionId: nextActiveId,
+      title: title ?? this.title,
+      hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    );
+  }
+}
+
+class SpinnerWheelPayload extends NodePayload {
+  static const List<String> defaultSegments = [
+    'Option 1',
+    'Option 2',
+    'Option 3',
+    'Option 4',
+    'Option 5',
+    'Option 6',
+  ];
+
+  static const Set<String> supportedEasings = {
+    'decelerate',
+    'dramatic',
+    'bounce',
+    'smooth',
+  };
+
+  final String title;
+  final List<String> segments;
+  final int? selectedIndex;
+  final double spinAngleRadians;
+  final double spinDurationSeconds;
+  final int spinTurns;
+  final String spinEasing;
+
+  SpinnerWheelPayload({
+    this.title = 'Spinner Wheel',
+    List<String>? segments,
+    int? selectedIndex,
+    double spinAngleRadians = 0.0,
+    double spinDurationSeconds = 3.0,
+    int spinTurns = 5,
+    String spinEasing = 'decelerate',
+    super.hotspotTargetFrameId,
+  }) : segments = List<String>.unmodifiable(
+         segments == null || segments.isEmpty ? defaultSegments : segments,
+       ),
+       selectedIndex = _normalizeIndex(
+         selectedIndex,
+         segments == null || segments.isEmpty
+             ? defaultSegments.length
+             : segments.length,
+       ),
+       spinAngleRadians = spinAngleRadians.isFinite ? spinAngleRadians : 0.0,
+       spinDurationSeconds = spinDurationSeconds.isFinite
+           ? spinDurationSeconds.clamp(0.5, 10.0).toDouble()
+           : 3.0,
+       spinTurns = spinTurns.clamp(2, 15).toInt(),
+       spinEasing = supportedEasings.contains(spinEasing)
+           ? spinEasing
+           : 'decelerate';
+
+  static int? _normalizeIndex(int? index, int length) {
+    if (index == null || length <= 0) return null;
+    if (index < 0 || index >= length) return null;
+    return index;
+  }
+
+  SpinnerWheelPayload spinDeterministic(int seed) {
+    if (segments.isEmpty) {
+      return copyWith(clearSelectedIndex: true);
+    }
+    final rng = math.Random(seed);
+    final nextIndex = rng.nextInt(segments.length);
+    final sweep = (2 * math.pi) / segments.length;
+    final currentTurns = (spinAngleRadians / (2 * math.pi)).floor();
+    final extraTurns = (currentTurns + spinTurns) * (2 * math.pi);
+    // Align selected slice center under the top pointer (-pi / 2).
+    final alignedAngle = -math.pi / 2 - (nextIndex + 0.5) * sweep;
+    final nextAngle = extraTurns + alignedAngle;
+    return copyWith(selectedIndex: nextIndex, spinAngleRadians: nextAngle);
+  }
+
+  factory SpinnerWheelPayload.fromJson(Map<String, dynamic> json) {
+    final rawTitle = json['title'];
+    final rawSegments = json['segments'];
+    final rawSelectedIndex = json['selectedIndex'];
+    final rawAngle = json['spinAngleRadians'];
+    final rawDuration = json['spinDurationSeconds'];
+    final rawTurns = json['spinTurns'];
+    final rawEasing = json['spinEasing'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedSegments = <String>[
+      if (rawSegments is List)
+        for (final entry in rawSegments)
+          if (entry is String && entry.isNotEmpty) entry,
+    ];
+
+    return SpinnerWheelPayload(
+      title: rawTitle is String && rawTitle.isNotEmpty
+          ? rawTitle
+          : 'Spinner Wheel',
+      segments: parsedSegments.isEmpty ? null : parsedSegments,
+      selectedIndex: rawSelectedIndex is num && rawSelectedIndex.isFinite
+          ? rawSelectedIndex.toInt()
+          : null,
+      spinAngleRadians: rawAngle is num && rawAngle.isFinite
+          ? rawAngle.toDouble()
+          : 0.0,
+      spinDurationSeconds: rawDuration is num && rawDuration.isFinite
+          ? rawDuration.toDouble()
+          : 3.0,
+      spinTurns: rawTurns is num && rawTurns.isFinite ? rawTurns.toInt() : 5,
+      spinEasing: rawEasing is String ? rawEasing : 'decelerate',
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'segments': List<String>.from(segments),
+    if (selectedIndex != null) 'selectedIndex': selectedIndex,
+    'spinAngleRadians': spinAngleRadians,
+    'spinDurationSeconds': spinDurationSeconds,
+    'spinTurns': spinTurns,
+    'spinEasing': spinEasing,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  SpinnerWheelPayload clone() => SpinnerWheelPayload(
+    title: title,
+    segments: List<String>.from(segments),
+    selectedIndex: selectedIndex,
+    spinAngleRadians: spinAngleRadians,
+    spinDurationSeconds: spinDurationSeconds,
+    spinTurns: spinTurns,
+    spinEasing: spinEasing,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  SpinnerWheelPayload copyWith({
+    String? title,
+    List<String>? segments,
+    int? selectedIndex,
+    bool clearSelectedIndex = false,
+    double? spinAngleRadians,
+    double? spinDurationSeconds,
+    int? spinTurns,
+    String? spinEasing,
+    String? hotspotTargetFrameId,
+  }) => SpinnerWheelPayload(
+    title: title ?? this.title,
+    segments: segments ?? List<String>.from(this.segments),
+    selectedIndex: clearSelectedIndex
+        ? null
+        : (selectedIndex ?? this.selectedIndex),
+    spinAngleRadians: spinAngleRadians ?? this.spinAngleRadians,
+    spinDurationSeconds: spinDurationSeconds ?? this.spinDurationSeconds,
+    spinTurns: spinTurns ?? this.spinTurns,
+    spinEasing: spinEasing ?? this.spinEasing,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+/// Payload for an on-canvas Visual AI Flow node that consumes connected
+/// upstream nodes, applies a prompt, and emits structured downstream outputs.
+class AiFlowNodePayload extends NodePayload {
+  static const Set<String> supportedOutputFormats = {
+    'stickyNotes',
+    'document',
+    'summary',
+  };
+
+  static const Set<String> supportedStatuses = {
+    'idle',
+    'running',
+    'completed',
+    'error',
+  };
+
+  final String title;
+  final String prompt;
+  final String outputFormat;
+  final String status;
+  final String? lastRunSummary;
+  final List<String> lastOutputNodeIds;
+
+  AiFlowNodePayload({
+    this.title = 'AI Flow',
+    this.prompt = 'Summarize connected notes into key takeaways',
+    String outputFormat = 'stickyNotes',
+    String status = 'idle',
+    this.lastRunSummary,
+    List<String> lastOutputNodeIds = const [],
+    super.hotspotTargetFrameId,
+  }) : outputFormat = supportedOutputFormats.contains(outputFormat)
+           ? outputFormat
+           : 'stickyNotes',
+       status = supportedStatuses.contains(status) ? status : 'idle',
+       lastOutputNodeIds = List<String>.unmodifiable(lastOutputNodeIds);
+
+  factory AiFlowNodePayload.fromJson(Map<String, dynamic> json) {
+    final rawTitle = json['title'];
+    final rawPrompt = json['prompt'];
+    final rawOutputFormat = json['outputFormat'];
+    final rawStatus = json['status'];
+    final rawLastRunSummary = json['lastRunSummary'];
+    final rawLastOutputNodeIds = json['lastOutputNodeIds'];
+    final rawHotspot = json['hotspotTargetFrameId'];
+
+    final parsedOutputIds = <String>[
+      if (rawLastOutputNodeIds is List)
+        for (final entry in rawLastOutputNodeIds)
+          if (entry is String && entry.isNotEmpty) entry,
+    ];
+
+    return AiFlowNodePayload(
+      title: rawTitle is String && rawTitle.isNotEmpty ? rawTitle : 'AI Flow',
+      prompt: rawPrompt is String
+          ? rawPrompt
+          : 'Summarize connected notes into key takeaways',
+      outputFormat: rawOutputFormat is String ? rawOutputFormat : 'stickyNotes',
+      status: rawStatus is String ? rawStatus : 'idle',
+      lastRunSummary: rawLastRunSummary is String ? rawLastRunSummary : null,
+      lastOutputNodeIds: parsedOutputIds,
+      hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'title': title,
+    'prompt': prompt,
+    'outputFormat': outputFormat,
+    'status': status,
+    if (lastRunSummary != null) 'lastRunSummary': lastRunSummary,
+    'lastOutputNodeIds': List<String>.from(lastOutputNodeIds),
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  AiFlowNodePayload clone() => AiFlowNodePayload(
+    title: title,
+    prompt: prompt,
+    outputFormat: outputFormat,
+    status: status,
+    lastRunSummary: lastRunSummary,
+    lastOutputNodeIds: List<String>.from(lastOutputNodeIds),
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  AiFlowNodePayload copyWith({
+    String? title,
+    String? prompt,
+    String? outputFormat,
+    String? status,
+    String? lastRunSummary,
+    bool clearLastRunSummary = false,
+    List<String>? lastOutputNodeIds,
+    String? hotspotTargetFrameId,
+  }) => AiFlowNodePayload(
+    title: title ?? this.title,
+    prompt: prompt ?? this.prompt,
+    outputFormat: outputFormat ?? this.outputFormat,
+    status: status ?? this.status,
+    lastRunSummary: clearLastRunSummary
+        ? null
+        : (lastRunSummary ?? this.lastRunSummary),
+    lastOutputNodeIds:
+        lastOutputNodeIds ?? List<String>.from(this.lastOutputNodeIds),
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
+}
+
+enum MathNodeOperation { add, subtract, multiply, divide, conditional }
+
+extension MathNodeOperationMeta on MathNodeOperation {
+  String get label => switch (this) {
+    MathNodeOperation.add => 'Add',
+    MathNodeOperation.subtract => 'Subtract',
+    MathNodeOperation.multiply => 'Multiply',
+    MathNodeOperation.divide => 'Divide',
+    MathNodeOperation.conditional => 'Conditional',
+  };
+
+  String get symbol => switch (this) {
+    MathNodeOperation.add => '+',
+    MathNodeOperation.subtract => '−',
+    MathNodeOperation.multiply => '×',
+    MathNodeOperation.divide => '÷',
+    MathNodeOperation.conditional => '⇄',
+  };
+
+  bool get supportsDynamicInputs =>
+      this == MathNodeOperation.add || this == MathNodeOperation.multiply;
+
+  int get defaultInputCount => this == MathNodeOperation.conditional ? 4 : 2;
+}
+
+/// Payload for an interactive tldraw-style visual Math workflow node that can
+/// accept manual numbers or wired outputs from upstream Math nodes and
+enum MathNodeMode { workflow, formula }
+
+enum MathSyntaxFormat { auto, asciiMath, latex }
+
+enum MathFormulaAlign { left, center, right }
+
+/// Interactive math node payload supporting both:
+/// - [MathNodeMode.formula]: tldraw-style typeset equations (AsciiMath / LaTeX
+///   rendered via `flutter_math_fork`) with live numeric evaluation & templates
+/// - [MathNodeMode.workflow]: visual wired arithmetic DAG nodes evaluated in
+///   topological order via a Play button
+class MathNodePayload extends NodePayload {
+  final MathNodeMode mode;
+  final String expression;
+  final MathSyntaxFormat syntax;
+  final MathFormulaAlign align;
+  final double fontSize;
+  final bool showEvaluation;
+  final String note;
+  final Color? accentColor;
+  final MathNodeOperation operation;
+  final List<double> inputs;
+  final Map<int, String> wiredInputs;
+  final double? lastOutput;
+  final bool hasRun;
+  final String conditionOperator; // '>', '<', '==', '>=', '<=', '!='
+
+  MathNodePayload({
+    this.mode = MathNodeMode.workflow,
+    this.expression = '',
+    this.syntax = MathSyntaxFormat.auto,
+    this.align = MathFormulaAlign.center,
+    double fontSize = 22.0,
+    this.showEvaluation = true,
+    this.note = '',
+    this.accentColor,
+    this.operation = MathNodeOperation.add,
+    List<double>? inputs,
+    Map<int, String>? wiredInputs,
+    this.lastOutput,
+    this.hasRun = false,
+    this.conditionOperator = '>',
+    super.hotspotTargetFrameId,
+  }) : fontSize = fontSize.clamp(12.0, 64.0).toDouble(),
+       inputs = List<double>.unmodifiable(
+         inputs == null || inputs.isEmpty
+             ? List<double>.filled(operation.defaultInputCount, 0.0)
+             : inputs.map((v) => v.isFinite ? v : 0.0),
+       ),
+       wiredInputs = Map<int, String>.unmodifiable({
+         if (wiredInputs != null)
+           for (final entry in wiredInputs.entries)
+             if (entry.key >= 0 && entry.value.trim().isNotEmpty)
+               entry.key: entry.value.trim(),
+       });
+
+  factory MathNodePayload.formula({
+    String expression = 'x = (-b +- sqrt(b^2 - 4ac))/(2a)',
+    MathSyntaxFormat syntax = MathSyntaxFormat.auto,
+    MathFormulaAlign align = MathFormulaAlign.center,
+    double fontSize = 22.0,
+    bool showEvaluation = true,
+    String note = '',
+    Color? accentColor,
+    String? hotspotTargetFrameId,
+  }) => MathNodePayload(
+    mode: MathNodeMode.formula,
+    expression: expression,
+    syntax: syntax,
+    align: align,
+    fontSize: fontSize,
+    showEvaluation: showEvaluation,
+    note: note,
+    accentColor: accentColor,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  factory MathNodePayload.fromJson(Map<String, dynamic> json) {
+    final modeName = json['mode']?.toString();
+    final mode = MathNodeMode.values.firstWhere(
+      (e) => e.name == modeName,
+      orElse: () => MathNodeMode.workflow,
+    );
+    final syntaxName = json['syntax']?.toString();
+    final syntax = MathSyntaxFormat.values.firstWhere(
+      (e) => e.name == syntaxName,
+      orElse: () => MathSyntaxFormat.auto,
+    );
+    final alignName = json['align']?.toString();
+    final align = MathFormulaAlign.values.firstWhere(
+      (e) => e.name == alignName,
+      orElse: () => MathFormulaAlign.center,
+    );
+    final opName = json['operation']?.toString();
+    final op = MathNodeOperation.values.firstWhere(
+      (e) => e.name == opName,
+      orElse: () => MathNodeOperation.add,
+    );
+    final rawInputs = json['inputs'];
+    final parsedInputs = rawInputs is List
+        ? rawInputs
+              .map((v) => v is num && v.isFinite ? v.toDouble() : 0.0)
+              .toList(growable: false)
+        : null;
+    final rawWired = json['wiredInputs'];
+    final parsedWired = <int, String>{};
+    if (rawWired is Map) {
+      for (final entry in rawWired.entries) {
+        final idx = int.tryParse(entry.key.toString());
+        final sourceId = entry.value?.toString().trim();
+        if (idx != null &&
+            idx >= 0 &&
+            sourceId != null &&
+            sourceId.isNotEmpty) {
+          parsedWired[idx] = sourceId;
+        }
+      }
+    }
+    final rawOut = json['lastOutput'];
+    final condOp = json['conditionOperator']?.toString();
+    const allowedCond = {'>', '<', '==', '>=', '<=', '!='};
+    final rawFontSize = json['fontSize'];
+    final rawAccent = json['accentColor'];
+    return MathNodePayload(
+      mode: mode,
+      expression: json['expression']?.toString() ?? '',
+      syntax: syntax,
+      align: align,
+      fontSize: rawFontSize is num && rawFontSize.isFinite
+          ? rawFontSize.toDouble()
+          : 22.0,
+      showEvaluation: json['showEvaluation'] is bool
+          ? json['showEvaluation'] as bool
+          : true,
+      note: json['note']?.toString() ?? '',
+      accentColor: rawAccent is int ? Color(rawAccent) : null,
+      operation: op,
+      inputs: parsedInputs,
+      wiredInputs: parsedWired,
+      lastOutput: rawOut is num && rawOut.isFinite ? rawOut.toDouble() : null,
+      hasRun: json['hasRun'] == true,
+      conditionOperator: allowedCond.contains(condOp) ? condOp! : '>',
+      hotspotTargetFrameId: json['hotspotTargetFrameId'] is String
+          ? json['hotspotTargetFrameId'] as String
+          : null,
+    );
+  }
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'mode': mode.name,
+    if (expression.isNotEmpty) 'expression': expression,
+    'syntax': syntax.name,
+    'align': align.name,
+    'fontSize': fontSize,
+    'showEvaluation': showEvaluation,
+    if (note.isNotEmpty) 'note': note,
+    if (accentColor != null) 'accentColor': accentColor!.toARGB32(),
+    'operation': operation.name,
+    'inputs': inputs,
+    'wiredInputs': {
+      for (final entry in wiredInputs.entries) '${entry.key}': entry.value,
+    },
+    if (lastOutput != null && lastOutput!.isFinite) 'lastOutput': lastOutput,
+    'hasRun': hasRun,
+    'conditionOperator': conditionOperator,
+    if (hotspotTargetFrameId != null)
+      'hotspotTargetFrameId': hotspotTargetFrameId,
+  };
+
+  @override
+  MathNodePayload clone() => MathNodePayload(
+    mode: mode,
+    expression: expression,
+    syntax: syntax,
+    align: align,
+    fontSize: fontSize,
+    showEvaluation: showEvaluation,
+    note: note,
+    accentColor: accentColor,
+    operation: operation,
+    inputs: List<double>.from(inputs),
+    wiredInputs: Map<int, String>.from(wiredInputs),
+    lastOutput: lastOutput,
+    hasRun: hasRun,
+    conditionOperator: conditionOperator,
+    hotspotTargetFrameId: hotspotTargetFrameId,
+  );
+
+  MathNodePayload copyWith({
+    MathNodeMode? mode,
+    String? expression,
+    MathSyntaxFormat? syntax,
+    MathFormulaAlign? align,
+    double? fontSize,
+    bool? showEvaluation,
+    String? note,
+    Color? accentColor,
+    bool clearAccentColor = false,
+    MathNodeOperation? operation,
+    List<double>? inputs,
+    Map<int, String>? wiredInputs,
+    double? lastOutput,
+    bool clearLastOutput = false,
+    bool? hasRun,
+    String? conditionOperator,
+    String? hotspotTargetFrameId,
+  }) => MathNodePayload(
+    mode: mode ?? this.mode,
+    expression: expression ?? this.expression,
+    syntax: syntax ?? this.syntax,
+    align: align ?? this.align,
+    fontSize: fontSize ?? this.fontSize,
+    showEvaluation: showEvaluation ?? this.showEvaluation,
+    note: note ?? this.note,
+    accentColor: clearAccentColor ? null : (accentColor ?? this.accentColor),
+    operation: operation ?? this.operation,
+    inputs: inputs ?? List<double>.from(this.inputs),
+    wiredInputs: wiredInputs ?? Map<int, String>.from(this.wiredInputs),
+    lastOutput: clearLastOutput ? null : (lastOutput ?? this.lastOutput),
+    hasRun: hasRun ?? this.hasRun,
+    conditionOperator: conditionOperator ?? this.conditionOperator,
+    hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+  );
 }

@@ -1,9 +1,11 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:mix/mix.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/pdf_annotation.dart' as pdf_annotation;
 import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_annotation_layer.dart';
 import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_search_bar.dart';
 import 'package:varian/features/canvas/presentation/widgets/pdf/pdf_sidebar.dart';
@@ -122,6 +124,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
+            theme: AppTheme.darkTheme,
             home: Scaffold(
               body: CustomPaint(size: const Size(200, 200), painter: painter),
             ),
@@ -140,6 +143,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
+            theme: AppTheme.darkTheme,
             home: Scaffold(
               body: PdfSearchBar(
                 textSearcher: textSearcher,
@@ -161,10 +165,10 @@ void main() {
           outerSize.height - contentSize.height,
           AppSpacing.xs * 2 + AppBorder.thin * 2,
         );
-        expect(find.byIcon(Icons.search), findsOneWidget);
-        expect(find.byType(TextField), findsOneWidget);
+        expect(find.byIcon(LucideIcons.search), findsOneWidget);
+        expect(find.byType(UiTextField), findsOneWidget);
 
-        await tester.enterText(find.byType(TextField), 'evaluation');
+        await tester.enterText(find.byType(UiTextField), 'evaluation');
         await tester.pump();
 
         await tester.tap(find.byTooltip('Close Search (Esc)'));
@@ -185,6 +189,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
+            theme: AppTheme.darkTheme,
             home: Scaffold(
               body: Align(
                 alignment: Alignment.topRight,
@@ -240,6 +245,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.darkTheme,
           home: StatefulBuilder(
             builder: (context, setState) {
               return Scaffold(
@@ -349,6 +355,140 @@ void main() {
       expect(find.text('No Bookmarks / Outline'), findsOneWidget);
     });
 
+    testWidgets('PdfSidebar exposes full long outline and annotation text', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(900, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const outlineTitle =
+          'Quarterly research findings and detailed review notes for the complete creative project';
+      const noteText =
+          'Review the methodology, compare every supporting table, and verify the final citations before sharing this research document with the rest of the creative team.';
+      const commentQuote =
+          'The cited result should be interpreted in context with the original source and the supporting material on the next page.';
+      final comment = pdf_annotation.PdfTextComment(
+        id: 'comment-long-quote',
+        quote: commentQuote,
+        comment: 'Check this quote against the source.',
+        anchors: const [],
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      );
+      final stickyNote = PdfStickyNote(
+        id: 'long-note',
+        pageNumber: 2,
+        relativePosition: const Offset(0.5, 0.5),
+        text: noteText,
+        color: Colors.amber,
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+      PdfSidebarTab activeTab = PdfSidebarTab.outline;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: StatefulBuilder(
+            builder: (context, setState) => Scaffold(
+              body: SizedBox(
+                height: 640,
+                child: PdfSidebar(
+                  pdfController: PdfViewerController(),
+                  activeTab: activeTab,
+                  onTabChanged: (tab) => setState(() => activeTab = tab),
+                  outlineNodes: const [
+                    PdfOutlineNode(
+                      title: outlineTitle,
+                      dest: null,
+                      children: [],
+                    ),
+                  ],
+                  stickyNotes: [stickyNote],
+                  textComments: [comment],
+                  currentPage: 1,
+                  pageCount: 3,
+                  isDarkTheme: true,
+                  onClose: () {},
+                  onPageSelected: (_) {},
+                  onDestSelected: (_) {},
+                  onNoteSelected: (_) {},
+                  onNoteDeleted: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byTooltip(outlineTitle), findsOneWidget);
+      await tester.tap(find.text('Notes'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(noteText), findsOneWidget);
+      expect(find.byTooltip(commentQuote), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('PdfSidebar tab labels wrap at 200% text scale', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final controller = PdfViewerController();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 640),
+              textScaler: TextScaler.linear(2),
+            ),
+            child: Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  height: 640,
+                  child: PdfSidebar(
+                    pdfController: controller,
+                    activeTab: PdfSidebarTab.thumbnails,
+                    onTabChanged: (_) {},
+                    outlineNodes: null,
+                    stickyNotes: const [],
+                    currentPage: 1,
+                    pageCount: 1,
+                    isDarkTheme: true,
+                    onClose: () {},
+                    onPageSelected: (_) {},
+                    onDestSelected: (_) {},
+                    onNoteSelected: (_) {},
+                    onNoteDeleted: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final sidebar = tester.getRect(
+        find.byKey(const ValueKey('pdf-sidebar-frame')),
+      );
+      expect(sidebar.width, 240);
+      for (final label in const ['Pages', 'Bookmarks', 'Notes']) {
+        final textFinder = find.text(label);
+        expect(textFinder, findsOneWidget);
+        final text = tester.widget<Text>(textFinder);
+        expect(text.maxLines, isNull);
+        expect(text.overflow, isNull);
+        final textRect = tester.getRect(textFinder);
+        expect(textRect.left, greaterThanOrEqualTo(sidebar.left));
+        expect(textRect.right, lessThanOrEqualTo(sidebar.right));
+      }
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('PdfViewerScreen renders complete Acrobat UI suite', (
       tester,
     ) async {
@@ -456,6 +596,11 @@ void main() {
 
       // Check header details
       expect(find.text('Skripsi_Heuristic_Evaluation.pdf'), findsOneWidget);
+      expect(
+        find.byTooltip('Skripsi_Heuristic_Evaluation.pdf'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('1.3 MB • PAGE 1 OF 1'), findsOneWidget);
       expect(find.text('PDF'), findsOneWidget);
 
       // Check Acrobat toolbar tool buttons
@@ -682,6 +827,83 @@ void main() {
       );
       expect(noteTextRect.top - header.bottom, AppSpacing.lg);
       expect(closeButton.top - noteTextRect.bottom, AppSpacing.lg);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('long PDF text comment quote scrolls without truncation', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 480);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final quote = List.filled(
+        24,
+        'The selected excerpt stays complete for careful source review.',
+      ).join(' ');
+      final comment = pdf_annotation.PdfTextComment(
+        id: 'long-quote',
+        quote: quote,
+        comment: 'Check this quote against the source.',
+        anchors: const [],
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      );
+      final payload = FilePayload(
+        fileName: 'local.pdf',
+        pdfAnnotations: PdfAnnotationData(textComments: [comment]),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(child: testApp(PdfViewerScreen(payload: payload))),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        MediaQuery.sizeOf(tester.element(find.byType(PdfViewerScreen))).width,
+        320,
+      );
+
+      await tester.tap(
+        find.byTooltip('Show Navigation Panel (Thumbnails & Outline)'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pdf-sidebar-scrim')), findsOneWidget);
+      final viewerBounds = tester.getRect(
+        find.byKey(const ValueKey('pdf-main-viewport')),
+      );
+      final sidebarBounds = tester.getRect(
+        find.byKey(const ValueKey('pdf-sidebar-frame')),
+      );
+      expect(viewerBounds.width, 320);
+      expect(sidebarBounds.right, lessThanOrEqualTo(viewerBounds.right));
+      await tester.tapAt(
+        Offset(viewerBounds.right - AppSpacing.md, viewerBounds.center.dy),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pdf-sidebar-scrim')), findsNothing);
+      expect(find.byKey(const ValueKey('pdf-sidebar-frame')), findsNothing);
+
+      await tester.tap(
+        find.byTooltip('Show Navigation Panel (Thumbnails & Outline)'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Notes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open comment'));
+      await tester.pumpAndSettle();
+
+      final quoteText = find.text('“$quote”');
+      final quoteScroller = find.byKey(
+        const ValueKey('pdf-text-comment-quote-scroll'),
+      );
+      expect(quoteText, findsOneWidget);
+      expect(tester.widget<Text>(quoteText).maxLines, isNull);
+      expect(tester.widget<Text>(quoteText).overflow, isNull);
+      expect(tester.getSize(quoteText).height, greaterThan(200));
+      expect(
+        tester.getSize(quoteScroller).height,
+        lessThan(tester.getSize(quoteText).height),
+      );
       expect(tester.takeException(), isNull);
     });
   });

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/meeting/data/meeting_configuration.dart';
 import 'package:varian/features/meeting/data/meeting_media_credentials.dart';
@@ -64,7 +65,8 @@ void main() {
               ),
             ),
           ],
-          child: const MaterialApp(
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
             home: PreJoinScreen(meetingId: meetingId, projectId: projectId),
           ),
         ),
@@ -178,6 +180,7 @@ Widget scope(
       meetingMediaPortProvider(projectId).overrideWithValue(media),
     ],
     child: MaterialApp(
+      theme: AppTheme.darkTheme,
       home: PreJoinScreen(meetingId: meetingId, projectId: projectId),
     ),
   );

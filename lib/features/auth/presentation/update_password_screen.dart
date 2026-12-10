@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -35,9 +36,12 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
     final password = _passwordController.text;
     final confirmation = _confirmationController.text;
     final copy = CreativeStudioLocalizations.of(context);
-    if (password.length < 8) {
+    final passwordIssue = validateStrongPassword(password);
+    if (passwordIssue != null) {
       setState(() {
-        _error = copy.authWeakPassword;
+        _error = passwordIssue == PasswordPolicyIssue.tooShort
+            ? copy.authWeakPassword
+            : copy.authPasswordComplexity;
         _message = null;
       });
       return;
@@ -105,85 +109,93 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
                       preferred: 460,
                     ),
                   ),
-                  child: UiSurface(
-                    color: tokens.panelElevated,
-                    padding: AppResponsive.dialogPadding(context),
-                    borderRadius: BorderRadius.circular(AppRadius.dialog),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Icon(
-                          Icons.lock_reset_outlined,
-                          color: tokens.accent,
-                          size: AppControlSize.compact,
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                        Text(
-                          copy.authRecoveryTitle,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyLarge!
-                              .copyWith(
-                                color: tokens.text,
-                                fontWeight: FontWeight.w800,
+                  child: AppStaggeredEntrance(
+                    child: UiSurface(
+                      color: tokens.panelElevated,
+                      padding: AppResponsive.dialogPadding(context),
+                      borderRadius: BorderRadius.circular(AppRadius.dialog),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Center(
+                            child: Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: tokens.panel,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: tokens.panelBorder,
+                                  width: AppBorder.thin,
+                                ),
                               ),
-                        ),
-                        const SizedBox(height: AppSpacing.sm),
-                        Text(
-                          callbackMessage ?? copy.authRecoveryHint,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall!
-                              .copyWith(color: tokens.textMuted, height: 1.4),
-                        ),
-                        const SizedBox(height: AppSpacing.xl),
-                        UiTextField(
-                          key: const ValueKey('update-password-field'),
-                          controller: _passwordController,
-                          label: copy.authNewPassword,
-                          hint: copy.authRecoveryMinimum,
-                          autofillHints: const [AutofillHints.newPassword],
-                          obscureText: true,
-                          enabled: !_busy,
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                        UiTextField(
-                          key: const ValueKey('update-password-confirmation'),
-                          controller: _confirmationController,
-                          label: copy.authConfirmPassword,
-                          hint: copy.authRecoveryAgain,
-                          autofillHints: const [AutofillHints.newPassword],
-                          obscureText: true,
-                          enabled: !_busy,
-                        ),
-                        if (_error != null) ...[
-                          const SizedBox(height: AppSpacing.md),
-                          _Notice(text: _error!, danger: true),
-                        ],
-                        if (_message != null) ...[
-                          const SizedBox(height: AppSpacing.md),
-                          _Notice(text: _message!),
-                        ],
-                        const SizedBox(height: AppSpacing.lg),
-                        UiButton(
-                          key: const ValueKey('update-password-submit'),
-                          onPressed: _busy ? null : _submit,
-                          mainAxisSize: MainAxisSize.max,
-                          prefix: _busy
-                              ? const UiProgressIndicator(
-                                  semanticsLabel: 'Updating password',
-                                  size: 16,
-                                )
-                              : const Icon(Icons.check),
-                          child: Text(
-                            _busy ? copy.authWorking : copy.authUpdatePassword,
+                              alignment: Alignment.center,
+                              child: Icon(
+                                LucideIcons.lock,
+                                color: tokens.text,
+                                size: AppControlSize.compact,
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: AppSpacing.sm),
-                        UiButton(
-                          onPressed: _busy ? null : () => context.go('/'),
-                          variant: UiButtonVariant.ghost,
-                          child: Text(copy.authBackLocalWorkspace),
-                        ),
-                      ],
+                          const SizedBox(height: AppSpacing.md),
+                          AppPageHeader(
+                            title: copy.authRecoveryTitle,
+                            subtitle: callbackMessage ?? copy.authRecoveryHint,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                          ),
+                          const SizedBox(height: AppSpacing.xl),
+                          UiTextField(
+                            key: const ValueKey('update-password-field'),
+                            controller: _passwordController,
+                            label: copy.authNewPassword,
+                            hint: copy.authRecoveryMinimum,
+                            autofillHints: const [AutofillHints.newPassword],
+                            obscureText: true,
+                            enabled: !_busy,
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          UiTextField(
+                            key: const ValueKey('update-password-confirmation'),
+                            controller: _confirmationController,
+                            label: copy.authConfirmPassword,
+                            hint: copy.authRecoveryAgain,
+                            autofillHints: const [AutofillHints.newPassword],
+                            obscureText: true,
+                            enabled: !_busy,
+                          ),
+                          if (_error != null) ...[
+                            const SizedBox(height: AppSpacing.md),
+                            _Notice(text: _error!, danger: true),
+                          ],
+                          if (_message != null) ...[
+                            const SizedBox(height: AppSpacing.md),
+                            _Notice(text: _message!),
+                          ],
+                          const SizedBox(height: AppSpacing.lg),
+                          UiButton(
+                            key: const ValueKey('update-password-submit'),
+                            onPressed: _busy ? null : _submit,
+                            mainAxisSize: MainAxisSize.max,
+                            prefix: _busy
+                                ? const UiProgressIndicator(
+                                    semanticsLabel: 'Updating password',
+                                    size: 16,
+                                  )
+                                : const Icon(LucideIcons.check),
+                            child: Text(
+                              _busy
+                                  ? copy.authWorking
+                                  : copy.authUpdatePassword,
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          UiButton(
+                            onPressed: _busy ? null : () => context.go('/'),
+                            variant: UiButtonVariant.ghost,
+                            child: Text(copy.authBackLocalWorkspace),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -219,59 +231,60 @@ class AuthCallbackErrorScreen extends ConsumerWidget {
               constraints: BoxConstraints(
                 maxWidth: AppResponsive.dialogWidth(context, preferred: 460),
               ),
-              child: UiSurface(
-                color: tokens.panelElevated,
-                padding: AppResponsive.dialogPadding(context),
-                borderRadius: BorderRadius.circular(AppRadius.dialog),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Icon(
-                        Icons.link_off_outlined,
-                        color: tokens.warning,
-                        size: AppControlSize.compact,
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      Text(
-                        copy.authCallbackTitle,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodyLarge!.copyWith(
-                          color: tokens.text,
-                          fontWeight: FontWeight.w800,
+              child: AppStaggeredEntrance(
+                child: UiSurface(
+                  color: tokens.panelElevated,
+                  padding: AppResponsive.dialogPadding(context),
+                  borderRadius: BorderRadius.circular(AppRadius.dialog),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              color: tokens.warning.withValues(alpha: 0.12),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              LucideIcons.link,
+                              color: tokens.warning,
+                              size: AppControlSize.compact,
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(
-                        localizedCallbackMessage.isNotEmpty
-                            ? localizedCallbackMessage
-                            : snapshot.message ?? copy.authCallbackLocalSafe,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                          color: tokens.textMuted,
-                          height: 1.4,
+                        const SizedBox(height: AppSpacing.md),
+                        AppPageHeader(
+                          title: copy.authCallbackTitle,
+                          subtitle: localizedCallbackMessage.isNotEmpty
+                              ? localizedCallbackMessage
+                              : snapshot.message ?? copy.authCallbackLocalSafe,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                         ),
-                      ),
-                      const SizedBox(height: AppSpacing.xl),
-                      UiButton(
-                        key: const ValueKey('auth-callback-request-link'),
-                        onPressed: () => context.go('/auth'),
-                        prefix: const Icon(Icons.mark_email_read_outlined),
-                        child: Text(copy.authCallbackRequestLink),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      UiButton(
-                        onPressed: () {
-                          ref
-                              .read(authCallbackCoordinatorProvider.notifier)
-                              .dismiss();
-                          context.go('/');
-                        },
-                        variant: UiButtonVariant.ghost,
-                        child: Text(copy.authBackLocalWorkspace),
-                      ),
-                    ],
+                        const SizedBox(height: AppSpacing.xl),
+                        UiButton(
+                          key: const ValueKey('auth-callback-request-link'),
+                          onPressed: () => context.go('/auth'),
+                          prefix: const Icon(LucideIcons.check),
+                          child: Text(copy.authCallbackRequestLink),
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        UiButton(
+                          onPressed: () {
+                            ref
+                                .read(authCallbackCoordinatorProvider.notifier)
+                                .dismiss();
+                            context.go('/');
+                          },
+                          variant: UiButtonVariant.ghost,
+                          child: Text(copy.authBackLocalWorkspace),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -293,7 +306,7 @@ class _Notice extends StatelessWidget {
   Widget build(BuildContext context) => UiAlert(
     key: danger ? const ValueKey('update-password-error') : null,
     title: text,
-    icon: danger ? Icons.error_outline : Icons.info_outline,
+    icon: danger ? LucideIcons.circleAlert : LucideIcons.info,
     variant: danger ? UiAlertVariant.destructive : UiAlertVariant.success,
     liveRegion: true,
   );

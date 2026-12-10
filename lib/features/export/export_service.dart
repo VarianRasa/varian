@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import '../../domain/models/component_payload.dart';
 import '../../domain/models/connector_edge.dart';
 import '../../domain/models/document.dart';
@@ -12,12 +15,14 @@ import '../../domain/models/document_package_archive.dart';
 import '../../domain/models/drawing_paper_payload.dart';
 import '../../domain/models/drawing_payload.dart';
 import '../../domain/models/model3d_payload.dart';
+import '../document/utils/document_paper_presets.dart';
 import '../drawing_paper/domain/services/drawing_paper_renderer.dart';
 import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
 import '../../domain/models/rich_text.dart';
 import '../../domain/models/vector_path_payload.dart';
 import '../canvas/utils/connector_router.dart';
+import '../canvas/domain/canvas_node_hit_geometry.dart';
 import '../diagrams/data/drawio_xml_codec.dart';
 import '../canvas/commands/command_replay.dart';
 import 'domain/asset_export_policy.dart';
@@ -871,6 +876,285 @@ class ExportService {
     return Uint8List.fromList(utf8.encode(pdfBuffer.toString()));
   }
 
+  static Future<Uint8List> exportDocumentPdf(DocumentPayload payload) async {
+    final regularFont = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/Poppins-Regular.ttf'),
+    );
+    final boldFont = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/Poppins-Bold.ttf'),
+    );
+    final italicFont = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/Poppins-Italic.ttf'),
+    );
+    final boldItalicFont = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/Poppins-BoldItalic.ttf'),
+    );
+    final serifFont = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/PlayfairDisplay-Variable.ttf'),
+    );
+    final monospacedFont = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/FiraCode-Variable.ttf'),
+    );
+    final theme = pw.ThemeData.withFont(
+      base: regularFont,
+      bold: boldFont,
+      italic: italicFont,
+      boldItalic: boldItalicFont,
+    );
+
+    final preset = DocumentPaperCatalog.findById(payload.paperPresetId);
+    final isCustom = payload.paperPresetId == 'custom';
+    final customWidth = payload.customWidth.isFinite
+        ? payload.customWidth
+        : preset.width;
+    final customHeight = payload.customHeight.isFinite
+        ? payload.customHeight
+        : preset.height;
+    final rawWidth = isCustom
+        ? (payload.isLandscape
+              ? math.max(customWidth, customHeight)
+              : math.min(customWidth, customHeight))
+        : preset.getEffectiveWidth(payload.isLandscape);
+    final rawHeight = isCustom
+        ? (payload.isLandscape
+              ? math.min(customWidth, customHeight)
+              : math.max(customWidth, customHeight))
+        : preset.getEffectiveHeight(payload.isLandscape);
+
+    double safePageDimension(num value, double fallback) {
+      if (!value.isFinite) return fallback;
+      return value.clamp(144.0, 2880.0).toDouble();
+    }
+
+    final pageWidth = safePageDimension(rawWidth, 595.0);
+    final pageHeight = safePageDimension(rawHeight, 842.0);
+    final maxMargin = math.min(pageWidth, pageHeight) / 3.0;
+    final requestedMargin = payload.marginPreset.isFinite
+        ? payload.marginPreset
+        : 64.0;
+    final margin = requestedMargin.clamp(0.0, maxMargin).toDouble();
+
+    PdfColor toPdfColor(Color color) => PdfColor(color.r, color.g, color.b);
+
+    pw.TextAlign toPdfTextAlign(TextAlign? alignment) => switch (alignment) {
+      TextAlign.center => pw.TextAlign.center,
+      TextAlign.right || TextAlign.end => pw.TextAlign.right,
+      TextAlign.justify => pw.TextAlign.justify,
+      _ => pw.TextAlign.left,
+    };
+
+    pw.Font fontForFamily(
+      String? family, {
+      required bool bold,
+      required bool italic,
+    }) => switch ((family, bold, italic)) {
+      ('serif', _, _) => serifFont,
+      ('monospace', _, _) => monospacedFont,
+      (_, true, true) => boldItalicFont,
+      (_, true, false) => boldFont,
+      (_, false, true) => italicFont,
+      _ => regularFont,
+    };
+
+    pw.RichText renderRichText(RichTextBlock block) {
+      final defaultFontSize = switch (block.type) {
+        RichTextBlockType.heading => switch (block.headingLevel) {
+          1 => 30.0,
+          2 => 24.0,
+          3 => 20.0,
+          4 => 18.0,
+          5 => 16.0,
+          _ => 14.0,
+        },
+        RichTextBlockType.code => 10.0,
+        _ => 12.0,
+      };
+      final spans = <pw.TextSpan>[];
+      for (final span in block.spans) {
+        if (span.text.isEmpty) continue;
+        final isBold = span.bold || block.type == RichTextBlockType.heading;
+        final font = fontForFamily(
+          span.inlineCode ? 'monospace' : span.fontFamily,
+          bold: isBold,
+          italic: span.italic,
+        );
+        final fontSize =
+            span.fontSize?.clamp(7.0, 48.0).toDouble() ??
+            (span.small ? 10.0 : defaultFontSize);
+        final baseline = switch (span.script) {
+          RichTextScript.superscript => fontSize * 0.32,
+          RichTextScript.subscript => -fontSize * 0.18,
+          _ => 0.0,
+        };
+        spans.add(
+          pw.TextSpan(
+            text: span.text,
+            baseline: baseline,
+            style: pw.TextStyle(
+              font: font,
+              fontSize: span.script == null ? fontSize : fontSize * 0.7,
+              color: span.color == null
+                  ? span.inlineCode
+                        ? PdfColor(0.75, 0.22, 0.12)
+                        : PdfColors.black
+                  : toPdfColor(span.color!),
+              background: span.highlight != null
+                  ? pw.BoxDecoration(color: toPdfColor(span.highlight!))
+                  : span.inlineCode
+                  ? pw.BoxDecoration(color: PdfColor(1.0, 0.96, 0.91))
+                  : null,
+              decoration: span.underline
+                  ? pw.TextDecoration.underline
+                  : span.strikethrough
+                  ? pw.TextDecoration.lineThrough
+                  : null,
+            ),
+          ),
+        );
+      }
+      return pw.RichText(
+        text: pw.TextSpan(
+          style: pw.TextStyle(
+            font: regularFont,
+            fontSize: defaultFontSize,
+            lineSpacing: block.lineHeight == null
+                ? null
+                : math.max(0.0, (block.lineHeight! - 1.0) * defaultFontSize),
+            color: PdfColors.black,
+          ),
+          children: spans,
+        ),
+        textAlign: toPdfTextAlign(block.alignment),
+        textDirection: block.textDirection == TextDirection.rtl
+            ? pw.TextDirection.rtl
+            : null,
+      );
+    }
+
+    final hasDefaultPlaceholder =
+        payload.blocks.length == 1 &&
+        payload.blocks.first.plainText.trim() ==
+            'Start writing your document...';
+    final blocks = hasDefaultPlaceholder
+        ? const <RichTextBlock>[]
+        : payload.blocks;
+    final pdf = pw.Document(theme: theme);
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat(pageWidth, pageHeight),
+        margin: pw.EdgeInsets.all(margin),
+        maxPages: 500,
+        footer: (context) => pw.Align(
+          alignment: pw.Alignment.centerRight,
+          child: pw.Text(
+            '${context.pageNumber} / ${context.pagesCount}',
+            style: pw.TextStyle(
+              font: regularFont,
+              fontSize: 9,
+              color: PdfColors.grey,
+            ),
+          ),
+        ),
+        build: (context) {
+          final widgets = <pw.Widget>[];
+          final title = payload.title.trim();
+          if (title.isNotEmpty) {
+            widgets.add(
+              pw.Padding(
+                padding: const pw.EdgeInsets.only(bottom: 12),
+                child: pw.Text(
+                  title,
+                  style: pw.TextStyle(
+                    font: boldFont,
+                    fontSize: 22,
+                    color: PdfColors.black,
+                  ),
+                ),
+              ),
+            );
+          }
+
+          var numberedListIndex = 0;
+          for (final block in blocks) {
+            if (block.type == RichTextBlockType.numbered) {
+              numberedListIndex++;
+            } else {
+              numberedListIndex = 0;
+            }
+
+            final text = renderRichText(block);
+            final pw.Widget blockWidget = switch (block.type) {
+              RichTextBlockType.paragraph => text,
+              RichTextBlockType.heading => pw.Padding(
+                padding: const pw.EdgeInsets.only(bottom: 4),
+                child: text,
+              ),
+              RichTextBlockType.bullet => pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.SizedBox(
+                    width: 18,
+                    child: pw.Text(
+                      block.checked == null
+                          ? '•'
+                          : block.checked!
+                          ? '[x]'
+                          : '[ ]',
+                      style: pw.TextStyle(font: boldFont, fontSize: 12),
+                    ),
+                  ),
+                  pw.Expanded(child: text),
+                ],
+              ),
+              RichTextBlockType.numbered => pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.SizedBox(
+                    width: 22,
+                    child: pw.Text(
+                      '$numberedListIndex.',
+                      style: pw.TextStyle(font: boldFont, fontSize: 12),
+                    ),
+                  ),
+                  pw.Expanded(child: text),
+                ],
+              ),
+              RichTextBlockType.quote => pw.Container(
+                padding: const pw.EdgeInsets.only(left: 10, top: 2, bottom: 2),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border(
+                    left: pw.BorderSide(color: PdfColors.grey, width: 2),
+                  ),
+                ),
+                child: text,
+              ),
+              RichTextBlockType.code => pw.Container(
+                padding: const pw.EdgeInsets.all(8),
+                decoration: pw.BoxDecoration(color: PdfColor(0.95, 0.95, 0.95)),
+                child: text,
+              ),
+            };
+
+            widgets.add(
+              pw.Padding(
+                padding: pw.EdgeInsets.only(
+                  left: (block.indent * 12.0).clamp(0.0, 144.0).toDouble(),
+                  top: block.spacingBefore.clamp(0.0, 96.0).toDouble(),
+                  bottom: block.spacingAfter.clamp(0.0, 96.0).toDouble(),
+                ),
+                child: blockWidget,
+              ),
+            );
+          }
+
+          return widgets;
+        },
+      ),
+    );
+
+    return pdf.save();
+  }
+
   static String _generatePdfPageStream(List<CanvasNode> nodes) {
     final sb = StringBuffer();
     // Background
@@ -1084,19 +1368,22 @@ class ExportService {
 
         String lineContent;
         if (p.lineRouting == LineRouting.orthogonal) {
-          final midX = (x1 + x2) / 2;
+          final route = CanvasNodeHitGeometry.orthogonalRoutePoints(node);
+          final pathData = StringBuffer('M $x1 $y1');
+          for (final point in route.skip(1)) {
+            pathData.write(' L ${x + point.dx} ${y + point.dy}');
+          }
           lineContent =
-              '<path d="M $x1 $y1 L $midX $y1 L $midX $y2 L $x2 $y2" fill="none" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr$markerStart$markerEnd />';
+              '<path d="$pathData" fill="none" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr$markerStart$markerEnd />';
         } else if (p.lineRouting == LineRouting.curved) {
-          final midX = (x1 + x2) / 2;
-          final midY = (y1 + y2) / 2;
-          final dx = x2 - x1;
-          final dy = y2 - y1;
-          final depth = p.curveDepth;
-          final cx = midX - dy * depth;
-          final cy = midY + dx * depth;
+          final control = CanvasNodeHitGeometry.lineCurveControlPoint(
+            Offset(x1, y1),
+            Offset(x2, y2),
+            p.curveDepth,
+            curveTangentOffset: p.curveTangentOffset,
+          );
           lineContent =
-              '<path d="M $x1 $y1 Q $cx $cy $x2 $y2" fill="none" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr$markerStart$markerEnd />';
+              '<path d="M $x1 $y1 Q ${control.dx} ${control.dy} $x2 $y2" fill="none" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr$markerStart$markerEnd />';
         } else {
           lineContent =
               '<line x1="$x1" y1="$y1" x2="$x2" y2="$y2" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr$markerStart$markerEnd />';

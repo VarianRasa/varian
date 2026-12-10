@@ -3,10 +3,55 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 
 void main() {
+  testWidgets('labeled UiButton keeps semantics scoped inside a panel', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    var pressed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppThemeScope(
+          data: AppTheme.darkTheme,
+          child: Scaffold(
+            body: UiSurface(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Panel title'),
+                  const Text('Supporting description'),
+                  UiButton(
+                    semanticsLabel: 'Change palette',
+                    onPressed: () => pressed = true,
+                    child: const Text('Change palette'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final action = find.bySemanticsLabel('Change palette');
+    expect(action, findsOneWidget);
+    final actionData = tester.getSemantics(action).getSemanticsData();
+    expect(actionData.flagsCollection.isButton, isTrue);
+    expect(actionData.hasAction(ui.SemanticsAction.tap), isTrue);
+    expect(
+      tester.getRect(action).width,
+      lessThan(tester.getRect(find.byType(UiSurface)).width),
+    );
+
+    tester.semantics.tap(find.semantics.byLabel('Change palette'));
+    expect(pressed, isTrue);
+    semantics.dispose();
+  });
+
   testWidgets('sidebar toggle icon paints each side and expanded state', (
     tester,
   ) async {
@@ -26,7 +71,7 @@ void main() {
             child: Scaffold(
               body: Center(
                 child: UiIconButton(
-                  icon: Icons.layers_outlined,
+                  icon: shadcn.LucideIcons.layers,
                   iconWidget: SidebarPanelToggleIcon(
                     side: side,
                     expanded: expanded,
@@ -84,11 +129,11 @@ void main() {
           child: Scaffold(
             body: UiIconButton(
               key: const ValueKey('workspace-sidebar-toggle'),
-              icon: Icons.folder_open_outlined,
+              icon: shadcn.LucideIcons.folderOpen,
               iconWidget: const SidebarPanelToggleIcon(
                 side: SidebarPanelSide.left,
                 expanded: true,
-                cue: Icons.workspaces_outlined,
+                cue: shadcn.LucideIcons.layoutGrid,
               ),
               tooltip: 'Hide Workspace panel',
               selected: true,
@@ -107,7 +152,7 @@ void main() {
     );
     expect(icon.side, SidebarPanelSide.left);
     expect(icon.expanded, isTrue);
-    expect(icon.cue, Icons.workspaces_outlined);
+    expect(icon.cue, shadcn.LucideIcons.layoutGrid);
     expect(
       find.descendant(
         of: find.byType(SidebarPanelToggleIcon),
@@ -115,7 +160,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.byIcon(Icons.workspaces_outlined), findsOneWidget);
+    expect(find.byIcon(shadcn.LucideIcons.layoutGrid), findsOneWidget);
     expect(
       tester
           .getSemantics(
@@ -164,17 +209,17 @@ void main() {
                       spacing: AppSpacing.xs,
                       children: [
                         UiIconButton(
-                          icon: Icons.align_horizontal_left,
+                          icon: shadcn.LucideIcons.alignStartVertical,
                           tooltip: 'Align Left',
                           onPressed: null,
                         ),
                         UiIconButton(
-                          icon: Icons.align_horizontal_center,
+                          icon: shadcn.LucideIcons.alignCenterVertical,
                           tooltip: 'Align Center',
                           onPressed: null,
                         ),
                         UiIconButton(
-                          icon: Icons.align_horizontal_right,
+                          icon: shadcn.LucideIcons.alignEndVertical,
                           tooltip: 'Align Right',
                           onPressed: null,
                         ),
@@ -184,17 +229,17 @@ void main() {
                       spacing: AppSpacing.xs,
                       children: [
                         UiIconButton(
-                          icon: Icons.align_vertical_top,
+                          icon: shadcn.LucideIcons.alignStartHorizontal,
                           tooltip: 'Align Top',
                           onPressed: null,
                         ),
                         UiIconButton(
-                          icon: Icons.align_vertical_center,
+                          icon: shadcn.LucideIcons.alignCenterHorizontal,
                           tooltip: 'Align Middle',
                           onPressed: null,
                         ),
                         UiIconButton(
-                          icon: Icons.align_vertical_bottom,
+                          icon: shadcn.LucideIcons.alignEndHorizontal,
                           tooltip: 'Align Bottom',
                           onPressed: null,
                         ),
@@ -239,7 +284,7 @@ void main() {
               height: 50,
               child: UiButton(
                 onPressed: null,
-                prefix: Icon(Icons.upload_outlined, size: 16),
+                prefix: Icon(shadcn.LucideIcons.upload, size: 16),
                 child: Text('Upload asset'),
               ),
             ),
@@ -288,10 +333,12 @@ void main() {
       ),
     );
 
-    final rail = find.descendant(
-      of: find.byType(AppBar),
-      matching: find.byType(SingleChildScrollView),
-    );
+    final rail = find
+        .descendant(
+          of: find.byKey(const ValueKey('ui-page-header')),
+          matching: find.byType(SingleChildScrollView),
+        )
+        .last;
     expect(rail, findsOneWidget);
     final railRect = tester.getRect(rail);
 
@@ -323,6 +370,48 @@ void main() {
 
     expect(firstActionCount, 1);
     expect(secondActionCount, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact page aligns a single action to the trailing edge', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(390, 844), devicePixelRatio: 1),
+        child: MaterialApp(
+          home: AppThemeScope(
+            data: AppTheme.darkTheme,
+            child: UiPageScaffold(
+              title: const Text('Settings'),
+              actions: [UiButton(onPressed: () {}, child: const Text('Close'))],
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final actionRail = find
+        .descendant(
+          of: find.byKey(const ValueKey('ui-page-header')),
+          matching: find.byType(SingleChildScrollView),
+        )
+        .last;
+    final closeButton = find.ancestor(
+      of: find.text('Close'),
+      matching: find.byType(UiButton),
+    );
+
+    expect(actionRail, findsOneWidget);
+    expect(closeButton, findsOneWidget);
+    final railRect = tester.getRect(actionRail);
+    final buttonRect = tester.getRect(closeButton);
+    expect(railRect.right - buttonRect.right, lessThanOrEqualTo(AppSpacing.xs));
     expect(tester.takeException(), isNull);
   });
 }

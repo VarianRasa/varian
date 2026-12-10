@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -74,8 +75,6 @@ class Model3DInspectorControls extends ConsumerWidget {
           Expanded(
             child: Text(
               value,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
               style: Theme.of(
                 context,
               ).textTheme.labelSmall!.copyWith(color: tokens.text),
@@ -133,14 +132,8 @@ class Model3DInspectorControls extends ConsumerWidget {
                       variant: UiButtonVariant.outline,
                       size: UiButtonSize.sm,
                       mainAxisSize: MainAxisSize.max,
-                      prefix: const Icon(Icons.center_focus_strong, size: 15),
-                      child: const Flexible(
-                        child: Text(
-                          'Reset view',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                      prefix: const Icon(LucideIcons.crosshair, size: 15),
+                      child: const Flexible(child: Text('Reset view')),
                     ),
                   ),
                   const SizedBox(width: AppSpacing.sm),
@@ -150,14 +143,8 @@ class Model3DInspectorControls extends ConsumerWidget {
                       variant: UiButtonVariant.outline,
                       size: UiButtonSize.sm,
                       mainAxisSize: MainAxisSize.max,
-                      prefix: const Icon(Icons.refresh, size: 15),
-                      child: const Flexible(
-                        child: Text(
-                          'Retry preview',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                      prefix: const Icon(LucideIcons.refreshCw, size: 15),
+                      child: const Flexible(child: Text('Retry preview')),
                     ),
                   ),
                 ],
@@ -170,14 +157,8 @@ class Model3DInspectorControls extends ConsumerWidget {
                   variant: UiButtonVariant.outline,
                   size: UiButtonSize.sm,
                   mainAxisSize: MainAxisSize.max,
-                  prefix: const Icon(Icons.upload_file_outlined, size: 15),
-                  child: const Flexible(
-                    child: Text(
-                      'Replace GLB',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
+                  prefix: const Icon(LucideIcons.fileUp, size: 15),
+                  child: const Flexible(child: Text('Replace GLB')),
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
@@ -197,14 +178,14 @@ class Model3DInspectorControls extends ConsumerWidget {
           choices: [
             _Choice(
               'Final Render',
-              Icons.lens_outlined,
+              LucideIcons.circle,
               payload.inspectorSelection ==
                   Model3DInspectorSelection.finalRender,
               () => _select(ref, Model3DInspectorSelection.finalRender),
             ),
             _Choice(
               'No Post-Processing',
-              Icons.lens_blur_outlined,
+              LucideIcons.circle,
               payload.inspectorSelection ==
                   Model3DInspectorSelection.noPostProcessing,
               () => _select(ref, Model3DInspectorSelection.noPostProcessing),
@@ -220,67 +201,67 @@ class Model3DInspectorControls extends ConsumerWidget {
             _materialChoice(
               ref,
               'Base Color',
-              Icons.invert_colors_outlined,
+              LucideIcons.paintbrush,
               Model3DMaterialChannel.baseColor,
             ),
             _materialChoice(
               ref,
               'Metalness',
-              Icons.bolt_outlined,
+              LucideIcons.zap,
               Model3DMaterialChannel.metalness,
             ),
             _materialChoice(
               ref,
               'Roughness',
-              Icons.grain,
+              LucideIcons.grip,
               Model3DMaterialChannel.roughness,
             ),
             _materialChoice(
               ref,
               'Normal Map',
-              Icons.explore_outlined,
+              LucideIcons.compass,
               Model3DMaterialChannel.normalMap,
             ),
             _materialChoice(
               ref,
               'AO map',
-              Icons.blur_linear,
+              LucideIcons.grip,
               Model3DMaterialChannel.aoMap,
             ),
             _materialChoice(
               ref,
               'Cavity',
-              Icons.filter_b_and_w_outlined,
+              LucideIcons.palette,
               Model3DMaterialChannel.cavity,
             ),
             _materialChoice(
               ref,
               'Opacity',
-              Icons.opacity,
+              LucideIcons.droplet,
               Model3DMaterialChannel.opacity,
             ),
             _materialChoice(
               ref,
               'Specular F0',
-              Icons.circle_outlined,
+              LucideIcons.circle,
               Model3DMaterialChannel.specularF0,
             ),
             _materialChoice(
               ref,
               'Clear Coat',
-              Icons.layers_outlined,
+              LucideIcons.layers,
               Model3DMaterialChannel.clearCoat,
             ),
             _materialChoice(
               ref,
               'Clear Coat Roughness',
-              Icons.grain,
+              LucideIcons.grip,
               Model3DMaterialChannel.clearCoatRoughness,
             ),
             _materialChoice(
               ref,
               'Clear Coat Normal Map',
-              Icons.explore_outlined,
+              LucideIcons.compass,
               Model3DMaterialChannel.clearCoatNormalMap,
             ),
           ],
@@ -294,33 +275,33 @@ class Model3DInspectorControls extends ConsumerWidget {
             _geometryChoice(
               ref,
               'Matcap',
-              Icons.lens_outlined,
+              LucideIcons.circle,
               Model3DGeometryMode.matcap,
             ),
             _geometryChoice(
               ref,
               'Matcap+Surface',
-              Icons.lens_blur_outlined,
+              LucideIcons.circle,
               Model3DGeometryMode.matcapSurface,
             ),
             _geometryChoice(
               ref,
               'Wireframe',
-              Icons.square_outlined,
+              LucideIcons.square,
               Model3DGeometryMode.wireframe,
             ),
             if (payload.inspectorSelection ==
                 Model3DInspectorSelection.wireframe)
               _Choice(
                 'Disable wireframe',
-                Icons.close,
+                LucideIcons.x,
                 false,
                 () => _select(ref, Model3DInspectorSelection.finalRender),
               ),
             _geometryChoice(
               ref,
               'Vertex Normals',
-              Icons.open_in_full,
+              LucideIcons.maximize2,
               Model3DGeometryMode.vertexNormals,
             ),
           ],
@@ -333,7 +314,7 @@ class Model3DInspectorControls extends ConsumerWidget {
           choices: [
             _Choice(
               'UV Checker',
-              Icons.grid_4x4,
+              LucideIcons.grid3x3,
               payload.inspectorSelection == Model3DInspectorSelection.uvChecker,
               () => _select(ref, Model3DInspectorSelection.uvChecker),
             ),
@@ -373,7 +354,7 @@ class Model3DInspectorControls extends ConsumerWidget {
             UiButton(
               variant: UiButtonVariant.outline,
               size: UiButtonSize.sm,
-              prefix: const Icon(Icons.add, size: 14),
+              prefix: const Icon(LucideIcons.plus, size: 14),
               onPressed: () {
                 final id = 'camera-${DateTime.now().microsecondsSinceEpoch}';
                 final next = payload
@@ -409,7 +390,7 @@ class Model3DInspectorControls extends ConsumerWidget {
                 ),
               ),
               UiIconButton(
-                icon: Icons.delete_outline,
+                icon: LucideIcons.trash2,
                 tooltip: 'Remove camera bookmark',
                 onPressed: activeBookmark == null
                     ? null
@@ -437,7 +418,7 @@ class Model3DInspectorControls extends ConsumerWidget {
             UiButton(
               variant: UiButtonVariant.ghost,
               size: UiButtonSize.sm,
-              prefix: const Icon(Icons.add_comment_outlined, size: 14),
+              prefix: const Icon(LucideIcons.messageSquareText, size: 14),
               onPressed: () {
                 final id =
                     'annotation-${DateTime.now().microsecondsSinceEpoch}';
@@ -462,7 +443,7 @@ class Model3DInspectorControls extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.place_outlined,
+                  LucideIcons.mapPin,
                   size: 16,
                   color: Color(annotation.colorArgb),
                 ),
@@ -471,24 +452,21 @@ class Model3DInspectorControls extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        annotation.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      Text(annotation.label),
                       Text(
                         annotation.text.isEmpty
                             ? 'No annotation text'
                             : annotation.text,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: tokens.textMuted, fontSize: 11),
+                        style: AppTypography.bodySmall(
+                          context,
+                          color: tokens.textMuted,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 UiIconButton(
-                  icon: Icons.close,
+                  icon: LucideIcons.x,
                   tooltip: 'Remove annotation',
                   onPressed: () =>
                       _update(ref, payload.removeAnnotation(annotation.id)),
@@ -502,7 +480,7 @@ class Model3DInspectorControls extends ConsumerWidget {
             variant: UiButtonVariant.outline,
             size: UiButtonSize.sm,
             mainAxisSize: MainAxisSize.max,
-            prefix: const Icon(Icons.camera_alt_outlined, size: 14),
+            prefix: const Icon(LucideIcons.camera, size: 14),
             onPressed: () {
               final id = 'snapshot-${DateTime.now().microsecondsSinceEpoch}';
               _update(
@@ -517,19 +495,13 @@ class Model3DInspectorControls extends ConsumerWidget {
                 ),
               );
             },
-            child: const Flexible(
-              child: Text(
-                'Save snapshot metadata',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
+            child: const Flexible(child: Text('Save snapshot metadata')),
           ),
         ),
         if (payload.snapshots.isNotEmpty)
           Text(
             '${payload.snapshots.length} snapshot(s) recorded',
-            style: TextStyle(color: tokens.textMuted, fontSize: 10),
+            style: AppTypography.bodySmall(context, color: tokens.textMuted),
           ),
         if (payload.diagnostics.isNotEmpty) ...[
           const SizedBox(height: AppSpacing.sm),
@@ -538,7 +510,7 @@ class Model3DInspectorControls extends ConsumerWidget {
               padding: const EdgeInsets.only(bottom: AppSpacing.xxs),
               child: Text(
                 message,
-                style: TextStyle(color: tokens.warning, fontSize: 10),
+                style: AppTypography.bodySmall(context, color: tokens.warning),
               ),
             ),
         ],
@@ -630,13 +602,7 @@ class Model3DInspectorControls extends ConsumerWidget {
                         : UiButtonVariant.ghost,
                     size: UiButtonSize.sm,
                     mainAxisSize: MainAxisSize.max,
-                    child: Flexible(
-                      child: Text(
-                        choice.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
+                    child: Flexible(child: Text(choice.label)),
                   ),
                 ),
               ),
@@ -753,11 +719,7 @@ class Model3DInspectorControls extends ConsumerWidget {
       child: Flexible(
         child: Align(
           alignment: Alignment.centerLeft,
-          child: Text(
-            choice.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          child: Text(choice.label),
         ),
       ),
     ),
@@ -805,7 +767,7 @@ class Model3DInspectorControls extends ConsumerWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: color,
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: BorderRadius.circular(AppRadius.control),
             border: Border.all(
               color: selected ? tokens.accentForeground : tokens.panelBorder,
             ),

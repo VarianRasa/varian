@@ -29,6 +29,9 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
   void setRulersVisible(bool value) =>
       _update(state.copyWith(rulersVisible: value));
 
+  void toggleRulers() =>
+      _update(state.copyWith(rulersVisible: !state.rulersVisible));
+
   void setGuidesVisible(bool value) =>
       _update(state.copyWith(guidesVisible: value));
 
@@ -53,6 +56,18 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
 
   void setLayoutPreset(CanvasLayoutPreset value) =>
       _update(state.copyWith(layoutPreset: value));
+
+  void setNavigationMode(CanvasNavigationMode value) =>
+      _update(state.copyWith(navigationMode: value));
+
+  void setShowObjectDimensions(bool value) =>
+      _update(state.copyWith(showObjectDimensions: value));
+
+  void setSwitchToolByInputType(bool value) =>
+      _update(state.copyWith(switchToolByInputType: value));
+
+  void setSingleCharacterShortcutsEnabled(bool value) =>
+      _update(state.copyWith(singleCharacterShortcutsEnabled: value));
 
   void addGuide(CanvasGuide guide) {
     if (guide.id.isEmpty || !guide.position.isFinite) return;
@@ -79,6 +94,16 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
     );
   }
 
+  void clearGuides() {
+    _update(
+      state.copyWith(
+        guides: state.guides
+            .where((guide) => guide.locked)
+            .toList(growable: false),
+      ),
+    );
+  }
+
   void _update(CanvasPrecisionState next) {
     _hasLocalChange = true;
     state = next;
@@ -88,12 +113,14 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (_hasLocalChange) return;
+      if (!mounted || _hasLocalChange) return;
       final raw = prefs.getString(_key);
       if (raw == null) return;
       state = CanvasPrecisionState.fromJson(jsonDecode(raw));
     } catch (_) {
-      state = const CanvasPrecisionState();
+      if (mounted && !_hasLocalChange) {
+        state = const CanvasPrecisionState();
+      }
     }
   }
 

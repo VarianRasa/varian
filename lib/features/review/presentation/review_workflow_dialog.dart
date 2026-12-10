@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -216,20 +217,11 @@ class _ReviewWorkflowDialogState extends ConsumerState<ReviewWorkflowDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Review & Handoff',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close review workflow',
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'Review & Handoff',
+                icon: LucideIcons.messageSquareText,
+                closeTooltip: 'Close review workflow',
+                onClose: () => Navigator.of(dialogContext).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
               Flexible(
@@ -255,7 +247,7 @@ class _ReviewWorkflowDialogState extends ConsumerState<ReviewWorkflowDialog> {
                       onPressed: widget.canEditCanvas
                           ? () => unawaited(_run(widget.onPublishPreview!))
                           : null,
-                      prefix: const Icon(Icons.publish_outlined, size: 16),
+                      prefix: const Icon(LucideIcons.circleArrowUp, size: 16),
                       child: const Text('Publish preview'),
                     ),
                   UiButton(
@@ -297,7 +289,7 @@ class _ReviewWorkflowDialogState extends ConsumerState<ReviewWorkflowDialog> {
             title: 'Review workspace',
             description:
                 'Coordinate approvals and the final handoff without changing the draft.',
-            icon: Icons.rate_review_outlined,
+            icon: LucideIcons.messageSquareText,
             variant: UiAlertVariant.info,
             trailing: UiBadge(
               key: const ValueKey('review-permission-chip'),
@@ -445,7 +437,7 @@ class _ReviewWorkflowDialogState extends ConsumerState<ReviewWorkflowDialog> {
                 onPressed: widget.canEditCanvas
                     ? () => unawaited(_addChecklistItem())
                     : null,
-                prefix: const Icon(Icons.add, size: 16),
+                prefix: const Icon(LucideIcons.plus, size: 16),
                 child: const Text('Add item'),
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -621,7 +613,7 @@ class _ReviewWorkflowDialogState extends ConsumerState<ReviewWorkflowDialog> {
       if (canEdit)
         UiIconButton(
           key: ValueKey('review-remove-checklist-${item.id}'),
-          icon: Icons.delete_outline,
+          icon: LucideIcons.trash2,
           tooltip: 'Remove checklist item',
           onPressed: () =>
               unawaited(_run(() => _notifier.removeChecklistItem(item.id))),
@@ -641,13 +633,13 @@ class _ReviewWorkflowDialogState extends ConsumerState<ReviewWorkflowDialog> {
             children: [
               UiIconButton(
                 key: ValueKey('review-edit-step-${step.id}'),
-                icon: Icons.edit_outlined,
+                icon: LucideIcons.pencil,
                 tooltip: 'Edit walkthrough step',
                 onPressed: () => _beginStepEdit(step),
               ),
               UiIconButton(
                 key: ValueKey('review-remove-step-${step.id}'),
-                icon: Icons.delete_outline,
+                icon: LucideIcons.trash2,
                 tooltip: 'Remove walkthrough step',
                 onPressed: () => unawaited(
                   _run(() => _notifier.removeWalkthroughStep(step.id)),

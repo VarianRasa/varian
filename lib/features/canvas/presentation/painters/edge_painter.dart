@@ -5,6 +5,8 @@ import 'grid_painter.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/utils/connector_router.dart';
+import 'package:varian/features/canvas/domain/text_on_path.dart';
+import 'arrowhead_painter.dart';
 
 class EdgePainter {
   static void paint(
@@ -15,8 +17,8 @@ class EdgePainter {
     double zoom = 1.0,
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
   }) {
-    final points = ConnectorRouter.routePointsForEdge(edge, nodeMap);
-    if (points.length < 2) return;
+    final geom = ConnectorRouter.resolvedGeometry(edge, nodeMap);
+    if (geom == null) return;
     final source = edge.sourceNodeId == null
         ? null
         : nodeMap[edge.sourceNodeId];
@@ -26,13 +28,21 @@ class EdgePainter {
     if (source != null && !source.visible) return;
     if (target != null && !target.visible) return;
 
-    final path = ConnectorRouter.routeEdge(
-      points.first,
-      edge.sourceAnchor,
-      points.last,
-      edge.targetAnchor,
-      edge.routing,
-      waypoints: edge.waypoints,
+    final points = geom.clippedPoints;
+    final path = geom.clippedPath;
+    final startHasDirectionalMarker =
+        edge.startMarker == LineMarker.arrow ||
+        edge.startMarker == LineMarker.diamond;
+    final endHasDirectionalMarker =
+        edge.endMarker == LineMarker.arrow ||
+        edge.endMarker == LineMarker.diamond;
+    final markerInset = ArrowheadPainter.shaftInsetForStrokeWidth(
+      edge.strokeWidth,
+    );
+    final shaftPath = ArrowheadPainter.trimShaft(
+      path,
+      startInset: startHasDirectionalMarker ? markerInset : 0,
+      endInset: endHasDirectionalMarker ? markerInset : 0,
     );
 
     if (isSelected) {
@@ -40,7 +50,9 @@ class EdgePainter {
         ..color = renderTokens.selection.withValues(alpha: 0.38)
         ..style = PaintingStyle.stroke
         ..strokeWidth = max(6.0, edge.strokeWidth + 6.0) / zoom
-        ..strokeCap = StrokeCap.round
+        ..strokeCap = startHasDirectionalMarker || endHasDirectionalMarker
+            ? StrokeCap.butt
+            : StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
       canvas.drawPath(path, selectionGlow);
     }
@@ -53,11 +65,22 @@ class EdgePainter {
       ..strokeJoin = StrokeJoin.round;
 
     if (edge.strokeStyle == StrokeStyle.dashed) {
-      _drawDashedPath(canvas, path, linePaint, dashWidth: 6, dashSpace: 4);
+      _drawDashedPath(canvas, shaftPath, linePaint, dashWidth: 6, dashSpace: 4);
     } else if (edge.strokeStyle == StrokeStyle.dotted) {
-      _drawDashedPath(canvas, path, linePaint, dashWidth: 2, dashSpace: 3);
+      _drawDashedPath(canvas, shaftPath, linePaint, dashWidth: 2, dashSpace: 3);
+    } else if (edge.strokeStyle == StrokeStyle.draw) {
+      canvas.drawPath(shaftPath, linePaint);
+      canvas.drawPath(
+        shaftPath.shift(const Offset(0.8, -0.7)),
+        Paint()
+          ..color = linePaint.color.withValues(alpha: linePaint.color.a * 0.45)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(0.8, linePaint.strokeWidth * 0.65)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
     } else {
-      canvas.drawPath(path, linePaint);
+      canvas.drawPath(shaftPath, linePaint);
     }
 
     final startAngle = _segmentAngle(points.first, points[1]);
@@ -80,11 +103,13 @@ class EdgePainter {
     );
 
     if (edge.label != null && edge.label!.isNotEmpty) {
-      final labelPoint = ConnectorRouter.pointAtRouteFraction(
-        points,
+      _paintLabelOnPath(
+        canvas,
+        path,
+        edge.label!,
         edge.normalizedLabelPosition,
+        edge.labelNormalOffset,
       );
-      _paintLabel(canvas, labelPoint, edge.label!);
     }
   }
 
@@ -95,8 +120,9 @@ class EdgePainter {
     double zoom = 1.0,
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
   }) {
-    final points = ConnectorRouter.routePointsForEdge(edge, nodeMap);
-    if (points.length < 2) return;
+    final geom = ConnectorRouter.resolvedGeometry(edge, nodeMap);
+    if (geom == null) return;
+    final points = geom.logicalPoints;
 
     final handleRadius = 5.0 / zoom;
     final handleFill = Paint()
@@ -107,9 +133,39 @@ class EdgePainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5 / zoom;
 
-    for (final point in [points.first, points.last]) {
+    if (geom.sourceClipped) {
+      _paintDottedStub(
+        canvas,
+        geom.logicalStart,
+        geom.clippedStart,
+        zoom: zoom,
+        color: renderTokens.selection.withValues(alpha: 0.72),
+      );
+    }
+    if (geom.targetClipped) {
+      _paintDottedStub(
+        canvas,
+        geom.logicalEnd,
+        geom.clippedEnd,
+        zoom: zoom,
+        color: renderTokens.selection.withValues(alpha: 0.72),
+      );
+    }
+
+    for (final point in [geom.logicalStart, geom.logicalEnd]) {
       canvas.drawCircle(point, handleRadius, handleFill);
       canvas.drawCircle(point, handleRadius, handleStroke);
+    }
+
+    if (edge.waypoints.isEmpty &&
+        (edge.routing == ConnectorRouting.straight ||
+            edge.routing == ConnectorRouting.curved)) {
+      final midpoint = ConnectorRouter.pointOnPath(geom.clippedPath, 0.5);
+      if (midpoint != null) {
+        final midRadius = 4.5 / zoom;
+        canvas.drawCircle(midpoint, midRadius, handleFill);
+        canvas.drawCircle(midpoint, midRadius, handleStroke);
+      }
     }
     for (final point in points.skip(1).take(points.length - 2)) {
       final waypointRect = Rect.fromCenter(
@@ -131,6 +187,40 @@ class EdgePainter {
         ),
         handleStroke,
       );
+    }
+
+    final labelHandle = ConnectorRouter.labelHandlePointForEdge(edge, nodeMap);
+    if (labelHandle != null) {
+      final projection = ConnectorRouter.projectPointToEdgePath(
+        edge,
+        nodeMap,
+        labelHandle,
+      );
+      final path = ConnectorRouter.pathForEdge(edge, nodeMap);
+      final anchor = projection == null || path == null
+          ? null
+          : ConnectorRouter.pointOnPath(
+              path,
+              projection.distanceAlong / projection.pathLength,
+            );
+      if (anchor != null) {
+        canvas.drawLine(
+          anchor,
+          labelHandle,
+          Paint()
+            ..color = renderTokens.info.withValues(alpha: 0.75)
+            ..strokeWidth = 1.2 / zoom,
+        );
+      }
+      final labelHandleFill = Paint()
+        ..color = renderTokens.info
+        ..style = PaintingStyle.fill;
+      final labelHandleStroke = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4 / zoom;
+      canvas.drawCircle(labelHandle, 4.0 / zoom, labelHandleFill);
+      canvas.drawCircle(labelHandle, 4.0 / zoom, labelHandleStroke);
     }
 
     if (edge.routing != ConnectorRouting.orthogonal) return;
@@ -165,6 +255,27 @@ class EdgePainter {
         zoom,
         renderTokens,
       );
+    }
+  }
+
+  static void _paintDottedStub(
+    Canvas canvas,
+    Offset start,
+    Offset end, {
+    required double zoom,
+    required Color color,
+  }) {
+    final delta = end - start;
+    final len = delta.distance;
+    if (len < 1.0) return;
+    final dir = delta / len;
+    final step = 4.5 / zoom;
+    final radius = 1.1 / zoom;
+    final dotPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    for (var d = 0.0; d <= len; d += step) {
+      canvas.drawCircle(start + dir * d, radius, dotPaint);
     }
   }
 
@@ -230,22 +341,13 @@ class EdgePainter {
       ..style = PaintingStyle.fill;
 
     if (marker == LineMarker.arrow) {
-      final arrowPath = Path()
-        ..moveTo(point.dx, point.dy)
-        ..lineTo(
-          point.dx - size * cos(angle - pi / 6.5),
-          point.dy - size * sin(angle - pi / 6.5),
-        )
-        ..lineTo(
-          point.dx - size * 0.75 * cos(angle),
-          point.dy - size * 0.75 * sin(angle),
-        )
-        ..lineTo(
-          point.dx - size * cos(angle + pi / 6.5),
-          point.dy - size * sin(angle + pi / 6.5),
-        )
-        ..close();
-      canvas.drawPath(arrowPath, fillPaint);
+      ArrowheadPainter.paint(
+        canvas,
+        tip: point,
+        angle: angle,
+        color: color,
+        strokeWidth: strokeWidth,
+      );
     } else if (marker == LineMarker.circle) {
       canvas.drawCircle(point, size * 0.4, fillPaint);
     } else if (marker == LineMarker.diamond) {
@@ -283,44 +385,33 @@ class EdgePainter {
     }
   }
 
-  static void _paintLabel(Canvas canvas, Offset center, String text) {
-    final textSpan = TextSpan(
-      text: text,
-      style: const TextStyle(
-        color: Colors.white,
-        fontSize: 11,
-        fontWeight: FontWeight.w600,
-      ),
+  static void _paintLabelOnPath(
+    Canvas canvas,
+    Path path,
+    String text,
+    double labelPosition,
+    double labelNormalOffset,
+  ) {
+    final anchor = TextOnPathLayout.horizontalAnchor(
+      path: path,
+      position: labelPosition,
+      normalOffset: labelNormalOffset,
     );
-    final tp = TextPainter(text: textSpan, textDirection: TextDirection.ltr)
-      ..layout();
-
-    final bgRect = Rect.fromCenter(
-      center: center,
-      width: tp.width + 12,
-      height: tp.height + 6,
+    if (anchor == null) return;
+    const style = TextStyle(
+      color: Colors.white,
+      fontSize: 11,
+      fontWeight: FontWeight.w600,
     );
-
-    final bgPaint = Paint()
-      ..color = const Color(0xFF1E293B)
-      ..style = PaintingStyle.fill;
-    final borderPaint = Paint()
-      ..color = const Color(0xFF475569)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(bgRect, const Radius.circular(4)),
-      bgPaint,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(bgRect, const Radius.circular(4)),
-      borderPaint,
-    );
-
-    tp.paint(
+    final painter = TextPainter(
+      text: TextSpan(text: text.replaceAll('\n', ' '), style: style),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    painter.paint(
       canvas,
-      Offset(center.dx - tp.width / 2, center.dy - tp.height / 2),
+      anchor - Offset(painter.width / 2, painter.height / 2),
     );
   }
 }

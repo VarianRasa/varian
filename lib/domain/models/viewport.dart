@@ -1,4 +1,7 @@
 class Viewport {
+  static const double minZoom = 0.02;
+  static const double maxZoom = 256.0;
+
   final double x;
   final double y;
   final double zoom;
@@ -9,7 +12,7 @@ class Viewport {
     return Viewport(
       x: x ?? this.x,
       y: y ?? this.y,
-      zoom: (zoom ?? this.zoom).clamp(0.1, 5.0),
+      zoom: (zoom ?? this.zoom).clamp(minZoom, maxZoom),
     );
   }
 
@@ -19,7 +22,7 @@ class Viewport {
     return Viewport(
       x: (json['x'] as num?)?.toDouble() ?? 0.0,
       y: (json['y'] as num?)?.toDouble() ?? 0.0,
-      zoom: ((json['zoom'] as num?)?.toDouble() ?? 1.0).clamp(0.1, 5.0),
+      zoom: ((json['zoom'] as num?)?.toDouble() ?? 1.0).clamp(minZoom, maxZoom),
     );
   }
 }

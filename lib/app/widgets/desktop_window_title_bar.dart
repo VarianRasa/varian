@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:varian/app/platform/desktop_window_manager.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/desktop_window_resize_area.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/widgets/varian_logo.dart';
 
 /// Hosts the Windows-only frame chrome.
@@ -132,21 +134,21 @@ class _DesktopWindowTitleBarState extends State<DesktopWindowTitleBar> {
           _buildWindowButton(
             context,
             key: const ValueKey('window-minimize'),
-            icon: Icons.remove,
+            icon: LucideIcons.minus,
             tooltip: 'Minimize window',
             method: 'minimize',
           ),
           _buildWindowButton(
             context,
             key: const ValueKey('window-maximize'),
-            icon: _maximized ? Icons.filter_none : Icons.crop_square,
+            icon: _maximized ? LucideIcons.copy : LucideIcons.square,
             tooltip: _maximized ? 'Restore window' : 'Maximize window',
             method: 'toggleMaximize',
           ),
           _buildWindowButton(
             context,
             key: const ValueKey('window-close'),
-            icon: Icons.close,
+            icon: LucideIcons.x,
             tooltip: 'Close window',
             method: 'close',
             close: true,
@@ -188,7 +190,7 @@ class _DesktopWindowTitleBarState extends State<DesktopWindowTitleBar> {
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: _windowTokens(context).text,
                 fontWeight: FontWeight.w700,
-                letterSpacing: 0.3,
+                letterSpacing: AppTypography.desktopBrandTracking,
               ),
             ),
           ],
@@ -215,17 +217,16 @@ class _DesktopWindowTitleBarState extends State<DesktopWindowTitleBar> {
       height: AppControlSize.regular,
       child: Tooltip(
         message: tooltip,
-        child: IconButton(
+        child: UiPressable(
           key: key,
-          onPressed: () => unawaited(_invokeWindowMethod(method)),
-          padding: EdgeInsets.zero,
-          splashRadius: 15,
+          onTap: () => unawaited(_invokeWindowMethod(method)),
           hoverColor: close ? dangerHover : tokens.accentSoft,
-          constraints: const BoxConstraints.tightFor(
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          child: SizedBox(
             width: 42,
             height: AppControlSize.regular,
+            child: Center(child: Icon(icon, size: 14, color: tokens.text)),
           ),
-          icon: Icon(icon, size: 14, color: tokens.text),
         ),
       ),
     );

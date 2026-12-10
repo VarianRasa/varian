@@ -48,6 +48,13 @@ void main() {
             .first,
       );
       expect(dialogPadding.padding, const EdgeInsets.all(AppSpacing.md));
+      expect(find.byTooltip('Insert midpoint anchor'), findsOneWidget);
+      expect(
+        find.byTooltip(
+          'Split the first segment without changing its visible curve.',
+        ),
+        findsOneWidget,
+      );
 
       final removeAction = find.ancestor(
         of: find.text('Remove last anchor'),

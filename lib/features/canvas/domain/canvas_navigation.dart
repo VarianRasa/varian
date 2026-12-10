@@ -179,6 +179,7 @@ class CanvasNavigationState {
   final List<ViewportBookmark> bookmarks;
   final String? activePageId;
   final bool focusMode;
+  final String? startViewBookmarkId;
 
   const CanvasNavigationState({
     this.sections = const [],
@@ -186,7 +187,17 @@ class CanvasNavigationState {
     this.bookmarks = const [],
     this.activePageId,
     this.focusMode = false,
+    this.startViewBookmarkId,
   });
+
+  ViewportBookmark? get startViewBookmark {
+    final id = startViewBookmarkId;
+    if (id == null) return null;
+    for (final bookmark in bookmarks) {
+      if (bookmark.id == id) return bookmark;
+    }
+    return null;
+  }
 
   CanvasNavigationState copyWith({
     List<CanvasSection>? sections,
@@ -194,6 +205,7 @@ class CanvasNavigationState {
     List<ViewportBookmark>? bookmarks,
     Object? activePageId = _sentinel,
     bool? focusMode,
+    Object? startViewBookmarkId = _sentinel,
   }) => CanvasNavigationState(
     sections: sections ?? this.sections,
     pages: pages ?? this.pages,
@@ -202,7 +214,18 @@ class CanvasNavigationState {
         ? this.activePageId
         : activePageId as String?,
     focusMode: focusMode ?? this.focusMode,
+    startViewBookmarkId: startViewBookmarkId == _sentinel
+        ? this.startViewBookmarkId
+        : startViewBookmarkId as String?,
   );
+
+  CanvasNavigationState withStartView(String? bookmarkId) {
+    if (bookmarkId == null) {
+      return copyWith(startViewBookmarkId: null);
+    }
+    final exists = bookmarks.any((bookmark) => bookmark.id == bookmarkId);
+    return copyWith(startViewBookmarkId: exists ? bookmarkId : null);
+  }
 
   Map<String, dynamic> toJson() => {
     'schemaVersion': schemaVersion,
@@ -211,6 +234,7 @@ class CanvasNavigationState {
     'bookmarks': bookmarks.map((bookmark) => bookmark.toJson()).toList(),
     'activePageId': activePageId,
     'focusMode': focusMode,
+    'startViewBookmarkId': startViewBookmarkId,
   };
 
   factory CanvasNavigationState.fromJson(Object? raw) {
@@ -231,6 +255,14 @@ class CanvasNavigationState {
         : pages.isEmpty
         ? null
         : pages.first.id;
+    final requestedStartViewBookmarkId = raw['startViewBookmarkId']?.toString();
+    final startViewBookmarkId =
+        requestedStartViewBookmarkId != null &&
+            bookmarks.any(
+              (bookmark) => bookmark.id == requestedStartViewBookmarkId,
+            )
+        ? requestedStartViewBookmarkId
+        : null;
 
     return CanvasNavigationState(
       sections: sections,
@@ -238,6 +270,7 @@ class CanvasNavigationState {
       bookmarks: bookmarks,
       activePageId: activePageId,
       focusMode: raw['focusMode'] as bool? ?? false,
+      startViewBookmarkId: startViewBookmarkId,
     );
   }
 

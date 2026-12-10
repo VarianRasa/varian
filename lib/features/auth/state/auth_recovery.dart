@@ -823,7 +823,9 @@ class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
     }
     if (code.contains('otp_expired') ||
         code.contains('expired') ||
+        code.contains('flow_state_not_found') ||
         message.contains('expired') ||
+        message.contains('flow state') ||
         message.contains('invalid grant')) {
       return AuthCallbackKind.expired;
     }

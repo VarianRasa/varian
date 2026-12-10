@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -10,8 +11,15 @@ import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
 
 class DiagramShapePalette extends ConsumerStatefulWidget {
   final VoidCallback? onClose;
+  final double? maxHeight;
+  final bool showHeader;
 
-  const DiagramShapePalette({this.onClose, super.key});
+  const DiagramShapePalette({
+    this.onClose,
+    this.maxHeight,
+    this.showHeader = true,
+    super.key,
+  });
 
   @override
   ConsumerState<DiagramShapePalette> createState() =>
@@ -20,12 +28,16 @@ class DiagramShapePalette extends ConsumerStatefulWidget {
 
 class _DiagramShapePaletteState extends ConsumerState<DiagramShapePalette> {
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _categoryScrollController = ScrollController();
+  final ScrollController _shapeScrollController = ScrollController();
   String _query = '';
   DiagramShapeCategory? _category;
 
   @override
   void dispose() {
     _searchController.dispose();
+    _categoryScrollController.dispose();
+    _shapeScrollController.dispose();
     super.dispose();
   }
 
@@ -35,9 +47,14 @@ class _DiagramShapePaletteState extends ConsumerState<DiagramShapePalette> {
         (MediaQuery.sizeOf(context).width -
                 AppResponsive.pagePadding(context).horizontal -
                 72)
-            .clamp(0.0, 330.0)
+            .clamp(0.0, AppCanvasPaletteSize.diagramFlyoutMaxWidth)
             .toDouble();
-    final preferredHeight = AppResponsive.dialogHeight(context, preferred: 470);
+    final preferredHeight =
+        widget.maxHeight ??
+        AppResponsive.dialogHeight(
+          context,
+          preferred: AppCanvasPaletteSize.diagramFlyoutPreferredHeight,
+        );
     final tokens = context.appTokens;
     final selected = ref.watch(activeDiagramShapeProvider);
     final entries = DiagramShapeCatalog.entries
@@ -64,42 +81,59 @@ class _DiagramShapePaletteState extends ConsumerState<DiagramShapePalette> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              UiSectionHeader(
-                title: 'DIAGRAM SHAPES',
-                trailing: UiIconButton(
-                  tooltip: 'Close diagram shapes',
-                  icon: Icons.close,
-                  onPressed: widget.onClose,
-                  variant: UiButtonVariant.ghost,
-                  size: UiButtonSize.sm,
+              if (widget.showHeader)
+                Row(
+                  children: [
+                    const Expanded(
+                      child: UiSectionHeader(title: 'DIAGRAM SHAPES'),
+                    ),
+                    Text(
+                      '${entries.length} shapes',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.textMuted,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+              if (widget.showHeader) const SizedBox(height: AppSpacing.xs),
               UiTextField(
                 controller: _searchController,
                 label: 'Search shapes',
                 hint: 'Search by name or shape ID',
-                prefix: const Icon(Icons.search, size: 16),
+                prefix: const Icon(LucideIcons.search, size: 15),
                 clearable: true,
                 onChanged: (value) => setState(() => _query = value),
               ),
-              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _CategoryChip(
-                      label: 'All',
-                      selected: _category == null,
-                      onPressed: () => setState(() => _category = null),
+              const SizedBox(height: AppSpacing.sm),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 32),
+                child: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(
+                    context,
+                  ).copyWith(scrollbars: false),
+                  child: SingleChildScrollView(
+                    controller: _categoryScrollController,
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _CategoryChip(
+                          label: 'All',
+                          selected: _category == null,
+                          onPressed: () => setState(() => _category = null),
+                        ),
+                        for (final category in DiagramShapeCategory.values) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          _CategoryChip(
+                            label: _categoryLabel(category),
+                            selected: _category == category,
+                            onPressed: () =>
+                                setState(() => _category = category),
+                          ),
+                        ],
+                      ],
                     ),
-                    for (final category in DiagramShapeCategory.values)
-                      _CategoryChip(
-                        label: _categoryLabel(category),
-                        selected: _category == category,
-                        onPressed: () => setState(() => _category = category),
-                      ),
-                  ],
+                  ),
                 ),
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -115,30 +149,71 @@ class _DiagramShapePaletteState extends ConsumerState<DiagramShapePalette> {
                           ),
                         ),
                       )
-                    : SingleChildScrollView(
-                        child: Wrap(
-                          spacing: AppSpacing.xs + AppSpacing.xxs,
-                          runSpacing: AppSpacing.xs + AppSpacing.xxs,
-                          children: [
-                            for (final entry in entries)
-                              _ShapeButton(
-                                entry: entry,
-                                selected: selected.id == entry.id,
-                                onPressed: () {
-                                  ref
-                                          .read(
-                                            activeDiagramShapeProvider.notifier,
-                                          )
-                                          .state =
-                                      entry;
-                                  ref
-                                      .read(activeToolProvider.notifier)
-                                      .setTool(CanvasTool.diagramShape);
-                                  widget.onClose?.call();
-                                },
+                    : LayoutBuilder(
+                        builder: (context, gridConstraints) {
+                          const itemSpacing = AppSpacing.sm;
+                          const scrollbarGutter = AppSpacing.sm;
+                          const maxTileWidth =
+                              AppCanvasPaletteSize.diagramShapeTileMaxWidth;
+                          final usableWidth = math.max(
+                            0.0,
+                            gridConstraints.maxWidth - scrollbarGutter,
+                          );
+                          final columnCount =
+                              ((usableWidth + itemSpacing) /
+                                      (maxTileWidth + itemSpacing))
+                                  .ceil()
+                                  .clamp(1, 4);
+                          final tileWidth =
+                              (usableWidth - itemSpacing * (columnCount - 1)) /
+                              columnCount;
+
+                          return ScrollConfiguration(
+                            behavior: ScrollConfiguration.of(
+                              context,
+                            ).copyWith(scrollbars: false),
+                            child: Scrollbar(
+                              controller: _shapeScrollController,
+                              thumbVisibility: true,
+                              thickness: 3,
+                              radius: const Radius.circular(
+                                AppRadius.scrollbarThumb,
                               ),
-                          ],
-                        ),
+                              child: SingleChildScrollView(
+                                controller: _shapeScrollController,
+                                padding: const EdgeInsets.only(
+                                  right: scrollbarGutter,
+                                  bottom: AppSpacing.xs,
+                                ),
+                                child: Wrap(
+                                  spacing: itemSpacing,
+                                  runSpacing: AppSpacing.sm,
+                                  children: [
+                                    for (final entry in entries)
+                                      _ShapeButton(
+                                        entry: entry,
+                                        selected: selected.id == entry.id,
+                                        width: tileWidth,
+                                        onPressed: () {
+                                          ref
+                                                  .read(
+                                                    activeDiagramShapeProvider
+                                                        .notifier,
+                                                  )
+                                                  .state =
+                                              entry;
+                                          ref
+                                              .read(activeToolProvider.notifier)
+                                              .setTool(CanvasTool.diagramShape);
+                                          widget.onClose?.call();
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       ),
               ),
             ],
@@ -165,53 +240,67 @@ class _DiagramShapePaletteState extends ConsumerState<DiagramShapePalette> {
 class _ShapeButton extends StatelessWidget {
   final DiagramShapeDefinition entry;
   final bool selected;
+  final double width;
   final VoidCallback onPressed;
 
   const _ShapeButton({
     required this.entry,
     required this.selected,
+    required this.width,
     required this.onPressed,
   });
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final button = Tooltip(
+    final button = UiFollowerSafeTooltip(
       message: entry.name,
       child: Semantics(
         selected: selected,
         child: SizedBox(
-          width: 76,
-          height: 60,
+          width: width,
           child: UiButton(
             onPressed: onPressed,
             semanticsLabel: entry.name,
             selected: selected,
-            size: UiButtonSize.md,
+            size: UiButtonSize.sm,
             mainAxisSize: MainAxisSize.max,
             variant: selected
                 ? UiButtonVariant.primary
                 : UiButtonVariant.outline,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                CustomPaint(
-                  size: const Size(42, 24),
-                  painter: _ShapePreviewPainter(entry, tokens),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  entry.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: selected
-                        ? tokens.accentForeground
-                        : tokens.textMuted,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight:
+                    (AppCanvasPaletteSize.diagramShapeItemHeight - 6.0) +
+                    ((MediaQuery.textScalerOf(
+                              context,
+                            ).scale(1).clamp(1.0, 2.0) -
+                            1.0) *
+                        24.0),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  CustomPaint(
+                    size: const Size(44, 22),
+                    painter: _ShapePreviewPainter(entry, tokens, selected),
                   ),
-                ),
-              ],
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    entry.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: selected ? tokens.accentForeground : tokens.text,
+                      fontSize: AppTypography.metadataSize,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      height: 1.15,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -224,12 +313,12 @@ class _ShapeButton extends StatelessWidget {
       feedback: Material(
         color: Colors.transparent,
         child: SizedBox(
-          width: 76,
-          height: 60,
+          width: width,
+          height: AppCanvasPaletteSize.diagramShapeItemHeight,
           child: Center(
             child: CustomPaint(
               size: const Size(42, 24),
-              painter: _ShapePreviewPainter(entry, tokens),
+              painter: _ShapePreviewPainter(entry, tokens, selected),
             ),
           ),
         ),
@@ -258,7 +347,7 @@ class _CategoryChip extends StatelessWidget {
       child: UiButton(
         onPressed: onPressed,
         semanticsLabel: label,
-        size: UiButtonSize.sm,
+        size: UiButtonSize.xs,
         variant: selected ? UiButtonVariant.primary : UiButtonVariant.outline,
         child: Text(label),
       ),
@@ -269,19 +358,23 @@ class _CategoryChip extends StatelessWidget {
 class _ShapePreviewPainter extends CustomPainter {
   final DiagramShapeDefinition entry;
   final AppTokens tokens;
+  final bool selected;
 
-  const _ShapePreviewPainter(this.entry, this.tokens);
+  const _ShapePreviewPainter(this.entry, this.tokens, this.selected);
 
   @override
   void paint(Canvas canvas, Size size) {
     final path = entry.buildPath(size);
     final fill = Paint()
-      ..color = tokens.accentSoft
+      ..color = selected
+          ? tokens.accentForeground.withValues(alpha: 0.14)
+          : tokens.accentSoft
       ..style = PaintingStyle.fill;
     final stroke = Paint()
-      ..color = tokens.textMuted
+      ..color = selected ? tokens.accentForeground : tokens.text
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
+      ..strokeWidth = 1.35
+      ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(path, fill);
     canvas.drawPath(path, stroke);
   }
@@ -289,6 +382,8 @@ class _ShapePreviewPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ShapePreviewPainter oldDelegate) =>
       oldDelegate.entry.id != entry.id ||
+      oldDelegate.selected != selected ||
       oldDelegate.tokens.accentSoft != tokens.accentSoft ||
-      oldDelegate.tokens.textMuted != tokens.textMuted;
+      oldDelegate.tokens.text != tokens.text ||
+      oldDelegate.tokens.accentForeground != tokens.accentForeground;
 }

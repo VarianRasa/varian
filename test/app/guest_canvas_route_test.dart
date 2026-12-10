@@ -9,6 +9,8 @@ import 'package:varian/data/local/durable/durable_project_store.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/data/local/durable/project_session.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
+import 'package:varian/features/home/presentation/home_screen.dart';
+import 'package:varian/features/landing/presentation/landing_screen.dart';
 import 'package:varian/main.dart';
 
 void main() {
@@ -38,11 +40,13 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byType(CanvasScreen), findsOneWidget);
+    expect(find.byType(LandingScreen), findsNothing);
 
     final guestProjectId = tester
         .widget<CanvasScreen>(find.byType(CanvasScreen))
         .projectId;
     final router = GoRouter.of(tester.element(find.byType(CanvasScreen)));
+    expect(router.routeInformationProvider.value.uri.path, '/');
     final compactMenu = find.byKey(const ValueKey('ui-compact-actions-menu'));
     expect(compactMenu, findsOneWidget);
     expect(find.byTooltip('Workspace'), findsNothing);
@@ -51,11 +55,14 @@ void main() {
     await tester.tap(compactMenu);
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsNothing);
-    expect(find.text('Canvas menu'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ui-compact-actions-tray')),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Workspace'), findsNothing);
-    await tester.tapAt(const Offset(12, 300));
+    await tester.tap(compactMenu);
     await tester.pumpAndSettle();
-    expect(find.text('Canvas menu'), findsNothing);
+    expect(find.byKey(const ValueKey('ui-compact-actions-tray')), findsNothing);
 
     await tester.tap(
       find.byKey(const ValueKey('canvas-document-title-target')),
@@ -87,12 +94,17 @@ void main() {
     await tester.tap(find.byTooltip('Back to canvas'));
     await tester.pumpAndSettle();
     expect(router.routeInformationProvider.value.uri.path, '/');
-    expect(find.text('Untitled Project'), findsOneWidget);
+    expect(find.byType(CanvasScreen), findsOneWidget);
+    expect(find.byType(LandingScreen), findsNothing);
+    // Returning to `/` reopens the guest canvas directly. The staged
+    // rename survives the ordinary mount (it is only consumed by the
+    // save-after-authentication promotion), and the draft itself still
+    // opens as the same guest project.
     expect(
       (await SharedPreferences.getInstance()).getString(
         'ccs_guest_pending_document_title',
       ),
-      isNull,
+      'My canvas',
     );
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -107,14 +119,25 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(CanvasScreen), findsOneWidget);
-    expect(find.text('Untitled Project'), findsOneWidget);
-    expect(find.byTooltip('Workspace'), findsNothing);
+    expect(find.byType(LandingScreen), findsNothing);
 
-    router.go('/library');
+    router.go('/studio');
     await tester.pumpAndSettle();
     expect(router.routeInformationProvider.value.uri.path, '/');
     expect(find.byType(CanvasScreen), findsOneWidget);
+    expect(find.text('Untitled Project'), findsOneWidget);
+    expect(find.byTooltip('Workspace'), findsNothing);
     expect(await durableStore.loadCanvasDocument(guestProjectId), isNotNull);
+
+    router.go('/library');
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/library');
+    expect(find.byType(HomeScreen), findsOneWidget);
+
+    router.go('/studio');
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/');
+    expect(find.byType(CanvasScreen), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('ui-compact-actions-menu')));
     await tester.pumpAndSettle();

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -139,14 +140,14 @@ class _AIMaskEditorDialogState extends State<AIMaskEditorDialog> {
                                 ? 'Switch to painting mask strokes'
                                 : 'Switch to erasing mask strokes',
                             prefix: const Icon(
-                              Icons.auto_fix_high_outlined,
+                              LucideIcons.wandSparkles,
                               size: 16,
                             ),
                             onPressed: () => setState(() => _erase = !_erase),
                             child: Text(_erase ? 'Erase' : 'Paint'),
                           ),
                           UiIconButton(
-                            icon: Icons.undo,
+                            icon: LucideIcons.undo2,
                             tooltip: 'Undo mask stroke',
                             onPressed: _mask.strokes.isEmpty
                                 ? null
@@ -182,16 +183,13 @@ class _AIMaskEditorDialogState extends State<AIMaskEditorDialog> {
                         semanticsLabel: _erase
                             ? 'Switch to painting mask strokes'
                             : 'Switch to erasing mask strokes',
-                        prefix: const Icon(
-                          Icons.auto_fix_high_outlined,
-                          size: 16,
-                        ),
+                        prefix: const Icon(LucideIcons.wandSparkles, size: 16),
                         onPressed: () => setState(() => _erase = !_erase),
                         child: Text(_erase ? 'Erase' : 'Paint'),
                       ),
                       const SizedBox(width: AppSpacing.sm),
                       UiIconButton(
-                        icon: Icons.undo,
+                        icon: LucideIcons.undo2,
                         tooltip: 'Undo mask stroke',
                         onPressed: _mask.strokes.isEmpty
                             ? null
@@ -233,6 +231,12 @@ class _AIMaskEditorDialogState extends State<AIMaskEditorDialog> {
                               painter: _AIMaskPainter(
                                 strokes: _mask.strokes,
                                 activePoints: _activePoints,
+                                backgroundColor: tokens.canvas,
+                                gridColor: tokens.canvasGrid,
+                                strokeColor: tokens.selection.withValues(
+                                  alpha: 0.68,
+                                ),
+                                eraseColor: tokens.text.withValues(alpha: 0.32),
                               ),
                               child: const SizedBox.expand(),
                             ),
@@ -255,7 +259,7 @@ class _AIMaskEditorDialogState extends State<AIMaskEditorDialog> {
                     ),
                     UiButton(
                       onPressed: () => Navigator.of(dialogContext).pop(_mask),
-                      prefix: const Icon(Icons.check, size: 16),
+                      prefix: const Icon(LucideIcons.check, size: 16),
                       child: Text('Use ${_mask.strokes.length} strokes'),
                     ),
                   ],
@@ -272,19 +276,35 @@ class _AIMaskEditorDialogState extends State<AIMaskEditorDialog> {
 class _AIMaskPainter extends CustomPainter {
   final List<AIMaskStroke> strokes;
   final List<Offset> activePoints;
+  final Color backgroundColor;
+  final Color gridColor;
+  final Color strokeColor;
+  final Color eraseColor;
 
-  const _AIMaskPainter({required this.strokes, required this.activePoints});
+  const _AIMaskPainter({
+    required this.strokes,
+    required this.activePoints,
+    required this.backgroundColor,
+    required this.gridColor,
+    required this.strokeColor,
+    required this.eraseColor,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final background = Paint()..color = const Color(0xFF111827);
+    final background = Paint()..color = backgroundColor;
     canvas.drawRect(Offset.zero & size, background);
     for (final stroke in strokes) {
-      _drawStroke(canvas, stroke.points, stroke.width, stroke.erase);
+      _drawStroke(
+        canvas,
+        stroke.points,
+        stroke.width,
+        stroke.erase ? eraseColor : strokeColor,
+      );
     }
-    _drawStroke(canvas, activePoints, 28, false);
+    _drawStroke(canvas, activePoints, 28, strokeColor);
     final gridPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.06)
+      ..color = gridColor
       ..strokeWidth = 1;
     for (var x = 0.0; x <= size.width; x += 32) {
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
@@ -298,13 +318,11 @@ class _AIMaskPainter extends CustomPainter {
     Canvas canvas,
     List<Offset> points,
     double width,
-    bool erase,
+    Color color,
   ) {
     if (points.isEmpty) return;
     final paint = Paint()
-      ..color = erase
-          ? Colors.white.withValues(alpha: 0.32)
-          : AppTheme.braunOrange.withValues(alpha: 0.68)
+      ..color = color
       ..strokeWidth = width
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
@@ -322,7 +340,11 @@ class _AIMaskPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _AIMaskPainter oldDelegate) =>
       oldDelegate.strokes != strokes ||
-      oldDelegate.activePoints != activePoints;
+      oldDelegate.activePoints != activePoints ||
+      oldDelegate.backgroundColor != backgroundColor ||
+      oldDelegate.gridColor != gridColor ||
+      oldDelegate.strokeColor != strokeColor ||
+      oldDelegate.eraseColor != eraseColor;
 }
 
 class AIWorkflowReviewDialog extends StatefulWidget {
@@ -394,12 +416,11 @@ class _AIWorkflowReviewDialogState extends State<AIWorkflowReviewDialog> {
                 UiAlert(
                   title: 'Output provenance',
                   description: widget.provenance!.disclosure,
-                  icon: Icons.info_outline,
+                  icon: LucideIcons.info,
                   variant: UiAlertVariant.warning,
                 ),
               ],
               const SizedBox(height: AppSpacing.md),
-              const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
               Flexible(
                 fit: FlexFit.loose,
                 child: SingleChildScrollView(
@@ -423,14 +444,19 @@ class _AIWorkflowReviewDialogState extends State<AIWorkflowReviewDialog> {
                                   style: Theme.of(context).textTheme.titleSmall,
                                 ),
                                 const SizedBox(height: AppSpacing.xs),
-                                Text(
-                                  variant.artifactReference ??
+                                Tooltip(
+                                  message:
+                                      variant.artifactReference ??
                                       'No artifact reference',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: tokens.textMuted,
-                                    fontSize: 11,
+                                  child: Text(
+                                    variant.artifactReference ??
+                                        'No artifact reference',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: tokens.textMuted,
+                                      fontSize: AppTypography.metadataSize,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(height: AppSpacing.sm),
@@ -440,8 +466,8 @@ class _AIWorkflowReviewDialogState extends State<AIWorkflowReviewDialog> {
                                   children: [
                                     UiIconButton(
                                       icon: variant.favorite
-                                          ? Icons.favorite
-                                          : Icons.favorite_border,
+                                          ? LucideIcons.heart
+                                          : LucideIcons.heart,
                                       tooltip: 'Toggle favorite',
                                       selected: variant.favorite,
                                       onPressed: () => setState(
@@ -495,7 +521,7 @@ class _AIWorkflowReviewDialogState extends State<AIWorkflowReviewDialog> {
                     onPressed: compareCount == 2
                         ? () => Navigator.of(dialogContext).pop(_variants)
                         : null,
-                    prefix: const Icon(Icons.compare_arrows, size: 16),
+                    prefix: const Icon(LucideIcons.arrowLeftRight, size: 16),
                     child: const Text('Use comparison'),
                   ),
                 ],

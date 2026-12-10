@@ -72,9 +72,9 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('open-prototype-editor')));
     await tester.pumpAndSettle();
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    expect(dialog.constraints!.maxWidth, 296);
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    expect(dialog.constraints!.maxWidth, 304);
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
@@ -85,14 +85,19 @@ void main() {
     expect(saveRect.left, greaterThanOrEqualTo(dialogRect.left));
     expect(saveRect.right, lessThanOrEqualTo(dialogRect.right));
     expect(saveRect.bottom, lessThanOrEqualTo(dialogRect.bottom));
-    final interactionTiles = tester.widgetList<ListTile>(find.byType(ListTile));
+    // Interaction rows are AppInteractiveRow (selected flag), not ListTile.
+    final interactionTiles = tester.widgetList<AppInteractiveRow>(
+      find.byType(AppInteractiveRow),
+    );
     expect(interactionTiles, hasLength(2));
     expect(interactionTiles.map((tile) => tile.selected), [true, false]);
+    expect(find.byTooltip('navigate-target'), findsOneWidget);
+    expect(find.byTooltip('Tap · Navigate'), findsOneWidget);
     await tester.tap(find.text('go-back'));
     await tester.pumpAndSettle();
     expect(
       tester
-          .widgetList<ListTile>(find.byType(ListTile))
+          .widgetList<AppInteractiveRow>(find.byType(AppInteractiveRow))
           .map((tile) => tile.selected),
       [false, true],
     );

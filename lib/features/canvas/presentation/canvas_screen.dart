@@ -22,6 +22,7 @@ class CanvasScreen extends StatelessWidget {
   final CanvasEditorServices services;
   final Future<bool> Function(String newName)? onProjectNameChanged;
   final Future<void> Function(BuildContext context)? onCreateProject;
+  final Future<void> Function(BuildContext context)? onCreateBlankCanvas;
   final Future<void> Function(BuildContext context)? onOpenProjectLibrary;
   final Future<void> Function(BuildContext context, OpenDocumentTab tab)?
   onSelectDocument;
@@ -45,6 +46,7 @@ class CanvasScreen extends StatelessWidget {
     this.services = CanvasEditorServices.root,
     this.onProjectNameChanged,
     this.onCreateProject,
+    this.onCreateBlankCanvas,
     this.onOpenProjectLibrary,
     this.onSelectDocument,
     this.onCloseDocument,
@@ -62,6 +64,7 @@ class CanvasScreen extends StatelessWidget {
     services: services,
     onProjectNameChanged: onProjectNameChanged,
     onCreateProject: onCreateProject,
+    onCreateBlankCanvas: onCreateBlankCanvas,
     onOpenProjectLibrary: onOpenProjectLibrary,
     onSelectDocument: onSelectDocument,
     onCloseDocument: onCloseDocument,

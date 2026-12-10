@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,7 +87,7 @@ void main() {
     final canvas = find.byKey(const ValueKey('drawing-studio-canvas'));
     final canvasRect = tester.getRect(canvas);
 
-    await tester.tap(find.byIcon(Icons.near_me_outlined));
+    await tester.tap(find.byIcon(LucideIcons.navigation));
     await tester.pump(const Duration(milliseconds: 200));
     var state = container.read(drawingStudioProviderFamily(payload));
     expect(state.activeTool, StudioTool.itemSelection);
@@ -123,7 +124,7 @@ void main() {
     final canvasRect = tester.getRect(
       find.byKey(const ValueKey('drawing-studio-canvas')),
     );
-    await tester.tap(find.byIcon(Icons.near_me_outlined));
+    await tester.tap(find.byIcon(LucideIcons.navigation));
     await tester.pump(const Duration(milliseconds: 200));
     var state = container.read(drawingStudioProviderFamily(payload));
 
@@ -214,7 +215,7 @@ void main() {
     final canvasRect = tester.getRect(
       find.byKey(const ValueKey('drawing-studio-canvas')),
     );
-    await tester.tap(find.byIcon(Icons.near_me_outlined));
+    await tester.tap(find.byIcon(LucideIcons.navigation));
     await tester.pump(const Duration(milliseconds: 200));
     var state = container.read(drawingStudioProviderFamily(payload));
 

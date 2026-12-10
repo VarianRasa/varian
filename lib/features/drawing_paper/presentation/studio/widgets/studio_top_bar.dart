@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mix/mix.dart';
@@ -37,7 +38,7 @@ class StudioTopBar extends ConsumerWidget {
           onPressed: onExit,
           variant: UiButtonVariant.secondary,
           size: UiButtonSize.sm,
-          prefix: const Icon(Icons.arrow_back, size: 16),
+          prefix: const Icon(shadcn.LucideIcons.chevronLeft, size: 16),
           child: const Text(
             'Back to Infinite Canvas',
             maxLines: 1,
@@ -52,16 +53,20 @@ class StudioTopBar extends ConsumerWidget {
           ),
           child: Row(
             children: [
-              Icon(Icons.description_outlined, size: 14, color: tokens.accent),
+              Icon(shadcn.LucideIcons.fileText, size: 14, color: tokens.accent),
               const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
               Flexible(
-                child: Text(
-                  '${state.payload.presetName} • ${state.payload.pixelWidth.toInt()}×${state.payload.pixelHeight.toInt()} px • ${state.payload.dpi.toInt()} DPI',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                    color: tokens.text,
-                    fontWeight: FontWeight.w500,
+                child: Tooltip(
+                  message:
+                      '${state.payload.presetName} • ${state.payload.pixelWidth.toInt()}×${state.payload.pixelHeight.toInt()} px • ${state.payload.dpi.toInt()} DPI',
+                  child: Text(
+                    '${state.payload.presetName} • ${state.payload.pixelWidth.toInt()}×${state.payload.pixelHeight.toInt()} px • ${state.payload.dpi.toInt()} DPI',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                      color: tokens.text,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
@@ -74,16 +79,16 @@ class StudioTopBar extends ConsumerWidget {
             if (compact) ...[
               UiMenuButton<_StudioCompactPanel>(
                 tooltip: 'Open studio panels',
-                icon: Icons.dashboard_customize_outlined,
+                icon: shadcn.LucideIcons.layoutGrid,
                 items: const [
                   UiMenuAction(
                     value: _StudioCompactPanel.colors,
-                    icon: Icons.palette_outlined,
+                    icon: shadcn.LucideIcons.paintbrush,
                     label: 'Color studio',
                   ),
                   UiMenuAction(
                     value: _StudioCompactPanel.layers,
-                    icon: Icons.layers_outlined,
+                    icon: shadcn.LucideIcons.layers,
                     label: 'Layers',
                   ),
                 ],
@@ -106,12 +111,12 @@ class StudioTopBar extends ConsumerWidget {
             ],
             // Undo / Redo
             UiIconButton(
-              icon: Icons.undo,
+              icon: shadcn.LucideIcons.undo,
               tooltip: 'Undo (Ctrl+Z)',
               onPressed: state.undoCount > 0 ? () => notifier.undo() : null,
             ),
             UiIconButton(
-              icon: Icons.redo,
+              icon: shadcn.LucideIcons.redo,
               tooltip: 'Redo (Ctrl+Y)',
               onPressed: state.redoCount > 0 ? () => notifier.redo() : null,
             ),
@@ -124,7 +129,7 @@ class StudioTopBar extends ConsumerWidget {
 
             // Canvas Controls Dialog (Grid, Rotation, PiP, Bleed)
             UiIconButton(
-              icon: Icons.tune,
+              icon: shadcn.LucideIcons.slidersHorizontal,
               tooltip: 'Canvas View Controls & Grid',
               onPressed: () {
                 showUiDialog(
@@ -144,21 +149,23 @@ class StudioTopBar extends ConsumerWidget {
 
             // Zoom & Reset View
             UiIconButton(
-              icon: Icons.crop_free,
+              icon: shadcn.LucideIcons.scan,
               tooltip: 'Fit Paper to Screen',
               onPressed: () => notifier.resetView(),
             ),
             Text(
               '${(state.viewZoom * 100).toInt()}%',
-              style: Theme.of(context).textTheme.labelSmall!.copyWith(
+              style: AppTypography.mono(
+                context,
+                fontSize: AppTypography.metadataSize,
                 color: tokens.textMuted,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w500,
               ),
             ),
             const SizedBox(width: AppSpacing.sm),
 
             UiIconButton(
-              icon: Icons.movie_creation_outlined,
+              icon: shadcn.LucideIcons.video,
               tooltip: 'Time-lapse Playback',
               variant: UiButtonVariant.ghost,
               onPressed: () {
@@ -179,31 +186,31 @@ class StudioTopBar extends ConsumerWidget {
             // Export Button
             UiMenuButton<String>(
               tooltip: 'Export Paper',
-              icon: Icons.download,
+              icon: shadcn.LucideIcons.arrowDownToLine,
               items: const [
                 UiMenuAction(
                   value: 'png_opaque',
-                  icon: Icons.image_outlined,
+                  icon: shadcn.LucideIcons.image,
                   label: 'Export PNG (White Paper)',
                 ),
                 UiMenuAction(
                   value: 'png_transparent',
-                  icon: Icons.hide_image_outlined,
+                  icon: shadcn.LucideIcons.image,
                   label: 'Export Transparent PNG',
                 ),
                 UiMenuAction(
                   value: 'jpeg',
-                  icon: Icons.photo_outlined,
+                  icon: shadcn.LucideIcons.image,
                   label: 'Export JPEG (High Quality)',
                 ),
                 UiMenuAction(
                   value: 'psd',
-                  icon: Icons.layers_outlined,
+                  icon: shadcn.LucideIcons.layers,
                   label: 'Export PSD Layers (Photoshop Format)',
                 ),
                 UiMenuAction(
                   value: 'cmyk',
-                  icon: Icons.print_outlined,
+                  icon: shadcn.LucideIcons.printer,
                   label: 'Export CMYK Print Simulation',
                 ),
               ],
@@ -235,7 +242,7 @@ class StudioTopBar extends ConsumerWidget {
             height: compact ? 96 : 48,
             child: Box(
               style: BoxStyler()
-                  .color(AppMixTokens.panel())
+                  .color(AppMixTokens.canvas())
                   .borderBottom(
                     color: tokens.panelBorder,
                     width: AppBorder.thin,
@@ -324,7 +331,7 @@ class _StudioCompactPanelDialog extends StatelessWidget {
                 children: [
                   Expanded(child: Text(title, style: style.titleTextStyle)),
                   UiIconButton(
-                    icon: Icons.close,
+                    icon: shadcn.LucideIcons.x,
                     tooltip: 'Close $title panel',
                     onPressed: () => Navigator.of(context).pop(),
                   ),

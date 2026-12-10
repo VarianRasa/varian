@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 import 'dart:convert';
 
@@ -165,6 +166,7 @@ class _MermaidEditorDialogState extends State<MermaidEditorDialog> {
     final dialogWidth = AppResponsive.dialogWidth(context, preferred: 1120);
     final dialogHeight = AppResponsive.dialogHeight(context, preferred: 760);
     final tokens = context.appTokens;
+    final isDocked = UiDockedPanelScope.isDockedOf(context);
 
     return UiDialog(
       semanticsLabel: 'Edit Mermaid source',
@@ -179,7 +181,9 @@ class _MermaidEditorDialogState extends State<MermaidEditorDialog> {
         height: dialogHeight,
         child: UiSurface(
           padding: EdgeInsets.zero,
-          color: tokens.panel,
+          color: isDocked ? Colors.transparent : tokens.panel,
+          bordered: !isDocked,
+          borderRadius: isDocked ? BorderRadius.zero : null,
           child: Column(
             children: [
               _buildHeader(tokens, style),
@@ -279,7 +283,7 @@ class _MermaidEditorDialogState extends State<MermaidEditorDialog> {
           enabled: !widget.readOnly,
         );
         final closeButton = UiIconButton(
-          icon: Icons.close,
+          icon: LucideIcons.x,
           tooltip: 'Close Mermaid editor',
           onPressed: () => Navigator.of(context).pop(),
         );
@@ -294,11 +298,7 @@ class _MermaidEditorDialogState extends State<MermaidEditorDialog> {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Icons.account_tree_outlined,
-                    color: tokens.accent,
-                    size: 20,
-                  ),
+                  Icon(LucideIcons.gitBranch, color: tokens.accent, size: 20),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(child: title),
                   closeButton,
@@ -318,7 +318,7 @@ class _MermaidEditorDialogState extends State<MermaidEditorDialog> {
 
         return Row(
           children: [
-            Icon(Icons.account_tree_outlined, color: tokens.accent, size: 20),
+            Icon(LucideIcons.gitBranch, color: tokens.accent, size: 20),
             const SizedBox(width: AppSpacing.sm),
             Expanded(child: title),
             SizedBox(width: 170, child: themeSelect),
@@ -443,16 +443,20 @@ class _MermaidEditorDialogState extends State<MermaidEditorDialog> {
     ),
     child: LayoutBuilder(
       builder: (context, constraints) {
-        final status = Text(
-          _validationDiagnostic == null
-              ? 'Source is ready to preview.'
-              : _validationDiagnostic!.message,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.labelSmall!.copyWith(
-            color: _validationDiagnostic == null
-                ? tokens.textMuted
-                : tokens.danger,
+        final statusMessage = _validationDiagnostic == null
+            ? 'Source is ready to preview.'
+            : _validationDiagnostic!.message;
+        final status = Tooltip(
+          message: statusMessage,
+          child: Text(
+            statusMessage,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(
+              color: _validationDiagnostic == null
+                  ? tokens.textMuted
+                  : tokens.danger,
+            ),
           ),
         );
         final actions = Wrap(
@@ -470,7 +474,7 @@ class _MermaidEditorDialogState extends State<MermaidEditorDialog> {
               key: const ValueKey('mermaid-save-source'),
               onPressed: widget.readOnly || !_canSave ? null : _save,
               size: UiButtonSize.sm,
-              prefix: const Icon(Icons.check, size: 16),
+              prefix: const Icon(LucideIcons.check, size: 16),
               child: const Text('Save source'),
             ),
           ],
@@ -518,7 +522,7 @@ class _DiagnosticBanner extends StatelessWidget {
         key: const ValueKey('mermaid-editor-diagnostic'),
         title: 'Mermaid source diagnostic',
         description: '$location${diagnostic.message}',
-        icon: Icons.error_outline,
+        icon: LucideIcons.circleAlert,
         variant: UiAlertVariant.destructive,
       ),
     );

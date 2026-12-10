@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/presentation/notes_properties_panel.dart';
 
@@ -9,6 +10,7 @@ void main() {
     var updated = source;
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Scaffold(
           body: SizedBox(
             width: 520,
@@ -47,6 +49,7 @@ void main() {
     var updated = source;
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Scaffold(
           body: SizedBox(
             width: 520,
@@ -90,6 +93,7 @@ void main() {
     var changed = false;
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.darkTheme,
         home: Scaffold(
           body: SizedBox(
             width: 520,

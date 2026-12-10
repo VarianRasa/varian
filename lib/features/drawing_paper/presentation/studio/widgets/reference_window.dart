@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -141,13 +142,11 @@ class _ReferenceWindowViewState extends ConsumerState<ReferenceWindowView> {
                                 child: Row(
                                   children: [
                                     Icon(
-                                      Icons.picture_in_picture_alt,
-                                      size: 14,
+                                      shadcn.LucideIcons.copy,
+                                      size: AppIconSize.compact,
                                       color: tokens.info,
                                     ),
-                                    const SizedBox(
-                                      width: AppSpacing.xs + AppSpacing.xxs,
-                                    ),
+                                    const SizedBox(width: AppSpacing.sm),
                                     Expanded(
                                       child: Text(
                                         'REFERENCE (PIP)',
@@ -158,13 +157,13 @@ class _ReferenceWindowViewState extends ConsumerState<ReferenceWindowView> {
                                             .copyWith(
                                               color: tokens.text,
                                               fontWeight: FontWeight.w700,
-                                              letterSpacing: .5,
+                                              letterSpacing: AppTypography
+                                                  .overlineTracking,
                                             ),
                                       ),
                                     ),
-                                    const Spacer(),
                                     UiIconButton(
-                                      icon: Icons.close,
+                                      icon: shadcn.LucideIcons.x,
                                       tooltip: 'Close reference window',
                                       size: UiButtonSize.sm,
                                       onPressed: () =>
@@ -184,9 +183,9 @@ class _ReferenceWindowViewState extends ConsumerState<ReferenceWindowView> {
                                 child: Text(
                                   'Sample Reference\\n(Scale: ${_scale.toStringAsFixed(1)}x)',
                                   textAlign: TextAlign.center,
-                                  style: TextStyle(
+                                  style: AppTypography.bodySmall(
+                                    context,
                                     color: tokens.textMuted,
-                                    fontSize: 11,
                                   ),
                                 ),
                               ),

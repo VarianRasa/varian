@@ -143,8 +143,18 @@ class AuthService {
     final response = await client.auth.signUp(
       email: email.trim(),
       password: password,
+      emailRedirectTo: SupabaseAppConfig.oauthRedirectUrl,
     );
     return response.session != null;
+  }
+
+  Future<void> resendSignupConfirmation(String email) async {
+    final client = await _requireClient();
+    await client.auth.resend(
+      type: OtpType.signup,
+      email: email.trim(),
+      emailRedirectTo: SupabaseAppConfig.oauthRedirectUrl,
+    );
   }
 
   Future<void> sendPasswordReset(String email) async {
@@ -183,8 +193,21 @@ class AuthService {
       return 'Confirm your email address before signing in.';
     }
     if (message.contains('user already registered') ||
-        message.contains('already been registered')) {
+        message.contains('already been registered') ||
+        message.contains('email_exists')) {
       return 'That email is already registered. Sign in instead.';
+    }
+    if (message.contains('signup_disabled') ||
+        message.contains('signups not allowed')) {
+      return 'New account sign-ups are currently disabled.';
+    }
+    if (message.contains('email_address_invalid') ||
+        message.contains('unable to validate email')) {
+      return 'Enter a valid email address.';
+    }
+    if (message.contains('provider is not enabled') ||
+        message.contains('unsupported provider')) {
+      return 'Google sign-in is not enabled on the backend yet.';
     }
     if (message.contains('rate limit') ||
         message.contains('too many') ||
@@ -196,7 +219,8 @@ class AuthService {
     if (message.contains('expired') ||
         message.contains('invalid link') ||
         message.contains('link_invalid') ||
-        message.contains('invalid grant')) {
+        message.contains('invalid grant') ||
+        message.contains('flow_state_not_found')) {
       return 'This link is expired or invalid. Request a new one.';
     }
     if (message.contains('access denied') ||
@@ -209,6 +233,7 @@ class AuthService {
       return 'Authentication is unavailable right now. Local projects remain available.';
     }
     if (message.contains('password should be at least') ||
+        message.contains('weak_password') ||
         message.contains('password')) {
       return 'The password does not meet the requirements.';
     }
@@ -238,6 +263,11 @@ class AuthService {
         'Konfirmasi alamat email sebelum masuk.',
       'That email is already registered. Sign in instead.' =>
         'Email tersebut sudah terdaftar. Silakan masuk.',
+      'New account sign-ups are currently disabled.' =>
+        'Pendaftaran akun baru saat ini dinonaktifkan.',
+      'Enter a valid email address.' => 'Masukkan alamat email yang valid.',
+      'Google sign-in is not enabled on the backend yet.' =>
+        'Login Google belum diaktifkan di server autentikasi.',
       'The password does not meet the requirements.' =>
         'Kata sandi tidak memenuhi persyaratan.',
       'Too many attempts. Try again in a moment.' =>
@@ -383,3 +413,26 @@ void invalidateAuthProviders(WidgetRef ref) {
   ref.invalidate(supabaseClientProvider);
   ref.invalidate(authUserProvider);
 }
+
+/// Returns `true` only when [user] is a real, non-anonymous signed-in account.
+bool isSignedInUser(User? user) => user != null && !user.isAnonymous;
+
+enum PasswordPolicyIssue { tooShort, needsComplexity }
+
+/// Enforces baseline credential hygiene on account creation and password reset
+/// without rejecting legacy 8-character passwords at sign-in.
+PasswordPolicyIssue? validateStrongPassword(String password) {
+  if (password.length < 8) return PasswordPolicyIssue.tooShort;
+  final hasLetter = RegExp(r'[A-Za-z]').hasMatch(password);
+  final hasDigitOrSymbol = RegExp(r'[0-9\W_]').hasMatch(password);
+  if (!hasLetter || !hasDigitOrSymbol) {
+    return PasswordPolicyIssue.needsComplexity;
+  }
+  return null;
+}
+
+/// Exposes whether the current session belongs to a signed-in account.
+final isSignedInProvider = Provider<bool>((ref) {
+  final user = ref.watch(authUserProvider).asData?.value;
+  return isSignedInUser(user);
+});

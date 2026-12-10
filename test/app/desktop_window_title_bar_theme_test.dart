@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/desktop_window_title_bar.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 
 import '../test_app.dart';
 
@@ -27,7 +28,7 @@ void main() {
           await tester.pumpAndSettle();
 
           final closeButtonFinder = find.byKey(const ValueKey('window-close'));
-          final closeButton = tester.widget<IconButton>(closeButtonFinder);
+          final closeButton = tester.widget<UiPressable>(closeButtonFinder);
           final tokens = theme.appTokens;
           final hoverColor = Color.alphaBlend(
             tokens.danger.withValues(alpha: 0.12),
@@ -35,7 +36,10 @@ void main() {
           );
 
           expect(closeButton.hoverColor, hoverColor);
-          expect(tester.getSize(closeButtonFinder), const Size(42, 36));
+          expect(
+            tester.getSize(closeButtonFinder),
+            const Size(42, AppControlSize.regular),
+          );
 
           final mouse = await tester.createGesture(
             kind: PointerDeviceKind.mouse,
@@ -44,22 +48,18 @@ void main() {
           await mouse.addPointer(location: const Offset(0, 300));
           await tester.pump();
           await mouse.moveTo(tester.getCenter(closeButtonFinder));
-          await tester.pump(const Duration(milliseconds: 60));
+          await tester.pumpAndSettle();
 
-          final closeInkWell = tester.widget<InkWell>(
-            find.descendant(
-              of: closeButtonFinder,
-              matching: find.byType(InkWell),
-            ),
+          final hoveredSurface = tester.widget<AnimatedContainer>(
+            find
+                .descendant(
+                  of: closeButtonFinder,
+                  matching: find.byType(AnimatedContainer),
+                )
+                .first,
           );
-          expect(
-            closeInkWell.statesController!.value,
-            contains(WidgetState.hovered),
-          );
-          expect(
-            closeInkWell.overlayColor?.resolve({WidgetState.hovered}),
-            hoverColor,
-          );
+          final decoration = hoveredSurface.decoration as ShapeDecoration?;
+          expect(decoration?.color, hoverColor);
           expect(tester.takeException(), isNull);
 
           await mouse.removePointer();

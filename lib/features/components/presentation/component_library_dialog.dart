@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -81,25 +82,12 @@ class _ComponentLibraryDialogState extends State<ComponentLibraryDialog> {
             children: [
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final title = Row(
-                    children: [
-                      Icon(
-                        Icons.widgets_outlined,
-                        color: context.appTokens.accent,
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          'Component Library',
-                          style: style.titleTextStyle,
-                        ),
-                      ),
-                      UiIconButton(
-                        icon: Icons.close,
-                        tooltip: 'Close component library',
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
-                    ],
+                  final title = AppDialogHeader(
+                    title: 'Component Library',
+                    icon: LucideIcons.box,
+                    closeTooltip: 'Close component library',
+                    onClose: () => Navigator.of(context).pop(),
+                    showRule: false,
                   );
                   final count = UiBadge('${visibleEntries.length} components');
                   if (constraints.maxWidth < 420) {
@@ -131,7 +119,7 @@ class _ComponentLibraryDialogState extends State<ComponentLibraryDialog> {
                       controller: _queryController,
                       label: 'Search components',
                       hint: 'Name, description, or tag',
-                      prefix: const Icon(Icons.search),
+                      prefix: const Icon(LucideIcons.search),
                       onChanged: (value) => setState(() => _query = value),
                     ),
                     const SizedBox(height: AppSpacing.xs),
@@ -160,9 +148,7 @@ class _ComponentLibraryDialogState extends State<ComponentLibraryDialog> {
                         color: context.appTokens.panelElevated,
                         padding: const EdgeInsets.all(AppSpacing.md),
                         child: UiEmptyState(
-                          icon: _pinnedOnly
-                              ? Icons.push_pin_outlined
-                              : Icons.widgets_outlined,
+                          icon: _pinnedOnly ? LucideIcons.pin : LucideIcons.box,
                           title: _pinnedOnly
                               ? 'NO PINNED COMPONENTS'
                               : _publishedOnly
@@ -183,6 +169,8 @@ class _ComponentLibraryDialogState extends State<ComponentLibraryDialog> {
                               .where((node) => node.id == entry.sourceNodeId)
                               .firstOrNull;
                           final tokens = context.appTokens;
+                          final metadata =
+                              '${entry.description.isEmpty ? 'Component' : entry.description} / v${entry.version} / Used ${ComponentLibrary.usageCount(widget.nodes, entry.id)}x${entry.tags.isEmpty ? '' : ' / ${entry.tags.join(', ')}'}';
                           return UiSurface(
                             key: ValueKey('component-entry-${entry.id}'),
                             padding: const EdgeInsets.all(AppSpacing.md),
@@ -193,10 +181,7 @@ class _ComponentLibraryDialogState extends State<ComponentLibraryDialog> {
                                 Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Icon(
-                                      Icons.widgets_outlined,
-                                      color: tokens.accent,
-                                    ),
+                                    Icon(LucideIcons.box, color: tokens.accent),
                                     const SizedBox(
                                       width: AppSpacing.md - AppSpacing.xxs,
                                     ),
@@ -205,30 +190,32 @@ class _ComponentLibraryDialogState extends State<ComponentLibraryDialog> {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          Text(
-                                            entry.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodyMedium!
-                                                .copyWith(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
+                                          Tooltip(
+                                            message: entry.name,
+                                            child: Text(
+                                              entry.name,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodyMedium!
+                                                  .copyWith(
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                            ),
                                           ),
                                           const SizedBox(
                                             height: AppSpacing.xxs + 1,
                                           ),
-                                          Text(
-                                            '${entry.description.isEmpty ? 'Component' : entry.description} / v${entry.version} / Used ${ComponentLibrary.usageCount(widget.nodes, entry.id)}x${entry.tags.isEmpty ? '' : ' / ${entry.tags.join(', ')}'}',
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .labelSmall!
-                                                .copyWith(
-                                                  color: tokens.textMuted,
-                                                ),
+                                          Tooltip(
+                                            message: metadata,
+                                            child: Text(
+                                              metadata,
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .labelSmall!
+                                                  .copyWith(
+                                                    color: tokens.textMuted,
+                                                  ),
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -246,8 +233,8 @@ class _ComponentLibraryDialogState extends State<ComponentLibraryDialog> {
                                         'component-pin-${entry.id}',
                                       ),
                                       icon: entry.pinned
-                                          ? Icons.push_pin
-                                          : Icons.push_pin_outlined,
+                                          ? LucideIcons.pin
+                                          : LucideIcons.pin,
                                       tooltip: entry.pinned
                                           ? 'Unpin component'
                                           : 'Pin component',

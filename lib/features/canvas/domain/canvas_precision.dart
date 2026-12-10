@@ -3,9 +3,11 @@ import 'dart:ui';
 
 import '../../../domain/models/node.dart';
 
-enum CanvasGridPreset { none, dots, lines, majorMinor, isometric }
+enum CanvasGridPreset { none, pixel, dots, lines, majorMinor, isometric }
 
 enum CanvasSnapMode { off, grid, guides, objects, all }
+
+enum CanvasNavigationMode { auto, mouse, trackpad }
 
 enum CanvasGuideAxis { horizontal, vertical }
 
@@ -229,6 +231,8 @@ class CanvasGuide {
 
 class CanvasPrecisionState {
   static const int schemaVersion = 1;
+  static const double defaultGridSpacing = 12;
+  static const double pixelGridMinZoom = 8.0;
 
   final bool gridVisible;
   final bool rulersVisible;
@@ -241,6 +245,10 @@ class CanvasPrecisionState {
   final CanvasSnapMode snapMode;
   final CanvasLayoutPreset layoutPreset;
   final List<CanvasGuide> guides;
+  final CanvasNavigationMode navigationMode;
+  final bool showObjectDimensions;
+  final bool switchToolByInputType;
+  final bool singleCharacterShortcutsEnabled;
 
   const CanvasPrecisionState({
     this.gridVisible = true,
@@ -248,12 +256,16 @@ class CanvasPrecisionState {
     this.guidesVisible = true,
     this.smartGuidesEnabled = true,
     this.measurementsVisible = true,
-    this.gridPreset = CanvasGridPreset.dots,
-    this.gridSpacing = 28,
+    this.gridPreset = CanvasGridPreset.pixel,
+    this.gridSpacing = defaultGridSpacing,
     this.gridSubdivisions = 4,
     this.snapMode = CanvasSnapMode.all,
     this.layoutPreset = CanvasLayoutPreset.freeform,
     this.guides = const [],
+    this.navigationMode = CanvasNavigationMode.auto,
+    this.showObjectDimensions = true,
+    this.switchToolByInputType = true,
+    this.singleCharacterShortcutsEnabled = true,
   });
 
   CanvasPrecisionState copyWith({
@@ -268,6 +280,10 @@ class CanvasPrecisionState {
     CanvasSnapMode? snapMode,
     CanvasLayoutPreset? layoutPreset,
     List<CanvasGuide>? guides,
+    CanvasNavigationMode? navigationMode,
+    bool? showObjectDimensions,
+    bool? switchToolByInputType,
+    bool? singleCharacterShortcutsEnabled,
   }) {
     return CanvasPrecisionState(
       gridVisible: gridVisible ?? this.gridVisible,
@@ -281,6 +297,13 @@ class CanvasPrecisionState {
       snapMode: snapMode ?? this.snapMode,
       layoutPreset: layoutPreset ?? this.layoutPreset,
       guides: guides ?? this.guides,
+      navigationMode: navigationMode ?? this.navigationMode,
+      showObjectDimensions: showObjectDimensions ?? this.showObjectDimensions,
+      switchToolByInputType:
+          switchToolByInputType ?? this.switchToolByInputType,
+      singleCharacterShortcutsEnabled:
+          singleCharacterShortcutsEnabled ??
+          this.singleCharacterShortcutsEnabled,
     );
   }
 
@@ -297,6 +320,10 @@ class CanvasPrecisionState {
     'snapMode': snapMode.name,
     'layoutPreset': layoutPreset.name,
     'guides': guides.map((guide) => guide.toJson()).toList(),
+    'navigationMode': navigationMode.name,
+    'showObjectDimensions': showObjectDimensions,
+    'switchToolByInputType': switchToolByInputType,
+    'singleCharacterShortcutsEnabled': singleCharacterShortcutsEnabled,
   };
 
   factory CanvasPrecisionState.fromJson(Object? raw) {
@@ -309,7 +336,7 @@ class CanvasPrecisionState {
     }
     final gridPreset = CanvasGridPreset.values.firstWhere(
       (value) => value.name == raw['gridPreset']?.toString(),
-      orElse: () => CanvasGridPreset.dots,
+      orElse: () => CanvasGridPreset.pixel,
     );
     final snapMode = CanvasSnapMode.values.firstWhere(
       (value) => value.name == raw['snapMode']?.toString(),
@@ -318,6 +345,10 @@ class CanvasPrecisionState {
     final layoutPreset = CanvasLayoutPreset.values.firstWhere(
       (value) => value.name == raw['layoutPreset']?.toString(),
       orElse: () => CanvasLayoutPreset.freeform,
+    );
+    final navigationMode = CanvasNavigationMode.values.firstWhere(
+      (value) => value.name == raw['navigationMode']?.toString(),
+      orElse: () => CanvasNavigationMode.auto,
     );
     final seen = <String>{};
     final guides = <CanvasGuide>[];
@@ -336,7 +367,8 @@ class CanvasPrecisionState {
       measurementsVisible: raw['measurementsVisible'] as bool? ?? true,
       gridPreset: gridPreset,
       gridSpacing: CanvasPrecisionMath.clampGridSpacing(
-        (raw['gridSpacing'] as num?)?.toDouble() ?? 28,
+        (raw['gridSpacing'] as num?)?.toDouble() ??
+            CanvasPrecisionState.defaultGridSpacing,
       ),
       gridSubdivisions: ((raw['gridSubdivisions'] as num?)?.toInt() ?? 4).clamp(
         1,
@@ -345,6 +377,11 @@ class CanvasPrecisionState {
       snapMode: snapMode,
       layoutPreset: layoutPreset,
       guides: List.unmodifiable(guides),
+      navigationMode: navigationMode,
+      showObjectDimensions: raw['showObjectDimensions'] as bool? ?? true,
+      switchToolByInputType: raw['switchToolByInputType'] as bool? ?? true,
+      singleCharacterShortcutsEnabled:
+          raw['singleCharacterShortcutsEnabled'] as bool? ?? true,
     );
   }
 }
@@ -365,7 +402,7 @@ class CanvasPrecisionMath {
   const CanvasPrecisionMath._();
 
   static double clampGridSpacing(double value) {
-    if (!value.isFinite) return 28;
+    if (!value.isFinite) return CanvasPrecisionState.defaultGridSpacing;
     return value.clamp(4, 512).toDouble();
   }
 
@@ -376,11 +413,39 @@ class CanvasPrecisionMath {
     final spacing = clampGridSpacing(customSpacing);
     return switch (preset) {
       CanvasGridPreset.none => spacing,
+      CanvasGridPreset.pixel => 1.0,
       CanvasGridPreset.dots => spacing,
       CanvasGridPreset.lines => spacing,
       CanvasGridPreset.majorMinor => spacing,
       CanvasGridPreset.isometric => spacing,
     };
+  }
+
+  static double pixelGridOpacity(double zoom, {required bool isDark}) {
+    if (!zoom.isFinite || zoom < CanvasPrecisionState.pixelGridMinZoom) {
+      return 0.0;
+    }
+    final fade = ((zoom - CanvasPrecisionState.pixelGridMinZoom) / 4.0)
+        .clamp(0.28, 1.0)
+        .toDouble();
+    return (isDark ? 0.72 : 0.65) * fade;
+  }
+
+  static double adaptiveScreenGridSpacing({
+    required CanvasGridPreset preset,
+    required double gridSpacing,
+    required double zoom,
+    double minScreenSpacing = 8.0,
+  }) {
+    if (!zoom.isFinite || zoom <= 0) return 0;
+    final worldSpacing = effectiveGridSpacing(preset, gridSpacing);
+    final rawSpacing = worldSpacing * zoom;
+    if (!rawSpacing.isFinite || rawSpacing <= 0) return 0;
+    var spacing = rawSpacing;
+    while (spacing < minScreenSpacing) {
+      spacing *= 2.0;
+    }
+    return spacing;
   }
 
   static Offset snapPointToGrid(
@@ -474,5 +539,35 @@ class CanvasPrecisionMath {
       if (result.length > 1000) break;
     }
     return result;
+  }
+}
+
+class CanvasErgonomicsMath {
+  const CanvasErgonomicsMath._();
+
+  static bool shouldWheelZoom({
+    required CanvasNavigationMode mode,
+    required bool ctrlOrMetaPressed,
+    required bool isTrackpadGesture,
+  }) {
+    if (ctrlOrMetaPressed) return true;
+    return switch (mode) {
+      CanvasNavigationMode.mouse => !isTrackpadGesture,
+      CanvasNavigationMode.trackpad => false,
+      CanvasNavigationMode.auto => false,
+    };
+  }
+
+  static String formatObjectDimensions(double width, double height) {
+    return '${_formatDimensionValue(width)} × ${_formatDimensionValue(height)}';
+  }
+
+  static String _formatDimensionValue(double value) {
+    final safe = value.isFinite ? math.max(0.0, value) : 0.0;
+    final roundedTenth = (safe * 10.0).round() / 10.0;
+    if ((roundedTenth - roundedTenth.roundToDouble()).abs() < 1e-6) {
+      return roundedTenth.round().toString();
+    }
+    return roundedTenth.toStringAsFixed(1);
   }
 }

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -24,17 +25,17 @@ class OnboardingDialog extends ConsumerWidget {
       (
         title: copy.onboardingLocalTitle,
         body: copy.onboardingLocalBody,
-        icon: Icons.offline_bolt_outlined,
+        icon: LucideIcons.zapOff,
       ),
       (
         title: copy.onboardingCreateTitle,
         body: copy.onboardingCreateBody,
-        icon: Icons.add_box_outlined,
+        icon: LucideIcons.squarePlus,
       ),
       (
         title: copy.onboardingToolsTitle,
         body: copy.onboardingToolsBody,
-        icon: Icons.dashboard_customize_outlined,
+        icon: LucideIcons.layoutGrid,
       ),
     ];
     final state = ref.watch(onboardingProvider);
@@ -64,17 +65,38 @@ class OnboardingDialog extends ConsumerWidget {
                   children: [
                     Row(
                       children: [
-                        Icon(current.icon, color: tokens.accent, size: 22),
+                        Container(
+                          width: AppControlSize.regular,
+                          height: AppControlSize.regular,
+                          decoration: BoxDecoration(
+                            color: tokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                            border: Border.all(
+                              color: tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            current.icon,
+                            color: tokens.text,
+                            size: AppIconSize.regular,
+                          ),
+                        ),
                         const SizedBox(width: AppSpacing.sm + AppSpacing.xxs),
                         Expanded(
                           child: Text(
                             current.title,
-                            style: style.titleTextStyle,
+                            style: style.titleTextStyle.copyWith(
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                         UiBadge(
                           '${step + 1}/${steps.length}',
-                          variant: UiBadgeVariant.info,
+                          variant: UiBadgeVariant.secondary,
                         ),
                       ],
                     ),
@@ -104,27 +126,34 @@ class OnboardingDialog extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
-              Text(
-                current.body,
-                style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                  color: tokens.textMuted,
-                  height: 1.45,
+              AnimatedSwitcher(
+                duration: AppMotion.durationFor(context, AppMotion.smooth),
+                switchInCurve: AppMotion.smoothCurve,
+                switchOutCurve: AppMotion.easeInCurve,
+                child: Text(
+                  current.body,
+                  key: ValueKey(step),
+                  style: AppTypography.body(context, color: tokens.textMuted),
                 ),
               ),
-              const SizedBox(height: AppSpacing.xl - AppSpacing.xxs),
+              const AppDivider(
+                variant: AppDividerVariant.small,
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+              ),
               Row(
                 children: [
                   Expanded(
                     child: Text(
                       copy.onboardingLocalNote,
-                      style: Theme.of(
+                      style: AppTypography.bodySmall(
                         context,
-                      ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+                        color: tokens.textMuted,
+                      ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: AppSpacing.xl - AppSpacing.xxs),
+              const SizedBox(height: AppSpacing.lg),
               Wrap(
                 alignment: WrapAlignment.end,
                 spacing: AppSpacing.sm,
@@ -151,8 +180,8 @@ class OnboardingDialog extends ConsumerWidget {
                     },
                     prefix: Icon(
                       step < steps.length - 1
-                          ? Icons.arrow_forward
-                          : Icons.check,
+                          ? LucideIcons.chevronRight
+                          : LucideIcons.check,
                     ),
                     child: Text(
                       step < steps.length - 1

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -186,20 +187,13 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Publish Snapshot',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close publish snapshot',
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'Publish Snapshot',
+                subtitle:
+                    'Freeze the current canvas as an immutable version. Future edits do not change this snapshot.',
+                icon: LucideIcons.circleArrowUp,
+                closeTooltip: 'Close publish snapshot',
+                onClose: () => Navigator.of(dialogContext).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
               Flexible(
@@ -207,11 +201,7 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        'Freeze the current canvas as an immutable version. Future edits do not change this snapshot.',
-                        style: style.bodyTextStyle,
-                      ),
-                      const SizedBox(height: AppSpacing.lg),
+                      const SizedBox(height: AppSpacing.xs),
                       UiSelect<PublishedAccess>(
                         key: const ValueKey('published-access'),
                         label: 'Access',
@@ -231,7 +221,7 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
                           key: const ValueKey('published-password'),
                           controller: _passwordController,
                           label: 'Password',
-                          prefix: const Icon(Icons.lock_outline),
+                          prefix: const Icon(LucideIcons.lock),
                           obscureText: true,
                           enabled: !_busy,
                         ),
@@ -331,7 +321,7 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
                                     onPressed: _copyLink,
                                     variant: UiButtonVariant.ghost,
                                     prefix: const Icon(
-                                      Icons.copy_outlined,
+                                      LucideIcons.copy,
                                       size: 16,
                                     ),
                                     child: const Text('Copy link'),
@@ -353,7 +343,7 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
                                     onPressed: _copyEmbedLink,
                                     variant: UiButtonVariant.ghost,
                                     prefix: const Icon(
-                                      Icons.code_outlined,
+                                      LucideIcons.code,
                                       size: 16,
                                     ),
                                     child: const Text('Copy embed link'),
@@ -389,7 +379,7 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
                             semanticsLabel: 'Publishing snapshot',
                             size: 16,
                           )
-                        : const Icon(Icons.publish_outlined, size: 16),
+                        : const Icon(LucideIcons.circleArrowUp, size: 16),
                     child: Text(
                       published == null ? 'Publish' : 'Publish new version',
                     ),

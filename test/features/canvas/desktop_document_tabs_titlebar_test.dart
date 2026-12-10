@@ -39,7 +39,10 @@ void main() {
     await tester.pumpAndSettle();
 
     final createButton = find.byKey(const ValueKey('create-project-tab'));
-    expect(tester.getSize(createButton), const Size(32, 36));
+    expect(
+      tester.getSize(createButton),
+      const Size(AppControlSize.compact, AppControlSize.regular),
+    );
 
     await tester.tap(createButton);
     await tester.pump();
@@ -84,18 +87,18 @@ void main() {
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
+    const tabName =
+        'Quarterly review canvas with a long collaboration workspace title';
     final tabs = OpenDocumentTabsNotifier(LocalStorageService());
-    await tabs.open(projectId: 'local-titlebar-tab', name: 'Local tab');
+    await tabs.open(projectId: 'local-titlebar-tab', name: tabName);
 
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           openDocumentTabsProvider.overrideWith((ref) => tabs),
           activeDocumentTabProvider.overrideWith(
-            (ref) => OpenDocumentTab(
-              projectId: 'local-titlebar-tab',
-              name: 'Local tab',
-            ),
+            (ref) =>
+                OpenDocumentTab(projectId: 'local-titlebar-tab', name: tabName),
           ),
         ],
         child: testApp(
@@ -122,6 +125,7 @@ void main() {
       ),
       const Size(AppControlSize.extraSmall, 30),
     );
+    expect(find.byTooltip(tabName), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

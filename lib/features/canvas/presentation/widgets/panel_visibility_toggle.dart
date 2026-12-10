@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../../../app/theme.dart';
-
 import '../../../../app/widgets/ui_primitives.dart';
 
 /// Explicit enable/disable actions for a panel button preference.
@@ -32,32 +31,22 @@ class _PanelVisibilityToggleState extends State<PanelVisibilityToggle> {
   }
 
   void _setEnabled(bool enabled) {
-    if (_enabled == enabled) return;
+    if (!mounted || _enabled == enabled) return;
     setState(() => _enabled = enabled);
     widget.onChanged(enabled);
   }
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      UiButton(
-        key: ValueKey('panel-enable-${widget.id}'),
-        size: UiButtonSize.xs,
-        variant: _enabled ? UiButtonVariant.primary : UiButtonVariant.outline,
-        semanticsLabel: 'Enable ${widget.label} button',
-        onPressed: () => _setEnabled(true),
-        child: const Text('Enable'),
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: AppControlSize.minimumHitTarget,
+      height: AppControlSize.minimumHitTarget,
+      child: UiSwitch(
+        key: ValueKey('panel-visibility-${widget.id}'),
+        value: _enabled,
+        onChange: _setEnabled,
+        semanticsLabel: 'Show ${widget.label} panel button',
       ),
-      const SizedBox(width: AppSpacing.xs),
-      UiButton(
-        key: ValueKey('panel-disable-${widget.id}'),
-        size: UiButtonSize.xs,
-        variant: _enabled ? UiButtonVariant.outline : UiButtonVariant.primary,
-        semanticsLabel: 'Disable ${widget.label} button',
-        onPressed: () => _setEnabled(false),
-        child: const Text('Disable'),
-      ),
-    ],
-  );
+    );
+  }
 }

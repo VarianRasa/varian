@@ -1,0 +1,13 @@
+{
+  "name": "varian-browser-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:runner": "node --test local_e2e_config.test.mjs local_browser_request_guard.test.mjs",
+    "test:e2e": "npm run test:runner && node run.mjs",
+    "install:browser": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

@@ -130,12 +130,10 @@ void main() {
         await service.install(destination: '', confirmed: false);
         fail('expected setup confirmation error');
       } on VideoProviderException catch (error) {
-        expect(
-          error.code,
-          Platform.isWindows
-              ? 'VIDEO_SETUP_CONFIRMATION_REQUIRED'
-              : 'VIDEO_CONFIGURATION_ERROR',
-        );
+        // Confirmation is validated before the platform gate (production
+        // validate-install-then-confirm ordering is preserved by the
+        // production checks in comfy_ui_setup_io.install()).
+        expect(error.code, 'VIDEO_SETUP_CONFIRMATION_REQUIRED');
       }
     },
   );

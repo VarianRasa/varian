@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -179,18 +180,21 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
             children: [
               Expanded(
                 child: UiSectionHeader(
-                  title: 'CAPTURE INBOX',
+                  title: 'Capture Inbox',
                   trailing: Text(
                     'Saved locally',
-                    style: Theme.of(
+                    style: AppTypography.bodySmall(
                       context,
-                    ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+                      color: tokens.textMuted,
+                    ),
                   ),
                 ),
               ),
               UiIconButton(
                 key: const ValueKey('capture-inbox-toggle'),
-                icon: _expanded ? Icons.expand_less : Icons.expand_more,
+                icon: _expanded
+                    ? LucideIcons.chevronUp
+                    : LucideIcons.chevronDown,
                 color: tokens.textMuted,
                 size: UiButtonSize.xs,
                 tooltip: _expanded
@@ -200,14 +204,29 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
               ),
             ],
           ),
-          if (_expanded) ...[
-            const SizedBox(height: AppSpacing.sm),
-            _buildComposeArea(compact),
-            Divider(height: AppBorder.thin, color: tokens.panelBorder),
-            const SizedBox(height: AppSpacing.xs),
-            _buildFilterMenu(filter),
-            _buildCaptureList(context, captures, filter, compact),
-          ],
+          AnimatedSwitcher(
+            duration: AppMotion.durationFor(context, AppMotion.smooth),
+            switchInCurve: AppMotion.smoothCurve,
+            switchOutCurve: AppMotion.easeInCurve,
+            child: _expanded
+                ? Column(
+                    key: const ValueKey('capture-inbox-expanded'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(height: AppSpacing.sm),
+                      _buildComposeArea(compact),
+                      const AppDivider(
+                        padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                      ),
+                      _buildFilterMenu(filter),
+                      _buildCaptureList(context, captures, filter, compact),
+                    ],
+                  )
+                : const SizedBox.shrink(
+                    key: ValueKey('capture-inbox-collapsed'),
+                  ),
+          ),
         ],
       ),
     );
@@ -233,7 +252,7 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
           key: const ValueKey('capture-inbox-files'),
           onPressed: _busy ? null : _pickFiles,
           tooltip: 'Attach files',
-          icon: Icons.attach_file,
+          icon: LucideIcons.paperclip,
         ),
         UiButton(
           key: const ValueKey('capture-inbox-submit'),
@@ -244,7 +263,7 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
                   semanticsLabel: 'Saving capture',
                   size: 16,
                 )
-              : const Icon(Icons.add),
+              : const Icon(LucideIcons.plus),
           child: Text(_busy ? 'Saving' : 'Save'),
         ),
       ],
@@ -277,7 +296,7 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
       UiMenuButton<CaptureFilter>(
         buttonKey: const ValueKey('capture-filter-menu'),
         tooltip: 'Filter captures',
-        icon: Icons.filter_list,
+        icon: LucideIcons.listFilter,
         items: CaptureFilter.values
             .map(
               (value) => UiMenuAction<CaptureFilter>(
@@ -309,10 +328,10 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
   };
 
   IconData _filterIcon(CaptureFilter filter) => switch (filter) {
-    CaptureFilter.all => Icons.inbox_outlined,
-    CaptureFilter.unread => Icons.mark_email_unread_outlined,
-    CaptureFilter.favorites => Icons.star_border,
-    CaptureFilter.trash => Icons.delete_outline,
+    CaptureFilter.all => LucideIcons.inbox,
+    CaptureFilter.unread => LucideIcons.check,
+    CaptureFilter.favorites => LucideIcons.star,
+    CaptureFilter.trash => LucideIcons.trash2,
   };
 
   Widget _buildCaptureList(
@@ -347,7 +366,7 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
             UiButton(
               onPressed: () => ref.read(captureItemsProvider.notifier).load(),
               variant: UiButtonVariant.outline,
-              prefix: const Icon(Icons.refresh),
+              prefix: const Icon(LucideIcons.refreshCw),
               child: const Text('Retry'),
             ),
           ],
@@ -387,6 +406,9 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
 
   Widget _buildCaptureRow(CaptureItem item) => _CaptureRow(
     item: item,
+    onViewText: item.text?.trim().isNotEmpty == true
+        ? () => _showCaptureText(item)
+        : null,
     onRead: (value) => _runItemAction(
       () => ref.read(captureItemsProvider.notifier).setRead(item.id, value),
     ),
@@ -406,6 +428,53 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
         ? null
         : () => _addToCanvas(item),
   );
+
+  Future<void> _showCaptureText(CaptureItem item) async {
+    final text = item.text;
+    if (text == null || text.trim().isEmpty) return;
+
+    await showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => UiDialog(
+        semanticsLabel: 'Full capture text',
+        constraints: AppResponsive.dialogConstraints(
+          context,
+          maxWidth: 560,
+          maxHeight: 520,
+        ),
+        builder: (context, style) => Padding(
+          padding: AppResponsive.dialogPadding(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AppDialogHeader(
+                title: 'Captured text',
+                subtitle: item.title?.trim().isNotEmpty == true
+                    ? item.title!.trim()
+                    : null,
+                icon: LucideIcons.alignLeft,
+                closeTooltip: 'Close full capture text',
+                onClose: () => Navigator.of(dialogContext).pop(),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    text,
+                    key: const ValueKey('capture-full-text'),
+                    style: style.bodyTextStyle.copyWith(
+                      color: context.appTokens.text,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Future<void> _runItemAction(Future<void> Function() action) async {
     try {
@@ -437,6 +506,7 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
 }
 
 enum _CaptureRowAction {
+  viewText,
   addToCanvas,
   toggleRead,
   toggleFavorite,
@@ -448,6 +518,7 @@ enum _CaptureRowAction {
 class _CaptureRow extends StatelessWidget {
   const _CaptureRow({
     required this.item,
+    required this.onViewText,
     required this.onRead,
     required this.onFavorite,
     required this.onDelete,
@@ -457,6 +528,7 @@ class _CaptureRow extends StatelessWidget {
   });
 
   final CaptureItem item;
+  final VoidCallback? onViewText;
   final ValueChanged<bool> onRead;
   final VoidCallback onFavorite;
   final VoidCallback onDelete;
@@ -475,11 +547,11 @@ class _CaptureRow extends StatelessWidget {
         ? item.text!
         : item.mimeType ?? item.kind.name.toUpperCase();
     final icon = switch (item.kind) {
-      CaptureKind.text => Icons.notes_outlined,
-      CaptureKind.link => Icons.link,
-      CaptureKind.image || CaptureKind.screenshot => Icons.image_outlined,
-      CaptureKind.audio => Icons.audio_file_outlined,
-      CaptureKind.file => Icons.insert_drive_file_outlined,
+      CaptureKind.text => LucideIcons.alignLeft,
+      CaptureKind.link => LucideIcons.link,
+      CaptureKind.image || CaptureKind.screenshot => LucideIcons.image,
+      CaptureKind.audio => LucideIcons.fileText,
+      CaptureKind.file => LucideIcons.file,
     };
     return Semantics(
       container: true,
@@ -500,15 +572,18 @@ class _CaptureRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                      color: tokens.text,
-                      fontWeight: item.isRead
-                          ? FontWeight.w500
-                          : FontWeight.w800,
+                  Tooltip(
+                    message: title,
+                    child: Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                        color: tokens.text,
+                        fontWeight: item.isRead
+                            ? FontWeight.w500
+                            : FontWeight.w800,
+                      ),
                     ),
                   ),
                   if (preview.isNotEmpty) ...[
@@ -537,34 +612,46 @@ class _CaptureRow extends StatelessWidget {
               height: AppControlSize.minimumHitTarget,
               child: UiMenuButton<_CaptureRowAction>(
                 tooltip: 'Capture actions',
-                icon: Icons.more_horiz,
+                icon: LucideIcons.ellipsis,
                 items: deleted
                     ? [
+                        if (onViewText != null)
+                          const UiMenuAction(
+                            value: _CaptureRowAction.viewText,
+                            label: 'View full text',
+                            icon: LucideIcons.alignLeft,
+                          ),
                         const UiMenuAction(
                           value: _CaptureRowAction.restore,
                           label: 'Restore capture',
-                          icon: Icons.restore_outlined,
+                          icon: LucideIcons.rotateCcw,
                         ),
                         const UiMenuAction(
                           value: _CaptureRowAction.purge,
                           label: 'Purge capture permanently',
-                          icon: Icons.delete_forever_outlined,
+                          icon: LucideIcons.trash,
                           destructive: true,
                         ),
                       ]
                     : [
+                        if (onViewText != null)
+                          const UiMenuAction(
+                            value: _CaptureRowAction.viewText,
+                            label: 'View full text',
+                            icon: LucideIcons.alignLeft,
+                          ),
                         UiMenuAction(
                           value: _CaptureRowAction.addToCanvas,
                           label: 'Add to canvas',
-                          icon: Icons.playlist_add,
+                          icon: LucideIcons.plus,
                           enabled: onAddToCanvas != null,
                         ),
                         UiMenuAction(
                           value: _CaptureRowAction.toggleRead,
                           label: item.isRead ? 'Mark unread' : 'Mark read',
                           icon: item.isRead
-                              ? Icons.mark_email_unread_outlined
-                              : Icons.drafts_outlined,
+                              ? LucideIcons.check
+                              : LucideIcons.mailOpen,
                         ),
                         UiMenuAction(
                           value: _CaptureRowAction.toggleFavorite,
@@ -572,19 +659,21 @@ class _CaptureRow extends StatelessWidget {
                               ? 'Remove favorite'
                               : 'Add favorite',
                           icon: item.isFavorite
-                              ? Icons.star
-                              : Icons.star_border,
+                              ? LucideIcons.star
+                              : LucideIcons.star,
                           selected: item.isFavorite,
                         ),
                         const UiMenuAction(
                           value: _CaptureRowAction.delete,
                           label: 'Move capture to Trash',
-                          icon: Icons.delete_outline,
+                          icon: LucideIcons.trash2,
                           destructive: true,
                         ),
                       ],
                 onSelected: (action) {
                   switch (action) {
+                    case _CaptureRowAction.viewText:
+                      onViewText?.call();
                     case _CaptureRowAction.addToCanvas:
                       onAddToCanvas?.call();
                     case _CaptureRowAction.toggleRead:
@@ -668,15 +757,20 @@ class _CaptureProjectChooser extends StatelessWidget {
                     onPressed: () => onSelect(project),
                     variant: UiButtonVariant.outline,
                     semanticsLabel: 'Add capture to ${project.name}',
-                    prefix: const Icon(Icons.dashboard_outlined),
+                    prefix: const Icon(LucideIcons.layoutGrid),
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: Text(
-                        project.name.trim().isEmpty
+                      child: Tooltip(
+                        message: project.name.trim().isEmpty
                             ? 'Untitled Project'
                             : project.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        child: Text(
+                          project.name.trim().isEmpty
+                              ? 'Untitled Project'
+                              : project.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ),

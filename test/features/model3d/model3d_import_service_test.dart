@@ -1,7 +1,7 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -403,7 +403,7 @@ void main() {
     final markdown = ExportService.exportMarkdown(document);
 
     expect(results.single.title, 'chair.glb');
-    expect(results.single.icon, Icons.view_in_ar_outlined);
+    expect(results.single.icon, LucideIcons.package);
     expect(svg, contains('chair.glb'));
     expect(markdown, contains('**3D Model:** chair.glb'));
     expect(svg, isNot(contains('C:\\private')));

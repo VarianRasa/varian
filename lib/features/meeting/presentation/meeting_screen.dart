@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
 import '../../../app/theme.dart';
 import '../../../app/responsive.dart';
@@ -37,7 +38,7 @@ class MeetingScreen extends ConsumerWidget {
         title: SizedBox.shrink(),
         showHeader: false,
         child: _StageMessage(
-          icon: Icons.error_outline,
+          icon: LucideIcons.circleAlert,
           message: 'This meeting link is invalid or unavailable.',
         ),
       );
@@ -48,7 +49,7 @@ class MeetingScreen extends ConsumerWidget {
         title: SizedBox.shrink(),
         showHeader: false,
         child: _StageMessage(
-          icon: Icons.error_outline,
+          icon: LucideIcons.circleAlert,
           message: 'This meeting belongs to another meeting link.',
         ),
       );
@@ -68,7 +69,7 @@ class MeetingScreen extends ConsumerWidget {
     return UiPageScaffold(
       title: const Text('Video meeting'),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         tooltip: 'Back to meeting entry',
         size: UiButtonSize.xs,
         onPressed: () => context.pop(),
@@ -179,13 +180,13 @@ class MeetingScreen extends ConsumerWidget {
     final participants = state.participants.values.toList(growable: false);
     if (state.status == MeetingStatus.ended) {
       return _StageMessage(
-        icon: Icons.stop_circle_outlined,
+        icon: LucideIcons.circleStop,
         message: _terminalMessage(state),
       );
     }
     if (state.status == MeetingStatus.error) {
       return _StageMessage(
-        icon: Icons.error_outline,
+        icon: LucideIcons.circleAlert,
         message: state.terminationReason == null
             ? (state.errorMessage ?? 'Video meeting is unavailable.')
             : _terminalMessage(state),
@@ -193,7 +194,7 @@ class MeetingScreen extends ConsumerWidget {
     }
     if (participants.isEmpty) {
       return const _StageMessage(
-        icon: Icons.groups_outlined,
+        icon: LucideIcons.users,
         message: 'Waiting for participants to join.',
       );
     }
@@ -243,17 +244,30 @@ class MeetingScreen extends ConsumerWidget {
     WidgetRef ref,
   ) => showModalBottomSheet<void>(
     context: context,
-    builder: (context) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        child: MeetingParticipantsPanel(
-          state: state,
-          onRemoveParticipant: state.isHost
-              ? (identity) => _confirmRemove(context, controller, ref, identity)
-              : null,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      final tokens = sheetContext.appTokens;
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: UiSurface(
+            color: tokens.panelElevated,
+            borderColor: tokens.panelBorder,
+            borderRadius: BorderRadius.circular(AppRadius.dialog),
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: MeetingParticipantsPanel(
+              state: state,
+              onRemoveParticipant: state.isHost
+                  ? (identity) =>
+                        _confirmRemove(sheetContext, controller, ref, identity)
+                  : null,
+            ),
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 
   Future<void> _confirmRemove(
@@ -275,7 +289,7 @@ class MeetingScreen extends ConsumerWidget {
         identity;
     try {
       final confirmed =
-          await showDialog<bool>(
+          await showUiDialog<bool>(
             context: context,
             builder: (context) => UiDialog(
               semanticsLabel: 'Remove participant',
@@ -370,7 +384,7 @@ class MeetingScreen extends ConsumerWidget {
     String message,
     String label,
   ) async =>
-      await showDialog<bool>(
+      await showUiDialog<bool>(
         context: context,
         builder: (context) => UiDialog(
           semanticsLabel: title,
@@ -450,7 +464,7 @@ class MeetingScreen extends ConsumerWidget {
           child: Row(
             children: [
               Icon(
-                reconnecting ? Icons.sync : Icons.error_outline,
+                reconnecting ? LucideIcons.refreshCw : LucideIcons.circleAlert,
                 size: 18,
                 color: color,
               ),
@@ -558,7 +572,7 @@ class _StageMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final isError = icon == Icons.error_outline;
+    final isError = icon == LucideIcons.circleAlert;
     final color = isError ? tokens.danger : tokens.accent;
     return Center(
       child: Padding(

@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:mix/mix.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +13,8 @@ import 'package:media_kit/media_kit.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'app/error_reporting.dart';
+import 'app/media_kit_hot_restart_guard.dart';
 import 'app/platform/desktop_window_manager.dart';
 import 'app/legacy_project_migration_scheduler.dart';
 import 'app/runtime_bootstrap.dart';
@@ -24,9 +28,9 @@ import 'domain/models/collaboration.dart';
 import 'features/ai/data/comfy_ui_bridge_manager.dart';
 import 'app/theme.dart';
 import 'app/theme_mode_provider.dart';
+import 'app/web_host.dart';
 import 'app/localization/app_localizations.dart';
 import 'app/accessibility_runtime.dart';
-import 'features/governance/domain/accessibility_contract.dart';
 import 'features/governance/state/accessibility_settings_provider.dart';
 import 'features/auth/presentation/auth_screen.dart';
 import 'features/auth/presentation/update_password_screen.dart';
@@ -36,7 +40,10 @@ import 'features/canvas/presentation/guest_canvas_route_screen.dart';
 import 'features/canvas/presentation/secure_share_screen.dart';
 import 'features/canvas/state/autosave_controller.dart';
 import 'features/collaboration/presentation/join_room_screen.dart';
+import 'features/home/presentation/home_screen.dart';
 import 'features/home/presentation/project_route_screen.dart';
+import 'features/landing/presentation/landing_screen.dart';
+import 'features/notes/data/local_notes_vault_repository.dart';
 import 'features/notes/presentation/notes_route_screen.dart';
 import 'features/notes/presentation/notes_workspace_screen.dart';
 import 'features/notes/presentation/notes_graph_screen.dart';
@@ -50,14 +57,15 @@ import 'features/meeting/presentation/pre_join_screen.dart';
 import 'features/meeting/presentation/meeting_screen.dart';
 import 'app/widgets/route_error_screen.dart';
 import 'app/widgets/desktop_window_title_bar.dart';
+import 'app/widgets/ui_primitives.dart';
 
 class _CaptureInboxRouteScreen extends StatelessWidget {
   const _CaptureInboxRouteScreen();
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Capture Inbox')),
-    body: SafeArea(
+  Widget build(BuildContext context) => UiPageScaffold(
+    title: const Text('Capture Inbox'),
+    child: SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Center(
@@ -73,11 +81,17 @@ class _CaptureInboxRouteScreen extends StatelessWidget {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Global error funnel (dependency-free). A hosted crash reporter plugs in
+  // via ErrorReportingConfig.sink / CRASH_REPORT_URL define; until then
+  // reports at least reach debugPrint instead of vanishing silently.
+  installErrorReporting(ErrorReportingConfig.fromEnvironment());
+  AppTheme.registerBundledFontLicenses();
   if (kIsWeb) usePathUrlStrategy();
   ErrorWidget.builder = (details) =>
       BootstrapFatalErrorSurface(details: details);
   if (defaultTargetPlatform == TargetPlatform.windows) {
     // Android and iOS use video_player; media_kit is only used for Windows playback.
+    disarmMediaKitHotRestartCallbacks();
     MediaKit.ensureInitialized();
   }
   JustAudioMediaKit.ensureInitialized();
@@ -102,6 +116,9 @@ Future<void> main() async {
       container: rootContainer,
       child: const CreativeCanvasApp(),
     ),
+  );
+  unawaited(
+    defaultSupabaseBootstrap.beginAfterFirstFrame(quietPeriod: Duration.zero),
   );
 
   // Legacy migration reads and validates every project. Keep it off the
@@ -159,7 +176,7 @@ class _BridgeLifecycleObserver with WidgetsBindingObserver {
   }
 }
 
-bool _hasActiveSupabaseSession() {
+bool _hasActiveSupabaseSession(BuildContext context) {
   final bootstrapStatus = defaultSupabaseBootstrap.state.status;
   if (bootstrapStatus == SupabaseBootstrapStatus.deferred ||
       bootstrapStatus == SupabaseBootstrapStatus.initializing) {
@@ -168,12 +185,40 @@ bool _hasActiveSupabaseSession() {
     // sanitized route once a persisted session is available.
     return false;
   }
+  try {
+    final client = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(supabaseClientProvider);
+    if (client != null) {
+      final session = client.auth.currentSession;
+      return session != null && isSignedInUser(session.user);
+    }
+    return false;
+  } catch (_) {
+    // Fall back to the global Supabase instance when no ProviderScope exists.
+  }
   if (!isSupabaseInitialized()) return false;
   try {
-    return Supabase.instance.client.auth.currentSession != null;
+    final session = Supabase.instance.client.auth.currentSession;
+    return session != null && isSignedInUser(session.user);
   } catch (_) {
     return false;
   }
+}
+
+bool _canAccessNotesRoutes(BuildContext context) {
+  try {
+    if (ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(notesLocalOnlyModeProvider)) {
+      return true;
+    }
+  } catch (_) {
+    // Fall back to authenticated route check if ProviderScope is absent.
+  }
+  return _hasActiveSupabaseSession(context);
 }
 
 String _authRedirectFor(GoRouterState state) {
@@ -202,34 +247,48 @@ String _authRedirectFor(GoRouterState state) {
   ).toString();
 }
 
+Future<bool> _onExitGuestCanvas(
+  BuildContext context,
+  GoRouterState state,
+) async {
+  final autosave = ProviderScope.containerOf(
+    context,
+  ).read(autosaveControllerProvider);
+  final projectId = autosave.activeProjectId;
+  if (projectId == null) return true;
+  try {
+    await autosave.flushAndDeactivateProject(projectId);
+    return true;
+  } catch (error) {
+    debugPrint('[Router] Guest canvas exit blocked by local save: $error');
+    return false;
+  }
+}
+
 final _routerRefresh = ValueNotifier<int>(0);
 
 final _router = GoRouter(
   refreshListenable: _routerRefresh,
   initialLocation: '/',
   errorBuilder: buildRouteErrorScreen,
+  redirect: (context, state) {
+    final path = state.uri.path;
+    // Legacy deep links: the guest canvas moved to the root route, so
+    // /studio lands on /, and a stray /plus on the plus host does too.
+    if (path == '/studio') return '/';
+    if (isPlusWebHost && path == '/plus') return '/';
+    return null;
+  },
   routes: [
     GoRoute(
       path: '/',
-      onExit: (context, state) async {
-        final autosave = ProviderScope.containerOf(
-          context,
-        ).read(autosaveControllerProvider);
-        final projectId = autosave.activeProjectId;
-        if (projectId == null) return true;
-        try {
-          await autosave.flushAndDeactivateProject(projectId);
-          return true;
-        } catch (error) {
-          debugPrint(
-            '[Router] Guest canvas exit blocked by local save: $error',
-          );
-          return false;
-        }
-      },
-      builder: (context, state) => const GuestCanvasRouteScreen(),
+      onExit: _onExitGuestCanvas,
+      builder: (context, state) => isPlusWebHost
+          ? const LandingScreen()
+          : const GuestCanvasRouteScreen(),
     ),
-    GoRoute(path: '/library', redirect: (context, state) => '/'),
+    GoRoute(path: '/plus', builder: (context, state) => const LandingScreen()),
+    GoRoute(path: '/library', builder: (context, state) => const HomeScreen()),
     GoRoute(
       path: '/capture',
       builder: (context, state) => const _CaptureInboxRouteScreen(),
@@ -237,7 +296,7 @@ final _router = GoRouter(
     GoRoute(
       path: '/canvas/save',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
       builder: (context, state) =>
           const GuestCanvasRouteScreen(saveAfterAuthentication: true),
     ),
@@ -253,14 +312,14 @@ final _router = GoRouter(
     GoRoute(
       path: '/notes/canvas',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) =>
           NotesCanvasScreen(projectId: state.uri.queryParameters['projectId']),
     ),
     GoRoute(
       path: '/notes/canvas/:boardId',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => NotesCanvasScreen(
         boardId: state.pathParameters['boardId'],
         projectId: state.uri.queryParameters['projectId'],
@@ -269,7 +328,7 @@ final _router = GoRouter(
     GoRoute(
       path: '/notes/templates',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => NotesTemplatesScreen(
         projectId: state.uri.queryParameters['projectId'],
       ),
@@ -277,25 +336,25 @@ final _router = GoRouter(
     GoRoute(
       path: '/notes/trash',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => const NotesTrashScreen(),
     ),
     GoRoute(
       path: '/notes/graph',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => const NotesGraphScreen(),
     ),
     GoRoute(
       path: '/notes',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => const NotesWorkspaceScreen(),
     ),
     GoRoute(
       path: '/notes/:noteId',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => NotesRouteScreen(
         noteId: state.pathParameters['noteId'] ?? '',
         anchorFragment: state.uri.queryParameters['anchor'],
@@ -305,7 +364,7 @@ final _router = GoRouter(
       path: '/project/:projectId',
       redirect: (context, state) =>
           state.uri.queryParameters['role'] == null ||
-              _hasActiveSupabaseSession()
+              _hasActiveSupabaseSession(context)
           ? null
           : _authRedirectFor(state),
       onExit: (context, state) async {
@@ -349,14 +408,14 @@ final _router = GoRouter(
     GoRoute(
       path: '/join',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
       builder: (context, state) =>
           JoinRoomScreen(initialRoomCode: state.uri.queryParameters['roomId']),
     ),
     GoRoute(
       path: '/meeting/:meetingId/stage',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
       builder: (context, state) => MeetingScreen(
         meetingId: state.pathParameters['meetingId'] ?? '',
         projectId: state.uri.queryParameters['projectId'] ?? '',
@@ -365,7 +424,7 @@ final _router = GoRouter(
     GoRoute(
       path: '/meeting/:meetingId',
       redirect: (context, state) =>
-          _hasActiveSupabaseSession() ? null : _authRedirectFor(state),
+          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
       builder: (context, state) => PreJoinScreen(
         meetingId: state.pathParameters['meetingId'] ?? '',
         projectId: state.uri.queryParameters['projectId'] ?? '',
@@ -421,32 +480,79 @@ void _routeAuthCallback(AuthCallbackSnapshot snapshot) {
   });
 }
 
+shadcn.ThemeMode _toShadcnThemeMode(
+  ThemeMode themeMode,
+  AppColorTheme colorTheme,
+) {
+  if (colorTheme == AppColorTheme.dark) return shadcn.ThemeMode.dark;
+  if (colorTheme == AppColorTheme.light) return shadcn.ThemeMode.light;
+  return switch (themeMode) {
+    ThemeMode.system => shadcn.ThemeMode.system,
+    ThemeMode.light => shadcn.ThemeMode.light,
+    ThemeMode.dark => shadcn.ThemeMode.dark,
+  };
+}
+
+Brightness _resolveActiveBrightness(
+  shadcn.ThemeMode themeMode,
+  Brightness systemBrightness,
+) => switch (themeMode) {
+  shadcn.ThemeMode.dark => Brightness.dark,
+  shadcn.ThemeMode.light => Brightness.light,
+  shadcn.ThemeMode.system => systemBrightness,
+};
+
 class CreativeCanvasApp extends ConsumerWidget {
   const CreativeCanvasApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mode = ref.watch(themeModeProvider);
+    final colorTheme = ref.watch(appColorThemeProvider);
+    final themeMode = ref.watch(themeModeProvider);
+    final radius = ref.watch(appThemeRadiusProvider);
+    final scaling = ref.watch(appThemeScalingProvider);
+    final effectiveThemeMode = _toShadcnThemeMode(themeMode, colorTheme);
+    final lightShadcnTheme = AppTheme.shadcnThemeFor(
+      colorTheme,
+      brightness: Brightness.light,
+      radius: radius,
+      scaling: scaling,
+    );
+    final darkShadcnTheme = AppTheme.shadcnThemeFor(
+      colorTheme,
+      brightness: Brightness.dark,
+      radius: radius,
+      scaling: scaling,
+    );
+    final rootBrightness = _resolveActiveBrightness(
+      effectiveThemeMode,
+      MediaQuery.platformBrightnessOf(context),
+    );
+    final rootMaterialTheme = AppTheme.themeForPalette(
+      colorTheme,
+      brightness: rootBrightness,
+      radius: radius,
+    );
     final accessibility = ref.watch(accessibilitySettingsProvider);
     final callback = ref.watch(authCallbackCoordinatorProvider);
     ref.listen(authUserProvider, (_, _) => _routerRefresh.value++);
     _routeAuthCallback(callback);
-    final accessibilityRuntime = AccessibilityRuntimeProfile.fromSettings(
-      accessibility,
-    );
-    final supportedLocales = [
+    final supportedLocales = <Locale>{
       ...FlutterQuillLocalizations.supportedLocales,
       ...CreativeStudioLocalizations.supportedLocales,
-    ];
-    return MaterialApp.router(
+    }.toList(growable: false);
+    return shadcn.ShadcnApp.router(
       title: 'Creative Canvas Studio',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
-      themeMode: mode,
+      theme: lightShadcnTheme,
+      darkTheme: darkShadcnTheme,
+      themeMode: effectiveThemeMode,
+      materialTheme: rootMaterialTheme,
       locale: Locale(accessibility.locale),
       routerConfig: _router,
-      localizationsDelegates: const [
+      localizationsDelegates: [
+        shadcn.ShadcnLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
         FlutterQuillLocalizations.delegate,
         CreativeStudioLocalizations.delegate,
       ],
@@ -454,31 +560,35 @@ class CreativeCanvasApp extends ConsumerWidget {
       onGenerateTitle: (context) =>
           CreativeStudioLocalizations.of(context).appTitle,
       builder: (context, child) {
-        final mediaQuery = MediaQuery.of(context);
-        return MixScope.inherit(
-          colors: AppMixTokens.colors(Theme.of(context).appTokens),
-          child: MediaQuery(
-            data: mediaQuery.copyWith(
-              highContrast:
-                  mediaQuery.highContrast || accessibilityRuntime.highContrast,
-              disableAnimations:
-                  mediaQuery.disableAnimations ||
-                  accessibilityRuntime.disableAnimations,
-              textScaler: accessibilityRuntime.textScaler(
-                mediaQuery.textScaler,
-              ),
-            ),
-            child: Directionality(
-              textDirection:
-                  AccessibilityProfile(settings: accessibility).usesRtl
-                  ? TextDirection.rtl
-                  : Directionality.maybeOf(context) ?? TextDirection.ltr,
-              child: Overlay.wrap(
-                child: DesktopWindowTitleBar(
-                  child: RuntimeBootstrap(
-                    initialization: _runtimeInitialization,
-                    bootstrap: defaultSupabaseBootstrap,
-                    child: child ?? const BootstrapFatalErrorSurface(),
+        final brightness = _resolveActiveBrightness(
+          effectiveThemeMode,
+          MediaQuery.platformBrightnessOf(context),
+        );
+        final materialTheme = AppTheme.themeForPalette(
+          colorTheme,
+          brightness: brightness,
+          radius: radius,
+        );
+        final tokens = materialTheme.appTokens;
+        return Theme(
+          data: materialTheme,
+          child: DefaultSelectionStyle(
+            selectionColor: tokens.selection,
+            cursorColor: tokens.accent,
+            child: ScaffoldMessenger(
+              child: MixScope.inherit(
+                colors: AppMixTokens.colors(tokens),
+                child: AppAccessibilityScope(
+                  settings: accessibility,
+                  child: Overlay.wrap(
+                    child: DesktopWindowTitleBar(
+                      child: RuntimeBootstrap(
+                        initialization: _runtimeInitialization,
+                        bootstrap: defaultSupabaseBootstrap,
+                        routeInformation: _router.routeInformationProvider,
+                        child: child ?? const BootstrapFatalErrorSurface(),
+                      ),
+                    ),
                   ),
                 ),
               ),

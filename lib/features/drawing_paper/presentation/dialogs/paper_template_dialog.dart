@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
@@ -37,31 +38,15 @@ class _PaperTemplateDialogState extends State<PaperTemplateDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Icon(Icons.note_add_outlined, color: tokens.accent, size: 22),
-                  const SizedBox(width: AppSpacing.sm + AppSpacing.xxs),
-                  Expanded(
-                    child: Text(
-                      'New Drawing Paper',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close paper template dialog',
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'New Drawing Paper',
+                subtitle:
+                    'Choose a standard physical paper preset or digital art canvas resolution:',
+                icon: shadcn.LucideIcons.copy,
+                closeTooltip: 'Close paper template dialog',
+                onClose: () => Navigator.of(context).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
-              Text(
-                'Choose a standard physical paper preset or digital art canvas resolution:',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
-              ),
-              const SizedBox(height: AppSpacing.lg),
               Expanded(
                 child: GridView.builder(
                   gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
@@ -77,7 +62,8 @@ class _PaperTemplateDialogState extends State<PaperTemplateDialog> {
                     return Semantics(
                       button: true,
                       selected: isSelected,
-                      label: '${preset.name} paper preset',
+                      label:
+                          '${preset.name} paper preset. ${preset.description}',
                       child: UiButton(
                         onPressed: () => setState(() => _selectedIndex = index),
                         variant: isSelected
@@ -92,7 +78,7 @@ class _PaperTemplateDialogState extends State<PaperTemplateDialog> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
-                                    Icons.description_outlined,
+                                    shadcn.LucideIcons.fileText,
                                     size: 16,
                                     color: isSelected
                                         ? tokens.accentForeground
@@ -133,18 +119,20 @@ class _PaperTemplateDialogState extends State<PaperTemplateDialog> {
                                     ),
                               ),
                               const SizedBox(height: AppSpacing.xs),
-                              Text(
-                                preset.description,
-                                style: Theme.of(context).textTheme.bodySmall!
-                                    .copyWith(
-                                      color: isSelected
-                                          ? tokens.accentForeground.withValues(
-                                              alpha: 0.72,
-                                            )
-                                          : tokens.textMuted,
-                                    ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
+                              Tooltip(
+                                message: preset.description,
+                                child: Text(
+                                  preset.description,
+                                  style: Theme.of(context).textTheme.bodySmall!
+                                      .copyWith(
+                                        color: isSelected
+                                            ? tokens.accentForeground
+                                                  .withValues(alpha: 0.72)
+                                            : tokens.textMuted,
+                                      ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ],
                           ),
@@ -179,7 +167,7 @@ class _PaperTemplateDialogState extends State<PaperTemplateDialog> {
                       );
                       Navigator.of(context).pop();
                     },
-                    prefix: const Icon(Icons.add),
+                    prefix: const Icon(shadcn.LucideIcons.plus),
                     child: const Text('Create Paper on Canvas'),
                   ),
                 ],

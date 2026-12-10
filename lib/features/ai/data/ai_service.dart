@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../data/artifacts/artifact_store_bundle.dart';
+import '../../../data/local/local_storage_service.dart';
 import '../../../data/remote/backend_config.dart';
 import '../../../data/remote/supabase_service.dart';
 import '../../../data/remote/supabase_sync_provider.dart';
@@ -29,13 +30,73 @@ import 'video_media_validation.dart';
 import 'video_provider.dart';
 import '../../link_card/data/link_preview_service.dart';
 import '../../link_card/domain/link_url_policy.dart';
+import 'agent_cli_protocol.dart';
 import '../domain/ai_governance.dart';
 import '../domain/ai_provider_executor.dart';
+import '../domain/ai_agent_registry.dart';
+import '../domain/ai_agent_system_prompt.dart';
 import '../domain/ai_provider_health.dart';
 import '../domain/ai_copilot_context.dart';
+import '../domain/ai_canvas_agent_tools.dart';
 import '../domain/ai_workflow_contract.dart';
+import 'ai_agent_provider_executor.dart';
+import 'ai_agent_runtime_contract.dart';
+import 'agent_cli_tools.dart';
+import '../state/ai_agent_provider.dart';
 
 const _maxThreeDSourceImageBytes = 8 * 1024 * 1024;
+
+final class AgentCliModelException implements Exception {
+  final String message;
+
+  const AgentCliModelException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// The result and transient conversation state for one CLI turn.
+///
+/// This object is returned to the in-memory session coordinator only. The
+/// service does not write this history to AI job, project, or transcript
+/// storage.
+final class AgentCliModelTurnResult {
+  final String text;
+  final List<Map<String, dynamic>> conversationHistory;
+
+  AgentCliModelTurnResult({
+    required this.text,
+    required List<Map<String, dynamic>> conversationHistory,
+  }) : conversationHistory = List.unmodifiable(conversationHistory);
+}
+
+final class _AgentCliStreamResponse {
+  final String text;
+  final List<_AgentCliToolCall> toolCalls;
+
+  _AgentCliStreamResponse({
+    required this.text,
+    required List<_AgentCliToolCall> toolCalls,
+  }) : toolCalls = List.unmodifiable(toolCalls);
+}
+
+final class _AgentCliToolCall {
+  final String id;
+  final String name;
+  final String arguments;
+
+  const _AgentCliToolCall({
+    required this.id,
+    required this.name,
+    required this.arguments,
+  });
+}
+
+final class _AgentCliToolCallAccumulator {
+  String id = '';
+  final StringBuffer name = StringBuffer();
+  final StringBuffer arguments = StringBuffer();
+}
 
 final imageArtifactStoreProvider = Provider<ImageArtifactStore>((ref) {
   return ref.watch(artifactStoreBundleProvider).imageArtifactStore;
@@ -45,12 +106,22 @@ final aiServiceProvider = Provider<AIService>((ref) {
   final config = ref.watch(backendConfigProvider);
   final artifactStores = ref.watch(artifactStoreBundleProvider);
   final imageArtifactStore = ref.watch(imageArtifactStoreProvider);
+  final localProjectStore = LocalStorageService();
   final client = http.Client();
   final syncService = ref.read(supabaseSyncServiceProvider);
   final supabaseClient = ref.read(supabaseClientProvider);
   final threeDToken = config.threeDApiKey.trim().isNotEmpty
       ? config.threeDApiKey
       : supabaseClient?.auth.currentSession?.accessToken ?? '';
+  final agentRuntime = ref.watch(aiAgentRuntimeProvider);
+  final agentExecutors = {
+    for (final definition in aiAgentDefinitions)
+      if (definition.id != openAICompatibleAgentId)
+        definition.id: AIAgentACPProviderExecutor(
+          provider: definition.id,
+          runtime: agentRuntime,
+        ),
+  };
   return AIService(
     config,
     client,
@@ -72,9 +143,21 @@ final aiServiceProvider = Provider<AIService>((ref) {
     ),
     syncService,
     null,
-    null,
+    agentExecutors,
     null,
     imageArtifactStore,
+    null,
+    (String projectId) async {
+      final normalizedProjectId = projectId.trim();
+      if (normalizedProjectId.isEmpty) return false;
+      for (final project in await localProjectStore.getProjects()) {
+        if (project.id != normalizedProjectId) continue;
+        return !project.cloudDeletionDetached &&
+            (project.isCollaborationRoom ||
+                project.cloudOwnerId?.trim().isNotEmpty == true);
+      }
+      return false;
+    },
   );
 });
 
@@ -93,8 +176,14 @@ class AIService {
   final Map<String, DateTime> _governanceLoadedAt = {};
   final Map<String, Future<void>> _governanceRefreshes = {};
   final Map<String, AIProviderExecutor> _providerExecutors;
+  final Map<String, AIAgentCanvasToolHandler> _canvasToolHandlers = {};
+  final Map<String, void Function(String status)> _canvasToolProgressListeners =
+      {};
+  final Map<String, http.Client> _activeJobClients = {};
+  final Set<String> _cancelledJobIds = {};
   final Duration _governanceRefreshInterval;
   final Future<void> Function(Uri) _validateImageSourceDestination;
+  final Future<bool> Function(String projectId)? _isCloudWorkspaceProject;
 
   AIService([
     BackendConfig? config,
@@ -112,6 +201,7 @@ class AIService {
     Duration? governanceRefreshInterval,
     ImageArtifactStore? imageArtifactStore,
     Future<void> Function(Uri)? imageSourceDestinationValidator,
+    Future<bool> Function(String projectId)? isCloudWorkspaceProject,
   ]) : _config = config ?? const BackendConfig(),
        _injectedClient = client,
        _isWeb = webOverride ?? kIsWeb,
@@ -136,7 +226,8 @@ class AIService {
        _governanceRefreshInterval =
            governanceRefreshInterval ?? const Duration(minutes: 5),
        _validateImageSourceDestination =
-           imageSourceDestinationValidator ?? ensurePublicDestination;
+           imageSourceDestinationValidator ?? ensurePublicDestination,
+       _isCloudWorkspaceProject = isCloudWorkspaceProject;
 
   final bool _isWeb;
 
@@ -145,6 +236,273 @@ class AIService {
   AIProviderHealthRegistry get providerHealth => _governance.health;
 
   AIQuotaLedger get quotaLedger => _governance.quota;
+
+  void setCanvasToolHandler(
+    String projectId,
+    AIAgentCanvasToolHandler? handler,
+  ) {
+    if (handler == null) {
+      _canvasToolHandlers.remove(projectId);
+    } else {
+      _canvasToolHandlers[projectId] = handler;
+    }
+    for (final executor in _providerExecutors.values) {
+      if (executor is AIAgentACPProviderExecutor) {
+        executor.setCanvasToolHandler(projectId, handler);
+      }
+    }
+  }
+
+  void setCanvasToolProgressListener(
+    String projectId,
+    void Function(String status)? listener,
+  ) {
+    if (listener == null) {
+      _canvasToolProgressListeners.remove(projectId);
+    } else {
+      _canvasToolProgressListeners[projectId] = listener;
+    }
+  }
+
+  Future<void> cancelJob(AIJob job) async {
+    _cancelledJobIds.add(job.id);
+    _activeJobClients.remove(job.id)?.close();
+    if (job.category == AICreativeCategory.aiAssistant) {
+      setCanvasToolHandler(job.projectId, null);
+      setCanvasToolProgressListener(job.projectId, null);
+    }
+    final executor = job.provider == null
+        ? null
+        : _providerExecutors[job.provider!];
+    if (executor is AIAgentACPProviderExecutor) {
+      await executor.cancelPrompt(job.projectId);
+    }
+  }
+
+  void completeJob(String jobId) {
+    _cancelledJobIds.remove(jobId);
+    _activeJobClients.remove(jobId)?.close();
+  }
+
+  /// Runs one app-configured, streamed CLI model turn without creating an
+  /// [AIJob] or writing the conversation to persistent storage.
+  Future<AgentCliModelTurnResult> runAgentCliTurn({
+    required String prompt,
+    required String contextPrompt,
+    required void Function(String delta) onDelta,
+    required Future<Map<String, dynamic>> Function(
+      String toolName,
+      Map<String, dynamic> arguments,
+    )
+    onToolCall,
+    List<Map<String, dynamic>> conversationHistory = const [],
+    bool Function()? isCancelled,
+    Future<void>? abortTrigger,
+    Duration timeout = const Duration(seconds: 90),
+  }) async {
+    final normalizedPrompt = prompt.trim();
+    if (normalizedPrompt.isEmpty || normalizedPrompt.length > 4000) {
+      throw const AgentCliModelException(
+        'The terminal prompt must contain 1 to 4000 characters.',
+      );
+    }
+    if (!_config.isOpenAiConfigured) {
+      throw const AgentCliModelException(
+        'Configure the app AI provider before starting an agent turn.',
+      );
+    }
+    if (timeout <= Duration.zero) {
+      throw const AgentCliModelException('The model timeout is invalid.');
+    }
+
+    final cancelled = isCancelled ?? () => false;
+    final client = _injectedClient ?? http.Client();
+    final closeClient = _injectedClient == null;
+    final model = _config.openAiModel.trim();
+    final developerRole = _usesDeveloperChatInstructions(model);
+    final role = developerRole ? 'developer' : 'system';
+    final systemPrompt =
+        '''${buildVarianCanvasAgentSystemPrompt(canvasToolsAvailable: true, toolAccessMode: AIAgentToolAccessMode.ask, designMode: AIAgentDesignMode.general)}
+
+The user is working through the Varian Windows terminal. Every canvas mutation
+and every media job pauses for an explicit terminal confirmation. Never treat
+a tool call as approval. Use only the registered Varian canvas and media tools.
+Image-to-video is the supported video operation; do not offer other video
+transformations or unsupported enhancement tools. The app owns provider
+credentials, permissions, transactions, artifact storage, and output placement.
+Use undo_canvas and redo_canvas for canvas history changes. Check that the
+requested change is the current top undo or redo item before asking the user
+to approve it.''';
+    final boundedHistory = _boundAgentCliHistory(conversationHistory);
+    final userMessage = <String, dynamic>{
+      'role': 'user',
+      'content': [
+        if (contextPrompt.trim().isNotEmpty)
+          'Current canvas context:\n${_clipAgentCliText(contextPrompt, 12000)}',
+        'Request: $normalizedPrompt',
+      ].join('\n\n'),
+    };
+    final messages = <Map<String, dynamic>>[
+      {'role': role, 'content': systemPrompt},
+      ...boundedHistory,
+      userMessage,
+    ];
+    var toolCallsThisTurn = 0;
+
+    try {
+      for (var round = 0; round < 7; round++) {
+        if (cancelled()) {
+          throw const AgentCliModelException('The agent turn was canceled.');
+        }
+        final response = await _streamAgentCliCompletion(
+          client: client,
+          model: model,
+          messages: messages,
+          developerRole: developerRole,
+          onDelta: (delta) {
+            if (cancelled()) {
+              throw const AgentCliModelException(
+                'The agent turn was canceled.',
+              );
+            }
+            onDelta(delta);
+          },
+          isCancelled: cancelled,
+          abortTrigger: abortTrigger,
+          timeout: timeout,
+        );
+        if (cancelled()) {
+          throw const AgentCliModelException('The agent turn was canceled.');
+        }
+
+        if (response.toolCalls.isEmpty) {
+          final finalText = response.text.trim();
+          if (finalText.isEmpty) {
+            throw const AgentCliModelException(
+              'The configured model returned no assistant text.',
+            );
+          }
+          final history = [
+            ...boundedHistory,
+            {'role': 'user', 'content': normalizedPrompt},
+            {'role': 'assistant', 'content': finalText},
+          ];
+          return AgentCliModelTurnResult(
+            text: finalText,
+            conversationHistory: _boundAgentCliHistory(history),
+          );
+        }
+        if (response.toolCalls.length > 8) {
+          throw const AgentCliModelException(
+            'The configured model returned an unsupported tool request.',
+          );
+        }
+        toolCallsThisTurn += response.toolCalls.length;
+        if (toolCallsThisTurn > 16) {
+          throw const AgentCliModelException(
+            'The model exceeded the per-turn tool call limit.',
+          );
+        }
+
+        final assistantToolCalls = <Map<String, Object?>>[];
+        for (final call in response.toolCalls) {
+          assistantToolCalls.add({
+            'id': call.id,
+            'type': 'function',
+            'function': {'name': call.name, 'arguments': call.arguments},
+          });
+        }
+        messages.add({
+          'role': 'assistant',
+          'content': response.text.isEmpty ? null : response.text,
+          'tool_calls': assistantToolCalls,
+        });
+
+        for (final call in response.toolCalls) {
+          if (cancelled()) {
+            throw const AgentCliModelException('The agent turn was canceled.');
+          }
+          final toolName = _agentCliToolNameFromOpenAi(call.name);
+          Map<String, dynamic> arguments;
+          var validArguments = false;
+          try {
+            final decoded = jsonDecode(call.arguments);
+            if (decoded is Map) {
+              arguments = Map<String, dynamic>.from(decoded);
+              validArguments = true;
+            } else {
+              arguments = <String, dynamic>{};
+            }
+          } on FormatException {
+            arguments = <String, dynamic>{};
+          } on TypeError {
+            arguments = <String, dynamic>{};
+          }
+          Map<String, dynamic> result;
+          if (toolName == null || !validArguments) {
+            result = {
+              'ok': false,
+              'error': 'Unknown tool or invalid tool arguments.',
+            };
+          } else {
+            try {
+              result = await onToolCall(toolName, arguments);
+            } catch (_) {
+              result = {
+                'ok': false,
+                'error': 'The Varian tool could not complete this request.',
+              };
+            }
+            if (cancelled()) {
+              throw const AgentCliModelException(
+                'The agent turn was canceled.',
+              );
+            }
+          }
+          final content = jsonEncode(result);
+          messages.add({
+            'role': 'tool',
+            'tool_call_id': call.id,
+            'content': _clipAgentCliText(content, 24000),
+          });
+        }
+        if (round == 6) {
+          throw const AgentCliModelException(
+            'The configured model exceeded the tool response limit.',
+          );
+        }
+      }
+      throw const AgentCliModelException('The agent turn could not finish.');
+    } on AgentCliModelException {
+      rethrow;
+    } on TimeoutException {
+      throw const AgentCliModelException(
+        'The configured model request timed out.',
+      );
+    } on http.RequestAbortedException {
+      throw AgentCliModelException(
+        cancelled()
+            ? 'The agent turn was canceled.'
+            : 'The configured model request was interrupted.',
+      );
+    } on http.ClientException {
+      throw const AgentCliModelException(
+        'The configured model endpoint could not be reached.',
+      );
+    } catch (_) {
+      throw const AgentCliModelException(
+        'The configured model request failed.',
+      );
+    } finally {
+      if (closeClient) client.close();
+    }
+  }
+
+  void _throwIfJobCancelled(String jobId) {
+    if (_cancelledJobIds.contains(jobId)) {
+      throw const _AIRequestException('The AI request was canceled.');
+    }
+  }
 
   Future<AIJob> executeJob(AIJob job, List<CanvasNode> currentNodes) {
     return _executeJob(job, currentNodes);
@@ -159,19 +517,43 @@ class AIService {
     await refreshGovernance(job.projectId);
     job = await _authorizeAIJob(job);
     if (job.status == AIJobStatus.failed) return job;
+    if (_cancelledJobIds.contains(job.id)) {
+      return job.copyWith(
+        status: AIJobStatus.canceled,
+        updatedAt: DateTime.now(),
+      );
+    }
     final provider = _providerNameForJob(job);
     final executor = _providerExecutors[provider];
     if (executor != null) {
       try {
+        if (executor is AIAgentACPProviderExecutor) {
+          executor.setCanvasToolHandler(
+            job.projectId,
+            _canvasToolHandlers[job.projectId],
+          );
+        }
         final executed = await executor.execute(
           job: job,
           currentNodes: currentNodes,
         );
+        if (_cancelledJobIds.contains(job.id)) {
+          return _recordExecutionOutcome(
+            job.copyWith(
+              status: AIJobStatus.canceled,
+              updatedAt: DateTime.now(),
+            ),
+            provider: provider,
+          );
+        }
         final materialized = await _materializeCompletedImageOutput(executed);
         return _recordExecutionOutcome(materialized, provider: provider);
       } catch (error) {
         return _recordExecutionOutcome(
-          _failed(job, _errorText(error)),
+          _failed(
+            job,
+            isACPAgentId(provider) ? _agentErrorText(error) : _errorText(error),
+          ),
           provider: provider,
         );
       }
@@ -245,7 +627,12 @@ class AIService {
 
     try {
       return _recordExecutionOutcome(
-        await _executeRemoteAIJob(job, currentNodes),
+        _cancelledJobIds.contains(job.id)
+            ? job.copyWith(
+                status: AIJobStatus.canceled,
+                updatedAt: DateTime.now(),
+              )
+            : await _executeRemoteAIJob(job, currentNodes),
         provider: provider,
       );
     } catch (error) {
@@ -377,7 +764,10 @@ class AIService {
       },
     );
     final sync = _syncService;
-    if (sync == null || !sync.isConfigured || !sync.isAuthenticated) {
+    if (sync == null ||
+        !sync.isConfigured ||
+        !sync.isAuthenticated ||
+        !await _usesCloudWorkspace(job.projectId)) {
       return authorizedJob;
     }
     try {
@@ -429,6 +819,7 @@ class AIService {
   String? _modelNameForJob(AIJob job) {
     final model = job.model?.trim();
     if (model != null && model.isNotEmpty) return model;
+    if (job.provider != null && isACPAgentId(job.provider!)) return null;
     final configured = _isChatCapability(job.capability)
         ? _config.openAiModel.trim()
         : _config.openAiImageModel.trim();
@@ -510,7 +901,12 @@ class AIService {
       return;
     }
     final sync = _syncService;
-    if (sync == null || !sync.isConfigured || !sync.isAuthenticated) return;
+    if (sync == null ||
+        !sync.isConfigured ||
+        !sync.isAuthenticated ||
+        !await _usesCloudWorkspace(normalizedProjectId)) {
+      return;
+    }
     final activeRefresh = _governanceRefreshes[normalizedProjectId];
     if (activeRefresh != null) return activeRefresh;
     final refresh = _refreshGovernanceFromBackend(normalizedProjectId);
@@ -535,6 +931,12 @@ class AIService {
     } catch (error) {
       debugPrint('[AI] Governance policy refresh failed: $error');
     }
+  }
+
+  Future<bool> _usesCloudWorkspace(String projectId) async {
+    final resolver = _isCloudWorkspaceProject;
+    if (resolver == null) return true;
+    return resolver(projectId);
   }
 
   void invalidateGovernance([String? projectId]) {
@@ -563,7 +965,10 @@ class AIService {
       throw ArgumentError('Invalid AI governance policy: ${errors.join(' ')}');
     }
     final sync = _syncService;
-    if (sync == null || !sync.isConfigured || !sync.isAuthenticated) {
+    if (sync == null ||
+        !sync.isConfigured ||
+        !sync.isAuthenticated ||
+        !await _usesCloudWorkspace(projectId)) {
       applyGovernancePolicy(projectId, policy);
       return policy;
     }
@@ -1019,7 +1424,9 @@ class AIService {
     List<CanvasNode> currentNodes,
   ) async {
     final client = _injectedClient ?? http.Client();
+    if (_injectedClient == null) _activeJobClients[job.id] = client;
     try {
+      _throwIfJobCancelled(job.id);
       final baseUrl = _effectiveBaseUrl();
       switch (job.capability) {
         case AICapability.textToImage:
@@ -1051,7 +1458,13 @@ class AIService {
         case AICapability.understandCanvas:
         case AICapability.understandSelection:
         case AICapability.summarizeNotes:
-          return await _handleRemoteChat(client, baseUrl, job, currentNodes);
+          return await _handleRemoteChat(
+            client,
+            baseUrl,
+            job,
+            currentNodes,
+            canvasToolHandler: _canvasToolHandlers[job.projectId],
+          );
         case AICapability.callTools:
         case AICapability.agentGenerate:
         case AICapability.agentEdit:
@@ -1076,7 +1489,12 @@ class AIService {
           );
       }
     } finally {
-      if (_injectedClient == null) client.close();
+      if (_injectedClient == null) {
+        if (identical(_activeJobClients[job.id], client)) {
+          _activeJobClients.remove(job.id);
+        }
+        client.close();
+      }
     }
   }
 
@@ -2164,38 +2582,606 @@ class AIService {
     );
   }
 
+  Future<_AgentCliStreamResponse> _streamAgentCliCompletion({
+    required http.Client client,
+    required String model,
+    required List<Map<String, dynamic>> messages,
+    required bool developerRole,
+    required void Function(String delta) onDelta,
+    required bool Function() isCancelled,
+    required Future<void>? abortTrigger,
+    required Duration timeout,
+  }) async {
+    final abort = Completer<void>();
+    void requestAbort() {
+      if (!abort.isCompleted) abort.complete();
+    }
+
+    if (abortTrigger != null) {
+      unawaited(abortTrigger.then((_) => requestAbort()));
+    }
+    final deadline = DateTime.now().add(timeout);
+    final deadlineTimer = Timer(timeout, requestAbort);
+    final request =
+        http.AbortableRequest(
+            'POST',
+            Uri.parse('${_effectiveBaseUrl()}/chat/completions'),
+            abortTrigger: abort.future,
+          )
+          ..headers.addAll(_headers(json: true))
+          ..body = jsonEncode({
+            'model': model,
+            'messages': messages,
+            if (developerRole)
+              'max_completion_tokens': 4096
+            else
+              'max_tokens': 4096,
+            'stream': true,
+            'tools': agentCliOpenAiTools,
+            'tool_choice': 'auto',
+          });
+
+    try {
+      final response = await client.send(request).timeout(timeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final body = await _readAgentCliErrorBody(
+          response.stream,
+          timeout: timeout,
+        );
+        throw AgentCliModelException(
+          'Configured model request failed with HTTP ${response.statusCode}: '
+          '${_responseError(body)}',
+        );
+      }
+
+      final text = StringBuffer();
+      final toolCalls = <int, _AgentCliToolCallAccumulator>{};
+      final dataLines = <String>[];
+      var eventCharacters = 0;
+      var totalCharacters = 0;
+      var totalOutputCharacters = 0;
+      var nextToolIndex = 0;
+      var streamDone = false;
+
+      Future<void> processEvent() async {
+        if (dataLines.isEmpty) return;
+        final data = dataLines.join('\n');
+        dataLines.clear();
+        eventCharacters = 0;
+        if (data.trim() == '[DONE]') {
+          streamDone = true;
+          return;
+        }
+        if (isCancelled()) {
+          throw const AgentCliModelException('The agent turn was canceled.');
+        }
+        if (DateTime.now().isAfter(deadline)) throw TimeoutException('model');
+        final Object? decoded;
+        try {
+          decoded = jsonDecode(data);
+        } on FormatException {
+          throw const AgentCliModelException(
+            'The configured model returned an invalid streaming response.',
+          );
+        }
+        if (decoded is! Map) return;
+        final choices = decoded['choices'];
+        if (choices is! List || choices.isEmpty || choices.first is! Map) {
+          return;
+        }
+        final choice = Map<String, dynamic>.from(choices.first as Map);
+        final rawDelta = choice['delta'] ?? choice['message'];
+        if (rawDelta is! Map) return;
+        final delta = Map<String, dynamic>.from(rawDelta);
+        final content = delta['content'];
+        if (content is String && content.isNotEmpty) {
+          totalOutputCharacters += content.length;
+          if (totalOutputCharacters > 16000) {
+            throw const AgentCliModelException(
+              'The model response exceeded the terminal turn limit.',
+            );
+          }
+          text.write(content);
+          onDelta(content);
+        } else if (content is List) {
+          final textContent = content
+              .whereType<Map>()
+              .map((part) => part['text']?.toString() ?? '')
+              .join();
+          if (textContent.isNotEmpty) {
+            totalOutputCharacters += textContent.length;
+            if (totalOutputCharacters > 16000) {
+              throw const AgentCliModelException(
+                'The model response exceeded the terminal turn limit.',
+              );
+            }
+            text.write(textContent);
+            onDelta(textContent);
+          }
+        }
+
+        final rawCalls = delta['tool_calls'];
+        if (rawCalls is! List) return;
+        for (final rawCall in rawCalls) {
+          if (rawCall is! Map) continue;
+          final call = Map<String, dynamic>.from(rawCall);
+          final index = call['index'] is int
+              ? call['index'] as int
+              : nextToolIndex++;
+          if (index < 0 || index > 8) {
+            throw const AgentCliModelException(
+              'The configured model returned too many tool calls.',
+            );
+          }
+          final accumulator = toolCalls.putIfAbsent(
+            index,
+            _AgentCliToolCallAccumulator.new,
+          );
+          final id = call['id'];
+          if (id is String && id.isNotEmpty) {
+            if (id.length > AgentCliFrame.maxIdLength) {
+              throw const AgentCliModelException(
+                'The configured model returned an invalid tool request.',
+              );
+            }
+            accumulator.id = id;
+          }
+          final rawFunction = call['function'];
+          if (rawFunction is Map) {
+            final function = Map<String, dynamic>.from(rawFunction);
+            final name = function['name'];
+            final arguments = function['arguments'];
+            if (name is String) accumulator.name.write(name);
+            if (arguments is String) accumulator.arguments.write(arguments);
+          }
+          if (accumulator.arguments.length > 16000 ||
+              accumulator.name.length > 128) {
+            throw const AgentCliModelException(
+              'The configured model returned an oversized tool request.',
+            );
+          }
+        }
+      }
+
+      final responseStream = response.stream.transform(
+        StreamTransformer<List<int>, List<int>>.fromHandlers(
+          handleData: (chunk, sink) {
+            totalCharacters += chunk.length;
+            if (totalCharacters > 2 * 1024 * 1024) {
+              sink.addError(
+                const AgentCliModelException(
+                  'The configured model response exceeded the stream limit.',
+                ),
+              );
+            } else {
+              sink.add(chunk);
+            }
+          },
+        ),
+      );
+      await for (final line
+          in responseStream
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())
+              .timeout(timeout)) {
+        if (isCancelled()) {
+          throw const AgentCliModelException('The agent turn was canceled.');
+        }
+        if (DateTime.now().isAfter(deadline)) throw TimeoutException('model');
+        if (line.length > 65536) {
+          throw const AgentCliModelException(
+            'The configured model returned an oversized stream event.',
+          );
+        }
+        if (line.isEmpty) {
+          await processEvent();
+          if (streamDone) break;
+          continue;
+        }
+        if (line.startsWith(':')) continue;
+        if (line.startsWith('data:')) {
+          final value = line.substring(5).trimLeft();
+          eventCharacters += value.length;
+          if (eventCharacters > 65536) {
+            throw const AgentCliModelException(
+              'The configured model returned an oversized stream event.',
+            );
+          }
+          dataLines.add(value);
+        }
+      }
+      if (!streamDone) await processEvent();
+
+      final calls = toolCalls.entries.toList()
+        ..sort((left, right) => left.key.compareTo(right.key));
+      if (calls.any(
+        (entry) =>
+            entry.value.id.trim().isEmpty ||
+            entry.value.name.toString().trim().isEmpty,
+      )) {
+        throw const AgentCliModelException(
+          'The configured model returned an invalid tool request.',
+        );
+      }
+      return _AgentCliStreamResponse(
+        text: text.toString(),
+        toolCalls: [
+          for (final entry in calls)
+            _AgentCliToolCall(
+              id: entry.value.id,
+              name: entry.value.name.toString(),
+              arguments: entry.value.arguments.toString(),
+            ),
+        ],
+      );
+    } on AgentCliModelException {
+      rethrow;
+    } on TimeoutException {
+      throw const AgentCliModelException(
+        'The configured model request timed out.',
+      );
+    } on http.RequestAbortedException {
+      if (isCancelled()) {
+        throw const AgentCliModelException('The agent turn was canceled.');
+      }
+      if (DateTime.now().isAfter(deadline)) {
+        throw const AgentCliModelException(
+          'The configured model request timed out.',
+        );
+      }
+      throw const AgentCliModelException(
+        'The configured model request was interrupted.',
+      );
+    } finally {
+      deadlineTimer.cancel();
+    }
+  }
+
+  static String? _agentCliToolNameFromOpenAi(String name) {
+    const prefix = 'varian_canvas_';
+    if (!name.startsWith(prefix)) return null;
+    final toolName = name.substring(prefix.length);
+    return agentCliToolDefinitions.any((tool) => tool.name == toolName)
+        ? toolName
+        : null;
+  }
+
+  static List<Map<String, dynamic>> _boundAgentCliHistory(
+    Iterable<Map<String, dynamic>> history,
+  ) {
+    const maxTurns = 8;
+    const maxCharacters = 24000;
+    const maxMessageCharacters = 6000;
+    final messages = history.toList(growable: false);
+    final acceptedTurns = <List<Map<String, dynamic>>>[];
+    var characters = 0;
+    for (
+      var index = messages.length - 2;
+      index >= 0 && acceptedTurns.length < maxTurns;
+      index--
+    ) {
+      final user = messages[index];
+      final assistant = messages[index + 1];
+      if (user['role'] != 'user' || assistant['role'] != 'assistant') {
+        continue;
+      }
+      final userContent = user['content'];
+      final assistantContent = assistant['content'];
+      if (userContent is! String ||
+          assistantContent is! String ||
+          assistant.containsKey('tool_calls')) {
+        continue;
+      }
+      final userMessage = <String, dynamic>{
+        'role': 'user',
+        'content': _clipAgentCliText(userContent, maxMessageCharacters),
+      };
+      final assistantMessage = <String, dynamic>{
+        'role': 'assistant',
+        'content': _clipAgentCliText(assistantContent, maxMessageCharacters),
+      };
+      final turn = [userMessage, assistantMessage];
+      final encodedLength = turn.fold<int>(
+        0,
+        (total, message) => total + jsonEncode(message).length,
+      );
+      if (encodedLength > maxMessageCharacters * 2 ||
+          characters + encodedLength > maxCharacters) {
+        continue;
+      }
+      acceptedTurns.add(turn);
+      characters += encodedLength;
+    }
+    return acceptedTurns.reversed
+        .expand((turn) => turn)
+        .toList(growable: false);
+  }
+
+  static String _clipAgentCliText(String value, int maximum) =>
+      value.length <= maximum
+      ? value
+      : '${value.substring(0, maximum)}…[truncated]';
+
+  static Future<String> _readAgentCliErrorBody(
+    Stream<List<int>> stream, {
+    required Duration timeout,
+  }) async {
+    final bytes = <int>[];
+    await for (final chunk in stream.timeout(timeout)) {
+      final take = (8192 - bytes.length).clamp(0, chunk.length);
+      bytes.addAll(chunk.take(take));
+      if (bytes.length >= 8192) break;
+    }
+    return utf8.decode(bytes, allowMalformed: true);
+  }
+
   Future<AIJob> _handleRemoteChat(
     http.Client client,
     String baseUrl,
     AIJob job,
-    List<CanvasNode> currentNodes,
-  ) async {
+    List<CanvasNode> currentNodes, {
+    AIAgentCanvasToolHandler? canvasToolHandler,
+  }) async {
     final contextPrompt = _copilotContextPrompt(job, currentNodes);
-    final response = await client
-        .post(
-          Uri.parse('$baseUrl/chat/completions'),
-          headers: _headers(json: true),
-          body: jsonEncode({
-            'model': _config.openAiModel.trim(),
-            'messages': [
-              {
-                'role': 'system',
-                'content':
-                    'You answer questions using the supplied creative canvas '
-                    'context. Return concise text, do not claim to have changed '
-                    'the canvas, and do not suggest executable actions.',
+    final imageDataUri = _chatImageDataUri(job);
+    final model = _config.openAiModel.trim();
+    var useDeveloperRole = _usesDeveloperChatInstructions(model);
+    var useCompletionTokens = useDeveloperRole;
+    final progressListener = _canvasToolProgressListeners[job.projectId];
+    final userContent = '$contextPrompt\nRequest: ${job.prompt}';
+    final systemPrompt = buildVarianCanvasAgentSystemPrompt(
+      canvasToolsAvailable: canvasToolHandler != null,
+      toolAccessMode: aiAgentToolAccessModeFromName(
+        job.creativeParams?.extraConfig['canvasToolAccessMode'],
+      ),
+      designMode: aiAgentDesignModeFromName(
+        job.creativeParams?.extraConfig['canvasAgentDesignMode'],
+      ),
+    );
+    final messages = <Map<String, dynamic>>[
+      {
+        'role': useDeveloperRole ? 'developer' : 'system',
+        'content': systemPrompt,
+      },
+      ..._chatConversationHistory(job),
+      {
+        'role': 'user',
+        'content': imageDataUri == null
+            ? userContent
+            : [
+                {'type': 'text', 'text': userContent},
+                {
+                  'type': 'image_url',
+                  'image_url': {'url': imageDataUri},
+                },
+              ],
+      },
+    ];
+    String? finalText;
+    final toolDefinitions = canvasToolHandler == null
+        ? const <Map<String, dynamic>>[]
+        : aiCanvasAgentOpenAiTools;
+    const maxToolTurns = 12;
+
+    Future<http.Response> postChat({required bool includeTools}) async {
+      Future<http.Response> send() => client
+          .post(
+            Uri.parse('$baseUrl/chat/completions'),
+            headers: _headers(json: true),
+            body: jsonEncode({
+              'model': model,
+              'messages': messages,
+              if (useCompletionTokens)
+                'max_completion_tokens': 4096
+              else
+                'max_tokens': 4096,
+              if (includeTools && toolDefinitions.isNotEmpty) ...{
+                'tools': toolDefinitions,
+                'tool_choice': 'auto',
               },
-              {
-                'role': 'user',
-                'content': '$contextPrompt\nRequest: ${job.prompt}',
-              },
-            ],
-            'max_tokens': 500,
-          }),
-        )
-        .timeout(const Duration(seconds: 90));
-    _throwIfNotSuccess(response, 'Chat completion');
-    final text = _extractChatText(response.body);
+            }),
+          )
+          .timeout(const Duration(seconds: 90));
+
+      var response = await send();
+      for (var retry = 0; retry < 2 && response.statusCode == 400; retry++) {
+        final lowerBody = response.body.toLowerCase();
+        var adjusted = false;
+        if (!useCompletionTokens &&
+            lowerBody.contains('max_completion_tokens')) {
+          useCompletionTokens = true;
+          adjusted = true;
+        } else if (useCompletionTokens &&
+            lowerBody.contains('max_completion_tokens') &&
+            (lowerBody.contains('unsupported') ||
+                lowerBody.contains('unknown') ||
+                lowerBody.contains('unrecognized'))) {
+          useCompletionTokens = false;
+          adjusted = true;
+        }
+        if (useDeveloperRole &&
+            lowerBody.contains('developer') &&
+            (lowerBody.contains('role') ||
+                lowerBody.contains('unsupported') ||
+                lowerBody.contains('invalid'))) {
+          useDeveloperRole = false;
+          if (messages.isNotEmpty && messages.first['role'] == 'developer') {
+            messages[0] = {'role': 'system', 'content': systemPrompt};
+          }
+          adjusted = true;
+        }
+        if (!adjusted) break;
+        response = await send();
+      }
+      return response;
+    }
+
+    String? extractMessageText(Map<String, dynamic> message) {
+      final content = message['content'];
+      if (content is String && content.trim().isNotEmpty) {
+        return content.trim();
+      }
+      if (content is List) {
+        final text = content
+            .whereType<Map>()
+            .map((part) => part['text']?.toString() ?? '')
+            .join()
+            .trim();
+        if (text.isNotEmpty) return text;
+      }
+      return null;
+    }
+
+    for (var turn = 0; turn <= maxToolTurns; turn++) {
+      _throwIfJobCancelled(job.id);
+      final isFinalSummaryTurn = turn == maxToolTurns;
+      progressListener?.call(
+        turn == 0
+            ? 'Thinking…'
+            : isFinalSummaryTurn
+            ? 'Summarizing canvas changes…'
+            : 'Continuing step ${turn + 1}…',
+      );
+      final response = await postChat(includeTools: !isFinalSummaryTurn);
+      _throwIfJobCancelled(job.id);
+      _throwIfNotSuccess(response, 'Chat completion');
+      final decoded = _decodeMap(response.body, 'chat response');
+      final choices = decoded['choices'];
+      if (choices is! List || choices.isEmpty || choices.first is! Map) {
+        throw const _AIRequestException(
+          'Chat response did not contain choices.',
+        );
+      }
+      final rawMessage = (choices.first as Map)['message'];
+      if (rawMessage is! Map) {
+        throw const _AIRequestException(
+          'Chat response did not contain a message.',
+        );
+      }
+      final message = Map<String, dynamic>.from(rawMessage);
+      final toolCalls = message['tool_calls'];
+      if (isFinalSummaryTurn || toolCalls is! List || toolCalls.isEmpty) {
+        finalText = extractMessageText(message);
+        break;
+      }
+      if (canvasToolHandler == null) {
+        throw const _AIRequestException(
+          'The provider requested tools, but canvas tools are not enabled for this request.',
+        );
+      }
+      if (toolCalls.length > 12) {
+        throw const _AIRequestException(
+          'The provider requested too many canvas tools in one response.',
+        );
+      }
+
+      final normalizedToolCalls = <Map<String, dynamic>>[];
+      final parsedCalls =
+          <
+            ({String id, String rawName, String encodedArgs, Object? rawArgs})
+          >[];
+      for (var callIndex = 0; callIndex < toolCalls.length; callIndex++) {
+        final rawCall = toolCalls[callIndex];
+        if (rawCall is! Map) {
+          throw const _AIRequestException(
+            'The provider returned an invalid canvas tool call.',
+          );
+        }
+        final call = Map<String, dynamic>.from(rawCall);
+        final rawId = call['id']?.toString().trim();
+        final callId = (rawId == null || rawId.isEmpty)
+            ? 'call_${turn}_$callIndex'
+            : rawId;
+        final function = call['function'];
+        if (function is! Map) {
+          throw const _AIRequestException(
+            'The provider returned an incomplete canvas tool call.',
+          );
+        }
+        final rawName = function['name']?.toString().trim() ?? '';
+        if (rawName.isEmpty) {
+          throw const _AIRequestException(
+            'The provider returned an incomplete canvas tool call.',
+          );
+        }
+        final rawArgs = function['arguments'];
+        final encodedArgs = rawArgs is Map
+            ? jsonEncode(rawArgs)
+            : (rawArgs?.toString().trim().isEmpty ?? true)
+            ? '{}'
+            : rawArgs.toString();
+        normalizedToolCalls.add({
+          'id': callId,
+          'type': 'function',
+          'function': {'name': rawName, 'arguments': encodedArgs},
+        });
+        parsedCalls.add((
+          id: callId,
+          rawName: rawName,
+          encodedArgs: encodedArgs,
+          rawArgs: rawArgs,
+        ));
+      }
+
+      final assistantText = extractMessageText(message);
+      messages.add({
+        'role': 'assistant',
+        'content': assistantText,
+        'tool_calls': normalizedToolCalls,
+      });
+
+      for (final call in parsedCalls) {
+        _throwIfJobCancelled(job.id);
+        final toolName = aiCanvasAgentToolNameFromOpenAi(call.rawName);
+        Map<String, dynamic>? arguments;
+        if (call.rawArgs is Map) {
+          arguments = Map<String, dynamic>.from(call.rawArgs as Map);
+        } else {
+          try {
+            final decodedArguments = jsonDecode(call.encodedArgs);
+            if (decodedArguments is Map) {
+              arguments = Map<String, dynamic>.from(decodedArguments);
+            }
+          } on FormatException {
+            arguments = null;
+          }
+        }
+        Map<String, dynamic> result;
+        if (toolName == null || arguments == null) {
+          result = {
+            'ok': false,
+            'error': toolName == null
+                ? 'Unknown canvas tool "${call.rawName}". Use the exact registered varian_canvas_* tool name.'
+                : 'Invalid JSON object arguments for $toolName.',
+          };
+        } else {
+          progressListener?.call('Running ${_toolProgressLabel(toolName)}…');
+          try {
+            result = await canvasToolHandler(toolName, arguments);
+          } on FormatException catch (error) {
+            result = {'ok': false, 'error': error.message};
+          } catch (_) {
+            result = {
+              'ok': false,
+              'error':
+                  'The Varian canvas tool could not complete this request.',
+            };
+          }
+          _throwIfJobCancelled(job.id);
+        }
+        messages.add({
+          'role': 'tool',
+          'tool_call_id': call.id,
+          'content': jsonEncode(result),
+        });
+      }
+    }
+    final text = finalText;
+    if (text == null || text.isEmpty) {
+      throw const _AIRequestException(
+        'Chat completion finished without a text response.',
+      );
+    }
     return job.copyWith(
       status: AIJobStatus.completed,
       isSimulated: false,
@@ -2203,6 +3189,84 @@ class AIService {
       proposedActions: const [],
       updatedAt: DateTime.now(),
     );
+  }
+
+  static String _toolProgressLabel(String toolName) => switch (toolName) {
+    'get_context' => 'reading canvas context',
+    'search_canvas_nodes' => 'searching canvas objects',
+    'search_canvas_connectors' => 'searching connectors',
+    'get_selection' => 'checking selection',
+    'read_notes' => 'reading notes',
+    'generate_diagram' => 'creating flow diagram',
+    'connect_canvas_nodes' => 'connecting nodes',
+    'create_canvas_objects' => 'creating canvas objects',
+    'move_canvas_objects' => 'moving objects',
+    'update_canvas_text' => 'updating text',
+    'group_nodes' => 'grouping nodes',
+    'delete_canvas_objects' => 'deleting objects',
+    'duplicate_canvas_objects' => 'duplicating objects',
+    'ungroup_canvas_objects' => 'ungrouping objects',
+    'transform_canvas_objects' => 'resizing or rotating objects',
+    'update_canvas_objects' => 'styling canvas objects',
+    'reorder_canvas_layers' => 'reordering layers',
+    'update_canvas_connectors' => 'updating connectors',
+    'delete_canvas_connectors' => 'deleting connectors',
+    'tidy_nodes' => 'tidying layout',
+    'suggest_title' => 'suggesting title',
+    'generate_image' => 'generating image',
+    'generate_3d' => 'generating 3D model',
+    'generate_video' => 'generating video',
+    _ => toolName.replaceAll('_', ' '),
+  };
+
+  String? _chatImageDataUri(AIJob job) {
+    final encoded = job.creativeParams?.sourceImageBase64?.trim();
+    if (encoded == null || encoded.isEmpty) return null;
+    if (encoded.toLowerCase().startsWith('data:image/')) return encoded;
+    final mimeType = job.creativeParams?.sourceImageMimeType?.trim();
+    final safeMimeType = mimeType?.toLowerCase().startsWith('image/') == true
+        ? mimeType!.toLowerCase()
+        : 'image/png';
+    return 'data:$safeMimeType;base64,$encoded';
+  }
+
+  static bool _usesDeveloperChatInstructions(String model) =>
+      BackendConfig.usesReasoningTokenParameters(model);
+
+  List<Map<String, dynamic>> _chatConversationHistory(AIJob job) {
+    const maxMessages = 16;
+    const maxCharacters = 24000;
+    final history = job.creativeParams?.conversationHistory ?? const [];
+    final candidates = history
+        .where(
+          (entry) =>
+              (entry['role'] == 'user' || entry['role'] == 'assistant') &&
+              entry['content']?.trim().isNotEmpty == true,
+        )
+        .take(maxMessages)
+        .toList(growable: false);
+    final result = <Map<String, dynamic>>[];
+    var totalCharacters = 0;
+    for (final entry in candidates.reversed) {
+      final role = entry['role'];
+      final content = entry['content']?.trim();
+      if (content == null ||
+          content.isEmpty ||
+          totalCharacters >= maxCharacters) {
+        continue;
+      }
+      final remaining = maxCharacters - totalCharacters;
+      final contentPrefix = content.length <= 4000
+          ? content
+          : content.substring(0, 4000);
+      final boundedContent = contentPrefix.length <= remaining
+          ? contentPrefix
+          : contentPrefix.substring(0, remaining);
+      if (boundedContent.isEmpty) continue;
+      result.add({'role': role, 'content': boundedContent});
+      totalCharacters += boundedContent.length;
+    }
+    return result.reversed.toList(growable: false);
   }
 
   String _copilotContextPrompt(AIJob job, List<CanvasNode> currentNodes) {
@@ -2225,7 +3289,8 @@ class AIService {
 
   Map<String, String> _headers({bool json = false}) {
     final headers = <String, String>{
-      'Authorization': 'Bearer ${_config.openAiApiKey.trim()}',
+      'Authorization':
+          'Bearer ${BackendConfig.normalizeApiKey(_config.openAiApiKey)}',
     };
     if (json) headers['Content-Type'] = 'application/json';
     return headers;
@@ -2560,7 +3625,15 @@ class AIService {
   );
 
   static String _errorText(Object error) {
-    if (error is _AIRequestException) return error.message;
+    if (error is _AIRequestException) {
+      return _providerErrorText(error.message);
+    }
+    if (error is AgentCliModelException) {
+      return _providerErrorText(error.message);
+    }
+    if (error is AIAgentRuntimeException) {
+      return _providerErrorText(error.message);
+    }
     if (error is TimeoutException) {
       return 'AI endpoint timed out. Verify the server is reachable and try again.';
     }
@@ -2574,6 +3647,46 @@ class AIService {
       return 'Browser could not reach the AI endpoint. Verify CORS, OPTIONS preflight, HTTPS, and localhost reachability.';
     }
     return 'AI request failed. Check the configured endpoint and try again.';
+  }
+
+  static String _providerErrorText(String message) {
+    final statusCode = RegExp(
+      r'\bHTTP\s+(401|403)\b',
+      caseSensitive: false,
+    ).firstMatch(message)?.group(1);
+    return switch (statusCode) {
+      '401' =>
+        'AI provider rejected the API key (HTTP 401). Update the key in AI provider settings.',
+      '403' =>
+        'AI provider denied access (HTTP 403). Check key permissions and model access.',
+      _ => message,
+    };
+  }
+
+  static String _agentErrorText(Object error) {
+    if (error is AIAgentRuntimeException) return error.message;
+    final detail = error
+        .toString()
+        .replaceAll(RegExp(r'[\x00-\x1F]'), ' ')
+        .replaceAll(
+          RegExp(
+            r'\b(?:bearer|token|api[_-]?key|authorization|access_token|refresh_token)\s*[:=]\s*[^\s,;]+',
+            caseSensitive: false,
+          ),
+          '[redacted credential]',
+        )
+        .replaceAll(
+          RegExp(
+            r'(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|/(?:Users|home)/)[^\s<>]+',
+          ),
+          '[redacted path]',
+        )
+        .trim();
+    if (detail.isEmpty) return 'The selected ACP agent failed unexpectedly.';
+    final boundedDetail = detail.length <= 320
+        ? detail
+        : '${detail.substring(0, 320)}…';
+    return '${error.runtimeType}: $boundedDetail';
   }
 
   Future<AIJob> _executeSimulatedRemoteJob(

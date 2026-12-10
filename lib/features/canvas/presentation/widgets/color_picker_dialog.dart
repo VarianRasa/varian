@@ -320,7 +320,7 @@ class _ColorPickerDialogState extends State<ColorPickerDialog> {
           style: Theme.of(context).textTheme.labelSmall!.copyWith(
             color: tokens.textMuted,
             fontWeight: FontWeight.w700,
-            letterSpacing: 0.8,
+            letterSpacing: AppTypography.menuSectionTracking,
           ),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -366,11 +366,14 @@ class _ColorPickerDialogState extends State<ColorPickerDialog> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: style.titleTextStyle,
+                        child: Tooltip(
+                          message: widget.title,
+                          child: Text(
+                            widget.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: style.titleTextStyle,
+                          ),
                         ),
                       ),
                       const SizedBox(width: AppSpacing.sm),
@@ -392,17 +395,20 @@ class _ColorPickerDialogState extends State<ColorPickerDialog> {
                       ),
                       const SizedBox(width: AppSpacing.sm),
                       Flexible(
-                        child: Text(
-                          _hexValue,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall!
-                              .copyWith(
-                                color: tokens.textMuted,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                        child: Tooltip(
+                          message: _hexValue,
+                          child: Text(
+                            _hexValue,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelSmall!
+                                .copyWith(
+                                  color: tokens.textMuted,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
                         ),
                       ),
                     ],

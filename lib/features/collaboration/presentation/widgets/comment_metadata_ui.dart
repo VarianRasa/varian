@@ -1,4 +1,6 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
@@ -187,7 +189,11 @@ class CommentMetadataPanel extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.tune_rounded, size: 14, color: tokens.textMuted),
+                Icon(
+                  shadcn.LucideIcons.slidersHorizontal,
+                  size: 14,
+                  color: tokens.textMuted,
+                ),
                 const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
                 Text(
                   'Metadata',
@@ -208,17 +214,46 @@ class CommentMetadataPanel extends StatelessWidget {
                   'Label',
                   style: Theme.of(context).textTheme.labelSmall!.copyWith(
                     color: tokens.textMuted,
-                    fontSize: 10,
+                    fontSize: AppTypography.metadataSize,
                   ),
                 ),
                 for (final label in labels)
-                  Material(
-                    type: MaterialType.transparency,
-                    child: InputChip(
-                      key: ValueKey('comment-label-$label'),
-                      label: Text(label, style: const TextStyle(fontSize: 10)),
-                      onDeleted: readOnly ? null : () => _removeLabel(label),
-                      visualDensity: VisualDensity.compact,
+                  Container(
+                    key: ValueKey('comment-label-$label'),
+                    padding: EdgeInsets.only(
+                      left: AppSpacing.sm,
+                      right: readOnly ? AppSpacing.sm : AppSpacing.xxs,
+                      top: AppSpacing.xxs,
+                      bottom: AppSpacing.xxs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.panel,
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      border: Border.all(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          label,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: tokens.text,
+                                fontSize: AppTypography.metadataSize,
+                              ),
+                        ),
+                        if (!readOnly) ...[
+                          const SizedBox(width: AppSpacing.xxs),
+                          _RemoveLabelButton(
+                            label: label,
+                            color: tokens.textMuted,
+                            onTap: () => _removeLabel(label),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 UiButton(
@@ -226,7 +261,7 @@ class CommentMetadataPanel extends StatelessWidget {
                   onPressed: readOnly ? null : () => _addLabel(context),
                   variant: UiButtonVariant.ghost,
                   size: UiButtonSize.sm,
-                  prefix: const Icon(Icons.add_rounded, size: 13),
+                  prefix: const Icon(shadcn.LucideIcons.plus, size: 13),
                   child: const Text('Label'),
                 ),
               ],
@@ -238,19 +273,27 @@ class CommentMetadataPanel extends StatelessWidget {
                 Row(
                   children: [
                     Icon(
-                      Icons.person_outline_rounded,
+                      shadcn.LucideIcons.user,
                       size: 14,
                       color: tokens.textMuted,
                     ),
                     const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
                     Expanded(
-                      child: Text(
-                        comment.assigneeName?.trim().isNotEmpty == true
+                      child: Tooltip(
+                        message: comment.assigneeName?.trim().isNotEmpty == true
                             ? comment.assigneeName!
                             : 'Belum ditugaskan',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: tokens.text, fontSize: 11),
+                        child: Text(
+                          comment.assigneeName?.trim().isNotEmpty == true
+                              ? comment.assigneeName!
+                              : 'Belum ditugaskan',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.text,
+                            fontSize: AppTypography.metadataSize,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -273,7 +316,7 @@ class CommentMetadataPanel extends StatelessWidget {
                     if (!readOnly && comment.assigneeId != null)
                       UiIconButton(
                         key: ValueKey('comment-clear-assignee-${comment.id}'),
-                        icon: Icons.close_rounded,
+                        icon: shadcn.LucideIcons.x,
                         tooltip: 'Hapus assignee',
                         onPressed: () => onChanged(
                           comment.copyWith(
@@ -290,7 +333,11 @@ class CommentMetadataPanel extends StatelessWidget {
             const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
             Row(
               children: [
-                Icon(Icons.event_outlined, size: 14, color: tokens.textMuted),
+                Icon(
+                  shadcn.LucideIcons.calendar,
+                  size: 14,
+                  color: tokens.textMuted,
+                ),
                 const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
                 Expanded(
                   child: Text(
@@ -301,7 +348,7 @@ class CommentMetadataPanel extends StatelessWidget {
                       color: comment.isOverdue(DateTime.now())
                           ? tokens.danger
                           : tokens.text,
-                      fontSize: 11,
+                      fontSize: AppTypography.metadataSize,
                     ),
                   ),
                 ),
@@ -318,7 +365,7 @@ class CommentMetadataPanel extends StatelessWidget {
                 if (!readOnly && dueDate != null)
                   UiIconButton(
                     key: ValueKey('comment-clear-due-${comment.id}'),
-                    icon: Icons.close_rounded,
+                    icon: shadcn.LucideIcons.x,
                     tooltip: 'Hapus due date',
                     onPressed: () => onChanged(comment.copyWith(dueDate: null)),
                     size: UiButtonSize.sm,
@@ -341,7 +388,7 @@ class CommentMetadataPanel extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Icon(
-                        Icons.attach_file_rounded,
+                        shadcn.LucideIcons.paperclip,
                         size: 15,
                         color: tokens.textMuted,
                       ),
@@ -350,20 +397,23 @@ class CommentMetadataPanel extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              attachment.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: tokens.text,
-                                fontSize: 11,
+                            Tooltip(
+                              message: attachment.name,
+                              child: Text(
+                                attachment.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: tokens.text,
+                                  fontSize: AppTypography.metadataSize,
+                                ),
                               ),
                             ),
                             Text(
                               '${attachment.mimeType} · ${_formatBytes(attachment.sizeBytes)}',
                               style: TextStyle(
                                 color: tokens.textMuted,
-                                fontSize: 10,
+                                fontSize: AppTypography.metadataSize,
                               ),
                             ),
                           ],
@@ -372,7 +422,7 @@ class CommentMetadataPanel extends StatelessWidget {
                       if (!readOnly) ...[
                         const SizedBox(width: AppSpacing.xs),
                         UiIconButton(
-                          icon: Icons.close_rounded,
+                          icon: shadcn.LucideIcons.x,
                           tooltip: 'Hapus attachment',
                           onPressed: () => _removeAttachment(attachment),
                           size: UiButtonSize.sm,
@@ -390,7 +440,7 @@ class CommentMetadataPanel extends StatelessWidget {
                   onPressed: readOnly ? null : _pickAttachment,
                   variant: UiButtonVariant.ghost,
                   size: UiButtonSize.sm,
-                  prefix: const Icon(Icons.attach_file_rounded, size: 13),
+                  prefix: const Icon(shadcn.LucideIcons.paperclip, size: 13),
                   child: const Text('Attachment'),
                 ),
               ),
@@ -404,5 +454,91 @@ class CommentMetadataPanel extends StatelessWidget {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+}
+
+/// Keyboard-focusable "×" remove affordance for a single comment label chip.
+///
+/// Extracted from [CommentMetadataPanel] so its [FocusNode] lives on widget
+/// state and is disposed with the chip instead of being recreated inline on
+/// every build.
+class _RemoveLabelButton extends StatefulWidget {
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _RemoveLabelButton({
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  State<_RemoveLabelButton> createState() => _RemoveLabelButtonState();
+}
+
+class _RemoveLabelButtonState extends State<_RemoveLabelButton> {
+  late final FocusNode _focusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode = FocusNode(debugLabel: 'Remove label ${widget.label}');
+  }
+
+  @override
+  void didUpdateWidget(covariant _RemoveLabelButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.label != widget.label) {
+      _focusNode.debugLabel = 'Remove label ${widget.label}';
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Remove label ${widget.label}',
+      button: true,
+      onTap: widget.onTap,
+      child: Tooltip(
+        message: 'Remove label ${widget.label}',
+        excludeFromSemantics: true,
+        child: FocusableActionDetector(
+          focusNode: _focusNode,
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          },
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                widget.onTap();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            onTap: widget.onTap,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xxs),
+                child: Icon(
+                  shadcn.LucideIcons.x,
+                  size: AppIconSize.small,
+                  color: widget.color,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

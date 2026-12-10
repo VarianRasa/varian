@@ -1,7 +1,15 @@
+import 'dart:convert';
+
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/app/responsive.dart';
+import 'package:varian/app/localization/app_localizations.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/app/supabase_bootstrap.dart';
 import 'package:varian/data/remote/supabase_app_config.dart';
 import 'package:varian/data/remote/supabase_service.dart';
@@ -17,6 +25,8 @@ class _SuccessfulAuthService extends AuthService {
 
   bool didSignIn = false;
   bool didSignUp = false;
+  String? resentEmail;
+  bool signupSession = true;
 
   @override
   bool get canAttempt => true;
@@ -29,11 +39,63 @@ class _SuccessfulAuthService extends AuthService {
   @override
   Future<bool> signUp({required String email, required String password}) async {
     didSignUp = true;
-    return true;
+    return signupSession;
+  }
+
+  @override
+  Future<void> resendSignupConfirmation(String email) async {
+    resentEmail = email.trim();
+  }
+}
+
+class _MemoryGotrueAsyncStorage extends GotrueAsyncStorage {
+  final Map<String, String> _store = <String, String>{};
+
+  @override
+  Future<String?> getItem({required String key}) async => _store[key];
+
+  @override
+  Future<void> removeItem({required String key}) async {
+    _store.remove(key);
+  }
+
+  @override
+  Future<void> setItem({required String key, required String value}) async {
+    _store[key] = value;
   }
 }
 
 void main() {
+  testWidgets('default Blueprint auth page matches its visual baseline', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await loadVarianGoldenAssets(tester);
+    const key = ValueKey('auth-blueprint-visual-baseline');
+
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: key,
+        child: ProviderScope(
+          overrides: [supabaseClientProvider.overrideWithValue(null)],
+          child: testApp(
+            const AuthScreen(),
+            materialTheme: AppTheme.themeForPalette(AppColorTheme.blueprint),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sign in to your canvas'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await expectLater(
+      find.byKey(key),
+      matchesGoldenFile('goldens/auth_blueprint.png'),
+    );
+  }, tags: ['golden']);
+
   testWidgets('shows the canvas auth page without developer config fields', (
     tester,
   ) async {
@@ -66,6 +128,84 @@ void main() {
     );
   });
 
+  testWidgets(
+    'auth fields expose their visible labels to assistive technology',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [supabaseClientProvider.overrideWithValue(null)],
+          child: testApp(const AuthScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fields = find.byType(EditableText);
+      expect(fields, findsNWidgets(2));
+      expect(tester.getSemantics(fields.at(0)).label, contains('Email'));
+      expect(tester.getSemantics(fields.at(1)).label, contains('Password'));
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('focused auth fields keep a single visible label', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [supabaseClientProvider.overrideWithValue(null)],
+        child: testApp(const AuthScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final emailFieldFinder = find.byType(UiTextField).first;
+    expect(
+      tester.getSize(emailFieldFinder).height,
+      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+    );
+    final emailField = tester.widget<UiTextField>(emailFieldFinder);
+    expect(emailField.label, 'Email');
+    expect(emailField.hint, isNull);
+    expect(
+      find.descendant(of: emailFieldFinder, matching: find.text('Email')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'template card names and categories remain available in tooltips',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [supabaseClientProvider.overrideWithValue(null)],
+          child: testApp(const AuthScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final moodboard = find.byKey(const ValueKey('auth-template-moodboard'));
+      expect(moodboard, findsOneWidget);
+      expect(find.byTooltip('Moodboard'), findsOneWidget);
+      expect(find.byTooltip('Visual direction'), findsOneWidget);
+      expect(
+        tester.getSemantics(moodboard).label,
+        contains('Moodboard template'),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('canvas showcase allows selecting a built-in template', (
     tester,
   ) async {
@@ -91,7 +231,7 @@ void main() {
     expect(
       find.descendant(
         of: storyboard,
-        matching: find.byIcon(Icons.check_circle_rounded),
+        matching: find.byIcon(LucideIcons.circleCheck),
       ),
       findsOneWidget,
     );
@@ -121,6 +261,11 @@ void main() {
     final compactCanvas = find.byKey(const ValueKey('auth-template-showcase'));
     expect(compactCanvas, findsOneWidget);
     expect(tester.getSize(compactCanvas).height, 94);
+    final authContext = tester.element(find.byType(AuthScreen));
+    expect(
+      find.byTooltip(CreativeStudioLocalizations.of(authContext).appTitle),
+      findsOneWidget,
+    );
     final compactCanvasRect = tester.getRect(compactCanvas);
     expect(compactCanvasRect.left, greaterThanOrEqualTo(0));
     expect(compactCanvasRect.right, lessThanOrEqualTo(320));
@@ -253,21 +398,23 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    var passwordField = tester.widget<TextField>(find.byType(TextField).last);
+    var passwordField = tester.widget<EditableText>(
+      find.byType(EditableText).last,
+    );
     expect(passwordField.obscureText, isTrue);
     expect(find.byTooltip('Show password'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Show password'));
     await tester.pumpAndSettle();
 
-    passwordField = tester.widget<TextField>(find.byType(TextField).last);
+    passwordField = tester.widget<EditableText>(find.byType(EditableText).last);
     expect(passwordField.obscureText, isFalse);
     expect(find.byTooltip('Hide password'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Hide password'));
     await tester.pumpAndSettle();
 
-    passwordField = tester.widget<TextField>(find.byType(TextField).last);
+    passwordField = tester.widget<EditableText>(find.byType(EditableText).last);
     expect(passwordField.obscureText, isTrue);
   });
 
@@ -403,11 +550,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.byType(TextFormField).first,
-      'user@example.com',
-    );
-    await tester.enterText(find.byType(TextFormField).last, 'password-123');
+    await tester.enterText(find.byType(UiTextField).first, 'user@example.com');
+    await tester.enterText(find.byType(UiTextField).last, 'password-123');
     await tester.tap(find.text('SIGN IN').first);
     await tester.pumpAndSettle();
 
@@ -418,11 +562,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('CREATE ACCOUNT').last);
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byType(TextFormField).first,
-      'user@example.com',
-    );
-    await tester.enterText(find.byType(TextFormField).last, 'password-123');
+    await tester.enterText(find.byType(UiTextField).first, 'user@example.com');
+    await tester.enterText(find.byType(UiTextField).last, 'password-123');
     await tester.tap(find.text('CREATE ACCOUNT').first);
     await tester.pumpAndSettle();
 
@@ -507,4 +648,180 @@ void main() {
 
     expect(flushed, isTrue);
   });
+
+  test('resolves canonical HTTPS and loopback OAuth redirect URLs', () {
+    expect(
+      SupabaseAppConfig.resolveOAuthRedirectUrl(
+        configuredOverride: '',
+        isWeb: true,
+        baseUri: Uri.parse('https://varian.web.app/auth?returnTo=%2F'),
+      ),
+      'https://varian.web.app/',
+    );
+    expect(
+      SupabaseAppConfig.resolveOAuthRedirectUrl(
+        configuredOverride: '',
+        isWeb: true,
+        baseUri: Uri.parse('http://127.0.0.1:20131/#/auth'),
+      ),
+      'http://127.0.0.1:20131/',
+    );
+    expect(
+      SupabaseAppConfig.resolveOAuthRedirectUrl(
+        configuredOverride: '',
+        isWeb: true,
+        baseUri: Uri.parse('http://insecure.example.com/auth'),
+      ),
+      isNull,
+    );
+    expect(
+      SupabaseAppConfig.resolveOAuthRedirectUrl(
+        configuredOverride: 'https://varian.web.app/',
+        isWeb: true,
+        baseUri: Uri.parse('http://127.0.0.1:20131/'),
+      ),
+      'https://varian.web.app/',
+    );
+    expect(
+      SupabaseAppConfig.resolveOAuthRedirectUrl(
+        configuredOverride: '',
+        isWeb: false,
+      ),
+      'io.canvascreative://auth/callback',
+    );
+  });
+
+  test(
+    'signUp sends emailRedirectTo and resend hits signup OTP endpoint',
+    () async {
+      Uri? signUpUri;
+      Map<String, dynamic>? resendBody;
+      Uri? resendUri;
+      final client = SupabaseClient(
+        'https://example.supabase.co',
+        'test-publishable-key',
+        authOptions: AuthClientOptions(
+          autoRefreshToken: false,
+          pkceAsyncStorage: _MemoryGotrueAsyncStorage(),
+        ),
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/auth/v1/signup')) {
+            signUpUri = request.url;
+            return http.Response(
+              jsonEncode({
+                'id': '00000000-0000-0000-0000-000000000123',
+                'email': 'designer@example.com',
+                'aud': 'authenticated',
+                'role': 'authenticated',
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+              request: request,
+            );
+          }
+          if (request.url.path.endsWith('/auth/v1/resend')) {
+            resendUri = request.url;
+            resendBody = Map<String, dynamic>.from(
+              jsonDecode(request.body) as Map,
+            );
+            return http.Response(
+              jsonEncode({'message_id': 'msg-1'}),
+              200,
+              headers: {'content-type': 'application/json'},
+              request: request,
+            );
+          }
+          return http.Response('{}', 404, request: request);
+        }),
+      );
+      addTearDown(client.dispose);
+
+      final service = AuthService(client);
+      final hasSession = await service.signUp(
+        email: ' designer@example.com ',
+        password: 'Password-123',
+      );
+      expect(hasSession, isFalse);
+      expect(
+        signUpUri?.queryParameters['redirect_to'],
+        SupabaseAppConfig.oauthRedirectUrl,
+      );
+
+      await service.resendSignupConfirmation(' designer@example.com ');
+      expect(
+        resendUri?.queryParameters['redirect_to'],
+        SupabaseAppConfig.oauthRedirectUrl,
+      );
+      expect(resendBody?['type'], 'signup');
+      expect(resendBody?['email'], 'designer@example.com');
+    },
+  );
+
+  testWidgets(
+    'signup enforces password complexity, sets newPassword autofill, and allows resending confirmation',
+    (tester) async {
+      final auth = _SuccessfulAuthService()..signupSession = false;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            supabaseClientProvider.overrideWithValue(null),
+            authServiceProvider.overrideWithValue(auth),
+          ],
+          child: testApp(const AuthScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('CREATE ACCOUNT').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('CREATE ACCOUNT').last);
+      await tester.pumpAndSettle();
+
+      final passwordField = tester.widget<EditableText>(
+        find.byType(EditableText).last,
+      );
+      expect(passwordField.autofillHints, contains(AutofillHints.newPassword));
+
+      await tester.enterText(
+        find.byType(UiTextField).first,
+        'designer@example.com',
+      );
+      await tester.enterText(find.byType(UiTextField).last, 'onlyletters');
+      await tester.tap(find.text('CREATE ACCOUNT').first);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Use at least 8 characters including letters and numbers or symbols.',
+        ),
+        findsOneWidget,
+      );
+      expect(auth.didSignUp, isFalse);
+
+      await tester.enterText(find.byType(UiTextField).last, 'password-123');
+      await tester.tap(find.text('CREATE ACCOUNT').first);
+      await tester.pumpAndSettle();
+
+      expect(auth.didSignUp, isTrue);
+      expect(
+        find.text('Account created. Check your email to confirm your account.'),
+        findsOneWidget,
+      );
+
+      final resendButton = find.byKey(
+        const ValueKey('auth-resend-confirmation'),
+      );
+      expect(resendButton, findsOneWidget);
+      await tester.ensureVisible(resendButton);
+      await tester.tap(resendButton);
+      await tester.pumpAndSettle();
+
+      expect(auth.resentEmail, 'designer@example.com');
+      expect(
+        find.text('A new confirmation email has been sent. Check your inbox.'),
+        findsOneWidget,
+      );
+    },
+  );
 }

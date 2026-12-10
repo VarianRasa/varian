@@ -290,7 +290,7 @@ class MoveNodeCommand extends EditorCommand {
   List<CanvasNode> execute(List<CanvasNode> currentNodes) {
     final targetIds = nodeIds.toSet();
     return currentNodes.map((n) {
-      if (targetIds.contains(n.id)) {
+      if (targetIds.contains(n.id) && !n.isPinnedFileCard) {
         return n.copyWith(x: n.x + dx, y: n.y + dy);
       }
       return n;
@@ -301,7 +301,7 @@ class MoveNodeCommand extends EditorCommand {
   List<CanvasNode> undo(List<CanvasNode> currentNodes) {
     final targetIds = nodeIds.toSet();
     return currentNodes.map((n) {
-      if (targetIds.contains(n.id)) {
+      if (targetIds.contains(n.id) && !n.isPinnedFileCard) {
         return n.copyWith(x: n.x - dx, y: n.y - dy);
       }
       return n;
@@ -640,5 +640,70 @@ class UngroupNodesCommand extends EditorCommand {
     final prevMap = {for (final n in childrenWithParent) n.id: n};
     final restoredList = currentNodes.map((n) => prevMap[n.id] ?? n).toList();
     return [...restoredList, groupNode];
+  }
+}
+
+class ClusterNodesCommand extends EditorCommand {
+  final List<CanvasNode> framesToCreate;
+  final Map<String, ({double x, double y, String? parentId})> originalPositions;
+  final Map<String, ({double x, double y, String? parentId})> targetPositions;
+
+  ClusterNodesCommand({
+    required List<CanvasNode> framesToCreate,
+    required Map<String, ({double x, double y, String? parentId})>
+    originalPositions,
+    required Map<String, ({double x, double y, String? parentId})>
+    targetPositions,
+  }) : framesToCreate = List<CanvasNode>.unmodifiable(framesToCreate),
+       originalPositions =
+           Map<String, ({double x, double y, String? parentId})>.unmodifiable(
+             originalPositions,
+           ),
+       targetPositions =
+           Map<String, ({double x, double y, String? parentId})>.unmodifiable(
+             targetPositions,
+           );
+
+  String get description =>
+      'Cluster ${targetPositions.length} nodes into ${framesToCreate.length} groups';
+
+  @override
+  String get name => description;
+
+  @override
+  List<CanvasNode> execute(List<CanvasNode> currentNodes) {
+    final existingIds = currentNodes.map((node) => node.id).toSet();
+    final updatedNodes = currentNodes
+        .map((node) {
+          final target = targetPositions[node.id];
+          if (target == null) return node;
+          return node.copyWith(
+            x: target.x,
+            y: target.y,
+            parentId: target.parentId,
+          );
+        })
+        .toList(growable: false);
+    return [
+      ...updatedNodes,
+      ...framesToCreate.where((frame) => existingIds.add(frame.id)),
+    ];
+  }
+
+  @override
+  List<CanvasNode> undo(List<CanvasNode> currentNodes) {
+    final createdFrameIds = framesToCreate.map((frame) => frame.id).toSet();
+    return currentNodes
+        .where((node) => !createdFrameIds.contains(node.id))
+        .map((node) {
+          final original = originalPositions[node.id];
+          if (original == null) return node;
+          return node.copyWith(
+            x: original.x,
+            y: original.y,
+            parentId: original.parentId,
+          );
+        })
+        .toList(growable: false);
   }
 }

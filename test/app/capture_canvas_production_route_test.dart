@@ -22,9 +22,11 @@ import 'package:varian/features/capture/data/capture_asset_store.dart';
 import 'package:varian/features/capture/data/capture_repository.dart';
 import 'package:varian/features/capture/domain/capture_canvas_handoff.dart';
 import 'package:varian/features/capture/domain/capture_item.dart';
+import 'package:varian/features/capture/presentation/capture_inbox_panel.dart';
 import 'package:varian/features/capture/state/capture_provider.dart';
 import 'package:go_router/go_router.dart';
 import 'package:varian/features/home/presentation/home_screen.dart';
+import 'package:varian/features/landing/presentation/landing_screen.dart';
 import 'package:varian/features/media/data/media_artifact_store_types.dart';
 import 'package:varian/features/model3d/data/model3d_artifact_store_types.dart';
 import 'package:varian/main.dart';
@@ -97,6 +99,16 @@ void main() {
         CaptureInput.text(captureText),
       );
       final router = GoRouter.of(tester.element(find.byType(CanvasScreen)));
+      router.go('/capture');
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/capture');
+      expect(find.text('Capture Inbox'), findsWidgets);
+      expect(find.byType(CaptureInboxPanel), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      router.go('/');
+      await tester.pumpAndSettle();
+      expect(find.byType(CanvasScreen), findsOneWidget);
       router.go(
         '/project/$projectId',
         extra: CaptureCanvasHandoff(
@@ -145,7 +157,10 @@ void main() {
       failNextDurableSnapshotWrite = true;
       router.go('/');
       await tester.pumpAndSettle();
+      // Leaving the project route is blocked while its durable save fails,
+      // so the editor stays mounted instead of reaching the landing.
       expect(find.byType(CanvasScreen), findsOneWidget);
+      expect(find.byType(LandingScreen), findsNothing);
       expect(find.byType(HomeScreen), findsNothing);
       expect(autosave.activeProjectId, projectId);
       expect(tester.takeException(), isNull);
@@ -153,11 +168,12 @@ void main() {
       router.go('/project/$projectId');
       await tester.pumpAndSettle();
       expect(find.byType(CanvasScreen), findsOneWidget);
-      router.go('/');
+      router.go('/studio');
       await tester.pumpAndSettle();
 
-      expect(find.byType(CanvasScreen), findsOneWidget);
+      expect(find.byType(LandingScreen), findsNothing);
       expect(find.byType(HomeScreen), findsNothing);
+      expect(find.byType(CanvasScreen), findsOneWidget);
       expect(
         tester.widget<CanvasScreen>(find.byType(CanvasScreen)).projectId,
         isNot(projectId),

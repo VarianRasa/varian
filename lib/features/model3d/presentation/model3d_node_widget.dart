@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -783,18 +784,21 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: Color(annotation.colorArgb).withValues(alpha: 0.94),
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 border: Border.all(color: widget.panelColor),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs,
+                  vertical: AppSpacing.xxs,
+                ),
                 child: Text(
                   annotation.text.isEmpty ? annotation.label : annotation.text,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: widget.textColor,
-                    fontSize: 10,
+                    fontSize: AppTypography.metadataSize,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -859,46 +863,46 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
                 children: [
                   row([
                     _buildModel3DControlButton(
-                      icon: Icons.rotate_left,
+                      icon: LucideIcons.rotateCcw,
                       tooltip: 'Orbit left',
                       onPressed: _rotateLeft,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.rotate_right,
+                      icon: LucideIcons.rotateCw,
                       tooltip: 'Orbit right',
                       onPressed: _rotateRight,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.keyboard_arrow_up,
+                      icon: LucideIcons.chevronUp,
                       tooltip: 'Orbit up',
                       onPressed: _rotateUp,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.keyboard_arrow_down,
+                      icon: LucideIcons.chevronDown,
                       tooltip: 'Orbit down',
                       onPressed: _rotateDown,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.center_focus_strong,
+                      icon: LucideIcons.crosshair,
                       tooltip: 'Reset 3D view',
                       onPressed: _resetView,
                     ),
                     _buildModel3DControlButton(
                       icon: _autoRotate
-                          ? Icons.sync
-                          : Icons.sync_disabled_outlined,
+                          ? LucideIcons.refreshCw
+                          : LucideIcons.cloud,
                       tooltip: _autoRotate
                           ? 'Disable auto-rotate'
                           : 'Enable auto-rotate',
                       onPressed: _toggleAutoRotate,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.bookmark_add_outlined,
+                      icon: LucideIcons.bookmark,
                       tooltip: 'Capture camera bookmark',
                       onPressed: _captureCameraBookmark,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.camera_alt_outlined,
+                      icon: LucideIcons.camera,
                       tooltip: 'Capture 3D snapshot',
                       onPressed: _captureSnapshot,
                     ),
@@ -906,32 +910,32 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
                   const SizedBox(height: AppSpacing.xxs),
                   row([
                     _buildModel3DControlButton(
-                      icon: Icons.zoom_out,
+                      icon: LucideIcons.zoomOut,
                       tooltip: 'Zoom out',
                       onPressed: _zoomOut,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.zoom_in,
+                      icon: LucideIcons.zoomIn,
                       tooltip: 'Zoom in',
                       onPressed: _zoomIn,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.arrow_back,
+                      icon: LucideIcons.chevronLeft,
                       tooltip: 'Pan left',
                       onPressed: _panLeft,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.arrow_forward,
+                      icon: LucideIcons.chevronRight,
                       tooltip: 'Pan right',
                       onPressed: _panRight,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.arrow_upward,
+                      icon: LucideIcons.arrowUp,
                       tooltip: 'Pan up',
                       onPressed: _panUp,
                     ),
                     _buildModel3DControlButton(
-                      icon: Icons.arrow_downward,
+                      icon: LucideIcons.arrowDown,
                       tooltip: 'Pan down',
                       onPressed: _panDown,
                     ),
@@ -1064,10 +1068,10 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
       decoration: BoxDecoration(
         color: transparent ? Colors.transparent : widget.panelColor,
         border: Border.all(color: widget.borderColor),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(AppRadius.panel),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(AppRadius.panel - AppBorder.thin),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -1105,7 +1109,7 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
                               ?.copyWith(
                                 color: widget.textColor,
                                 fontWeight: FontWeight.w700,
-                                letterSpacing: 0.7,
+                                letterSpacing: AppTypography.overlineTracking,
                               ),
                         ),
                       ),
@@ -1192,17 +1196,19 @@ class _Model3DDragHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       child: Row(
         children: [
-          Icon(Icons.view_in_ar_outlined, size: 14, color: textColor),
+          Icon(LucideIcons.package, size: 14, color: textColor),
           const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
           Expanded(
-            child: Text(
-              payload.displayName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: textColor,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
+            child: Tooltip(
+              message: payload.displayName,
+              child: Text(
+                payload.displayName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelMedium!.copyWith(
+                  color: textColor,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),
@@ -1315,7 +1321,12 @@ class Model3DFallbackCard extends StatelessWidget {
           : (details) => onSecondaryTap!(details.globalPosition),
       child: Container(
         color: panelColor,
-        padding: const EdgeInsets.fromLTRB(12, 34, 12, 10),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppControlSize.regular,
+          AppSpacing.lg,
+          AppSpacing.md,
+        ),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final compact =
@@ -1332,28 +1343,31 @@ class Model3DFallbackCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      Icons.view_in_ar_outlined,
+                      LucideIcons.package,
                       size: compact ? 30 : 42,
                       color: borderColor,
                     ),
                     SizedBox(height: compact ? AppSpacing.xs : AppSpacing.sm),
-                    Text(
-                      payload.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: compact ? 11 : 12,
-                        fontWeight: FontWeight.w600,
+                    Tooltip(
+                      message: payload.displayName,
+                      child: Text(
+                        payload.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelMedium!
+                            .copyWith(
+                              color: textColor,
+                              fontWeight: FontWeight.w600,
+                            ),
                       ),
                     ),
                     SizedBox(height: compact ? AppSpacing.xxs : AppSpacing.xs),
                     Text(
                       message,
-                      maxLines: compact ? 1 : 2,
                       textAlign: TextAlign.center,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: mutedColor, fontSize: 10),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall!.copyWith(color: mutedColor),
                     ),
                     if (error != null && onRetry != null) ...[
                       SizedBox(height: compact ? AppSpacing.xs : AppSpacing.sm),
@@ -1361,15 +1375,18 @@ class Model3DFallbackCard extends StatelessWidget {
                         variant: UiButtonVariant.ghost,
                         size: UiButtonSize.sm,
                         onPressed: onRetry,
-                        child: Text(
-                          'Retry preview',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelMedium!
-                              .copyWith(
-                                color: textColor,
-                                fontWeight: FontWeight.w600,
-                              ),
+                        child: Tooltip(
+                          message: 'Retry preview',
+                          child: Text(
+                            'Retry preview',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelMedium!
+                                .copyWith(
+                                  color: textColor,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
                         ),
                       ),
                     ],

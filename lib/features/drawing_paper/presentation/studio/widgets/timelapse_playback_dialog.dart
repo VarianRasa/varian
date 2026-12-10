@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/responsive.dart';
@@ -18,6 +19,8 @@ class TimelapsePlaybackDialog extends ConsumerStatefulWidget {
 
 class _TimelapsePlaybackDialogState
     extends ConsumerState<TimelapsePlaybackDialog> {
+  static const Duration _playbackFrameInterval = Duration(milliseconds: 120);
+
   int _currentFrame = 0;
   bool _isPlaying = false;
 
@@ -49,7 +52,7 @@ class _TimelapsePlaybackDialogState
               Row(
                 children: [
                   Icon(
-                    Icons.play_circle_outline,
+                    shadcn.LucideIcons.circlePlay,
                     color: tokens.accent,
                     size: 20,
                   ),
@@ -61,7 +64,7 @@ class _TimelapsePlaybackDialogState
                     ),
                   ),
                   UiIconButton(
-                    icon: Icons.close,
+                    icon: shadcn.LucideIcons.x,
                     tooltip: 'Close time-lapse playback',
                     size: UiButtonSize.sm,
                     onPressed: () => Navigator.pop(context),
@@ -79,7 +82,10 @@ class _TimelapsePlaybackDialogState
                         ? Text(
                             'Frame: $_currentFrame / $totalFrames\nAction: ${recorder.frames[_currentFrame.clamp(0, totalFrames - 1)].action}',
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: tokens.info, fontSize: 12),
+                            style: AppTypography.bodySmall(
+                              context,
+                              color: tokens.info,
+                            ),
                           )
                         : Text(
                             'No timelapse steps recorded yet.',
@@ -93,7 +99,9 @@ class _TimelapsePlaybackDialogState
               Row(
                 children: [
                   UiIconButton(
-                    icon: _isPlaying ? Icons.pause : Icons.play_arrow,
+                    icon: _isPlaying
+                        ? shadcn.LucideIcons.pause
+                        : shadcn.LucideIcons.play,
                     tooltip: _isPlaying ? 'Pause playback' : 'Play playback',
                     variant: UiButtonVariant.ghost,
                     onPressed: totalFrames > 0
@@ -104,7 +112,7 @@ class _TimelapsePlaybackDialogState
 
                             while (mounted && _isPlaying) {
                               await Future<void>.delayed(
-                                const Duration(milliseconds: 120),
+                                _playbackFrameInterval,
                               );
                               if (!mounted || !_isPlaying) break;
                               setState(() {
@@ -118,7 +126,7 @@ class _TimelapsePlaybackDialogState
                   Expanded(
                     child: UiSlider(
                       key: const ValueKey('timelapse-frame-slider'),
-                      label: 'Time-lapse frame',
+                      semanticsLabel: 'Time-lapse frame',
                       semanticValueFormatterCallback: (value) {
                         final frame = (value * (totalFrames - 1)).round() + 1;
                         return 'Frame $frame of $totalFrames';

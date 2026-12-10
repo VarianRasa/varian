@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note_template.dart';
@@ -117,9 +118,9 @@ void main() {
 
     await tester.tap(find.byTooltip('Create template'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), 'Meeting notes');
-    await tester.enterText(find.byType(TextField).at(1), '# {{title}}');
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.enterText(find.byType(UiTextField).at(0), 'Meeting notes');
+    await tester.enterText(find.byType(UiTextField).at(1), '# {{title}}');
+    await tester.tap(find.widgetWithText(UiButton, 'Save'));
     await tester.pumpAndSettle();
 
     expect(repository.templates.single.title, 'Meeting notes');
@@ -150,7 +151,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Delete Existing template'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.tap(find.widgetWithText(UiButton, 'Delete'));
     await tester.pumpAndSettle();
 
     expect(repository.templates, isEmpty);
@@ -172,9 +173,9 @@ void main() {
     expect(repository.requestedScopes, ['project-1']);
     await tester.tap(find.byTooltip('Create template'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), 'Shared agenda');
-    await tester.enterText(find.byType(TextField).at(1), 'Agenda');
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.enterText(find.byType(UiTextField).at(0), 'Shared agenda');
+    await tester.enterText(find.byType(UiTextField).at(1), 'Agenda');
+    await tester.tap(find.widgetWithText(UiButton, 'Save'));
     await tester.pumpAndSettle();
 
     expect(repository.templates.single.projectId, 'project-1');

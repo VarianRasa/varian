@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
@@ -124,6 +125,7 @@ void main() {
     addTearDown(authEvents.close);
     final container = ProviderContainer(
       overrides: [
+        notesLocalOnlyModeProvider.overrideWithValue(false),
         supabaseClientProvider.overrideWith((ref) => activeClient),
         authUserProvider.overrideWith((ref) => authEvents.stream),
       ],
@@ -573,6 +575,15 @@ void main() {
           if (request.url.queryParameters.containsKey('title')) {
             return _response([], request);
           }
+          if (request.url.queryParameters.containsKey('id')) {
+            final wanted = request.url.queryParameters['id']!.substring(3);
+            final all = renamed
+                ? [...updatedRows, initialRows.last]
+                : initialRows;
+            final match = all.where((row) => row['id'] == wanted).toList();
+            if (match.isEmpty) return _zeroRows(request);
+            return _response(match.single, request);
+          }
           return _response(
             renamed ? [...updatedRows, initialRows.last] : initialRows,
             request,
@@ -581,10 +592,8 @@ void main() {
       );
       addTearDown(client.dispose);
       await _authenticate(client, ownerId);
-      final notifier = WorkspaceNotesNotifier(
-        client,
-        WorkspaceNoteRepository(client),
-      );
+      final repository = WorkspaceNoteRepository(client);
+      final notifier = WorkspaceNotesNotifier(client, repository);
       addTearDown(notifier.dispose);
       await notifier.load();
 
@@ -600,7 +609,13 @@ void main() {
         otherId,
       ]);
       expect(notifier.state.notes.first.title, 'Renamed');
-      expect(notifier.state.notes[1].markdownContent, '[[Renamed]]');
+      // The refreshed list is a summary projection: bodies are fetched on
+      // open, so the renamed body is asserted via a full `get`.
+      final reopened = await repository.get(
+        sourceId,
+        expectedAccountId: ownerId,
+      );
+      expect(reopened.markdownContent, '[[Renamed]]');
       expect(notifier.state.renamingNoteIds, isEmpty);
       expect(
         requests.where(
@@ -675,6 +690,13 @@ void main() {
         if (request.url.queryParameters.containsKey('title')) {
           return _response([], request);
         }
+        if (request.url.queryParameters.containsKey('id')) {
+          final wanted = request.url.queryParameters['id']!.substring(3);
+          final all = renamed ? updatedRows : initialRows;
+          final match = all.where((row) => row['id'] == wanted).toList();
+          if (match.isEmpty) return _zeroRows(request);
+          return _response(match.single, request);
+        }
         listReads++;
         if (listReads == 3) {
           staleListStarted.complete();
@@ -685,10 +707,8 @@ void main() {
     );
     addTearDown(client.dispose);
     await _authenticate(client, ownerId);
-    final notifier = WorkspaceNotesNotifier(
-      client,
-      WorkspaceNoteRepository(client),
-    );
+    final repository = WorkspaceNoteRepository(client);
+    final notifier = WorkspaceNotesNotifier(client, repository);
     addTearDown(notifier.dispose);
     await notifier.load();
 
@@ -724,7 +744,9 @@ void main() {
 
     expect(result, isA<WorkspaceNoteRenameSuccess>());
     expect(notifier.state.notes.first.title, 'Renamed');
-    expect(notifier.state.notes.last.markdownContent, '[[Renamed]]');
+    // Summary projection: assert the renamed body via a full fetch.
+    final reopened = await repository.get(sourceId, expectedAccountId: ownerId);
+    expect(reopened.markdownContent, '[[Renamed]]');
   });
 
   test(
@@ -816,6 +838,12 @@ void main() {
         requests.add(request);
         if (request.url.queryParameters.containsKey('title')) {
           return _response([], request);
+        }
+        if (request.url.queryParameters.containsKey('id')) {
+          final wanted = request.url.queryParameters['id']!.substring(3);
+          final match = rows.where((row) => row['id'] == wanted).toList();
+          if (match.isEmpty) return _zeroRows(request);
+          return _response(match.single, request);
         }
         return _response(rows, request);
       }),
@@ -1003,6 +1031,7 @@ void main() {
       addTearDown(authEvents.close);
       final container = ProviderContainer(
         overrides: [
+          notesLocalOnlyModeProvider.overrideWithValue(false),
           supabaseClientProvider.overrideWith((ref) => client),
           authUserProvider.overrideWith((ref) => authEvents.stream),
         ],

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -163,7 +164,7 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
     return UiPageScaffold(
       title: Text(copy.authJoinTitle),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: shadcn.LucideIcons.chevronLeft,
         tooltip: copy.close,
         onPressed: () => Navigator.of(context).maybePop(),
       ),
@@ -173,88 +174,94 @@ class _JoinRoomScreenState extends ConsumerState<JoinRoomScreen> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 460),
-              child: UiSurface(
-                padding: EdgeInsets.all(
-                  AppResponsive.isCompact(context)
-                      ? AppSpacing.page
-                      : AppSpacing.xl,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Icon(
-                      Icons.meeting_room_outlined,
-                      size: 48,
-                      color: tokens.accent,
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    Text(
-                      copy.authJoinWorkspace,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineSmall!
-                          .copyWith(
-                            color: tokens.text,
-                            fontWeight: FontWeight.w700,
+              child: AppStaggeredEntrance(
+                child: UiSurface(
+                  padding: EdgeInsets.all(
+                    AppResponsive.isCompact(context)
+                        ? AppSpacing.page
+                        : AppSpacing.xl,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: tokens.panel,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
                           ),
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      copy.authJoinDescription,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
-                    ),
-                    const SizedBox(height: AppSpacing.xl),
-                    UiTextField(
-                      controller: _roomCodeController,
-                      label: copy.authRoomId,
-                      hint: copy.authRoomHint,
-                      keyboardType: TextInputType.number,
-                      textInputAction: TextInputAction.done,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(6),
-                      ],
-                      textAlign: TextAlign.center,
-                      onSubmitted: (_) => _joinRoom(),
-                      enabled: !_joining,
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    UiTextField(
-                      controller: _displayNameController,
-                      label: copy.authDisplayName,
-                      hint: copy.authDisplayNameHint,
-                      description: copy.authDisplayNameDescription,
-                      enabled: !_joining,
-                      textInputAction: TextInputAction.done,
-                      inputFormatters: [LengthLimitingTextInputFormatter(32)],
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    if (user == null)
-                      Text(
-                        copy.authLoginRequired,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                          color: tokens.textMuted,
+                          alignment: Alignment.center,
+                          child: Icon(
+                            shadcn.LucideIcons.users,
+                            size: 22,
+                            color: tokens.text,
+                          ),
                         ),
                       ),
-                    const SizedBox(height: AppSpacing.md),
-                    UiButton(
-                      onPressed: _joining ? null : _joinRoom,
-                      mainAxisSize: MainAxisSize.max,
-                      prefix: _joining
-                          ? const UiProgressIndicator(
-                              semanticsLabel: 'Joining room',
-                              size: 16,
-                            )
-                          : const Icon(Icons.login_outlined),
-                      child: Text(
-                        user == null ? copy.authLoginToJoin : copy.authJoinRoom,
+                      const SizedBox(height: AppSpacing.md),
+                      AppPageHeader(
+                        title: copy.authJoinWorkspace,
+                        subtitle: copy.authJoinDescription,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: AppSpacing.xl),
+                      UiTextField(
+                        controller: _roomCodeController,
+                        label: copy.authRoomId,
+                        hint: copy.authRoomHint,
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.done,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(6),
+                        ],
+                        textAlign: TextAlign.center,
+                        onSubmitted: (_) => _joinRoom(),
+                        enabled: !_joining,
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      UiTextField(
+                        controller: _displayNameController,
+                        label: copy.authDisplayName,
+                        hint: copy.authDisplayNameHint,
+                        description: copy.authDisplayNameDescription,
+                        enabled: !_joining,
+                        textInputAction: TextInputAction.done,
+                        inputFormatters: [LengthLimitingTextInputFormatter(32)],
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      if (user == null)
+                        Text(
+                          copy.authLoginRequired,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.labelSmall!
+                              .copyWith(color: tokens.textMuted),
+                        ),
+                      const SizedBox(height: AppSpacing.md),
+                      UiButton(
+                        onPressed: _joining ? null : _joinRoom,
+                        mainAxisSize: MainAxisSize.max,
+                        prefix: _joining
+                            ? const UiProgressIndicator(
+                                semanticsLabel: 'Joining room',
+                                size: 16,
+                              )
+                            : const Icon(shadcn.LucideIcons.logIn),
+                        child: Text(
+                          user == null
+                              ? copy.authLoginToJoin
+                              : copy.authJoinRoom,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

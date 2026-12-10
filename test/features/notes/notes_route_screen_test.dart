@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
@@ -51,6 +53,7 @@ class _NotesNotifier extends WorkspaceNotesNotifier {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
 
   final note = WorkspaceNote(
     id: 'note-1',
@@ -67,6 +70,7 @@ void main() {
     WorkspaceNote? routeNote,
     Stream<User?>? authStream,
     Stream<User?> Function()? authStreamFactory,
+    OpenDocumentTab? initialTab,
     bool settle = true,
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -98,6 +102,9 @@ void main() {
         ),
       ],
     );
+    if (initialTab != null) {
+      container.read(activeDocumentTabProvider.notifier).state = initialTab;
+    }
     final router = GoRouter(
       initialLocation: '/notes/note-1',
       routes: [
@@ -120,7 +127,9 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: testApp(MaterialApp.router(routerConfig: router)),
+        child: testApp(
+          MaterialApp.router(theme: AppTheme.darkTheme, routerConfig: router),
+        ),
       ),
     );
     if (settle) await tester.pumpAndSettle();
@@ -154,7 +163,30 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
-    expect(find.text('Private content'), findsNWidgets(2));
+    expect(find.text('Private content'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pending Notes route blocks CLI and restores prior canvas tab', (
+    tester,
+  ) async {
+    final authController = StreamController<User?>();
+    addTearDown(authController.close);
+    const canvasTab = OpenDocumentTab(documentId: 'canvas-1', name: 'Canvas');
+    final result = await pumpRoute(
+      tester,
+      authStream: authController.stream,
+      initialTab: canvasTab,
+      settle: false,
+    );
+    await tester.pump();
+
+    expect(result.container.read(activeDocumentTabProvider)?.isNote, isTrue);
+
+    result.router.go('/');
+    await tester.pumpAndSettle();
+
+    expect(result.container.read(activeDocumentTabProvider), canvasTab);
     expect(tester.takeException(), isNull);
   });
 
@@ -197,7 +229,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
     expect(result.notes.openCalls, greaterThan(callsBeforeReload));
-    expect(find.text('Private content'), findsNWidgets(2));
+    expect(find.text('Private content'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -222,7 +254,7 @@ void main() {
     expect(find.text('Private Note'), findsOneWidget);
     expect(find.byTooltip('Back to Canvas'), findsOneWidget);
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
-    expect(find.text('Private content'), findsNWidgets(2));
+    expect(find.text('Private content'), findsOneWidget);
     expect(find.text('Workspace'), findsNothing);
     expect(find.byKey(const ValueKey('canvas-undo')), findsNothing);
     expect(result.notes.openCalls, 2);
@@ -255,8 +287,8 @@ void main() {
     final result = await pumpRoute(tester, routeNote: sharedNote);
 
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
-    expect(find.text('Shared project title'), findsOneWidget);
-    expect(find.text('Shared project content'), findsNWidgets(2));
+    expect(find.text('Shared project title'), findsNWidgets(2));
+    expect(find.text('Shared project content'), findsOneWidget);
     expect(
       result.container.read(activeDocumentTabProvider)?.ownerAccountId,
       'account-1',

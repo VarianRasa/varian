@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 import '../../../../app/responsive.dart';
@@ -48,20 +49,11 @@ class VectorPathToolsDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Vector path tools',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close vector path tools',
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'Vector path tools',
+                icon: LucideIcons.chartBar,
+                closeTooltip: 'Close vector path tools',
+                onClose: () => Navigator.of(dialogContext).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
               Flexible(
@@ -71,14 +63,14 @@ class VectorPathToolsDialog extends StatelessWidget {
                     _actionTile(
                       context,
                       VectorPathToolAction.insertAnchor,
-                      Icons.add_circle_outline,
+                      LucideIcons.circlePlus,
                       'Insert midpoint anchor',
                       'Split the first segment without changing its visible curve.',
                     ),
                     _actionTile(
                       context,
                       VectorPathToolAction.removeAnchor,
-                      Icons.remove_circle_outline,
+                      LucideIcons.circleMinus,
                       'Remove last anchor',
                       'Remove the last safe anchor from this contour.',
                       enabled: canRemove,
@@ -86,7 +78,7 @@ class VectorPathToolsDialog extends StatelessWidget {
                     _actionTile(
                       context,
                       VectorPathToolAction.splitContour,
-                      Icons.call_split_outlined,
+                      LucideIcons.gitBranch,
                       'Split contour',
                       'Split the active contour into two editable open contours.',
                       enabled: canSplit,
@@ -94,7 +86,7 @@ class VectorPathToolsDialog extends StatelessWidget {
                     _actionTile(
                       context,
                       VectorPathToolAction.joinContours,
-                      Icons.call_merge_outlined,
+                      LucideIcons.gitMerge,
                       'Join first two contours',
                       'Join two contours into one editable path.',
                       enabled: canJoin,
@@ -115,28 +107,28 @@ class VectorPathToolsDialog extends StatelessWidget {
                       _actionTile(
                         context,
                         VectorPathToolAction.booleanUnion,
-                        Icons.merge_type,
+                        LucideIcons.gitMerge,
                         'Union',
                         'Combine the selected vector areas.',
                       ),
                       _actionTile(
                         context,
                         VectorPathToolAction.booleanIntersect,
-                        Icons.interests_outlined,
+                        LucideIcons.grip,
                         'Intersect',
                         'Keep only the overlapping area.',
                       ),
                       _actionTile(
                         context,
                         VectorPathToolAction.booleanDifference,
-                        Icons.content_cut_outlined,
+                        LucideIcons.scissors,
                         'Subtract',
                         'Subtract the other vector from this one.',
                       ),
                       _actionTile(
                         context,
                         VectorPathToolAction.booleanXor,
-                        Icons.join_full_outlined,
+                        LucideIcons.inbox,
                         'Exclude overlap',
                         'Keep non-overlapping areas from both vectors.',
                       ),
@@ -184,14 +176,24 @@ class VectorPathToolsDialog extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-              Text(
-                subtitle,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+              Tooltip(
+                message: title,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Tooltip(
+                message: subtitle,
+                child: Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+                ),
               ),
             ],
           ),

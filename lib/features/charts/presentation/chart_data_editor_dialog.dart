@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -381,7 +382,14 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
     final tokens = context.appTokens;
     final width = AppResponsive.dialogWidth(context, preferred: 1100);
     final height = AppResponsive.dialogHeight(context, preferred: 760);
+    final isDocked = UiDockedPanelScope.isDockedOf(context);
 
+    // Inner SizedBox height must fit inside UiDialog constraints minus
+    // UiDialog's own 8px padding (AppSpacing.md on all sides in
+    // ui_primitives). Using the full dialogHeight here overflowed the
+    // surface by 16px at compact heights, pushing the footer save
+    // button 11px past the dialog bottom.
+    final innerHeight = (height - AppSpacing.md * 2).clamp(0.0, height);
     return UiDialog(
       semanticsLabel: 'Edit chart data',
       constraints: AppResponsive.dialogConstraints(
@@ -391,10 +399,12 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
       ),
       builder: (context, style) => SizedBox(
         width: width,
-        height: height,
+        height: innerHeight,
         child: UiSurface(
           padding: EdgeInsets.zero,
-          color: tokens.panel,
+          color: isDocked ? Colors.transparent : tokens.panel,
+          bordered: !isDocked,
+          borderRadius: isDocked ? BorderRadius.zero : null,
           child: Column(
             children: [
               _buildHeader(tokens, style),
@@ -415,7 +425,7 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
       style: style.titleTextStyle.copyWith(color: tokens.text),
     );
     final closeButton = UiIconButton(
-      icon: Icons.close,
+      icon: LucideIcons.x,
       tooltip: 'Close chart data editor',
       onPressed: () => Navigator.of(context).pop(),
     );
@@ -425,11 +435,7 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Icons.table_chart_outlined,
-                    color: tokens.accent,
-                    size: 20,
-                  ),
+                  Icon(LucideIcons.table, color: tokens.accent, size: 20),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(child: title),
                 ],
@@ -439,7 +445,7 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
           )
         : Row(
             children: [
-              Icon(Icons.table_chart_outlined, color: tokens.accent, size: 20),
+              Icon(LucideIcons.table, color: tokens.accent, size: 20),
               const SizedBox(width: AppSpacing.sm),
               Expanded(child: title),
               closeButton,
@@ -484,21 +490,21 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
     final addRow = UiButton(
       key: const ValueKey('chart-data-add-row'),
       variant: UiButtonVariant.outline,
-      prefix: const Icon(Icons.add, size: 14),
+      prefix: const Icon(LucideIcons.plus, size: 14),
       onPressed: widget.readOnly ? null : _addRow,
       child: const Text('Add Row'),
     );
     final removeRow = UiButton(
       key: const ValueKey('chart-data-remove-row'),
       variant: UiButtonVariant.outline,
-      prefix: const Icon(Icons.remove, size: 14),
+      prefix: const Icon(LucideIcons.minus, size: 14),
       onPressed: widget.readOnly || _rowCount <= 1 ? null : _removeRow,
       child: const Text('Remove Row'),
     );
     final addSeries = UiButton(
       key: const ValueKey('chart-data-add-series'),
       variant: UiButtonVariant.outline,
-      prefix: const Icon(Icons.add, size: 14),
+      prefix: const Icon(LucideIcons.plus, size: 14),
       onPressed: widget.readOnly || _draft.series.length >= 12
           ? null
           : _addSeries,
@@ -545,19 +551,19 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
           UiButton(
             key: const ValueKey('chart-data-paste-clipboard'),
             variant: UiButtonVariant.outline,
-            prefix: const Icon(Icons.content_paste, size: 14),
+            prefix: const Icon(LucideIcons.clipboard, size: 14),
             onPressed: widget.readOnly ? null : _pasteFromClipboard,
             child: const Text('Paste Clipboard'),
           ),
           UiButton(
             key: const ValueKey('chart-data-apply-paste'),
-            prefix: const Icon(Icons.table_rows_outlined, size: 14),
+            prefix: const Icon(LucideIcons.table, size: 14),
             onPressed: widget.readOnly ? null : _applyPastedData,
             child: const Text('Apply Data'),
           ),
           UiButton(
             key: const ValueKey('chart-data-apply-json'),
-            prefix: const Icon(Icons.data_object, size: 14),
+            prefix: const Icon(LucideIcons.code, size: 14),
             onPressed: widget.readOnly ? null : _applyJsonData,
             child: const Text('Apply JSON'),
           ),
@@ -625,7 +631,7 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
               ),
               if (_draft.series.length > 1)
                 UiIconButton(
-                  icon: Icons.close,
+                  icon: LucideIcons.x,
                   tooltip: 'Remove series ${index + 1}',
                   size: UiButtonSize.sm,
                   onPressed: widget.readOnly
@@ -672,7 +678,7 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
 
   Widget _headerCell(AppTokens tokens, String label, double width) => Container(
     width: width,
-    height: 42,
+    height: AppControlSize.input + AppSpacing.xxs * 2,
     alignment: Alignment.centerLeft,
     padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
     color: tokens.panelElevated,
@@ -680,7 +686,6 @@ class _ChartDataEditorDialogState extends State<ChartDataEditorDialog> {
       label,
       style: Theme.of(context).textTheme.labelSmall!.copyWith(
         color: tokens.textMuted,
-        fontSize: 10,
         fontWeight: FontWeight.w700,
       ),
     ),
@@ -799,7 +804,10 @@ class _ChartCellFieldState extends State<_ChartCellField> {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(3),
+    padding: const EdgeInsets.symmetric(
+      horizontal: AppSpacing.xxs,
+      vertical: AppSpacing.xxs,
+    ),
     child: Semantics(
       container: true,
       label: widget.semanticsLabel,

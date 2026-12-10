@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:varian/app/theme.dart';
 
 import '../../../../domain/models/collaboration.dart';
 import '../../../../domain/models/node.dart';
@@ -28,7 +29,7 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animationController = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 160),
+    duration: AppMotion.standard,
   );
   bool _reduceMotion = false;
   List<RemoteCursor> _previous = const [];
@@ -37,6 +38,10 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _animationController.duration = AppMotion.durationFor(
+      context,
+      AppMotion.standard,
+    );
     _current = ref.read(
       collaborationRemoteCursorsProvider(widget.projectionScope),
     );
@@ -55,7 +60,9 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
       _current = cursors;
       return;
     }
-    final progress = Curves.easeOut.transform(_animationController.value);
+    final progress = AppMotion.smoothCurve.transform(
+      _animationController.value,
+    );
     _previous = _current
         .map((cursor) => _interpolate(cursor, progress, _previous))
         .toList(growable: false);
@@ -117,7 +124,9 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
       child: AnimatedBuilder(
         animation: _animationController,
         builder: (context, _) {
-          final progress = Curves.easeOut.transform(_animationController.value);
+          final progress = AppMotion.smoothCurve.transform(
+            _animationController.value,
+          );
           final visible = _current
               .map((cursor) => _interpolate(cursor, progress, _previous))
               .toList(growable: false);

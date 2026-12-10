@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import '../../../../app/theme.dart';
 import '../../../../app/widgets/ui_primitives.dart';
@@ -42,7 +43,7 @@ class MeetingParticipantsPanel extends StatelessWidget {
             Expanded(
               child: participants.isEmpty
                   ? const UiEmptyState(
-                      icon: Icons.groups_outlined,
+                      icon: LucideIcons.users,
                       title: 'No participants yet',
                       message: 'Other meeting participants will appear here.',
                     )
@@ -110,7 +111,7 @@ class MeetingParticipantsPanel extends StatelessWidget {
           ),
           if (canRemove)
             UiIconButton(
-              icon: Icons.person_remove_outlined,
+              icon: LucideIcons.userMinus,
               tooltip: 'Remove participant',
               size: UiButtonSize.xs,
               onPressed: () => onRemoveParticipant!(participant.identity),

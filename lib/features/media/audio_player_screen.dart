@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -173,13 +174,12 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
     return UiPageScaffold(
       title: Text(
         'AUDIO PLAYER',
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.2,
-        ),
+        style: Theme.of(
+          context,
+        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
       ),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         tooltip: 'Back',
         onPressed: () => Navigator.of(context).maybePop(),
       ),
@@ -195,7 +195,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.error_outline, color: tokens.danger),
+                          Icon(LucideIcons.circleAlert, color: tokens.danger),
                           const SizedBox(height: AppSpacing.sm),
                           Text(
                             _error!,
@@ -209,7 +209,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
                               setState(() => _error = null);
                               _init();
                             },
-                            prefix: const Icon(Icons.refresh),
+                            prefix: const Icon(LucideIcons.refreshCw),
                             child: const Text('Retry'),
                           ),
                         ],
@@ -222,7 +222,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.audiotrack, size: 64, color: tokens.accent),
+                      Icon(LucideIcons.music, size: 64, color: tokens.accent),
                       const SizedBox(height: AppSpacing.lg),
                       Text(
                         widget.title,
@@ -250,6 +250,8 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
                               markers: widget.timeline!.markers,
                               sourceDurationMs:
                                   widget.timeline!.sourceDurationMs,
+                              waveformColor: tokens.accent,
+                              markerColor: tokens.warning,
                             ),
                           ),
                         ),
@@ -261,8 +263,8 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
                           final playing = snapshot.data?.playing ?? false;
                           return UiIconButton(
                             icon: playing
-                                ? Icons.pause_circle_filled
-                                : Icons.play_circle_filled,
+                                ? LucideIcons.circlePause
+                                : LucideIcons.circlePlay,
                             tooltip: playing ? 'Pause audio' : 'Play audio',
                             size: UiButtonSize.lg,
                             onPressed: () {
@@ -340,7 +342,9 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
                         runSpacing: AppSpacing.sm,
                         children: [
                           UiIconButton(
-                            icon: _muted ? Icons.volume_off : Icons.volume_up,
+                            icon: _muted
+                                ? LucideIcons.volumeX
+                                : LucideIcons.volume2,
                             tooltip: _muted ? 'Unmute audio' : 'Mute audio',
                             onPressed: () {
                               setState(() => _muted = !_muted);
@@ -403,20 +407,24 @@ class _AudioPlayerWaveformPainter extends CustomPainter {
   final List<double> samples;
   final List<MediaMarker> markers;
   final int sourceDurationMs;
+  final Color waveformColor;
+  final Color markerColor;
 
   const _AudioPlayerWaveformPainter({
     required this.samples,
     required this.markers,
     required this.sourceDurationMs,
+    required this.waveformColor,
+    required this.markerColor,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final bars = Paint()
-      ..color = const Color(0xFF60A5FA)
+      ..color = waveformColor
       ..strokeWidth = 2;
     final markerPaint = Paint()
-      ..color = const Color(0xFFF59E0B)
+      ..color = markerColor
       ..strokeWidth = 1.5;
     if (samples.isEmpty) return;
     final step = size.width / samples.length;
@@ -441,5 +449,7 @@ class _AudioPlayerWaveformPainter extends CustomPainter {
   bool shouldRepaint(covariant _AudioPlayerWaveformPainter oldDelegate) =>
       oldDelegate.samples != samples ||
       oldDelegate.markers != markers ||
-      oldDelegate.sourceDurationMs != sourceDurationMs;
+      oldDelegate.sourceDurationMs != sourceDurationMs ||
+      oldDelegate.waveformColor != waveformColor ||
+      oldDelegate.markerColor != markerColor;
 }

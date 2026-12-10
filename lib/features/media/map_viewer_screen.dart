@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -78,12 +79,9 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
   }) {
     setState(() {
       _center = point;
-      _payload = MapPayload(
-        locationTitle: _payload.locationTitle,
-        address: _payload.address,
+      _payload = _payload.copyWith(
         latitude: point.latitude,
         longitude: point.longitude,
-        zoomLevel: _payload.zoomLevel,
       );
       _latitudeController.text = point.latitude.toStringAsFixed(6);
       _longitudeController.text = point.longitude.toStringAsFixed(6);
@@ -104,13 +102,7 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
       if (!mounted || result == null) return;
       setState(() {
         _addressController.text = result.displayName;
-        _payload = MapPayload(
-          locationTitle: _payload.locationTitle,
-          address: result.displayName,
-          latitude: _payload.latitude,
-          longitude: _payload.longitude,
-          zoomLevel: _payload.zoomLevel,
-        );
+        _payload = _payload.copyWith(address: result.displayName);
         _error = null;
       });
     } on MapLocationServiceException catch (error) {
@@ -134,15 +126,28 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
   }
 
   void _selectResult(MapLocationResult result) {
+    final shortTitle = result.displayName.split(',').first.trim();
+    final nextTitle =
+        (_payload.locationTitle.trim().isEmpty ||
+            _payload.locationTitle == 'Location Pin' ||
+            _payload.locationTitle == 'Design Headquarters')
+        ? shortTitle
+        : _payload.locationTitle;
     _addressController.text = result.displayName;
-    _updatePoint(LatLng(result.latitude, result.longitude), reverse: false);
+    if (nextTitle != _titleController.text) {
+      _titleController.text = nextTitle;
+    }
+    _updatePoint(
+      LatLng(result.latitude, result.longitude),
+      reverse: false,
+      recenter: true,
+    );
     setState(() {
-      _payload = MapPayload(
-        locationTitle: _payload.locationTitle,
+      _payload = _payload.copyWith(
+        locationTitle: nextTitle,
         address: result.displayName,
         latitude: result.latitude,
         longitude: result.longitude,
-        zoomLevel: _payload.zoomLevel,
       );
       _results = const [];
     });
@@ -188,28 +193,14 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
     final titleField = UiTextField(
       controller: _titleController,
       label: 'Location Title',
-      onChanged: (value) => setState(
-        () => _payload = MapPayload(
-          locationTitle: value,
-          address: _payload.address,
-          latitude: _payload.latitude,
-          longitude: _payload.longitude,
-          zoomLevel: _payload.zoomLevel,
-        ),
-      ),
+      onChanged: (value) =>
+          setState(() => _payload = _payload.copyWith(locationTitle: value)),
     );
     final addressField = UiTextField(
       controller: _addressController,
       label: 'Address',
-      onChanged: (value) => setState(
-        () => _payload = MapPayload(
-          locationTitle: _payload.locationTitle,
-          address: value,
-          latitude: _payload.latitude,
-          longitude: _payload.longitude,
-          zoomLevel: _payload.zoomLevel,
-        ),
-      ),
+      onChanged: (value) =>
+          setState(() => _payload = _payload.copyWith(address: value)),
     );
     final map = FlutterMap(
       mapController: _mapController,
@@ -222,21 +213,13 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
         onPositionChanged: (position, _) {
           final zoom = position.zoom;
           if (MapPayload.isValidZoom(zoom) && zoom != _payload.zoomLevel) {
-            setState(
-              () => _payload = MapPayload(
-                locationTitle: _payload.locationTitle,
-                address: _payload.address,
-                latitude: _payload.latitude,
-                longitude: _payload.longitude,
-                zoomLevel: zoom,
-              ),
-            );
+            setState(() => _payload = _payload.copyWith(zoomLevel: zoom));
           }
         },
       ),
       children: [
         TileLayer(
-          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          urlTemplate: MapLocationService.tileUrlForStyle(_payload.mapStyle),
           userAgentPackageName: 'com.example.varian',
         ),
         MarkerLayer(
@@ -245,7 +228,11 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
               point: _center,
               width: 40,
               height: 40,
-              child: Icon(Icons.location_on, color: tokens.danger, size: 40),
+              child: Icon(
+                LucideIcons.navigation,
+                color: tokens.danger,
+                size: 40,
+              ),
             ),
           ],
         ),
@@ -281,26 +268,51 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
               Expanded(
                 child: UiTextField(
                   controller: _searchController,
-                  label: 'Search address',
+                  label: 'Search place or Google Maps URL',
                   onSubmitted: (_) => _search(),
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
               UiIconButton(
-                icon: Icons.search,
+                icon: LucideIcons.search,
                 tooltip: 'Search address',
                 onPressed: _isSearching ? null : _search,
               ),
             ],
           ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: UiButton(
-              onPressed: _toggleManualCoordinates,
-              variant: UiButtonVariant.outline,
-              selected: _editingCoordinates,
-              prefix: const Icon(Icons.edit_location_alt_outlined),
-              child: const Text('Set coordinates manually'),
+          const SizedBox(height: AppSpacing.xs),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                UiButton(
+                  onPressed: _toggleManualCoordinates,
+                  size: UiButtonSize.sm,
+                  variant: UiButtonVariant.outline,
+                  selected: _editingCoordinates,
+                  prefix: const Icon(LucideIcons.option, size: 14),
+                  child: const Text('Coordinates'),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                for (final entry in const [
+                  ('street', 'Street'),
+                  ('satellite', 'Satellite'),
+                  ('terrain', 'Terrain'),
+                ]) ...[
+                  UiButton(
+                    size: UiButtonSize.sm,
+                    variant: _payload.mapStyle == entry.$1
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.outline,
+                    selected: _payload.mapStyle == entry.$1,
+                    onPressed: () => setState(
+                      () => _payload = _payload.copyWith(mapStyle: entry.$1),
+                    ),
+                    child: Text(entry.$2),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                ],
+              ],
             ),
           ),
           if (_editingCoordinates) ...[
@@ -344,7 +356,7 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
               alignment: Alignment.centerLeft,
               child: UiButton(
                 onPressed: _applyManualCoordinates,
-                prefix: const Icon(Icons.my_location_outlined),
+                prefix: const Icon(LucideIcons.navigation),
                 child: const Text('Update map location'),
               ),
             ),
@@ -374,10 +386,13 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
                     mainAxisSize: MainAxisSize.max,
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: Text(
-                        result.displayName,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      child: Tooltip(
+                        message: result.displayName,
+                        child: Text(
+                          result.displayName,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   );
@@ -416,20 +431,19 @@ class _MapViewerScreenState extends State<MapViewerScreen> {
     return UiPageScaffold(
       title: Text(
         'MAP LOCATION',
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.2,
-        ),
+        style: Theme.of(
+          context,
+        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
       ),
       leading: UiIconButton(
-        icon: Icons.arrow_back,
+        icon: LucideIcons.chevronLeft,
         onPressed: () => Navigator.of(context).maybePop(),
         tooltip: 'Back',
       ),
       actions: [
         UiButton(
           onPressed: _saveAndExit,
-          prefix: const Icon(Icons.check, size: 16),
+          prefix: const Icon(LucideIcons.check, size: 16),
           child: const Text('SAVE'),
         ),
       ],

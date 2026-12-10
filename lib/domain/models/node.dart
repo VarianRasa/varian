@@ -54,6 +54,11 @@ class CanvasNode {
 
   Rect get bounds => Rect.fromLTWH(x, y, width, height);
 
+  bool get isPinnedFileCard =>
+      type == NodeType.fileCard &&
+      payload is FilePayload &&
+      (payload as FilePayload).isPinned;
+
   CanvasNode copyWith({
     String? id,
     NodeType? type,

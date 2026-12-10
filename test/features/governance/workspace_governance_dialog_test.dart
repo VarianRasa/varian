@@ -34,10 +34,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-    expect(dialog.constraints!.maxWidth, 296);
-    expect(dialog.constraints!.maxHeight, 456);
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
+    expect(dialog.constraints!.maxWidth, 304);
+    expect(dialog.constraints!.maxHeight, 464);
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));

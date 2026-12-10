@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -146,30 +147,23 @@ class _CollaborationProfileDialogState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.account_circle_outlined, color: tokens.accent),
-                      const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
                       Expanded(
-                        child: Text(
-                          'COLLABORATION PROFILE',
-                          style: style.titleTextStyle,
+                        child: AppPageHeader(
+                          title: 'COLLABORATION PROFILE',
+                          subtitle:
+                              'Nama ini terlihat oleh member lain di room. Jika tidak diubah, nama generated akan tetap sama saat login kembali.',
                         ),
                       ),
                       UiIconButton(
-                        icon: Icons.close,
+                        icon: LucideIcons.x,
                         tooltip: 'Close profile',
                         onPressed: _saving
                             ? null
                             : () => Navigator.pop(context),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  Text(
-                    'Nama ini terlihat oleh member lain di room. Jika tidak diubah, nama generated akan tetap sama saat login kembali.',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
                   ),
                   const SizedBox(height: AppSpacing.lg),
                   UiTextField(
@@ -198,7 +192,7 @@ class _CollaborationProfileDialogState
                     child: UiButton(
                       onPressed: _saving ? null : _useGeneratedName,
                       variant: UiButtonVariant.ghost,
-                      prefix: const Icon(Icons.auto_awesome_outlined),
+                      prefix: const Icon(LucideIcons.sparkles),
                       child: const Text('Use generated name'),
                     ),
                   ),
@@ -222,7 +216,7 @@ class _CollaborationProfileDialogState
                                 semanticsLabel: 'Saving profile',
                                 size: 16,
                               )
-                            : const Icon(Icons.save_outlined),
+                            : const Icon(LucideIcons.save),
                         child: const Text('Save'),
                       ),
                     ],

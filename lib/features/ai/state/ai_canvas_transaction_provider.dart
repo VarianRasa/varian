@@ -70,9 +70,10 @@ class AICanvasTransactionNotifier
   Future<AICanvasTransactionEntry?> previewAction(
     AICanvasAction action, {
     String? transactionId,
+    bool Function()? canEditCanvas,
   }) async {
     await ready;
-    final executor = _executor(action: action);
+    final executor = _executor(action: action, canEditCanvas: canEditCanvas);
     final preview = await executor.preview(action);
     final now = DateTime.now();
     final entry = AICanvasTransactionEntry(

@@ -11,7 +11,10 @@ import '../../../domain/models/durable_asset_reference.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../canvas/state/document_nodes_provider.dart';
+import '../data/ai_canvas_actions.dart';
 import '../data/ai_service.dart';
+import 'ai_agent_provider.dart';
+import '../domain/ai_agent_registry.dart';
 import '../domain/ai_workflow_contract.dart';
 import '../domain/ai_copilot_context.dart';
 import 'ai_canvas_transaction_provider.dart';
@@ -20,6 +23,7 @@ class AICreativeEngineState {
   final List<AIJob> jobs;
   final AICreativeCategory activeCategory;
   final AICapability activeCapability;
+  final bool hasInitializedPanelMode;
   final String prompt;
   final String negativePrompt;
   final String selectedStylePreset;
@@ -44,8 +48,9 @@ class AICreativeEngineState {
 
   const AICreativeEngineState({
     this.jobs = const [],
-    this.activeCategory = AICreativeCategory.generation,
-    this.activeCapability = AICapability.textToImage,
+    this.activeCategory = AICreativeCategory.aiAssistant,
+    this.activeCapability = AICapability.understandCanvas,
+    this.hasInitializedPanelMode = false,
     this.prompt = '',
     this.negativePrompt =
         'blurry, low quality, distorted, bad geometry, artifacts',
@@ -74,6 +79,7 @@ class AICreativeEngineState {
     List<AIJob>? jobs,
     AICreativeCategory? activeCategory,
     AICapability? activeCapability,
+    bool? hasInitializedPanelMode,
     String? prompt,
     String? negativePrompt,
     String? selectedStylePreset,
@@ -94,12 +100,14 @@ class AICreativeEngineState {
     AIOutputMode? outputMode,
     Object? maskDocument = _sentinel,
     bool? isProcessing,
-    AIJob? activeJob,
+    Object? activeJob = _sentinel,
   }) {
     return AICreativeEngineState(
       jobs: jobs ?? this.jobs,
       activeCategory: activeCategory ?? this.activeCategory,
       activeCapability: activeCapability ?? this.activeCapability,
+      hasInitializedPanelMode:
+          hasInitializedPanelMode ?? this.hasInitializedPanelMode,
       prompt: prompt ?? this.prompt,
       negativePrompt: negativePrompt ?? this.negativePrompt,
       selectedStylePreset: selectedStylePreset ?? this.selectedStylePreset,
@@ -123,7 +131,7 @@ class AICreativeEngineState {
           ? this.maskDocument
           : maskDocument as AIMaskDocument?,
       isProcessing: isProcessing ?? this.isProcessing,
-      activeJob: activeJob ?? this.activeJob,
+      activeJob: activeJob == _sentinel ? this.activeJob : activeJob as AIJob?,
     );
   }
 
@@ -134,6 +142,7 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
   final Ref _ref;
   final LocalStorageService _localStorage = LocalStorageService();
   final Set<String> _restoredProjects = {};
+  final Map<String, Future<void>> _jobHistoryRestores = {};
   final Set<String> _cancelledJobs = {};
   int _runGeneration = 0;
 
@@ -143,8 +152,17 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
 
   AICreativeEngineNotifier(this._ref) : super(const AICreativeEngineState());
 
-  Future<void> restoreJobHistory(String projectId) async {
-    if (!_restoredProjects.add(projectId)) return;
+  Future<void> restoreJobHistory(String projectId) {
+    if (_restoredProjects.contains(projectId)) return Future<void>.value();
+    final activeRestore = _jobHistoryRestores[projectId];
+    if (activeRestore != null) return activeRestore;
+
+    final restore = _restoreJobHistory(projectId);
+    _jobHistoryRestores[projectId] = restore;
+    return restore;
+  }
+
+  Future<void> _restoreJobHistory(String projectId) async {
     try {
       final jobs = await _localStorage.loadAIJobHistory(projectId);
       if (jobs.isEmpty) return;
@@ -162,7 +180,23 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
       );
     } catch (error) {
       debugPrint('[AI] Job history restore failed: $error');
+    } finally {
+      _restoredProjects.add(projectId);
+      _jobHistoryRestores.remove(projectId);
     }
+  }
+
+  Future<void> clearChatHistory(String projectId) async {
+    _runGeneration++;
+    state = state.copyWith(
+      jobs: const [],
+      activeJob: null,
+      prompt: '',
+      isProcessing: false,
+      activeCategory: AICreativeCategory.aiAssistant,
+      activeCapability: AICapability.understandCanvas,
+    );
+    await _persistJobHistory(projectId);
   }
 
   Future<void> _persistJobHistory(String projectId) async {
@@ -227,13 +261,27 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
         defCap = AICapability.understandCanvas;
         break;
     }
-    state = state.copyWith(activeCategory: category, activeCapability: defCap);
+    state = state.copyWith(
+      activeCategory: category,
+      activeCapability: defCap,
+      hasInitializedPanelMode: true,
+    );
   }
 
   void setCapability(AICapability capability) {
     state = state.copyWith(
       activeCapability: capability,
       activeCategory: _categoryForCapability(capability),
+      hasInitializedPanelMode: true,
+    );
+  }
+
+  void setAgentAsInitialPanelMode() {
+    if (state.hasInitializedPanelMode) return;
+    state = state.copyWith(
+      activeCapability: AICapability.understandCanvas,
+      activeCategory: AICreativeCategory.aiAssistant,
+      hasInitializedPanelMode: true,
     );
   }
 
@@ -313,12 +361,12 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
       updatedAt: DateTime.now(),
     );
     state = state.copyWith(
-      isProcessing: false,
       activeJob: canceled,
       jobs: state.jobs
           .map((item) => item.id == jobId ? canceled : item)
           .toList(),
     );
+    await _ref.read(aiServiceProvider).cancelJob(job);
     unawaited(_persistJobHistory(job.projectId));
   }
 
@@ -347,17 +395,47 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
     void Function(CanvasNode node)? onNodeCreated,
     bool Function()? canEditCanvas,
     Map<String, dynamic>? copilotContext,
+    AICapability? requestedCapability,
+    String? requestedPrompt,
+    AIOutputMode? requestedOutputMode,
+    String? threeDProviderOverride,
+    String? targetDocumentId,
+    bool Function()? targetDocumentIsCurrent,
+    bool Function()? approvedProviderSettingsAreCurrent,
+    FutureOr<bool> Function()? canSubmitApprovedJob,
+    bool allowDuringActiveAgentRun = false,
   }) async {
+    final jobCapability = requestedCapability ?? state.activeCapability;
+    final requestedText = (requestedPrompt ?? state.prompt).trim();
+    final jobPrompt = requestedText.isEmpty
+        ? jobCapability.name
+        : requestedText;
+    if (requestedCapability != null &&
+        state.isProcessing &&
+        !allowDuringActiveAgentRun) {
+      throw StateError('Another AI job is already running in this app.');
+    }
     final runGeneration = _runGeneration;
     await _ref.read(backendConfigProvider.notifier).waitUntilReady();
+    await restoreJobHistory(projectId);
+    if (targetDocumentId != null && targetDocumentIsCurrent?.call() != true) {
+      throw StateError('The approved target document is no longer active.');
+    }
+    if (canSubmitApprovedJob != null && await canSubmitApprovedJob() != true) {
+      throw StateError('The approved media job is no longer authorized.');
+    }
+    if (approvedProviderSettingsAreCurrent != null &&
+        approvedProviderSettingsAreCurrent() != true) {
+      throw StateError(
+        'The approved media provider settings are no longer current.',
+      );
+    }
     if (runGeneration != _runGeneration) {
       return AIJob(
         id: const Uuid().v4(),
         projectId: projectId,
-        capability: state.activeCapability,
-        prompt: state.prompt.trim().isNotEmpty
-            ? state.prompt.trim()
-            : state.activeCapability.name,
+        capability: jobCapability,
+        prompt: jobPrompt,
         status: AIJobStatus.canceled,
         createdAt: DateTime.now(),
         updatedAt: DateTime.now(),
@@ -373,6 +451,22 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
         'The source node no longer exists.',
       );
     }
+
+    final isAssistantChat = switch (jobCapability) {
+      AICapability.understandCanvas ||
+      AICapability.understandSelection ||
+      AICapability.summarizeNotes => true,
+      _ => false,
+    };
+    if (isAssistantChat) {
+      await _ref.read(aiAgentSettingsProvider.notifier).ready;
+    }
+    final chatProviderId = isAssistantChat
+        ? _ref.read(aiAgentSettingsProvider).selectedProviderId
+        : null;
+    final conversationHistory = chatProviderId == null
+        ? const <Map<String, String>>[]
+        : _conversationHistoryForAgent(projectId, chatProviderId);
 
     final params = AICreativeParams(
       negativePrompt: state.negativePrompt,
@@ -394,24 +488,40 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
       relightingPreset: state.selectedRelighting,
       entourageCategory: state.selectedEntourage,
       cameraMotionType: state.selectedCameraMotion,
-      threeDProvider: state.selectedThreeDProvider,
+      threeDProvider: threeDProviderOverride ?? state.selectedThreeDProvider,
       meshQuality: state.selectedMeshQuality,
       textureMode: state.selectedTextureMode,
       triangleBudget: state.triangleBudget,
-      extraConfig: {'copilotContext': ?copilotContext},
+      extraConfig: {
+        'copilotContext': ?copilotContext,
+        'assistantAgentId': ?chatProviderId,
+        if (isAssistantChat)
+          'canvasToolAccessMode': _ref
+              .read(aiAgentSettingsProvider)
+              .toolAccessMode
+              .name,
+        if (isAssistantChat)
+          'canvasAgentDesignMode': _ref
+              .read(aiAgentSettingsProvider)
+              .designMode
+              .name,
+      },
+      conversationHistory: conversationHistory,
     );
 
     final newJob = AIJob(
       id: const Uuid().v4(),
       projectId: projectId,
-      capability: state.activeCapability,
-      prompt: state.prompt.trim().isNotEmpty
-          ? state.prompt.trim()
-          : state.activeCapability.name,
+      capability: jobCapability,
+      prompt: jobPrompt,
       creativeParams: params,
       status: AIJobStatus.processing,
-      outputMode: state.outputMode,
+      provider: chatProviderId,
+      outputMode: requestedOutputMode ?? state.outputMode,
       sourceNodeIds: variantOfNodeId == null ? const [] : [variantOfNodeId],
+      provenance: targetDocumentId == null
+          ? const {}
+          : {'agentCliTargetDocumentId': targetDocumentId},
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
@@ -471,6 +581,8 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
           position: spawnCanvasPosition,
           onNodeCreated: onNodeCreated,
           canEditCanvas: canEditCanvas,
+          targetDocumentId: targetDocumentId,
+          targetDocumentIsCurrent: targetDocumentIsCurrent,
         );
       }
 
@@ -485,6 +597,21 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
 
       return persistedJob;
     } catch (err) {
+      if (_cancelledJobs.remove(newJob.id)) {
+        final canceledJob = newJob.copyWith(
+          status: AIJobStatus.canceled,
+          updatedAt: DateTime.now(),
+        );
+        state = state.copyWith(
+          isProcessing: false,
+          activeJob: canceledJob,
+          jobs: state.jobs
+              .map((job) => job.id == canceledJob.id ? canceledJob : job)
+              .toList(),
+        );
+        unawaited(_persistJobHistory(projectId));
+        return canceledJob;
+      }
       final failedJob = newJob.copyWith(
         status: AIJobStatus.failed,
         errorMessage: err.toString(),
@@ -501,6 +628,9 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
       unawaited(_persistJobHistory(projectId));
 
       return failedJob;
+    } finally {
+      _cancelledJobs.remove(newJob.id);
+      aiService.completeJob(newJob.id);
     }
   }
 
@@ -579,6 +709,21 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
       unawaited(_persistJobHistory(persistedJob.projectId));
       return persistedJob;
     } catch (err) {
+      if (_cancelledJobs.remove(retryingJob.id)) {
+        final canceledJob = retryingJob.copyWith(
+          status: AIJobStatus.canceled,
+          updatedAt: DateTime.now(),
+        );
+        state = state.copyWith(
+          isProcessing: false,
+          activeJob: canceledJob,
+          jobs: state.jobs
+              .map((item) => item.id == canceledJob.id ? canceledJob : item)
+              .toList(),
+        );
+        unawaited(_persistJobHistory(canceledJob.projectId));
+        return canceledJob;
+      }
       final failedJob = retryingJob.copyWith(
         status: AIJobStatus.failed,
         errorMessage: err.toString(),
@@ -593,6 +738,9 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
       );
       unawaited(_persistJobHistory(failedJob.projectId));
       return failedJob;
+    } finally {
+      _cancelledJobs.remove(retryingJob.id);
+      aiService.completeJob(retryingJob.id);
     }
   }
 
@@ -602,6 +750,8 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
     required Offset? position,
     void Function(CanvasNode node)? onNodeCreated,
     bool Function()? canEditCanvas,
+    String? targetDocumentId,
+    bool Function()? targetDocumentIsCurrent,
   }) async {
     final hasOutput = job.resultArtifact?.kind == AIArtifactKind.model3d
         ? validModel3DArtifactReference(job.resultArtifact?.reference) != null
@@ -616,6 +766,12 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
               validImageArtifactReference(job.resultArtifact?.reference) !=
                   null;
     if (!hasOutput) return job;
+
+    if (targetDocumentId != null &&
+        (targetDocumentIsCurrent?.call() != true ||
+            canEditCanvas?.call() != true)) {
+      return _withDeferredAgentCliPlacement(job, targetDocumentId);
+    }
 
     var placementJob = job;
     final sourceNode = sourceNodeId == null
@@ -639,14 +795,91 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
       position: position,
       onNodeCreated: onNodeCreated,
     );
-    if (entry == null || !entry.canApply) return placementJob;
+    if (targetDocumentId != null &&
+        (targetDocumentIsCurrent?.call() != true ||
+            canEditCanvas?.call() != true)) {
+      if (entry?.canApply == true) await transactions.reject(entry!.id);
+      return _withDeferredAgentCliPlacement(placementJob, targetDocumentId);
+    }
+    if (entry == null || !entry.canApply) {
+      return targetDocumentId == null
+          ? placementJob
+          : _withDeferredAgentCliPlacement(placementJob, targetDocumentId);
+    }
 
+    if (targetDocumentId != null &&
+        (targetDocumentIsCurrent?.call() != true ||
+            canEditCanvas?.call() != true)) {
+      await transactions.reject(entry.id);
+      return _withDeferredAgentCliPlacement(placementJob, targetDocumentId);
+    }
+
+    final AICanvasActionResult? result;
     if (placementJob.outputMode == AIOutputMode.replace) {
-      await transactions.replace(entry.id, canEditCanvas: canEditCanvas);
+      result = await transactions.replace(
+        entry.id,
+        canEditCanvas: canEditCanvas,
+      );
     } else {
-      await transactions.insert(entry.id, canEditCanvas: canEditCanvas);
+      result = await transactions.insert(
+        entry.id,
+        canEditCanvas: canEditCanvas,
+      );
+    }
+    if (targetDocumentId != null &&
+        (result == null ||
+            !result.isSuccess ||
+            targetDocumentIsCurrent?.call() != true ||
+            canEditCanvas?.call() != true)) {
+      return _withDeferredAgentCliPlacement(placementJob, targetDocumentId);
     }
     return placementJob;
+  }
+
+  AIJob _withDeferredAgentCliPlacement(
+    AIJob job,
+    String documentId,
+  ) => job.copyWith(
+    resultText: [
+      job.resultText?.trim(),
+      'Generated output is ready. Reopen the approved document to insert it.',
+    ].whereType<String>().where((text) => text.isNotEmpty).join('\n'),
+    provenance: {
+      ...job.provenance,
+      'agentCliTargetDocumentId': documentId,
+      'agentCliPlacementStatus': 'deferred',
+    },
+  );
+
+  List<Map<String, String>> _conversationHistoryForAgent(
+    String projectId,
+    String providerId,
+  ) {
+    final previousJobs = state.jobs
+        .where((job) {
+          if (job.projectId != projectId ||
+              job.category != AICreativeCategory.aiAssistant ||
+              job.status != AIJobStatus.completed ||
+              job.prompt.trim().isEmpty ||
+              job.resultText?.trim().isNotEmpty != true) {
+            return false;
+          }
+          final recordedProvider =
+              job.creativeParams?.extraConfig['assistantAgentId']?.toString() ??
+              job.provider;
+          return recordedProvider == providerId ||
+              (recordedProvider == null &&
+                  providerId == openAICompatibleAgentId);
+        })
+        .take(8)
+        .toList(growable: false)
+        .reversed;
+    return List.unmodifiable([
+      for (final job in previousJobs) ...[
+        {'role': 'user', 'content': job.prompt},
+        {'role': 'assistant', 'content': job.resultText!.trim()},
+      ],
+    ]);
   }
 
   AIJob _withDefaultVariantSet(AIJob job) {

@@ -16,6 +16,51 @@ import 'package:varian/features/export/data/export_file_saver.dart';
 typedef ExternalFileOpener =
     Future<bool> Function(Uint8List bytes, String fileName);
 
+Widget? buildInAppFilePreviewScreen(
+  FilePayload payload, {
+  ExternalFileOpener? openExternal,
+  ValueChanged<PdfAnnotationData>? onAnnotationsChanged,
+  VoidCallback? onClose,
+  TransientFileSourceResolver? sourceResolver,
+  FileArtifactStore? fileArtifactStore,
+  ArtifactStoreBundle? artifactStoreBundle,
+}) {
+  final previewType = classifyFilePreview(payload);
+  if (previewType == FilePreviewType.external) {
+    return null;
+  }
+  final resolver =
+      sourceResolver ??
+      TransientFileSourceResolver(
+        fileArtifactStore: fileArtifactStore,
+        artifactStoreBundle: artifactStoreBundle,
+      );
+  if (previewType == FilePreviewType.pdf) {
+    return PdfViewerScreen(
+      payload: payload,
+      sourceResolver: resolver,
+      onAnnotationsChanged: onAnnotationsChanged,
+      onClose: onClose,
+    );
+  }
+  if (previewType == FilePreviewType.document) {
+    return DocumentConversionScreen(
+      payload: payload,
+      sourceResolver: resolver,
+      fileArtifactStore: fileArtifactStore,
+      onAnnotationsChanged: onAnnotationsChanged,
+      onClose: onClose,
+    );
+  }
+  return FilePreviewScreen(
+    payload: payload,
+    previewType: previewType,
+    sourceResolver: resolver,
+    openExternal: openExternal,
+    onClose: onClose,
+  );
+}
+
 Future<void> openFilePreview(
   BuildContext context,
   FilePayload payload, {
@@ -25,49 +70,24 @@ Future<void> openFilePreview(
   FileArtifactStore? fileArtifactStore,
   ArtifactStoreBundle? artifactStoreBundle,
 }) async {
-  final previewType = classifyFilePreview(payload);
   final resolver =
       sourceResolver ??
       TransientFileSourceResolver(
         fileArtifactStore: fileArtifactStore,
         artifactStoreBundle: artifactStoreBundle,
       );
-  if (previewType == FilePreviewType.pdf) {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => PdfViewerScreen(
-          payload: payload,
-          sourceResolver: resolver,
-          onAnnotationsChanged: onAnnotationsChanged,
-        ),
-      ),
-    );
-    return;
-  }
-  if (previewType == FilePreviewType.document) {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => DocumentConversionScreen(
-          payload: payload,
-          sourceResolver: resolver,
-          fileArtifactStore: fileArtifactStore,
-          onAnnotationsChanged: onAnnotationsChanged,
-        ),
-      ),
-    );
-    return;
-  }
-  if (previewType != FilePreviewType.external) {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => FilePreviewScreen(
-          payload: payload,
-          previewType: previewType,
-          sourceResolver: resolver,
-          openExternal: openExternal,
-        ),
-      ),
-    );
+  final inAppScreen = buildInAppFilePreviewScreen(
+    payload,
+    openExternal: openExternal,
+    onAnnotationsChanged: onAnnotationsChanged,
+    sourceResolver: resolver,
+    fileArtifactStore: fileArtifactStore,
+    artifactStoreBundle: artifactStoreBundle,
+  );
+  if (inAppScreen != null) {
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute(builder: (_) => inAppScreen));
     return;
   }
 

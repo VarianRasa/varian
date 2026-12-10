@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/theme.dart';
@@ -35,7 +36,7 @@ class StudioColorPanel extends ConsumerWidget {
 
     return UiSurface(
       padding: const EdgeInsets.all(AppSpacing.sm),
-      color: tokens.panel,
+      color: tokens.canvas,
       borderRadius: BorderRadius.zero,
       child: SizedBox(
         width: 184,
@@ -44,7 +45,10 @@ class StudioColorPanel extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const UiSectionHeader(title: 'COLOR STUDIO'),
-              const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
+              const AppDivider(
+                variant: AppDividerVariant.small,
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+              ),
               Row(
                 children: [
                   UiButton(
@@ -52,7 +56,7 @@ class StudioColorPanel extends ConsumerWidget {
                     onPressed: notifier.swapColors,
                     variant: UiButtonVariant.ghost,
                     size: UiButtonSize.md,
-                    child: const Icon(Icons.swap_calls_outlined),
+                    child: const Icon(shadcn.LucideIcons.arrowLeftRight),
                   ),
                   const SizedBox(width: AppSpacing.sm + AppSpacing.xxs),
                   Expanded(
@@ -61,17 +65,20 @@ class StudioColorPanel extends ConsumerWidget {
                       children: [
                         Text(
                           '#${state.primaryColor.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
-                          style: Theme.of(context).textTheme.labelSmall!
-                              .copyWith(
-                                color: tokens.text,
-                                fontWeight: FontWeight.w700,
-                              ),
+                          style: AppTypography.mono(
+                            context,
+                            fontSize: AppTypography.labelSize,
+                            color: tokens.text,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                         const SizedBox(height: AppSpacing.xxs),
                         Text(
                           'Tap to swap',
-                          style: Theme.of(context).textTheme.labelSmall!
-                              .copyWith(color: tokens.textMuted),
+                          style: AppTypography.bodySmall(
+                            context,
+                            color: tokens.textMuted,
+                          ),
                         ),
                       ],
                     ),
@@ -171,7 +178,7 @@ class _ColorSwatch extends StatelessWidget {
             height: size,
             decoration: BoxDecoration(
               color: color,
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: BorderRadius.circular(AppRadius.control),
               border: Border.all(
                 color: borderColor,
                 width: selected ? AppBorder.focus : AppBorder.thin,

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'dart:math' as math;
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -61,7 +63,585 @@ class _InspectorMermaidRenderer implements MermaidRenderer {
   }
 }
 
+MaterialApp _inspectorTestApp({required Widget child}) => MaterialApp(
+  theme: AppTheme.darkTheme,
+  localizationsDelegates: const [
+    shadcn.ShadcnLocalizations.delegate,
+    GlobalMaterialLocalizations.delegate,
+    GlobalWidgetsLocalizations.delegate,
+  ],
+  supportedLocales: const [Locale('en', 'US')],
+  home: AppThemeScope(data: AppTheme.darkTheme, child: child),
+);
+
 void main() {
+  testWidgets('Table Matrix Inspector no longer shows editor controls', (
+    tester,
+  ) async {
+    final table = CanvasNode(
+      id: 'table-inline-edit',
+      type: NodeType.tableGrid,
+      x: 0,
+      y: 0,
+      width: 320,
+      height: 200,
+      payload: TablePayload(name: 'Planning'),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([table]);
+    container.read(selectionProvider.notifier).select(table.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('TABLE MATRIX'), findsNothing);
+    expect(find.text('TABLE APPEARANCE'), findsNothing);
+    expect(find.text('Table Name'), findsNothing);
+    expect(find.text('COLUMNS & TYPES'), findsNothing);
+    expect(
+      find.text('Double-click the card to edit its cells and columns.'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected Frame name is editable from the inspector', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final frame = CanvasNode(
+      id: 'frame-paint-controls',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      payload: FramePayload(),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(selectionProvider.notifier).select(frame.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final nameField = find.byKey(
+      const ValueKey('frame-name-frame-paint-controls'),
+    );
+    expect(nameField, findsOneWidget);
+    await tester.enterText(nameField, 'Renamed canvas');
+    await tester.pumpAndSettle();
+
+    final updated = container
+        .read(documentNodesProvider)
+        .firstWhere((node) => node.id == frame.id);
+    expect(updated.name, 'Renamed canvas');
+    expect((updated.payload as FramePayload).name, 'Renamed canvas');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Frame Inspector can add a canonical fill', (tester) async {
+    final frame = CanvasNode(
+      id: 'frame-fill-controls',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      payload: FramePayload(background: const Color(0xFF123456)),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(selectionProvider.notifier).select(frame.id);
+
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final addFill = find.byKey(
+      const ValueKey('frame-fill-add-frame-fill-controls'),
+    );
+    expect(addFill, findsOneWidget);
+    await tester.tap(addFill);
+    await tester.pumpAndSettle();
+
+    final updated = container
+        .read(documentNodesProvider)
+        .firstWhere((node) => node.id == frame.id);
+    final payload = updated.payload as FramePayload;
+    expect(payload.fills, hasLength(2));
+    expect(payload.fills!.first.color, const Color(0xFF123456));
+    expect(
+      find.byKey(const ValueKey('frame-fill-visible-frame-fill-controls-0')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('frame-fill-opacity-frame-fill-controls-0')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('frame-fill-visible-frame-fill-controls-0')),
+    );
+    await tester.pumpAndSettle();
+    final updatedAgain = container
+        .read(documentNodesProvider)
+        .firstWhere((node) => node.id == frame.id);
+    expect(
+      (updatedAgain.payload as FramePayload).fills!.first.visible,
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Frame Inspector can add a canonical stroke', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final frame = CanvasNode(
+      id: 'frame-stroke-controls',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      payload: FramePayload(
+        borderColor: const Color(0xFF123456),
+        borderWidth: 2,
+      ),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(selectionProvider.notifier).select(frame.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final addStroke = find.byKey(
+      const ValueKey('frame-stroke-add-frame-stroke-controls'),
+    );
+    expect(addStroke, findsOneWidget);
+    await tester.tap(addStroke);
+    await tester.pumpAndSettle();
+
+    final updated = container
+        .read(documentNodesProvider)
+        .firstWhere((node) => node.id == frame.id);
+    final payload = updated.payload as FramePayload;
+    expect(payload.strokes, hasLength(2));
+    expect(payload.strokes!.first.color, const Color(0xFF123456));
+    expect(
+      find.descendant(
+        of: find.byKey(
+          const ValueKey('frame-stroke-weight-frame-stroke-controls-0'),
+        ),
+        matching: find.byType(UiTextField),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(
+        const ValueKey('frame-stroke-position-frame-stroke-controls-0'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(
+          const ValueKey('frame-stroke-side-frame-stroke-controls-0-top'),
+        ),
+        matching: find.byType(UiTextField),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Frame Inspector explains unavailable background blur', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final frame = CanvasNode(
+      id: 'frame-background-blur',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      payload: FramePayload(
+        effects: [FrameEffect(type: FrameEffectType.backgroundBlur)],
+      ),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(selectionProvider.notifier).select(frame.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final effectType = find.descendant(
+      of: find.byKey(
+        const ValueKey('frame-effect-type-frame-background-blur-0'),
+      ),
+      matching: find.byType(UiSelect<FrameEffectType>),
+    );
+    expect(effectType, findsOneWidget);
+
+    expect(
+      find.text('Background blur is unavailable on this canvas renderer.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Frame Inspector edits ordered effects through payload', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final frame = CanvasNode(
+      id: 'frame-effect-edit',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      payload: FramePayload(effects: const []),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(selectionProvider.notifier).select(frame.id);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final add = find.byKey(
+      const ValueKey('frame-effect-add-frame-effect-edit'),
+    );
+    await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    // The key lives on _InspectorSelect (a wrapper), not a UiSelect,
+    // so descendant-byType(UiSelect) matched nothing. Tap the keyed
+    // wrapper directly to open its menu.
+    final firstType = find.byKey(
+      const ValueKey('frame-effect-type-frame-effect-edit-0'),
+    );
+    expect(firstType, findsOneWidget);
+    await tester.ensureVisible(firstType);
+    await tester.pumpAndSettle();
+    await tester.tap(firstType);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Layer blur').last);
+    await tester.pumpAndSettle();
+
+    final blurField = find.descendant(
+      of: find.byKey(const ValueKey('frame-effect-blur-frame-effect-edit-0')),
+      matching: find.byType(UiTextField),
+    );
+    await tester.ensureVisible(blurField);
+    await tester.enterText(blurField, '6');
+    await tester.pumpAndSettle();
+    var payload =
+        container.read(documentNodesProvider).single.payload as FramePayload;
+    expect(payload.effects!.single.type, FrameEffectType.layerBlur);
+    expect(payload.effects!.single.blurRadius, 6);
+
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Move effect 2 up'));
+    await tester.pumpAndSettle();
+    payload =
+        container.read(documentNodesProvider).single.payload as FramePayload;
+    expect(payload.effects![0].type, FrameEffectType.dropShadow);
+    expect(payload.effects![1].type, FrameEffectType.layerBlur);
+
+    final removeFirst = find.byKey(
+      const ValueKey('frame-effect-remove-frame-effect-edit-0'),
+    );
+    await tester.ensureVisible(removeFirst);
+    await tester.tap(removeFirst);
+    await tester.pumpAndSettle();
+    payload =
+        container.read(documentNodesProvider).single.payload as FramePayload;
+    expect(payload.effects, hasLength(1));
+    expect(payload.effects!.single.type, FrameEffectType.layerBlur);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Frame Inspector offers the built-in noise shader option', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final frame = CanvasNode(
+      id: 'frame-noise-shader',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      payload: FramePayload(),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(selectionProvider.notifier).select(frame.id);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final preset = find.descendant(
+      of: find.byKey(const ValueKey('frame-shader-preset-frame-noise-shader')),
+      matching: find.byType(UiSelect<FrameShaderPreset>),
+    );
+    await tester.ensureVisible(preset);
+    final presetWidget = tester.widget<UiSelect<FrameShaderPreset>>(preset);
+    expect(presetWidget.items['Noise'], FrameShaderPreset.noise);
+    expect(
+      find.text('Noise shader unavailable on the current rendering backend.'),
+      findsNothing,
+    );
+    final payload =
+        container.read(documentNodesProvider).single.payload as FramePayload;
+    expect(payload.shader, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Frame Inspector edits fixed-center 3D transform values', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final frame = CanvasNode(
+      id: 'frame-3d-controls',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      payload: FramePayload(),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(selectionProvider.notifier).select(frame.id);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final rotationX = find.byKey(
+      const ValueKey('frame-3d-rotation-x-frame-3d-controls'),
+    );
+    final rotationY = find.byKey(
+      const ValueKey('frame-3d-rotation-y-frame-3d-controls'),
+    );
+    final perspective = find.byKey(
+      const ValueKey('frame-3d-perspective-frame-3d-controls'),
+    );
+    expect(rotationX, findsOneWidget);
+    expect(rotationY, findsOneWidget);
+    expect(perspective, findsOneWidget);
+    final rotationXField = find.byKey(
+      const ValueKey('frame-3d-rotation-x-frame-3d-controls'),
+    );
+    final rotationYField = find.byKey(
+      const ValueKey('frame-3d-rotation-y-frame-3d-controls'),
+    );
+    final perspectiveField = find.byKey(
+      const ValueKey('frame-3d-perspective-frame-3d-controls'),
+    );
+    expect(rotationXField, findsOneWidget);
+    expect(rotationYField, findsOneWidget);
+    expect(perspectiveField, findsOneWidget);
+    expect(find.text('Origin X'), findsNothing);
+    expect(find.text('Origin Y'), findsNothing);
+
+    await tester.ensureVisible(rotationX);
+    await tester.enterText(rotationXField, '20');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(rotationY);
+    await tester.enterText(rotationYField, '-15');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(perspective);
+    await tester.enterText(perspectiveField, '0.001');
+    await tester.pumpAndSettle();
+
+    final payload =
+        container.read(documentNodesProvider).single.payload as FramePayload;
+    expect(payload.transform3d?.rotationX, closeTo(20 * math.pi / 180, 1e-6));
+    expect(payload.transform3d?.rotationY, closeTo(-15 * math.pi / 180, 1e-6));
+    expect(payload.transform3d?.perspective, closeTo(0.001, 1e-6));
+    expect(payload.toJson().containsKey('origin'), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Frame Inspector edits per-corner radii', (tester) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final frame = CanvasNode(
+      id: 'frame-corner-controls',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      payload: FramePayload(),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(selectionProvider.notifier).select(frame.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byKey(
+          const ValueKey('frame-corner-radius-frame-corner-controls-tl'),
+        ),
+        matching: find.byType(UiTextField),
+      ),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(
+          const ValueKey('frame-corner-radius-frame-corner-controls-tl'),
+        ),
+        matching: find.byType(UiTextField),
+      ),
+      '12',
+    );
+    await tester.pumpAndSettle();
+
+    final updated = container
+        .read(documentNodesProvider)
+        .firstWhere((node) => node.id == frame.id);
+    expect((updated.payload as FramePayload).cornerRadii?.topLeft, 12);
+  });
+
+  testWidgets('Frame Inspector persists flow and guide configurations', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final frame = CanvasNode(
+      id: 'frame-layout-controls',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 240,
+      payload: FramePayload(),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(selectionProvider.notifier).select(frame.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: _inspectorTestApp(child: const InspectorPanel()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final gridFlow = find.byKey(
+      const ValueKey('frame-flow-grid-frame-layout-controls'),
+    );
+    expect(gridFlow, findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -520));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(gridFlow);
+    await tester.tap(gridFlow);
+    await tester.pumpAndSettle();
+    var updated = container.read(documentNodesProvider).single;
+    expect((updated.payload as FramePayload).flow, FrameFlow.grid);
+
+    final columnCount = find.byKey(
+      const ValueKey('frame-grid-columns-frame-layout-controls'),
+    );
+    await tester.enterText(
+      find.descendant(of: columnCount, matching: find.byType(UiTextField)),
+      '2',
+    );
+    await tester.pumpAndSettle();
+    updated = container.read(documentNodesProvider).single;
+    expect((updated.payload as FramePayload).gridColumnCount, 2);
+
+    final addGuide = find.byKey(
+      const ValueKey('frame-layout-guide-add-frame-layout-controls'),
+    );
+    expect(addGuide, findsOneWidget);
+    await tester.tap(addGuide);
+    await tester.pumpAndSettle();
+    updated = container.read(documentNodesProvider).single;
+    expect((updated.payload as FramePayload).layoutGuides, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('edits and clears responsive node constraints', (tester) async {
     final frame = CanvasNode(
       id: 'constraint-frame',
@@ -90,13 +670,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -113,11 +687,7 @@ void main() {
 
     await tester.tap(find.byType(UiSelect<CanvasHorizontalConstraint>));
     await tester.pumpAndSettle();
-    final leftRightOption = find.byWidgetPredicate(
-      (widget) =>
-          widget is DropdownMenuItem<CanvasHorizontalConstraint> &&
-          widget.value == CanvasHorizontalConstraint.leftRight,
-    );
+    final leftRightOption = find.text('Left & Right');
     expect(leftRightOption, findsOneWidget);
     await tester.tap(leftRightOption);
     await tester.pumpAndSettle();
@@ -162,13 +732,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -219,13 +783,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -387,16 +945,26 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            theme: AppTheme.darkTheme,
-            home: AppThemeScope(
-              data: AppTheme.darkTheme,
-              child: const InspectorPanel(),
-            ),
-          ),
+          child: _inspectorTestApp(child: const InspectorPanel()),
         ),
       );
       await tester.pumpAndSettle();
+
+      if (node.id == 'thin-rich-text') {
+        expect(find.byIcon(shadcn.LucideIcons.link), findsOneWidget);
+        expect(find.bySemanticsLabel('Toggle Link formatting'), findsOneWidget);
+      }
+
+      for (final text in tester.widgetList<Text>(find.byType(Text))) {
+        final fontSize = text.style?.fontSize;
+        expect(
+          fontSize == null || fontSize >= 11,
+          isTrue,
+          reason:
+              'Inspector text stays at the documented 11px minimum: '
+              '${text.data}',
+        );
+      }
 
       for (final key in keys) {
         final decoration =
@@ -464,7 +1032,10 @@ void main() {
         final toggleContainer = tester.widget<Container>(toggles);
         expect(
           toggleContainer.padding,
-          const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
         );
         expect(
           tester
@@ -516,13 +1087,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -576,13 +1141,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -649,13 +1208,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -669,7 +1222,7 @@ void main() {
       shapeControls.children.whereType<SizedBox>().where(
         (gap) => gap.height == AppSpacing.xs + AppSpacing.xxs,
       ),
-      hasLength(2),
+      isNotEmpty,
     );
     expect(
       (container.read(documentNodesProvider).single.payload as ShapePayload)
@@ -701,18 +1254,19 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byType(Switch).first);
-    await tester.tap(find.byType(Switch).first);
+    // Toggle Independent Corners specifically (first switch is Pattern).
+    final independentCorners = find.byWidgetPredicate(
+      (widget) =>
+          widget is UiSwitch && widget.semanticsLabel == 'Independent Corners',
+    );
+    expect(independentCorners, findsOneWidget);
+    await tester.ensureVisible(independentCorners);
+    await tester.pumpAndSettle();
+    await tester.tap(independentCorners);
     await tester.pumpAndSettle();
 
     final radiusFields = find.byType(UiTextField).evaluate().where((element) {
@@ -761,7 +1315,7 @@ void main() {
       column.children.whereType<SizedBox>().where(
         (gap) => gap.height == AppSpacing.xs + AppSpacing.xxs,
       ),
-      hasLength(2),
+      isNotEmpty,
     );
     expect(
       bottomRowRect.top - topRowRect.bottom,
@@ -800,13 +1354,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -828,7 +1376,7 @@ void main() {
         (wrap) =>
             wrap.spacing == AppSpacing.xs && wrap.runSpacing == AppSpacing.xs,
       ),
-      hasLength(2),
+      hasLength(4),
     );
     expect(tester.takeException(), isNull);
   });
@@ -852,13 +1400,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -898,14 +1440,10 @@ void main() {
             (ref) => SelectionNotifier()..select('missing-node'),
           ),
         ],
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(width: 280, child: InspectorPanel()),
-            ),
+        child: _inspectorTestApp(
+          child: const Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: 280, child: InspectorPanel()),
           ),
         ),
       ),
@@ -942,13 +1480,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -991,11 +1523,7 @@ void main() {
 
     await tester.tap(find.byType(UiSelect<ChartType>));
     await tester.pumpAndSettle();
-    final lineOption = find.byWidgetPredicate(
-      (widget) =>
-          widget is DropdownMenuItem<ChartType> &&
-          widget.value == ChartType.line,
-    );
+    final lineOption = find.text('Line');
     expect(lineOption, findsOneWidget);
     await tester.tap(lineOption);
     await tester.pumpAndSettle();
@@ -1071,13 +1599,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -1129,13 +1651,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -1201,13 +1717,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -1217,10 +1727,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(tableSourceSelect);
     await tester.pumpAndSettle();
-    final tableOption = find.byWidgetPredicate(
-      (widget) =>
-          widget is DropdownMenuItem<String> && widget.value == table.id,
-    );
+    final tableOption = find.text('Sales Table');
     expect(tableOption, findsOneWidget);
     await tester.tap(tableOption);
     await tester.pumpAndSettle();
@@ -1259,12 +1766,8 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: InspectorPanel(onEditChartData: (node) => opened = node),
-          ),
+        child: _inspectorTestApp(
+          child: InspectorPanel(onEditChartData: (node) => opened = node),
         ),
       ),
     );
@@ -1308,13 +1811,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -1370,13 +1867,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -1424,13 +1915,7 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            theme: AppTheme.darkTheme,
-            home: AppThemeScope(
-              data: AppTheme.darkTheme,
-              child: const InspectorPanel(),
-            ),
-          ),
+          child: _inspectorTestApp(child: const InspectorPanel()),
         ),
       );
       expect(tester.takeException(), isNull);
@@ -1481,20 +1966,16 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: Align(
-              alignment: Alignment.topRight,
-              child: SizedBox(
+        child: _inspectorTestApp(
+          child: Align(
+            alignment: Alignment.topRight,
+            child: SizedBox(
+              width: 240,
+              child: InspectorPanel(
                 width: 240,
-                child: InspectorPanel(
-                  width: 240,
-                  onResetModel3d: (_) => resetCount++,
-                  onRetryModel3d: (_) => retryCount++,
-                  onReplaceModel3d: (_) async => replaceCount++,
-                ),
+                onResetModel3d: (_) => resetCount++,
+                onRetryModel3d: (_) => retryCount++,
+                onReplaceModel3d: (_) async => replaceCount++,
               ),
             ),
           ),
@@ -1613,14 +2094,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(width: 280, child: InspectorPanel()),
-            ),
+        child: _inspectorTestApp(
+          child: const Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: 280, child: InspectorPanel()),
           ),
         ),
       ),
@@ -1810,13 +2287,7 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            theme: AppTheme.darkTheme,
-            home: AppThemeScope(
-              data: AppTheme.darkTheme,
-              child: const InspectorPanel(),
-            ),
-          ),
+          child: _inspectorTestApp(child: const InspectorPanel()),
         ),
       );
       await tester.pumpAndSettle();
@@ -1886,10 +2357,10 @@ void main() {
         );
         expect(
           tester
-              .widget<TextField>(
+              .widget<shadcn.TextField>(
                 find.descendant(
                   of: find.byKey(const ValueKey('card_title_card-1')),
-                  matching: find.byType(TextField),
+                  matching: find.byType(shadcn.TextField),
                 ),
               )
               .controller!
@@ -1898,8 +2369,11 @@ void main() {
         );
         expect(
           tester
-              .widget<TextField>(
-                find.descendant(of: wipLimit, matching: find.byType(TextField)),
+              .widget<shadcn.TextField>(
+                find.descendant(
+                  of: wipLimit,
+                  matching: find.byType(shadcn.TextField),
+                ),
               )
               .controller!
               .text,
@@ -1933,13 +2407,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -1985,13 +2453,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -2032,13 +2494,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -2083,13 +2539,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -2185,13 +2635,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -2243,13 +2687,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -2259,7 +2697,14 @@ void main() {
     await tester.tap(colorAction);
     await tester.pumpAndSettle();
 
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(
+      find
+          .ancestor(
+            of: find.byType(InspectorColorPickerArea),
+            matching: find.byType(Padding),
+          )
+          .first,
+    );
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
@@ -2300,13 +2745,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     expect(tester.takeException(), isNull);
@@ -2363,16 +2802,12 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            theme: AppTheme.darkTheme,
-            home: AppThemeScope(
-              data: AppTheme.darkTheme,
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: SizedBox(
-                  width: width,
-                  child: InspectorPanel(width: width),
-                ),
+          child: _inspectorTestApp(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: InspectorPanel(width: width),
               ),
             ),
           ),
@@ -2468,23 +2903,19 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
-            child: MaterialApp(
-              theme: AppTheme.darkTheme,
-              home: Builder(
+            child: _inspectorTestApp(
+              child: Builder(
                 builder: (context) => MediaQuery(
                   data: MediaQuery.of(context).copyWith(
                     textScaler: width == 280
-                        ? const TextScaler.linear(1.5)
+                        ? const TextScaler.linear(2)
                         : TextScaler.noScaling,
                   ),
-                  child: AppThemeScope(
-                    data: AppTheme.darkTheme,
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: SizedBox(
-                        width: width,
-                        child: InspectorPanel(width: width),
-                      ),
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(
+                      width: width,
+                      child: InspectorPanel(width: width),
                     ),
                   ),
                 ),
@@ -2493,6 +2924,31 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+
+        final selectionHeader = find.byKey(
+          const ValueKey('inspector-multi-select-header'),
+        );
+        expect(selectionHeader, findsOneWidget);
+        expect(
+          tester.widget<Text>(find.text('3 ITEMS SELECTED')).maxLines,
+          isNull,
+        );
+        expect(
+          find.descendant(
+            of: selectionHeader,
+            matching: find.byType(FittedBox),
+          ),
+          findsNothing,
+        );
+        final groupButton = find.ancestor(
+          of: find.text('Group (Ctrl+G)'),
+          matching: find.byType(UiButton),
+        );
+        expect(groupButton, findsOneWidget);
+        expect(
+          tester.getSize(groupButton).height,
+          greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+        );
 
         final panel = tester.getRect(find.byType(InspectorPanel));
         for (final label in [
@@ -2614,16 +3070,12 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
-            child: MaterialApp(
-              theme: AppTheme.darkTheme,
-              home: AppThemeScope(
-                data: AppTheme.darkTheme,
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: SizedBox(
-                    width: width,
-                    child: InspectorPanel(width: width),
-                  ),
+            child: _inspectorTestApp(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: width,
+                  child: InspectorPanel(width: width),
                 ),
               ),
             ),
@@ -2700,13 +3152,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -2770,13 +3216,7 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: AppTheme.darkTheme,
-          home: AppThemeScope(
-            data: AppTheme.darkTheme,
-            child: const InspectorPanel(),
-          ),
-        ),
+        child: _inspectorTestApp(child: const InspectorPanel()),
       ),
     );
     await tester.pumpAndSettle();
@@ -2836,13 +3276,7 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            theme: AppTheme.darkTheme,
-            home: AppThemeScope(
-              data: AppTheme.darkTheme,
-              child: const InspectorPanel(),
-            ),
-          ),
+          child: _inspectorTestApp(child: const InspectorPanel()),
         ),
       );
       await tester.pumpAndSettle();

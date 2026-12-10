@@ -454,6 +454,7 @@ class CollaborationSessionController
     Iterable<CanvasComment> initialComments = const [],
     CollaborationRole role = CollaborationRole.viewer,
     bool readOnly = false,
+    bool requireExistingRoom = false,
   }) async {
     final activeLeave = _leaveFuture;
     if (_leaving && activeLeave != null) await activeLeave;
@@ -529,6 +530,10 @@ class CollaborationSessionController
       return _session?.document;
     }
     if (!_transport.isConfigured) {
+      if (requireExistingRoom && !_hasVerifiedMembership) {
+        _started = false;
+        return _session!.document;
+      }
       _applyPendingLocally();
       _setConnection(
         CollaborationConnectionState.disconnected,
@@ -546,6 +551,9 @@ class CollaborationSessionController
       }
       if (restoredRoom == null) {
         _hasVerifiedMembership = false;
+        if (requireExistingRoom) {
+          _started = false;
+        }
         return _session?.document;
       }
       _hasVerifiedMembership = true;
@@ -631,6 +639,12 @@ class CollaborationSessionController
   }
 
   SupabaseCollaborationTransport get _room => _transport;
+
+  Stream<Map<String, dynamic>> get facilitationEvents =>
+      _transport.facilitationEvents;
+
+  Future<void> broadcastFacilitationEvent(Map<String, dynamic> payload) =>
+      _transport.broadcastFacilitationEvent(payload);
 
   Future<void> _seedInitialCrdtSnapshot() async {
     final generation = _lifecycleGeneration;
@@ -2943,6 +2957,7 @@ class CollaborationSessionController
 
   bool get isStarted => _started;
   bool get hasVerifiedMembership => _hasVerifiedMembership;
+  bool get isMembershipRevoked => _membershipRevoked;
 
   String? get lastErrorMessage => state.errorMessage;
 
@@ -3337,6 +3352,7 @@ class CollaborationSessionController
       _inFlightOperation = null;
       _assetUploadInFlight.clear();
       await _room.leave();
+      await _room.dispose();
       if (_activeCollaborationControllers.isEmpty) {
         try {
           _clearProjectCursors();

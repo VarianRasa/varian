@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart' hide Viewport;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -17,7 +18,9 @@ import 'package:varian/features/presentation/domain/presentation_plan.dart';
 import 'package:varian/features/presentation/domain/presenter_remote_controller.dart';
 import 'package:varian/features/presentation/domain/remote_presenter_control.dart';
 import 'package:varian/features/presentation/domain/prototype_interaction_engine.dart';
+import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:varian/features/presentation/domain/storyboard_timeline.dart';
+import 'package:varian/features/presentation/domain/talktrack_recording.dart';
 import 'presentation_timeline_dialog.dart';
 
 class PresentationScreen extends StatefulWidget {
@@ -25,6 +28,8 @@ class PresentationScreen extends StatefulWidget {
   final PresenterRemoteSession? remoteSession;
   final Stream<PresenterRemoteCommand>? remoteCommands;
   final ValueChanged<PresenterRemoteCommandResult>? onRemoteCommand;
+  final ValueChanged<TalktrackRecording>? onTalktrackRecorded;
+  final TalktrackRecording? initialTalktrack;
 
   const PresentationScreen({
     super.key,
@@ -32,6 +37,8 @@ class PresentationScreen extends StatefulWidget {
     this.remoteSession,
     this.remoteCommands,
     this.onRemoteCommand,
+    this.onTalktrackRecorded,
+    this.initialTalktrack,
   });
 
   @override
@@ -56,6 +63,17 @@ class _PresentationScreenState extends State<PresentationScreen> {
   int _activeTransitionDurationMs = 0;
   String _devicePresetId = 'desktop';
   bool _deviceLandscape = false;
+  final TalktrackRecorderController _talktrackRecorder =
+      TalktrackRecorderController();
+  TalktrackRecording? _latestTalktrack;
+  bool _isRecordingTalktrack = false;
+  bool _isPlayingTalktrack = false;
+  Timer? _talktrackPlaybackTimer;
+  int _talktrackPlaybackMs = 0;
+  Viewport? _talktrackPlaybackViewport;
+  Size _lastCanvasSize = Size.zero;
+
+  static const int _talktrackPlaybackTickMs = 50;
 
   PrototypeDevicePreset get _activeDevicePreset {
     final preset = prototypeDevicePresets.firstWhere(
@@ -69,11 +87,187 @@ class _PresentationScreenState extends State<PresentationScreen> {
     setState(() => _deviceLandscape = !_deviceLandscape);
   }
 
+  Viewport _viewportForFrame(CanvasNode frame, Size canvasSize) {
+    final device = _activeDevicePreset;
+    final width = canvasSize.width > 0 ? canvasSize.width : device.width;
+    final height = canvasSize.height > 0 ? canvasSize.height : device.height;
+    final scaleX = width / device.width;
+    final scaleY = height / device.height;
+    final scale = (scaleX < scaleY ? scaleX : scaleY) * 0.92;
+    final offsetX = (width - device.width * scale) / 2 - frame.x * scale;
+    final offsetY = (height - device.height * scale) / 2 - frame.y * scale;
+    return Viewport(x: offsetX, y: offsetY, zoom: scale);
+  }
+
+  void _recordCurrentFrameKeyframe() {
+    if (!_isRecordingTalktrack || _frames.isEmpty) return;
+    final frame = _frames[_currentFrameIndex];
+    final payload = frame.payload is FramePayload
+        ? frame.payload as FramePayload
+        : null;
+    _talktrackRecorder.recordViewport(
+      _viewportForFrame(frame, _lastCanvasSize),
+      frameId: frame.id,
+      caption: payload?.name,
+    );
+  }
+
+  void _toggleTalktrackRecording() {
+    if (_isRecordingTalktrack) {
+      _talktrackRecorder.stop();
+      final recording = _talktrackRecorder.buildRecording(
+        id: 'talktrack-${DateTime.now().toUtc().millisecondsSinceEpoch}',
+        title: 'Talktrack Walkthrough',
+      );
+      setState(() {
+        _isRecordingTalktrack = false;
+        _latestTalktrack = recording;
+      });
+      widget.onTalktrackRecorded?.call(recording);
+      if (mounted) {
+        showUiToast(
+          context,
+          'Talktrack saved (${recording.keyframes.length} keyframes)',
+          variant: UiToastVariant.success,
+        );
+      }
+      return;
+    }
+
+    if (_isPlayingTalktrack) {
+      _stopTalktrackPlayback();
+    }
+    if (_frames.isEmpty) return;
+    final frame = _frames[_currentFrameIndex];
+    final payload = frame.payload is FramePayload
+        ? frame.payload as FramePayload
+        : null;
+    _talktrackRecorder.start(
+      initialViewport: _viewportForFrame(frame, _lastCanvasSize),
+      frameId: frame.id,
+      caption: payload?.name,
+    );
+    setState(() => _isRecordingTalktrack = true);
+  }
+
+  int? _frameIndexForTalktrackPosition(
+    TalktrackRecording recording,
+    int positionMs,
+  ) {
+    String? frameId;
+    for (final keyframe in recording.keyframes) {
+      if (keyframe.timestampMs <= positionMs && keyframe.frameId != null) {
+        frameId = keyframe.frameId;
+      } else if (keyframe.timestampMs > positionMs) {
+        break;
+      }
+    }
+    if (frameId == null) return null;
+    final index = _frames.indexWhere((frame) => frame.id == frameId);
+    return index >= 0 ? index : null;
+  }
+
+  void _toggleTalktrackPlayback() {
+    if (_isPlayingTalktrack) {
+      _stopTalktrackPlayback();
+      return;
+    }
+    final recording = _latestTalktrack;
+    if (recording == null || recording.keyframes.isEmpty) return;
+    if (_isRecordingTalktrack) return;
+
+    _talktrackPlaybackTimer?.cancel();
+    _talktrackPlaybackMs = 0;
+    final initialViewport = recording.viewportAt(0);
+    final initialFrameIndex = _frameIndexForTalktrackPosition(recording, 0);
+    final effectiveDurationMs = math.max(
+      recording.durationMs,
+      _talktrackPlaybackTickMs,
+    );
+
+    setState(() {
+      _isPlayingTalktrack = true;
+      _talktrackPlaybackViewport = initialViewport;
+      _activeTransition = PrototypeTransition.instant;
+      _activeTransitionDurationMs = 0;
+      if (initialFrameIndex != null) {
+        _currentFrameIndex = initialFrameIndex;
+        _activeOverlayNodeId = null;
+        _activePrototypeStateId = null;
+      }
+    });
+
+    _talktrackPlaybackTimer = Timer.periodic(
+      const Duration(milliseconds: _talktrackPlaybackTickMs),
+      (timer) {
+        if (!mounted) {
+          timer.cancel();
+          _talktrackPlaybackTimer = null;
+          return;
+        }
+        final nextMs = _talktrackPlaybackMs + _talktrackPlaybackTickMs;
+        if (nextMs >= effectiveDurationMs) {
+          final endMs = recording.durationMs;
+          final finalFrameIndex = _frameIndexForTalktrackPosition(
+            recording,
+            endMs,
+          );
+          timer.cancel();
+          _talktrackPlaybackTimer = null;
+          setState(() {
+            _talktrackPlaybackMs = endMs;
+            if (finalFrameIndex != null) {
+              _currentFrameIndex = finalFrameIndex;
+              _activeOverlayNodeId = null;
+              _activePrototypeStateId = null;
+            }
+            _isPlayingTalktrack = false;
+            _talktrackPlaybackViewport = null;
+          });
+          return;
+        }
+        final viewport = recording.viewportAt(nextMs);
+        final targetFrameIndex = _frameIndexForTalktrackPosition(
+          recording,
+          nextMs,
+        );
+        setState(() {
+          _talktrackPlaybackMs = nextMs;
+          _talktrackPlaybackViewport = viewport;
+          if (targetFrameIndex != null &&
+              targetFrameIndex != _currentFrameIndex) {
+            _currentFrameIndex = targetFrameIndex;
+            _activeOverlayNodeId = null;
+            _activePrototypeStateId = null;
+          }
+        });
+      },
+    );
+  }
+
+  void _stopTalktrackPlayback({bool notify = true}) {
+    _talktrackPlaybackTimer?.cancel();
+    _talktrackPlaybackTimer = null;
+    if (!_isPlayingTalktrack && _talktrackPlaybackViewport == null) return;
+    if (notify && mounted) {
+      setState(() {
+        _isPlayingTalktrack = false;
+        _talktrackPlaybackMs = 0;
+        _talktrackPlaybackViewport = null;
+      });
+    } else {
+      _isPlayingTalktrack = false;
+      _talktrackPlaybackMs = 0;
+      _talktrackPlaybackViewport = null;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _presentationPlan = PresentationPlan.fromDocument(widget.document);
     _frames = _presentationPlan.resolveFrames(widget.document.nodes);
+    _latestTalktrack = widget.initialTalktrack;
     _configureRemoteControl();
   }
 
@@ -89,6 +283,11 @@ class _PresentationScreenState extends State<PresentationScreen> {
       _frameHistory.clear();
       _activeOverlayNodeId = null;
       _activePrototypeStateId = null;
+    }
+    if (oldWidget.initialTalktrack != widget.initialTalktrack &&
+        !_isRecordingTalktrack) {
+      _stopTalktrackPlayback(notify: false);
+      _latestTalktrack = widget.initialTalktrack;
     }
     if (oldWidget.remoteSession != widget.remoteSession ||
         oldWidget.remoteCommands != widget.remoteCommands) {
@@ -122,11 +321,15 @@ class _PresentationScreenState extends State<PresentationScreen> {
     );
     widget.onRemoteCommand?.call(result);
     if (!result.applied || !mounted) return;
+    final frameChanged = result.frameIndex != _currentFrameIndex;
     setState(() {
       _currentFrameIndex = result.frameIndex;
       _remotePaused = result.paused;
       _activeOverlayNodeId = null;
     });
+    if (frameChanged) {
+      _recordCurrentFrameKeyframe();
+    }
   }
 
   void _nextSlide() {
@@ -173,6 +376,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
       _activePrototypeStateId = null;
       _remoteController?.syncLocalFrame(index, _frames.length);
     });
+    _recordCurrentFrameKeyframe();
   }
 
   CanvasNode? _hitTest(Offset worldPosition) {
@@ -352,8 +556,10 @@ class _PresentationScreenState extends State<PresentationScreen> {
   }
 
   Future<void> _openPrototypeUrl(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null || !uri.hasScheme) {
+    // Prototype openUrl actions are document-controlled; only
+    // normalized public http(s) targets may launch.
+    final uri = tryNormalizeLinkUrl(rawUrl);
+    if (uri == null) {
       _showPrototypeError('URL prototype tidak valid.');
       return;
     }
@@ -472,7 +678,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
       child: Material(
         color: Colors.transparent,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(AppRadius.panel),
           child: Stack(
             children: [
               CustomPaint(
@@ -491,10 +697,10 @@ class _PresentationScreenState extends State<PresentationScreen> {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: tokens.panel.withValues(alpha: 0.88),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
                   ),
                   child: UiIconButton(
-                    icon: Icons.close,
+                    icon: shadcn.LucideIcons.x,
                     iconSize: 16,
                     tooltip: 'Close overlay',
                     size: UiButtonSize.lg,
@@ -542,6 +748,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
   }
 
   Widget _buildControlButton({
+    Key? key,
     required AppTokens tokens,
     required IconData icon,
     required String tooltip,
@@ -549,6 +756,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
     bool selected = false,
     bool destructive = false,
   }) => UiIconButton(
+    key: key,
     icon: icon,
     tooltip: tooltip,
     onPressed: onPressed,
@@ -566,13 +774,13 @@ class _PresentationScreenState extends State<PresentationScreen> {
         title: const SizedBox.shrink(),
         showHeader: false,
         child: UiEmptyState(
-          icon: Icons.slideshow_outlined,
+          icon: shadcn.LucideIcons.squarePlay,
           title: 'No Frames Found for Presentation',
           message:
               'Add Frame containers on the canvas to use Presentation Mode.',
           action: UiButton(
             onPressed: () => Navigator.pop(context),
-            prefix: const Icon(Icons.arrow_back),
+            prefix: const Icon(shadcn.LucideIcons.chevronLeft),
             child: const Text('Return to Canvas'),
           ),
         ),
@@ -599,23 +807,18 @@ class _PresentationScreenState extends State<PresentationScreen> {
           showHeader: false,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final device = _activeDevicePreset;
-              final scaleX = constraints.maxWidth / device.width;
-              final scaleY = constraints.maxHeight / device.height;
-              final scale = (scaleX < scaleY ? scaleX : scaleY) * 0.92;
-
-              final offsetX =
-                  (constraints.maxWidth - device.width * scale) / 2 -
-                  currentFrame.x * scale;
-              final offsetY =
-                  (constraints.maxHeight - device.height * scale) / 2 -
-                  currentFrame.y * scale;
-
-              final presentationViewport = Viewport(
-                x: offsetX,
-                y: offsetY,
-                zoom: scale,
+              final canvasSize = Size(
+                constraints.maxWidth,
+                constraints.maxHeight,
               );
+              _lastCanvasSize = canvasSize;
+              final frameViewport = _viewportForFrame(currentFrame, canvasSize);
+              final presentationViewport =
+                  (_isPlayingTalktrack ? _talktrackPlaybackViewport : null) ??
+                  frameViewport;
+              final offsetX = presentationViewport.x;
+              final offsetY = presentationViewport.y;
+              final scale = presentationViewport.zoom;
 
               return Stack(
                 children: [
@@ -746,28 +949,38 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                     ? UiBadgeVariant.warning
                                     : UiBadgeVariant.success,
                               ),
+                            if (_isRecordingTalktrack)
+                              const UiBadge(
+                                'REC TALKTRACK',
+                                variant: UiBadgeVariant.destructive,
+                              ),
+                            if (_isPlayingTalktrack)
+                              const UiBadge(
+                                'PLAYING TALKTRACK',
+                                variant: UiBadgeVariant.primary,
+                              ),
                           ],
                         );
-                        final slideTitle = Text(
-                          'SLIDE ${_currentFrameIndex + 1} / ${_frames.length}: ${framePayload.name}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelLarge!
-                              .copyWith(
-                                color: tokens.text,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: .4,
-                              ),
+                        final slideTitle = Tooltip(
+                          message:
+                              'SLIDE ${_currentFrameIndex + 1} / ${_frames.length}: ${framePayload.name}',
+                          child: Text(
+                            'SLIDE ${_currentFrameIndex + 1} / ${_frames.length}: ${framePayload.name}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.bodySmall(
+                              context,
+                              color: tokens.text,
+                            ),
+                          ),
                         );
                         return UiSurface(
                           padding: const EdgeInsets.symmetric(
                             horizontal: AppSpacing.md,
                             vertical: AppSpacing.sm,
                           ),
-                          color: tokens.panel.withValues(alpha: 0.96),
-                          borderRadius: BorderRadius.circular(
-                            tokens.panelRadius,
-                          ),
+                          color: tokens.panelElevated.withValues(alpha: 0.94),
+                          borderRadius: BorderRadius.circular(AppRadius.panel),
                           child: compact
                               ? Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -775,7 +988,9 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                   children: [
                                     slideTitle,
                                     if (_activePrototypeStateId != null ||
-                                        _remoteController != null) ...[
+                                        _remoteController != null ||
+                                        _isRecordingTalktrack ||
+                                        _isPlayingTalktrack) ...[
                                       const SizedBox(
                                         height: AppSpacing.xs + AppSpacing.xxs,
                                       ),
@@ -787,7 +1002,9 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                   children: [
                                     Expanded(child: slideTitle),
                                     if (_activePrototypeStateId != null ||
-                                        _remoteController != null) ...[
+                                        _remoteController != null ||
+                                        _isRecordingTalktrack ||
+                                        _isPlayingTalktrack) ...[
                                       const SizedBox(width: AppSpacing.md),
                                       statuses,
                                     ],
@@ -815,14 +1032,10 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 .clamp(0.0, double.infinity)
                                 .toDouble(),
                           ),
-                          child: UiSurface(
+                          child: AppFloatingBar(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.lg,
+                              horizontal: AppSpacing.md,
                               vertical: AppSpacing.xs + AppSpacing.xxs,
-                            ),
-                            color: tokens.panel.withValues(alpha: 0.96),
-                            borderRadius: BorderRadius.circular(
-                              tokens.panelRadius,
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -846,20 +1059,23 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 _buildControlButton(
                                   tokens: tokens,
                                   icon: _deviceLandscape
-                                      ? Icons.stay_current_landscape
-                                      : Icons.stay_current_portrait,
+                                      ? shadcn.LucideIcons.tablet
+                                      : shadcn.LucideIcons.smartphone,
                                   tooltip: 'Toggle device orientation',
                                   onPressed: _toggleDeviceOrientation,
                                 ),
                                 Text(
                                   '${_activeDevicePreset.width.toInt()}×${_activeDevicePreset.height.toInt()} @${_activeDevicePreset.devicePixelRatio.toStringAsFixed(0)}x',
-                                  style: Theme.of(context).textTheme.labelSmall!
-                                      .copyWith(color: tokens.textMuted),
+                                  style: AppTypography.mono(
+                                    context,
+                                    fontSize: AppTypography.metadataSize,
+                                    color: tokens.textMuted,
+                                  ),
                                 ),
                                 const SizedBox(width: AppSpacing.sm),
                                 _buildControlButton(
                                   tokens: tokens,
-                                  icon: Icons.arrow_back,
+                                  icon: shadcn.LucideIcons.chevronLeft,
                                   tooltip: 'Previous Slide (Left Arrow)',
                                   onPressed: _currentFrameIndex > 0
                                       ? _prevSlide
@@ -867,7 +1083,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 ),
                                 _buildControlButton(
                                   tokens: tokens,
-                                  icon: Icons.arrow_forward,
+                                  icon: shadcn.LucideIcons.chevronRight,
                                   tooltip: 'Next Slide (Right Arrow / Space)',
                                   onPressed:
                                       _currentFrameIndex < _frames.length - 1
@@ -877,7 +1093,7 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 const SizedBox(width: AppSpacing.sm),
                                 _buildControlButton(
                                   tokens: tokens,
-                                  icon: Icons.highlight,
+                                  icon: shadcn.LucideIcons.lightbulb,
                                   tooltip: 'Toggle Laser Pointer',
                                   selected: _laserActive,
                                   onPressed: () => setState(() {
@@ -888,14 +1104,49 @@ class _PresentationScreenState extends State<PresentationScreen> {
                                 const SizedBox(width: AppSpacing.sm),
                                 _buildControlButton(
                                   tokens: tokens,
-                                  icon: Icons.timeline_outlined,
+                                  icon: shadcn.LucideIcons.chartColumn,
                                   tooltip: 'Edit Storyboard Timeline',
                                   onPressed: _editTimeline,
                                 ),
                                 const SizedBox(width: AppSpacing.sm),
                                 _buildControlButton(
+                                  key: const ValueKey(
+                                    'presentation-talktrack-record',
+                                  ),
                                   tokens: tokens,
-                                  icon: Icons.close,
+                                  icon: _isRecordingTalktrack
+                                      ? shadcn.LucideIcons.circleStop
+                                      : shadcn.LucideIcons.circleDot,
+                                  tooltip: _isRecordingTalktrack
+                                      ? 'Stop Talktrack'
+                                      : 'Record Talktrack',
+                                  destructive: _isRecordingTalktrack,
+                                  onPressed: _toggleTalktrackRecording,
+                                ),
+                                if (_latestTalktrack != null &&
+                                    _latestTalktrack!.keyframes.isNotEmpty) ...[
+                                  const SizedBox(width: AppSpacing.xs),
+                                  _buildControlButton(
+                                    key: const ValueKey(
+                                      'presentation-talktrack-play',
+                                    ),
+                                    tokens: tokens,
+                                    icon: _isPlayingTalktrack
+                                        ? shadcn.LucideIcons.square
+                                        : shadcn.LucideIcons.play,
+                                    tooltip: _isPlayingTalktrack
+                                        ? 'Stop Playback'
+                                        : 'Play Talktrack',
+                                    selected: _isPlayingTalktrack,
+                                    onPressed: _isRecordingTalktrack
+                                        ? null
+                                        : _toggleTalktrackPlayback,
+                                  ),
+                                ],
+                                const SizedBox(width: AppSpacing.sm),
+                                _buildControlButton(
+                                  tokens: tokens,
+                                  icon: shadcn.LucideIcons.x,
                                   tooltip: 'Exit Presentation (Esc)',
                                   destructive: true,
                                   onPressed: () => Navigator.pop(context),
@@ -918,6 +1169,8 @@ class _PresentationScreenState extends State<PresentationScreen> {
 
   @override
   void dispose() {
+    _talktrackPlaybackTimer?.cancel();
+    _talktrackPlaybackTimer = null;
     unawaited(_remoteCommandSubscription?.cancel());
     super.dispose();
   }
@@ -937,7 +1190,7 @@ class LaserPointerPainter extends CustomPainter {
       final alpha = ((i + 1) / trail.length).clamp(0.0, 1.0);
       final radius = 2.0 + (i / trail.length) * 5.0;
       final paint = Paint()
-        ..color = AppTheme.braunOrange.withValues(alpha: alpha * 0.8)
+        ..color = AppTokens.light.danger.withValues(alpha: alpha * 0.85)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
       canvas.drawCircle(trail[i], radius, paint);
     }

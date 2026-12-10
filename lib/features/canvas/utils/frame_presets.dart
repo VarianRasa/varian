@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 
 enum FramePresetCategory {
@@ -5,8 +6,21 @@ enum FramePresetCategory {
   tablet,
   desktop,
   presentation,
+  watch,
   social,
   paper,
+}
+
+extension FramePresetCategoryLabel on FramePresetCategory {
+  String get label => switch (this) {
+    FramePresetCategory.mobile => 'Phone',
+    FramePresetCategory.tablet => 'Tablet',
+    FramePresetCategory.desktop => 'Desktop',
+    FramePresetCategory.presentation => 'Presentation',
+    FramePresetCategory.watch => 'Watch',
+    FramePresetCategory.social => 'Social',
+    FramePresetCategory.paper => 'Paper',
+  };
 }
 
 class FramePreset {
@@ -45,7 +59,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.mobile,
       width: 393,
       height: 852,
-      icon: Icons.smartphone,
+      icon: LucideIcons.smartphone,
       description: '393 x 852 px (Standard iOS)',
     ),
     FramePreset(
@@ -54,7 +68,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.mobile,
       width: 375,
       height: 667,
-      icon: Icons.smartphone,
+      icon: LucideIcons.smartphone,
       description: '375 x 667 px (Compact iOS)',
     ),
     FramePreset(
@@ -63,7 +77,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.mobile,
       width: 360,
       height: 780,
-      icon: Icons.phone_android,
+      icon: LucideIcons.smartphone,
       description: '360 x 780 px (Android UI)',
     ),
     FramePreset(
@@ -72,7 +86,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.mobile,
       width: 412,
       height: 915,
-      icon: Icons.phone_android,
+      icon: LucideIcons.smartphone,
       description: '412 x 915 px (Material 3)',
     ),
 
@@ -83,7 +97,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.tablet,
       width: 834,
       height: 1194,
-      icon: Icons.tablet_mac,
+      icon: LucideIcons.laptop,
       description: '834 x 1194 px',
     ),
     FramePreset(
@@ -92,8 +106,37 @@ class FramePresetsCatalog {
       category: FramePresetCategory.tablet,
       width: 1024,
       height: 1366,
-      icon: Icons.tablet_mac,
+      icon: LucideIcons.laptop,
       description: '1024 x 1366 px',
+    ),
+
+    // Watch
+    FramePreset(
+      id: 'apple_watch_41',
+      name: 'Apple Watch 41 mm',
+      category: FramePresetCategory.watch,
+      width: 352,
+      height: 430,
+      icon: LucideIcons.clock,
+      description: '352 x 430 px',
+    ),
+    FramePreset(
+      id: 'apple_watch_45',
+      name: 'Apple Watch 45 mm',
+      category: FramePresetCategory.watch,
+      width: 396,
+      height: 484,
+      icon: LucideIcons.clock,
+      description: '396 x 484 px',
+    ),
+    FramePreset(
+      id: 'apple_watch_ultra',
+      name: 'Apple Watch Ultra',
+      category: FramePresetCategory.watch,
+      width: 410,
+      height: 502,
+      icon: LucideIcons.clock,
+      description: '410 x 502 px',
     ),
 
     // Desktop
@@ -103,7 +146,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.desktop,
       width: 1512,
       height: 982,
-      icon: Icons.laptop_mac,
+      icon: LucideIcons.laptop,
       description: '1512 x 982 px (Retina Web)',
     ),
     FramePreset(
@@ -112,7 +155,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.desktop,
       width: 1440,
       height: 900,
-      icon: Icons.desktop_windows,
+      icon: LucideIcons.monitor,
       description: '1440 x 900 px',
     ),
     FramePreset(
@@ -121,7 +164,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.desktop,
       width: 1920,
       height: 1080,
-      icon: Icons.tv,
+      icon: LucideIcons.tv,
       description: '1920 x 1080 px',
     ),
 
@@ -132,7 +175,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.presentation,
       width: 1920,
       height: 1080,
-      icon: Icons.slideshow,
+      icon: LucideIcons.squarePlay,
       description: 'Widescreen Presentation Slide',
     ),
     FramePreset(
@@ -141,7 +184,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.presentation,
       width: 1024,
       height: 768,
-      icon: Icons.aspect_ratio,
+      icon: LucideIcons.rectangleHorizontal,
       description: 'Standard Presentation Slide',
     ),
 
@@ -152,7 +195,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.social,
       width: 1080,
       height: 1080,
-      icon: Icons.square_outlined,
+      icon: LucideIcons.square,
       description: '1:1 Square (1080 x 1080 px)',
     ),
     FramePreset(
@@ -161,7 +204,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.social,
       width: 1080,
       height: 1920,
-      icon: Icons.stay_current_portrait,
+      icon: LucideIcons.smartphone,
       description: '9:16 Vertical Video / Story',
     ),
     FramePreset(
@@ -170,7 +213,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.social,
       width: 1600,
       height: 1200,
-      icon: Icons.photo_camera_back,
+      icon: LucideIcons.camera,
       description: '4:3 HD Dribbble Portfolio',
     ),
     FramePreset(
@@ -179,7 +222,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.social,
       width: 1500,
       height: 500,
-      icon: Icons.crop_16_9,
+      icon: LucideIcons.rectangleHorizontal,
       description: '3:1 Banner Header',
     ),
 
@@ -190,7 +233,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.paper,
       width: 595,
       height: 842,
-      icon: Icons.description_outlined,
+      icon: LucideIcons.fileText,
       description: 'ISO A4 (595 x 842 pt)',
     ),
     FramePreset(
@@ -199,7 +242,7 @@ class FramePresetsCatalog {
       category: FramePresetCategory.paper,
       width: 612,
       height: 792,
-      icon: Icons.article_outlined,
+      icon: LucideIcons.fileText,
       description: 'US Letter (612 x 792 pt)',
     ),
   ];

@@ -47,21 +47,15 @@ void main() {
     expect(radios[1].value, isTrue);
 
     await tester.tap(find.bySemanticsLabel('Current canvas').first);
-    await tester.tap(find.text('Export JSON'));
+    final formatSelector = find.byType(UiSelect<String>);
+    await tester.ensureVisible(formatSelector);
+    await tester.tap(formatSelector);
     await tester.pumpAndSettle();
-    final presetMenu = find
-        .ancestor(
-          of: find.text('Export SVG Vector'),
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    await tester.scrollUntilVisible(
-      find.text('Export SVG Vector'),
-      -100,
-      scrollable: presetMenu,
-    );
-    await tester.tap(find.text('Export SVG Vector'));
+    final svgOption = find.text('Export SVG Vector').last;
+    await tester.ensureVisible(svgOption);
+    await tester.tap(svgOption);
     await tester.pumpAndSettle();
+    expect(find.text('Export SVG Vector'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Save export'));
     await tester.pumpAndSettle();
 
@@ -136,7 +130,9 @@ void main() {
 
     saveCompleter.complete(ExportSaveOutcome.saved);
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsNothing);
+    // .last on an empty finder throws during mismatch description;
+    // assert via byType without .last.
+    expect(find.byType(UiDialog), findsNothing);
   });
 
   testWidgets('catches export failures and keeps the dialog open', (
@@ -161,7 +157,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Save export'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(UiDialog).last, findsOneWidget);
     expect(find.text('Export failed. Please try again.'), findsOneWidget);
     expect(find.bySemanticsLabel('Save export'), findsOneWidget);
   });
@@ -186,7 +182,7 @@ void main() {
     await tester.tap(find.text('Open export center'));
     await tester.pumpAndSettle();
 
-    final dialogRect = tester.getRect(find.byType(Dialog));
+    final dialogRect = tester.getRect(find.byType(UiDialog).last);
     expect(dialogRect.left, greaterThanOrEqualTo(0));
     expect(dialogRect.right, lessThanOrEqualTo(320));
     expect(dialogRect.top, greaterThanOrEqualTo(0));

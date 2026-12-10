@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
@@ -75,25 +76,13 @@ class _InspectHandoffDialogState extends State<InspectHandoffDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'INSPECT & HANDOFF',
-                      style: style.titleTextStyle,
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close inspect mode',
-                    onPressed: _isSaving ? null : () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
-              Text(
-                '${_bundle.nodes.length} visible node${_bundle.nodes.length == 1 ? '' : 's'} · document schema ${_bundle.documentSchemaVersion}',
-                style: TextStyle(color: context.appTokens.textMuted),
+              AppDialogHeader(
+                title: 'INSPECT & HANDOFF',
+                subtitle:
+                    '${_bundle.nodes.length} visible node${_bundle.nodes.length == 1 ? '' : 's'} · document schema ${_bundle.documentSchemaVersion}',
+                icon: LucideIcons.code,
+                closeTooltip: 'Close inspect mode',
+                onClose: _isSaving ? null : () => Navigator.pop(context),
               ),
               const SizedBox(height: AppSpacing.lg),
               _buildSummary(context),
@@ -135,11 +124,10 @@ class _InspectHandoffDialogState extends State<InspectHandoffDialog> {
                     child: SelectableText(
                       _content,
                       key: const ValueKey('inspect-handoff-content'),
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 11,
-                        height: 1.45,
-                      ),
+                      style: AppTypography.mono(
+                        context,
+                        color: context.appTokens.text,
+                      ).copyWith(height: 1.45),
                     ),
                   ),
                 ),
@@ -192,7 +180,7 @@ class _InspectHandoffDialogState extends State<InspectHandoffDialog> {
     variant: UiButtonVariant.outline,
     semanticsLabel: _copied ? 'Copied handoff' : 'Copy handoff',
     onPressed: _isSaving ? null : _copyContent,
-    prefix: Icon(_copied ? Icons.check : Icons.copy_outlined),
+    prefix: Icon(_copied ? LucideIcons.check : LucideIcons.copy),
     child: Text(_copied ? 'Copied' : 'Copy'),
   );
 
@@ -208,7 +196,7 @@ class _InspectHandoffDialogState extends State<InspectHandoffDialog> {
     onPressed: _isSaving || widget.onExport == null ? null : _save,
     prefix: _isSaving
         ? const UiProgressIndicator(semanticsLabel: 'Saving handoff')
-        : const Icon(Icons.download_outlined),
+        : const Icon(LucideIcons.arrowDownToLine),
     child: Text(_isSaving ? 'Saving...' : 'Save ${_format.name.toUpperCase()}'),
   );
 

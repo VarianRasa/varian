@@ -1,6 +1,9 @@
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show LicenseRegistry;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
@@ -60,6 +63,42 @@ void main() {
       expect(fromJson.backgroundPadding, 12.0);
     });
 
+    test('bundled font families and licenses load locally', () async {
+      const fontAssets = [
+        'assets/fonts/InterVariable.ttf',
+        'assets/fonts/Inter-Italic-Variable.ttf',
+        'assets/fonts/Roboto-Variable.ttf',
+        'assets/fonts/Roboto-Italic-Variable.ttf',
+        'assets/fonts/Poppins-Regular.ttf',
+        'assets/fonts/Poppins-BoldItalic.ttf',
+        'assets/fonts/FiraCode-Variable.ttf',
+        'assets/fonts/Caveat-Variable.ttf',
+        'assets/fonts/PlayfairDisplay-Variable.ttf',
+        'assets/fonts/PlayfairDisplay-Italic-Variable.ttf',
+      ];
+      for (final asset in fontAssets) {
+        final data = await rootBundle.load(asset);
+        expect(data.lengthInBytes, greaterThan(0), reason: asset);
+      }
+
+      AppTheme.registerBundledFontLicenses();
+      final licenses = await LicenseRegistry.licenses.toList();
+      for (final family in [
+        'Inter',
+        'Roboto',
+        'Poppins',
+        'Fira Code',
+        'Caveat',
+        'Playfair Display',
+      ]) {
+        expect(
+          licenses.any((license) => license.packages.contains(family)),
+          isTrue,
+          reason: '$family license should be registered',
+        );
+      }
+    });
+
     test(
       'NodePainter paints text with typography, stroke, shadow, and badge without error',
       () {
@@ -97,7 +136,23 @@ void main() {
         final recorder = ui.PictureRecorder();
         final canvas = Canvas(recorder);
 
-        expect(() => NodePainter.paint(canvas, node), returnsNormally);
+        for (final family in [
+          'Inter',
+          'Roboto',
+          'Poppins',
+          'Fira Code',
+          'Caveat',
+          'Playfair Display',
+        ]) {
+          final fontNode = node.copyWith(
+            payload: payload.copyWith(fontFamily: family),
+          );
+          expect(
+            () => NodePainter.paint(canvas, fontNode),
+            returnsNormally,
+            reason: '$family should render through the bundled family',
+          );
+        }
         final picture = recorder.endRecording();
         picture.dispose();
       },

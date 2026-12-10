@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/domain/models/ai_job.dart';
+import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/ai/data/ai_canvas_actions.dart';
@@ -44,6 +45,448 @@ void main() {
       0,
       300,
     ]);
+  });
+
+  test(
+    'agent-created canvas objects are previewed, applied, and undoable',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(
+        aiCanvasTransactionProvider('project-create-agent-objects').notifier,
+      );
+      final action = AICanvasAction.createCanvasObjects(
+        objects: [
+          AICanvasObjectSpec(
+            type: 'sticky_note',
+            text: 'First step',
+            position: const Offset(120, 80),
+          ),
+          AICanvasObjectSpec(
+            type: 'diamond',
+            text: 'Approved?',
+            position: const Offset(420, 80),
+          ),
+        ],
+        description: 'Add workflow objects',
+      );
+      final entry = await notifier.previewAction(action);
+
+      expect(entry?.preview?.plannedNodes, hasLength(2));
+      expect(container.read(documentNodesProvider), isEmpty);
+      expect(
+        AICanvasAction.fromJson(
+          action.toJson(),
+        ).objectSpecs.map((spec) => spec.id),
+        action.objectSpecs.map((spec) => spec.id),
+      );
+
+      final result = await notifier.apply(entry!.id);
+      expect(result?.isSuccess, isTrue);
+      expect(container.read(documentNodesProvider).map((node) => node.type), [
+        NodeType.stickyNote,
+        NodeType.diamond,
+      ]);
+      expect(await notifier.undo(entry.id), isTrue);
+      expect(container.read(documentNodesProvider), isEmpty);
+    },
+  );
+
+  test(
+    'agent-created connections are previewed, applied, and undoable',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final nodes = container.read(documentNodesProvider.notifier);
+      nodes.addNode(_rectangle('connect-source', 0, 0));
+      nodes.addNode(_rectangle('connect-target', 240, 0));
+      final notifier = container.read(
+        aiCanvasTransactionProvider('project-connect-agent-nodes').notifier,
+      );
+      final action = AICanvasAction.connectCanvasNodes(
+        connections: [
+          AICanvasConnectionSpec(
+            sourceNodeId: 'connect-source',
+            targetNodeId: 'connect-target',
+            label: 'Next',
+          ),
+        ],
+        description: 'Connect the workflow steps',
+      );
+      final entry = await notifier.previewAction(action);
+
+      expect(entry?.preview?.plannedEdges, hasLength(1));
+      expect(container.read(documentEdgesProvider), isEmpty);
+      expect(
+        AICanvasAction.fromJson(action.toJson()).connectionSpecs.single.id,
+        action.connectionSpecs.single.id,
+      );
+
+      final result = await notifier.apply(entry!.id);
+      expect(result?.isSuccess, isTrue);
+      expect(container.read(documentEdgesProvider), hasLength(1));
+      expect(container.read(documentEdgesProvider).single.label, 'Next');
+      expect(await notifier.undo(entry.id), isTrue);
+      expect(container.read(documentEdgesProvider), isEmpty);
+      expect(container.read(documentNodesProvider), hasLength(2));
+    },
+  );
+
+  test('agent cannot connect locked canvas objects', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final nodes = container.read(documentNodesProvider.notifier);
+    nodes.addNode(_rectangle('connect-unlocked', 0, 0));
+    nodes.addNode(_rectangle('connect-locked', 240, 0).copyWith(locked: true));
+    final executor = AICanvasActionExecutor(
+      nodesNotifier: container.read(documentNodesProvider.notifier),
+      edgesNotifier: container.read(documentEdgesProvider.notifier),
+    );
+    final action = AICanvasAction.connectCanvasNodes(
+      connections: [
+        AICanvasConnectionSpec(
+          sourceNodeId: 'connect-unlocked',
+          targetNodeId: 'connect-locked',
+        ),
+      ],
+    );
+
+    final preview = await executor.preview(action);
+    final result = await executor.execute(action, confirmed: true);
+
+    expect(preview.status, AICanvasActionStatus.rejected);
+    expect(result.status, AICanvasActionStatus.rejected);
+    expect(container.read(documentEdgesProvider), isEmpty);
+  });
+
+  test('agent node moves keep edge-aware history and undo correctly', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final nodes = container.read(documentNodesProvider.notifier);
+    nodes.addNode(_rectangle('move-a', 0, 0));
+    nodes.addNode(_rectangle('move-b', 100, 0));
+    final notifier = container.read(
+      aiCanvasTransactionProvider('project-move-agent-objects').notifier,
+    );
+    final action = AICanvasAction.moveCanvasObjects(
+      moves: [
+        AICanvasNodeMove(nodeId: 'move-a', position: const Offset(40, 60)),
+      ],
+    );
+    final entry = await notifier.previewAction(action);
+
+    expect(entry?.preview?.plannedNodes.single.x, 40);
+    expect(container.read(documentNodesProvider).first.x, 0);
+    final result = await notifier.apply(entry!.id);
+    expect(result?.isSuccess, isTrue);
+    expect(container.read(documentNodesProvider).first.x, 40);
+    expect(container.read(documentNodesProvider).first.y, 60);
+    expect(await notifier.undo(entry.id), isTrue);
+    expect(container.read(documentNodesProvider).first.x, 0);
+    expect(container.read(documentNodesProvider).first.y, 0);
+  });
+
+  test(
+    'agent deletions remove attached connectors and undo together',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final nodes = container.read(documentNodesProvider.notifier);
+      nodes.addNode(_rectangle('delete-a', 0, 0));
+      nodes.addNode(_rectangle('delete-b', 120, 0));
+      container
+          .read(documentEdgesProvider.notifier)
+          .addEdge(
+            const CanvasEdge(
+              id: 'delete-edge',
+              sourceNodeId: 'delete-a',
+              targetNodeId: 'delete-b',
+            ),
+          );
+      final transactions = container.read(
+        aiCanvasTransactionProvider('project-agent-delete').notifier,
+      );
+      final entry = await transactions.previewAction(
+        AICanvasAction.deleteNodes(nodeIds: const ['delete-a']),
+      );
+
+      expect(entry?.preview?.text, contains('attached connectors'));
+      expect(container.read(documentNodesProvider), hasLength(2));
+      expect(container.read(documentEdgesProvider), hasLength(1));
+      final result = await transactions.apply(entry!.id);
+
+      expect(result?.isSuccess, isTrue);
+      expect(container.read(documentNodesProvider).map((node) => node.id), [
+        'delete-b',
+      ]);
+      expect(container.read(documentEdgesProvider), isEmpty);
+      expect(await transactions.undo(entry.id), isTrue);
+      expect(container.read(documentNodesProvider), hasLength(2));
+      expect(container.read(documentEdgesProvider).single.id, 'delete-edge');
+    },
+  );
+
+  test('agent duplication includes children and internal connectors', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final nodes = container.read(documentNodesProvider.notifier);
+    nodes.addNode(
+      CanvasNode(
+        id: 'duplicate-group',
+        type: NodeType.group,
+        x: 0,
+        y: 0,
+        width: 240,
+        height: 100,
+        payload: GroupPayload(
+          name: 'Flow',
+          childNodeIds: const ['duplicate-child-a', 'duplicate-child-b'],
+        ),
+      ),
+    );
+    nodes.addNode(
+      _rectangle(
+        'duplicate-child-a',
+        10,
+        10,
+      ).copyWith(parentId: 'duplicate-group'),
+    );
+    nodes.addNode(
+      _rectangle(
+        'duplicate-child-b',
+        130,
+        10,
+      ).copyWith(parentId: 'duplicate-group'),
+    );
+    container
+        .read(documentEdgesProvider.notifier)
+        .addEdge(
+          const CanvasEdge(
+            id: 'duplicate-internal-edge',
+            sourceNodeId: 'duplicate-child-a',
+            targetNodeId: 'duplicate-child-b',
+          ),
+        );
+    final transactions = container.read(
+      aiCanvasTransactionProvider('project-agent-duplicate').notifier,
+    );
+    final action = AICanvasAction.duplicateNodes(
+      nodeIds: const ['duplicate-group'],
+    );
+    final entry = await transactions.previewAction(action);
+
+    expect(entry?.preview?.plannedNodes, isEmpty);
+    expect(entry?.preview?.text, contains('3 canvas object(s)'));
+    expect(container.read(documentNodesProvider), hasLength(3));
+    final result = await transactions.apply(entry!.id);
+
+    expect(result?.isSuccess, isTrue);
+    final duplicatedGroup = container
+        .read(documentNodesProvider)
+        .where((node) => node.type == NodeType.group)
+        .firstWhere((node) => node.id != 'duplicate-group');
+    final duplicatedChildren = container
+        .read(documentNodesProvider)
+        .where((node) => node.parentId == duplicatedGroup.id)
+        .toList();
+    expect(duplicatedChildren, hasLength(2));
+    expect(container.read(documentEdgesProvider), hasLength(2));
+    final newEdge = container
+        .read(documentEdgesProvider)
+        .firstWhere((edge) => edge.id != 'duplicate-internal-edge');
+    expect(
+      duplicatedChildren.map((node) => node.id),
+      containsAll([newEdge.sourceNodeId, newEdge.targetNodeId]),
+    );
+
+    expect(await transactions.undo(entry.id), isTrue);
+    expect(container.read(documentNodesProvider), hasLength(3));
+    expect(container.read(documentEdgesProvider), hasLength(1));
+  });
+
+  test('agent geometry and style edits are previewed and undoable', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final nodes = container.read(documentNodesProvider.notifier);
+    nodes.addNode(_rectangle('transform-agent-node', 0, 0));
+    final executor = AICanvasActionExecutor(
+      nodesNotifier: nodes,
+      edgesNotifier: container.read(documentEdgesProvider.notifier),
+    );
+    final transform = AICanvasAction.transformCanvasObjects(
+      transforms: [
+        AICanvasNodeTransform(
+          nodeId: 'transform-agent-node',
+          width: 240,
+          height: 120,
+          rotation: 1.5707963267948966,
+        ),
+      ],
+    );
+    final preview = await executor.preview(transform);
+    expect(preview.plannedNodes.single.width, 240);
+    expect(nodes.nodes.single.width, 100);
+    expect(
+      (await executor.executePreview(preview, confirmed: true)).isSuccess,
+      isTrue,
+    );
+    expect(nodes.nodes.single.rotation, closeTo(1.5707963, 0.0001));
+
+    final style = AICanvasAction.updateCanvasObjects(
+      edits: [
+        AICanvasNodePropertiesEdit(
+          nodeId: 'transform-agent-node',
+          name: 'Renamed flow',
+          visible: false,
+          opacity: 0.5,
+          fillColor: 0xFF00FF00,
+          strokeColor: 0xFF000000,
+        ),
+      ],
+    );
+    expect((await executor.execute(style, confirmed: true)).isSuccess, isTrue);
+    final changed = nodes.nodes.single;
+    expect(changed.name, 'Renamed flow');
+    expect(changed.visible, isFalse);
+    expect(changed.opacity, 0.5);
+    expect((changed.payload as ShapePayload).fill.toARGB32(), 0xFF00FF00);
+    nodes.undo();
+    expect(nodes.nodes.single.name, isNull);
+    expect(nodes.nodes.single.visible, isTrue);
+    expect(
+      (nodes.nodes.single.payload as ShapePayload).fill.toARGB32(),
+      (ShapePayload().fill.toARGB32()),
+    );
+  });
+
+  test('agent connector edits are one undoable history command', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final nodes = container.read(documentNodesProvider.notifier);
+    nodes.addNode(_rectangle('edge-edit-a', 0, 0));
+    nodes.addNode(_rectangle('edge-edit-b', 120, 0));
+    container
+        .read(documentEdgesProvider.notifier)
+        .addEdge(
+          const CanvasEdge(
+            id: 'edge-edit-target',
+            sourceNodeId: 'edge-edit-a',
+            targetNodeId: 'edge-edit-b',
+            label: 'Old',
+          ),
+        );
+    final executor = AICanvasActionExecutor(
+      nodesNotifier: nodes,
+      edgesNotifier: container.read(documentEdgesProvider.notifier),
+    );
+    final action = AICanvasAction.updateCanvasConnectors(
+      edits: [
+        AICanvasConnectorEdit(
+          edgeId: 'edge-edit-target',
+          label: 'Approved',
+          routing: 'curved',
+          isAnimated: true,
+        ),
+      ],
+    );
+
+    final preview = await executor.preview(action);
+    expect(preview.plannedEdges.single.label, 'Approved');
+    expect(container.read(documentEdgesProvider).single.label, 'Old');
+    expect(
+      (await executor.executePreview(preview, confirmed: true)).isSuccess,
+      isTrue,
+    );
+    expect(container.read(documentEdgesProvider).single.label, 'Approved');
+    expect(
+      container.read(documentEdgesProvider).single.routing,
+      ConnectorRouting.curved,
+    );
+    expect(container.read(documentEdgesProvider).single.isAnimated, isTrue);
+    nodes.undo();
+    expect(container.read(documentEdgesProvider).single.label, 'Old');
+    expect(
+      container.read(documentEdgesProvider).single.routing,
+      ConnectorRouting.orthogonal,
+    );
+  });
+
+  test('agent cannot move locked canvas objects', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final locked = _rectangle(
+      'locked-agent-node',
+      10,
+      20,
+    ).copyWith(locked: true);
+    container.read(documentNodesProvider.notifier).addNode(locked);
+    final executor = AICanvasActionExecutor(
+      nodesNotifier: container.read(documentNodesProvider.notifier),
+      edgesNotifier: container.read(documentEdgesProvider.notifier),
+    );
+    final action = AICanvasAction.moveCanvasObjects(
+      moves: [
+        AICanvasNodeMove(nodeId: locked.id, position: const Offset(80, 90)),
+      ],
+    );
+
+    final preview = await executor.preview(action);
+    final result = await executor.execute(action, confirmed: true);
+
+    expect(preview.status, AICanvasActionStatus.rejected);
+    expect(result.status, AICanvasActionStatus.rejected);
+    expect(container.read(documentNodesProvider).single.x, 10);
+    expect(container.read(documentNodesProvider).single.y, 20);
+  });
+
+  test('agent text edits are previewed, applied, and undoable', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final nodes = container.read(documentNodesProvider.notifier);
+    nodes.addNode(
+      CanvasNode(
+        id: 'agent-edit-note',
+        type: NodeType.stickyNote,
+        x: 20,
+        y: 30,
+        width: 220,
+        height: 160,
+        payload: StickyNotePayload(text: 'Draft'),
+      ),
+    );
+    final notifier = container.read(
+      aiCanvasTransactionProvider('project-edit-agent-text').notifier,
+    );
+    final action = AICanvasAction.updateCanvasText(
+      edits: [AICanvasTextEdit(nodeId: 'agent-edit-note', text: 'Reviewed')],
+    );
+    final entry = await notifier.previewAction(action);
+
+    expect(
+      (entry?.preview?.plannedNodes.single.payload as StickyNotePayload).text,
+      'Reviewed',
+    );
+    expect(
+      (container.read(documentNodesProvider).single.payload
+              as StickyNotePayload)
+          .text,
+      'Draft',
+    );
+    final result = await notifier.apply(entry!.id);
+    expect(result?.isSuccess, isTrue);
+    expect(
+      (container.read(documentNodesProvider).single.payload
+              as StickyNotePayload)
+          .text,
+      'Reviewed',
+    );
+    expect(await notifier.undo(entry.id), isTrue);
+    expect(
+      (container.read(documentNodesProvider).single.payload
+              as StickyNotePayload)
+          .text,
+      'Draft',
+    );
   });
 
   test('apply and undo keep one AI transaction in editor history', () async {
@@ -198,7 +641,7 @@ void main() {
     expect(card.left, greaterThanOrEqualTo(0));
     expect(card.right, lessThanOrEqualTo(320));
     expect(find.text('Group selected nodes.'), findsOneWidget);
-    for (final label in ['Apply', 'Insert', 'Replace', 'Reject']) {
+    for (final label in ['Apply', 'Reject']) {
       final button = tester.getRect(find.text(label));
       expect(button.left, greaterThanOrEqualTo(card.left));
       expect(button.right, lessThanOrEqualTo(card.right));
@@ -210,6 +653,61 @@ void main() {
     expect(applied, 1);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('keeps the full AI review summary at 200% text scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final summary = List.filled(
+      4,
+      'AI preview preserves selected nodes and connector relationships before changes are applied.',
+    ).join(' ');
+    final now = DateTime.utc(2026, 9, 13);
+    final action = AICanvasAction.groupNodes(selectionIds: const ['a', 'b']);
+    final entry = AICanvasTransactionEntry(
+      id: 'tx-long-summary',
+      projectId: 'project-long-summary',
+      action: action,
+      preview: AICanvasActionPreview(
+        action: action,
+        status: AICanvasActionStatus.confirmationRequired,
+        text: summary,
+        documentFingerprint: 'fingerprint',
+      ),
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await tester.pumpWidget(
+      testApp(
+        MediaQuery(
+          data: MediaQueryData.fromView(
+            tester.view,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: SingleChildScrollView(
+            child: SizedBox(
+              width: 288,
+              child: AICanvasTransactionCard(
+                entry: entry,
+                onApply: () {},
+                onReject: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final summaryFinder = find.text(summary);
+    expect(summaryFinder, findsOneWidget);
+    final summaryText = tester.widget<Text>(summaryFinder);
+    expect(summaryText.maxLines, isNull);
+    expect(summaryText.overflow, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('transaction review host bounds a persisted local card', (
     tester,
   ) async {
@@ -248,7 +746,7 @@ void main() {
     expect(card.left, greaterThanOrEqualTo(review.left));
     expect(card.right, lessThanOrEqualTo(review.right));
     expect(find.text('Group selected nodes.'), findsOneWidget);
-    for (final label in ['Apply', 'Insert', 'Replace', 'Reject']) {
+    for (final label in ['Apply', 'Reject']) {
       final bounds = tester.getRect(find.text(label));
       expect(bounds.left, greaterThanOrEqualTo(card.left));
       expect(bounds.right, lessThanOrEqualTo(card.right));
@@ -305,9 +803,17 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container
+        .read(aiCreativeEngineProvider.notifier)
+        .setCapability(AICapability.textToImage);
 
     await tester.pumpWidget(
-      ProviderScope(child: testApp(const AIPanel(projectId: 'generate-panel'))),
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(const AIPanel(projectId: 'generate-panel')),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -327,17 +833,11 @@ void main() {
         .setCategory(AICreativeCategory.aiAssistant);
     await tester.pumpAndSettle();
 
-    expect(find.text('Assistant'), findsOneWidget);
+    // Assistant category header reads 'AI AGENT' (panel redesign); assert
+    // that exact visible header instead of the former bare 'Agent' tab.
+    expect(find.text('AI AGENT'), findsOneWidget);
     expect(find.text('OUTPUT SEMANTICS'), findsNothing);
-    expect(find.text('Ask'), findsOneWidget);
-    expect(
-      find.text('Canvas context is sent to a chat provider.'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Responses are text-only and do not create canvas actions.'),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('ai-composer-send')), findsOneWidget);
   });
 }
 

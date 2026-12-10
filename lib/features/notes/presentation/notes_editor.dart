@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/responsive.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/assets/data/asset_service.dart'
@@ -23,6 +23,8 @@ import 'package:varian/features/notes/domain/workspace_note_checklist.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
 import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/domain/note_template_expansion.dart';
+import 'package:varian/features/notes/domain/note_fuzzy_match.dart';
+import 'package:varian/features/notes/domain/note_text_editing.dart';
 import 'package:varian/features/notes/domain/workspace_note_version.dart';
 import 'package:varian/features/collaboration/domain/crdt_primitives.dart';
 import 'package:varian/features/notes/domain/note_crdt_document.dart';
@@ -32,6 +34,7 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/features/notes/presentation/notes_history_panel.dart';
 import 'package:varian/features/notes/presentation/notes_markdown_syntax.dart';
 import 'package:varian/features/notes/presentation/notes_properties_panel.dart';
+import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:go_router/go_router.dart';
@@ -57,12 +60,35 @@ class _RedoMarkdownIntent extends Intent {
   const _RedoMarkdownIntent();
 }
 
+class _CodeMarkdownIntent extends Intent {
+  const _CodeMarkdownIntent();
+}
+
+class _FindMarkdownIntent extends Intent {
+  const _FindMarkdownIntent({required this.replace});
+  final bool replace;
+}
+
+class _SlashNavigateIntent extends Intent {
+  const _SlashNavigateIntent(this.delta);
+  final int delta;
+}
+
+class _SlashActivateIntent extends Intent {
+  const _SlashActivateIntent();
+}
+
+class _DismissSlashIntent extends Intent {
+  const _DismissSlashIntent();
+}
+
 class NotesEditor extends ConsumerStatefulWidget {
   const NotesEditor({
     required this.noteId,
     this.anchorFragment,
     this.exportFileSaver,
     this.attachmentPicker,
+    this.embeddedInWorkspace = false,
     super.key,
   });
 
@@ -70,12 +96,13 @@ class NotesEditor extends ConsumerStatefulWidget {
   final String? anchorFragment;
   final ExportFileSaver? exportFileSaver;
   final NotesAttachmentPicker? attachmentPicker;
+  final bool embeddedInWorkspace;
 
   @override
-  ConsumerState<NotesEditor> createState() => _NotesEditorState();
+  ConsumerState<NotesEditor> createState() => NotesEditorState();
 }
 
-class _NotesEditorState extends ConsumerState<NotesEditor> {
+class NotesEditorState extends ConsumerState<NotesEditor> {
   final _titleController = TextEditingController();
   final _markdownController = TextEditingController();
   final _markdownFocusNode = FocusNode();
@@ -87,7 +114,6 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
   Timer? _saveTimer;
   WorkspaceNote? _note;
   WorkspaceNote? _conflictRemote;
-  bool _sourceMode = false;
   bool _dirty = false;
   bool _historyOpen = false;
   bool _historyLoading = false;
@@ -127,6 +153,18 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
   bool _attachmentMetadataReady = false;
   bool _attachmentMetadataLoading = false;
   bool _uploadingAttachment = false;
+  SlashQuery? _slashQuery;
+  int _slashIndex = 0;
+  bool _slashDismissed = false;
+  bool _findOpen = false;
+  bool _findReplaceMode = false;
+  bool _findCaseSensitive = false;
+  bool _findWholeWord = false;
+  int _findIndex = -1;
+  ({int start, int end})? _activeFindMatch;
+  String? _findMatchesForText;
+  final _findController = TextEditingController();
+  final _replaceController = TextEditingController();
 
   @override
   void initState() {
@@ -161,6 +199,10 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
       _setMarkdownText('');
       _accountChangedDuringLoad = false;
       _anchorNavigationMessage = null;
+      _slashQuery = null;
+      _slashDismissed = false;
+      _findOpen = false;
+      _findIndex = -1;
       _load();
     }
     final anchorFragment = widget.anchorFragment;
@@ -180,6 +222,8 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
     _markdownController.dispose();
     _markdownFocusNode.dispose();
     _markdownUndoController.dispose();
+    _findController.dispose();
+    _replaceController.dispose();
     super.dispose();
   }
 
@@ -674,7 +718,13 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
       _markdownRedoStack.clear();
     }
     _lastMarkdownValue = value;
-    if (!_settingControllers) _updateWikiSuggestion(value);
+    if (textChanged && _findOpen) {
+      _rebaseActiveFindMatch(value.text);
+    }
+    if (!_settingControllers) {
+      _updateWikiSuggestion(value);
+      _updateSlashSuggestion(value);
+    }
     _onEdited();
   }
 
@@ -705,6 +755,89 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
     _wikiQuery = null;
     _wikiQueryStart = null;
     _wikiQueryEnd = null;
+  }
+
+  void _updateSlashSuggestion(TextEditingValue value) {
+    final selection = value.selection;
+    if (!selection.isValid || !selection.isCollapsed) {
+      _slashQuery = null;
+      return;
+    }
+    final detected = detectSlashQuery(value.text, selection.extentOffset);
+    if (detected == null) {
+      _slashQuery = null;
+      _slashDismissed = false;
+      return;
+    }
+    final unchanged =
+        _slashQuery != null &&
+        _slashQuery!.start == detected.start &&
+        _slashQuery!.query == detected.query;
+    _slashQuery = detected;
+    if (!unchanged) {
+      _slashDismissed = false;
+      _slashIndex = 0;
+    }
+  }
+
+  List<NoteSlashCommand> _slashSuggestions() {
+    final query = _slashQuery?.query.trim().toLowerCase() ?? '';
+    if (query.isEmpty) return NoteSlashCommand.values;
+    final scored = <(int, int, NoteSlashCommand)>[];
+    for (var i = 0; i < NoteSlashCommand.values.length; i++) {
+      final command = NoteSlashCommand.values[i];
+      if (command == NoteSlashCommand.embedAttachment) continue;
+      final haystacks = [
+        command.label,
+        command.description,
+        ...command.keywords,
+      ];
+      int? best;
+      for (final haystack in haystacks) {
+        final score = fuzzyMatchScore(query, haystack);
+        if (score != null && (best == null || score > best)) best = score;
+      }
+      if (best != null) scored.add((best, i, command));
+    }
+    scored.sort((a, b) {
+      final byScore = b.$1.compareTo(a.$1);
+      return byScore != 0 ? byScore : a.$2.compareTo(b.$2);
+    });
+    return scored.map((e) => e.$3).toList(growable: false);
+  }
+
+  void _insertSlashCommand(NoteSlashCommand command) {
+    final query = _slashQuery;
+    if (query == null) return;
+    if (command == NoteSlashCommand.embedAttachment) {
+      // Remove the slash query, then run the normal attachment flow.
+      final value = _markdownController.value;
+      final start = query.start.clamp(0, value.text.length);
+      final end = query.end.clamp(start, value.text.length);
+      _markdownController.value = TextEditingValue(
+        text: value.text.replaceRange(start, end, ''),
+        selection: TextSelection.collapsed(offset: start),
+      );
+      _slashQuery = null;
+      _markdownFocusNode.requestFocus();
+      unawaited(_insertNoteAttachment());
+      return;
+    }
+    final result = applySlashCommand(
+      _markdownController.text,
+      query,
+      command,
+      linkTitle: _note?.title ?? '',
+    );
+    _markdownController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+    _slashQuery = null;
+    _markdownFocusNode.requestFocus();
   }
 
   List<WorkspaceNote> _wikiSuggestions(List<WorkspaceNote> notes) {
@@ -829,39 +962,97 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
     }
     if (bytes == null) {
       final loading = _loadingAttachmentIds.contains(attachmentId);
-      return Card(
-        child: ListTile(
-          leading: Icon(
-            attachment.type == WorkspaceNoteAttachmentType.pdf
-                ? Icons.picture_as_pdf_outlined
-                : Icons.image_outlined,
+      final tokens = context.appTokens;
+      return UiSurface(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
           ),
-          title: Text(attachment.originalName),
-          subtitle: Text(
-            loading ? 'Loading attachment…' : 'Attachment bytes unavailable.',
-          ),
-          trailing: IconButton(
-            tooltip: 'Delete attachment',
-            onPressed: loading
-                ? null
-                : () => unawaited(_deleteNoteAttachment(attachmentId)),
-            icon: const Icon(Icons.delete_outline),
+          child: Row(
+            children: [
+              Icon(
+                attachment.type == WorkspaceNoteAttachmentType.pdf
+                    ? shadcn.LucideIcons.fileText
+                    : shadcn.LucideIcons.image,
+                size: AppIconSize.regular,
+                color: tokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      attachment.originalName,
+                      style: TextStyle(color: tokens.text),
+                    ),
+                    Text(
+                      loading
+                          ? 'Loading attachment…'
+                          : 'Attachment bytes unavailable.',
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              UiIconButton(
+                tooltip: 'Delete attachment',
+                onPressed: loading
+                    ? null
+                    : () => unawaited(_deleteNoteAttachment(attachmentId)),
+                icon: shadcn.LucideIcons.trash2,
+              ),
+            ],
           ),
         ),
       );
     }
     if (attachment.type == WorkspaceNoteAttachmentType.pdf) {
-      return Card(
-        child: ListTile(
+      final tokens = context.appTokens;
+      return UiSurface(
+        child: AppInteractiveRow(
           key: ValueKey('note-attachment-$attachmentId'),
-          leading: const Icon(Icons.picture_as_pdf_outlined),
-          title: Text(attachment.originalName),
-          subtitle: const Text('PDF attachment'),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
           onTap: () => unawaited(_openAttachmentPdf(attachmentId)),
-          trailing: IconButton(
-            tooltip: 'Delete attachment',
-            onPressed: () => unawaited(_deleteNoteAttachment(attachmentId)),
-            icon: const Icon(Icons.delete_outline),
+          child: Row(
+            children: [
+              Icon(
+                shadcn.LucideIcons.fileText,
+                size: AppIconSize.regular,
+                color: tokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      attachment.originalName,
+                      style: TextStyle(color: tokens.text),
+                    ),
+                    Text(
+                      'PDF attachment',
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              UiIconButton(
+                tooltip: 'Delete attachment',
+                onPressed: () => unawaited(_deleteNoteAttachment(attachmentId)),
+                icon: shadcn.LucideIcons.trash2,
+              ),
+            ],
           ),
         ),
       );
@@ -876,10 +1067,10 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
           fit: BoxFit.contain,
           errorBuilder: (_, _, _) => const Text('Image attachment is invalid.'),
         ),
-        IconButton(
+        UiIconButton(
           tooltip: 'Delete attachment',
           onPressed: () => unawaited(_deleteNoteAttachment(attachmentId)),
-          icon: const Icon(Icons.delete_outline),
+          icon: shadcn.LucideIcons.trash2,
         ),
       ],
     );
@@ -1005,10 +1196,10 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
       setState(() {});
     } catch (_) {
       if (mounted && _isCurrentAttachmentContext(note, accountId)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Attachment upload failed. Check access and retry.'),
-          ),
+        showUiToast(
+          context,
+          'Attachment upload failed. Check access and retry.',
+          variant: UiToastVariant.error,
         );
       }
     } finally {
@@ -1033,12 +1224,14 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
     if (!mounted || !_isCurrentAttachmentContext(note, accountId)) return;
     final bytes = _attachmentBytes[attachmentId];
     if (bytes == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('PDF attachment is unavailable offline.')),
+      showUiToast(
+        context,
+        'PDF attachment is unavailable offline.',
+        variant: UiToastVariant.warning,
       );
       return;
     }
-    await showDialog<void>(
+    await showUiDialog<void>(
       context: context,
       builder: (_) => PdfViewerDialog(
         payload: FilePayload(
@@ -1061,24 +1254,14 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
         !_noteIsCurrent) {
       return;
     }
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showUiConfirmationDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete attachment?'),
-        content: Text(
+      title: 'Delete attachment?',
+      message:
           'Delete ${attachment.originalName} and remove all of its embeds from this Note?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete',
+      icon: shadcn.LucideIcons.trash2,
+      destructive: true,
     );
     if (confirmed != true ||
         !mounted ||
@@ -1118,10 +1301,10 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
       setState(() {});
     } catch (_) {
       if (mounted && _isCurrentAttachmentContext(note, accountId)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Attachment deletion failed. Retry while online.'),
-          ),
+        showUiToast(
+          context,
+          'Attachment deletion failed. Retry while online.',
+          variant: UiToastVariant.error,
         );
       }
     }
@@ -1176,20 +1359,583 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
   }
 
   void _applyMarkdown(String prefix, String suffix) {
+    _toggleFormat(prefix: prefix, suffix: suffix);
+  }
+
+  void _toggleFormat({required String prefix, required String suffix}) {
+    final value = _markdownController.value;
+    final selection = value.selection;
+    final range = selection.isValid
+        ? (start: selection.start, end: selection.end)
+        : (start: value.text.length, end: value.text.length);
+    final result = toggleInlineFormat(
+      value.text,
+      range,
+      prefix: prefix,
+      suffix: suffix,
+    );
+    _markdownController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+  }
+
+  void _toggleCodeBlock() {
+    final value = _markdownController.value;
+    final selection = value.selection;
+    final range = selection.isValid
+        ? (start: selection.start, end: selection.end)
+        : (start: value.text.length, end: value.text.length);
+    final result = toggleCodeBlock(value.text, range);
+    _markdownController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+  }
+
+  void _wrapSelectionInLink() {
     final value = _markdownController.value;
     final selection = value.selection;
     final start = selection.isValid ? selection.start : value.text.length;
     final end = selection.isValid ? selection.end : value.text.length;
     final selected = value.text.substring(start, end);
-    final updated = value.text.replaceRange(
-      start,
-      end,
-      '$prefix$selected$suffix',
+    if (selected.isEmpty) {
+      final inserted = '[]()';
+      _markdownController.value = TextEditingValue(
+        text: value.text.replaceRange(start, end, inserted),
+        selection: TextSelection.collapsed(offset: start + 1),
+      );
+      return;
+    }
+    final inserted = '[$selected]()';
+    _markdownController.value = TextEditingValue(
+      text: value.text.replaceRange(start, end, inserted),
+      selection: TextSelection.collapsed(
+        offset: start + 1 + selected.length + 2,
+      ),
+    );
+  }
+
+  ({String title, String slug, int line, int offset})? headingAtCaret() {
+    final selection = _markdownController.selection;
+    final offset = selection.isValid
+        ? selection.extentOffset
+        : _markdownController.text.length;
+    return headingAtOffset(_markdownController.text, offset);
+  }
+
+  Future<({String blockId, String label})?> bookmarkBlockAtCaret() async {
+    final selection = _markdownController.selection;
+    final offset = selection.isValid
+        ? selection.extentOffset
+        : _markdownController.text.length;
+    final block = blockAtOffset(_markdownController.text, offset);
+    if (block == null) return null;
+    final paragraph = _markdownController.text
+        .substring(block.start, block.end)
+        .trim();
+    if (paragraph.isEmpty) return null;
+    final ensured = ensureBlockIdAtOffset(
+      _markdownController.text,
+      offset,
+      const Uuid().v4().substring(0, 8),
+      selection: (
+        start: selection.isValid ? selection.start : offset,
+        end: selection.isValid ? selection.end : offset,
+      ),
+    );
+    if (ensured == null || ensured.blockId == null) return null;
+    if (ensured.text != _markdownController.text) {
+      _markdownController.value = TextEditingValue(
+        text: ensured.text,
+        selection: TextSelection(
+          baseOffset: ensured.selection.start,
+          extentOffset: ensured.selection.end,
+        ),
+      );
+    }
+    final label = paragraph
+        .replaceFirst(RegExp(r'\^([A-Za-z0-9_-]+)\s*$'), '')
+        .trim();
+    return (
+      blockId: ensured.blockId!,
+      label: label.isEmpty ? paragraph : label,
+    );
+  }
+
+  List<({int start, int end})> _findMatches() {
+    return findTextMatches(
+      _markdownController.text,
+      _findController.text,
+      caseSensitive: _findCaseSensitive,
+      wholeWord: _findWholeWord,
+    );
+  }
+
+  void _rebaseActiveFindMatch(String text) {
+    final active = _activeFindMatch;
+    final previousText = _findMatchesForText;
+    if (active == null || previousText == null) return;
+    var prefixLength = 0;
+    final maxPrefix = previousText.length < text.length
+        ? previousText.length
+        : text.length;
+    while (prefixLength < maxPrefix &&
+        previousText.codeUnitAt(prefixLength) ==
+            text.codeUnitAt(prefixLength)) {
+      prefixLength++;
+    }
+    var suffixLength = 0;
+    final maxSuffix =
+        (previousText.length - prefixLength) < (text.length - prefixLength)
+        ? previousText.length - prefixLength
+        : text.length - prefixLength;
+    while (suffixLength < maxSuffix &&
+        previousText.codeUnitAt(previousText.length - suffixLength - 1) ==
+            text.codeUnitAt(text.length - suffixLength - 1)) {
+      suffixLength++;
+    }
+    final oldChangedEnd = previousText.length - suffixLength;
+    final delta = text.length - previousText.length;
+    if (active.end <= prefixLength) {
+      // The match precedes the changed region.
+    } else if (active.start >= oldChangedEnd) {
+      _activeFindMatch = (start: active.start + delta, end: active.end + delta);
+    } else {
+      _activeFindMatch = null;
+      _findIndex = -1;
+    }
+    _findMatchesForText = text;
+    final rebased = _activeFindMatch;
+    if (rebased != null) {
+      final matches = _findMatches();
+      final index = matches.indexWhere(
+        (match) => match.start == rebased.start && match.end == rebased.end,
+      );
+      if (index < 0) {
+        _activeFindMatch = null;
+        _findIndex = -1;
+      } else {
+        _findIndex = index;
+      }
+    }
+  }
+
+  void _selectFindMatch(int index, {bool focusEditor = true}) {
+    final matches = _findMatches();
+    if (matches.isEmpty) {
+      setState(() => _findIndex = -1);
+      return;
+    }
+    final wrapped =
+        ((index % matches.length) + matches.length) % matches.length;
+    final match = matches[wrapped];
+    _markdownController.value = _markdownController.value.copyWith(
+      selection: TextSelection(
+        baseOffset: match.start,
+        extentOffset: match.end,
+      ),
+    );
+    setState(() => _findIndex = wrapped);
+    _activeFindMatch = match;
+    _findMatchesForText = _markdownController.text;
+    if (focusEditor) _markdownFocusNode.requestFocus();
+  }
+
+  void _openFindPanel({required bool replaceMode}) {
+    setState(() {
+      _findOpen = true;
+      _findReplaceMode = replaceMode;
+      _findIndex = -1;
+      _activeFindMatch = null;
+      _findMatchesForText = _markdownController.text;
+    });
+    if (_findController.text.isNotEmpty) {
+      _selectFindMatch(0);
+    }
+  }
+
+  void _replaceCurrentFindMatch() {
+    final matches = _findMatches();
+    if (matches.isEmpty || _activeFindMatch == null) return;
+    final activeIndex = matches.indexWhere(
+      (match) =>
+          match.start == _activeFindMatch!.start &&
+          match.end == _activeFindMatch!.end,
+    );
+    if (activeIndex < 0) {
+      setState(() {
+        _findIndex = -1;
+        _activeFindMatch = null;
+      });
+      return;
+    }
+    final result = replaceTextMatch(
+      _markdownController.text,
+      matches,
+      activeIndex,
+      _replaceController.text,
     );
     _markdownController.value = TextEditingValue(
-      text: updated,
-      selection: TextSelection.collapsed(
-        offset: start + prefix.length + selected.length + suffix.length,
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+    // Recompute matches in the new text and select the next one.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_findOpen) return;
+      final nextMatches = _findMatches();
+      if (nextMatches.isEmpty) {
+        setState(() => _findIndex = -1);
+        return;
+      }
+      final next = nextMatches.firstWhere(
+        (m) => m.start >= result.selection.start,
+        orElse: () => nextMatches.first,
+      );
+      _markdownController.value = _markdownController.value.copyWith(
+        selection: TextSelection(
+          baseOffset: next.start,
+          extentOffset: next.end,
+        ),
+      );
+      setState(() => _findIndex = nextMatches.indexOf(next));
+      _activeFindMatch = next;
+      _findMatchesForText = _markdownController.text;
+    });
+  }
+
+  void _replaceAllFindMatches() {
+    final matches = _findMatches();
+    if (matches.isEmpty) return;
+    final result = replaceAllTextMatches(
+      _markdownController.text,
+      matches,
+      _replaceController.text,
+    );
+    _markdownController.value = TextEditingValue(
+      text: result.text,
+      selection: TextSelection(
+        baseOffset: result.selection.start,
+        extentOffset: result.selection.end,
+      ),
+    );
+    setState(() => _findIndex = -1);
+  }
+
+  Widget _buildFindPanel(AppTokens tokens, {required bool isSplit}) {
+    final matches = _findOpen ? _findMatches() : const <dynamic>[];
+    final count = matches.length;
+    final current = count == 0 || _findIndex < 0 ? 0 : _findIndex + 1;
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSplit ? AppSpacing.md : AppSpacing.xl,
+        vertical: AppSpacing.sm,
+      ),
+      child: Container(
+        key: const ValueKey('note-find-panel'),
+        constraints: const BoxConstraints(maxHeight: 240),
+        decoration: BoxDecoration(
+          color: tokens.panelElevated,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        padding: const EdgeInsets.all(AppSpacing.sm),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: UiTextField(
+                      key: const ValueKey('note-find-input'),
+                      controller: _findController,
+                      label: 'Find',
+                      onChanged: (_) {
+                        setState(() => _findIndex = -1);
+                        if (_findMatches().isNotEmpty) {
+                          _selectFindMatch(0, focusEditor: false);
+                        }
+                      },
+                      onSubmitted: (_) => _selectFindMatch(
+                        (_findIndex < 0 ? 0 : _findIndex + 1),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(
+                    count == 0 ? '0 matches' : '$current of $count matches',
+                    key: const ValueKey('note-find-count'),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  UiButton(
+                    key: const ValueKey('note-find-match-case'),
+                    variant: _findCaseSensitive
+                        ? UiButtonVariant.secondary
+                        : UiButtonVariant.ghost,
+                    size: UiButtonSize.sm,
+                    selected: _findCaseSensitive,
+                    onPressed: () {
+                      setState(() {
+                        _findCaseSensitive = !_findCaseSensitive;
+                        _findIndex = -1;
+                      });
+                      if (_findMatches().isNotEmpty) _selectFindMatch(0);
+                    },
+                    child: const Text('Match case'),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  UiButton(
+                    key: const ValueKey('note-find-whole-word'),
+                    variant: _findWholeWord
+                        ? UiButtonVariant.secondary
+                        : UiButtonVariant.ghost,
+                    size: UiButtonSize.sm,
+                    selected: _findWholeWord,
+                    onPressed: () {
+                      setState(() {
+                        _findWholeWord = !_findWholeWord;
+                        _findIndex = -1;
+                      });
+                      if (_findMatches().isNotEmpty) _selectFindMatch(0);
+                    },
+                    child: const Text('Whole word'),
+                  ),
+                  const Spacer(),
+                  UiIconButton(
+                    key: const ValueKey('note-find-previous'),
+                    tooltip: 'Previous match',
+                    onPressed: count == 0
+                        ? null
+                        : () => _selectFindMatch(
+                            (_findIndex < 0 ? 0 : _findIndex - 1),
+                          ),
+                    icon: shadcn.LucideIcons.chevronUp,
+                  ),
+                  UiIconButton(
+                    key: const ValueKey('note-find-next'),
+                    tooltip: 'Next match',
+                    onPressed: count == 0
+                        ? null
+                        : () => _selectFindMatch(
+                            (_findIndex < 0 ? 0 : _findIndex + 1),
+                          ),
+                    icon: shadcn.LucideIcons.chevronDown,
+                  ),
+                  UiIconButton(
+                    key: const ValueKey('note-find-close'),
+                    tooltip: 'Close find',
+                    onPressed: () => setState(() {
+                      _findOpen = false;
+                      _findIndex = -1;
+                    }),
+                    icon: shadcn.LucideIcons.x,
+                  ),
+                ],
+              ),
+              if (_findReplaceMode) ...[
+                const SizedBox(height: AppSpacing.sm),
+                UiTextField(
+                  key: const ValueKey('note-replace-input'),
+                  controller: _replaceController,
+                  label: 'Replace with',
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  children: [
+                    UiButton(
+                      key: const ValueKey('note-find-replace'),
+                      size: UiButtonSize.sm,
+                      onPressed: count == 0 ? null : _replaceCurrentFindMatch,
+                      child: const Text('Replace'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('note-find-replace-all'),
+                      variant: UiButtonVariant.secondary,
+                      size: UiButtonSize.sm,
+                      onPressed: count == 0 ? null : _replaceAllFindMatches,
+                      child: const Text('Replace all'),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFloatingSelectionToolbar(
+    AppTokens tokens, {
+    required bool isSplit,
+  }) {
+    Widget action(
+      String key,
+      String tooltip,
+      IconData icon,
+      VoidCallback onPressed,
+    ) {
+      return UiIconButton(
+        key: ValueKey(key),
+        tooltip: tooltip,
+        onPressed: () {
+          onPressed();
+          _markdownFocusNode.requestFocus();
+        },
+        icon: icon,
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSplit ? AppSpacing.md : AppSpacing.xl,
+        vertical: AppSpacing.xs,
+      ),
+      child: Align(
+        alignment: Alignment.center,
+        child: Container(
+          key: const ValueKey('note-floating-selection-toolbar'),
+          decoration: BoxDecoration(
+            color: tokens.panelElevated,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                action(
+                  'floating-format-bold',
+                  'Bold',
+                  shadcn.LucideIcons.bold,
+                  () => _toggleFormat(prefix: '**', suffix: '**'),
+                ),
+                action(
+                  'floating-format-italic',
+                  'Italic',
+                  shadcn.LucideIcons.italic,
+                  () => _toggleFormat(prefix: '*', suffix: '*'),
+                ),
+                action(
+                  'floating-format-code',
+                  'Inline code',
+                  shadcn.LucideIcons.code,
+                  () => _toggleFormat(prefix: '`', suffix: '`'),
+                ),
+                action(
+                  'floating-format-strikethrough',
+                  'Strikethrough',
+                  shadcn.LucideIcons.strikethrough,
+                  () => _toggleFormat(prefix: '~~', suffix: '~~'),
+                ),
+                action(
+                  'floating-format-highlight',
+                  'Highlight',
+                  shadcn.LucideIcons.highlighter,
+                  () => _toggleFormat(prefix: '==', suffix: '=='),
+                ),
+                action(
+                  'floating-format-link',
+                  'Link',
+                  shadcn.LucideIcons.link,
+                  _wrapSelectionInLink,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSlashMenu(AppTokens tokens, {required bool isSplit}) {
+    final suggestions = _slashSuggestions();
+    final active = suggestions.length.clamp(0, 6);
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: isSplit ? AppSpacing.md : AppSpacing.xl,
+        vertical: AppSpacing.xs,
+      ),
+      child: Container(
+        key: const ValueKey('slash-insert-menu'),
+        constraints: BoxConstraints(maxHeight: (active * 48.0).clamp(48, 288)),
+        decoration: BoxDecoration(
+          color: tokens.panelElevated,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        child: suggestions.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.all(AppSpacing.md),
+                child: Text('No matching blocks'),
+              )
+            : ListView(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                children: [
+                  for (var i = 0; i < suggestions.length && i < 6; i++)
+                    AppInteractiveRow(
+                      key: ValueKey('slash-command-${suggestions[i].name}'),
+                      selected:
+                          i == _slashIndex.clamp(0, suggestions.length - 1),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
+                      ),
+                      onTap: () => _insertSlashCommand(suggestions[i]),
+                      child: Row(
+                        children: [
+                          Icon(
+                            shadcn.LucideIcons.plus,
+                            size: AppIconSize.regular,
+                            color: tokens.textMuted,
+                          ),
+                          const SizedBox(width: AppSpacing.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  suggestions[i].label,
+                                  style: TextStyle(color: tokens.text),
+                                ),
+                                Text(
+                                  suggestions[i].description,
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(color: tokens.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
       ),
     );
   }
@@ -1235,73 +1981,105 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
         return;
       }
       if (templates.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No templates are available here.')),
-        );
+        showUiToast(context, 'No templates are available here.');
         return;
       }
       final choice =
-          await showDialog<({WorkspaceNoteTemplate template, bool replace})>(
+          await showUiDialog<({WorkspaceNoteTemplate template, bool replace})>(
             context: context,
-            builder: (dialogContext) => AlertDialog(
-              title: const Text('Insert a template'),
-              content: SizedBox(
-                width: 520,
-                height: 360,
-                child: ListView.builder(
-                  itemCount: templates.length,
-                  itemBuilder: (context, index) {
-                    final template = templates[index];
-                    return ListTile(
-                      key: ValueKey('apply-template-${template.id}'),
-                      title: Text(template.title),
-                      subtitle: Text(
-                        template.markdownContent.split('\\n').first,
+            builder: (dialogContext) => UiDialog(
+              constraints: const BoxConstraints(maxWidth: 580, maxHeight: 560),
+              builder: (context, style) => Padding(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Insert a template', style: style.titleTextStyle),
+                    const SizedBox(height: AppSpacing.md),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: templates.length,
+                        itemBuilder: (context, index) {
+                          final template = templates[index];
+                          return AppInteractiveRow(
+                            key: ValueKey('apply-template-${template.id}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.sm,
+                            ),
+                            onTap: () => Navigator.pop(dialogContext, (
+                              template: template,
+                              replace: false,
+                            )),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        template.title,
+                                        style: TextStyle(
+                                          color: context.appTokens.text,
+                                        ),
+                                      ),
+                                      Text(
+                                        template.markdownContent
+                                            .split('\\n')
+                                            .first,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color:
+                                                  context.appTokens.textMuted,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                UiIconButton(
+                                  tooltip:
+                                      'Replace note with ${template.title}',
+                                  icon: shadcn.LucideIcons.pencil,
+                                  onPressed: () => Navigator.pop(
+                                    dialogContext,
+                                    (template: template, replace: true),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
-                      onTap: () => Navigator.pop(dialogContext, (
-                        template: template,
-                        replace: false,
-                      )),
-                      trailing: IconButton(
-                        tooltip: 'Replace note with ${template.title}',
-                        icon: const Icon(Icons.drive_file_rename_outline),
-                        onPressed: () => Navigator.pop(dialogContext, (
-                          template: template,
-                          replace: true,
-                        )),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: UiButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        variant: UiButtonVariant.secondary,
+                        child: const Text('Cancel'),
                       ),
-                    );
-                  },
+                    ),
+                  ],
                 ),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Cancel'),
-                ),
-              ],
             ),
           );
       if (choice == null || !mounted) return;
       if (choice.replace) {
-        final confirmed = await showDialog<bool>(
+        final confirmed = await showUiConfirmationDialog(
           context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Replace this Note?'),
-            content: const Text(
+          title: 'Replace this Note?',
+          message:
               'The current title and Markdown will be replaced by the template.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Replace'),
-              ),
-            ],
-          ),
+          confirmLabel: 'Replace',
+          icon: shadcn.LucideIcons.pencil,
         );
         if (confirmed != true) return;
       }
@@ -1341,41 +2119,67 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
       if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Template could not be applied. Check access and retry.',
-          ),
-        ),
+      showUiToast(
+        context,
+        'Template could not be applied. Check access and retry.',
+        variant: UiToastVariant.error,
       );
     }
   }
+
+  /// Flushes a pending debounced save and reports whether the note is
+  /// clean (no unsaved edits, conflict, or rename failure). Used to gate
+  /// block bookmarks on the `^id` insertion actually being persisted.
+  Future<bool> flushSaveForBookmark() async {
+    _saveTimer?.cancel();
+    if (_dirty) await _save();
+    return !_dirty && _conflictRemote == null && _renameFailureMessage == null;
+  }
+
+  /// Opens the Properties dialog for the currently loaded note.
+  Future<void> openProperties() => _openProperties();
 
   Future<void> _openProperties() async {
     final note = _note;
     final accountId = _loadingAccountId;
     if (note == null || accountId == null || !_noteIsCurrent) return;
     final navigator = Navigator.of(context, rootNavigator: true);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final callerTheme = Theme.of(context);
+    final tokens = context.appTokens;
     final route = DialogRoute<void>(
       context: context,
-      builder: (dialogContext) => Dialog(
-        child: SizedBox(
-          width: 560,
-          height: 560,
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            child: NotesPropertiesPanel(
-              markdown: _markdownController.text,
-              onMarkdownChanged: (markdown) {
-                if (!mounted ||
-                    ref.read(workspaceNotesProvider).accountId != accountId ||
-                    _loadingAccountId != accountId ||
-                    _note?.id != note.id ||
-                    !_noteIsCurrent) {
-                  return;
-                }
-                _applyPropertiesMarkdown(markdown);
-              },
+      barrierDismissible: true,
+      barrierColor: tokens.raisedShadow.withValues(alpha: 0.28),
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      builder: (dialogContext) => SafeArea(
+        child: UncontrolledProviderScope(
+          container: container,
+          child: Theme(
+            data: callerTheme,
+            child: UiDialog(
+              constraints: const BoxConstraints(maxWidth: 576, maxHeight: 576),
+              builder: (context, _) => SizedBox(
+                width: 560,
+                height: 560,
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: NotesPropertiesPanel(
+                    markdown: _markdownController.text,
+                    onMarkdownChanged: (markdown) {
+                      if (!mounted ||
+                          ref.read(workspaceNotesProvider).accountId !=
+                              accountId ||
+                          _loadingAccountId != accountId ||
+                          _note?.id != note.id ||
+                          !_noteIsCurrent) {
+                        return;
+                      }
+                      _applyPropertiesMarkdown(markdown);
+                    },
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -1440,7 +2244,9 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
     for (var line = 0; line < anchor.line; line++) {
       offset += lines[line].length + 1;
     }
-    _sourceMode = true;
+    ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .setViewMode(ObsidianViewMode.editing);
     _anchorNavigationMessage = null;
     _settingControllers = true;
     _markdownController.value = _markdownController.value.copyWith(
@@ -1668,39 +2474,61 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
     final sources = state.notes
         .where((item) => sourceIds.contains(item.id) && item.deletedAt == null)
         .toList(growable: false);
-    final resolved = await showDialog<bool>(
+    final resolved = await showUiDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Resolve ambiguous links first'),
-        content: SizedBox(
-          width: 360,
+      builder: (dialogContext) => UiDialog(
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 560),
+        builder: (context, style) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'This title appears in notes where the target is ambiguous.',
+              Text(
+                'Resolve ambiguous links first',
+                style: style.titleTextStyle,
               ),
               const SizedBox(height: AppSpacing.sm),
-              for (final source in sources)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text(source.title),
+              Text(
+                'This title appears in notes where the target is ambiguous.',
+                style: style.bodyTextStyle,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: sources.length,
+                  itemBuilder: (context, index) => Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.xs,
+                    ),
+                    child: Text(
+                      sources[index].title,
+                      style: TextStyle(color: context.appTokens.text),
+                    ),
+                  ),
                 ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: AppSpacing.sm,
+                children: [
+                  UiButton(
+                    variant: UiButtonVariant.secondary,
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: const Text('Cancel'),
+                  ),
+                  UiButton(
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: const Text('Resolve links'),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Resolve links'),
-          ),
-        ],
       ),
     );
     if (resolved == true && mounted) {
@@ -1808,8 +2636,10 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
     } catch (_) {
       if (!mounted) return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Could not export this Note. Try again.')),
+    showUiToast(
+      context,
+      'Could not export this Note. Try again.',
+      variant: UiToastVariant.error,
     );
   }
 
@@ -1821,22 +2651,13 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
         (note.projectId == null && note.ownerUserId != ownerId)) {
       return;
     }
-    final approved = await showDialog<bool>(
+    final approved = await showUiConfirmationDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Move Note to Trash?'),
-        content: const Text('You can restore this Note from Trash.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Move to Trash'),
-          ),
-        ],
-      ),
+      title: 'Move Note to Trash?',
+      message: 'You can restore this Note from Trash.',
+      confirmLabel: 'Move to Trash',
+      icon: shadcn.LucideIcons.trash2,
+      destructive: true,
     );
     if (approved != true ||
         !mounted ||
@@ -2001,8 +2822,179 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
       );
     }
     final tokens = context.appTokens;
-    final narrow = AppResponsive.isNarrow(context);
-    return Shortcuts(
+    final viewMode = ref.watch(obsidianWorkspaceProvider).viewMode;
+    final isReading = viewMode == ObsidianViewMode.reading;
+    final isSplit = viewMode == ObsidianViewMode.split;
+    final metadata = parseNoteMarkdownMetadata(_markdownController.text);
+    final yamlMap = metadata.yaml is Map ? metadata.yaml as Map : null;
+
+    Widget obsidianDocumentFrame(Widget child) => ColoredBox(
+      color: tokens.canvas,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 740),
+          child: child,
+        ),
+      ),
+    );
+
+    final documentHeader = Padding(
+      padding: EdgeInsets.fromLTRB(
+        isSplit ? AppSpacing.md : AppSpacing.xl,
+        AppSpacing.lg,
+        isSplit ? AppSpacing.md : AppSpacing.xl,
+        AppSpacing.xs,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          shadcn.TextField(
+            key: const ValueKey('note-title-field'),
+            controller: _titleController,
+            placeholder: const Text('Untitled'),
+            border: const Border.fromBorderSide(BorderSide.none),
+            filled: false,
+            padding: EdgeInsets.zero,
+            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+              color: tokens.text,
+              fontWeight: FontWeight.w700,
+              letterSpacing: AppTypography.compactHeadingTracking,
+            ),
+            textInputAction: TextInputAction.done,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              UiButton(
+                key: const ValueKey('note-properties-action'),
+                onPressed: _openProperties,
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                prefix: Icon(
+                  shadcn.LucideIcons.slidersHorizontal,
+                  size: 13,
+                  color: tokens.textMuted,
+                ),
+                child: Text(
+                  yamlMap != null && yamlMap.isNotEmpty
+                      ? 'Properties (${yamlMap.length})'
+                      : 'Add property',
+                ),
+              ),
+              UiIconButton(
+                key: const ValueKey('note-template-insert-action'),
+                tooltip: 'Insert template',
+                onPressed: _insertTemplate,
+                icon: shadcn.LucideIcons.plus,
+                size: UiButtonSize.sm,
+              ),
+              if (!widget.embeddedInWorkspace)
+                UiIconButton(
+                  key: const ValueKey('note-source-preview-toggle'),
+                  tooltip: isReading
+                      ? 'Switch to Editing view'
+                      : 'Switch to Reading view',
+                  onPressed: () => ref
+                      .read(obsidianWorkspaceProvider.notifier)
+                      .toggleReadingMode(),
+                  icon: isReading
+                      ? shadcn.LucideIcons.pencil
+                      : shadcn.LucideIcons.bookOpen,
+                  selected: isReading,
+                ),
+              UiIconButton(
+                key: const ValueKey('note-history-action'),
+                tooltip: _historyOpen ? 'Hide history' : 'Show history',
+                onPressed: _toggleHistory,
+                icon: shadcn.LucideIcons.clock,
+                selected: _historyOpen,
+              ),
+              UiIconButton(
+                key: const ValueKey('note-export-action'),
+                tooltip: 'Export Markdown',
+                onPressed: _exportNote,
+                icon: shadcn.LucideIcons.arrowDownToLine,
+              ),
+              UiIconButton(
+                key: const ValueKey('note-delete-action'),
+                tooltip: 'Move to Trash',
+                onPressed: _confirmDelete,
+                icon: shadcn.LucideIcons.trash2,
+              ),
+              if (!widget.embeddedInWorkspace) ...[
+                if (notesState.savingNoteIds.contains(_note!.id))
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                    child: UiProgressIndicator(
+                      semanticsLabel: 'Saving note',
+                      size: 14,
+                    ),
+                  )
+                else if (_dirty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.xs,
+                    ),
+                    child: Text(
+                      'Unsaved',
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          if (yamlMap != null && yamlMap.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: InkWell(
+                onTap: _openProperties,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: AppSpacing.xs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.panel,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Wrap(
+                    spacing: AppSpacing.md,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      for (final entry in yamlMap.entries.take(6))
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${entry.key}: ',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(color: tokens.textMuted),
+                            ),
+                            Text(
+                              '${entry.value}',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(color: tokens.text),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final editorContent = Shortcuts(
       shortcuts: <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.keyB, control: true):
             _BoldMarkdownIntent(),
@@ -2022,6 +3014,22 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
             _RedoMarkdownIntent(),
         SingleActivator(LogicalKeyboardKey.keyY, control: true):
             _RedoMarkdownIntent(),
+        SingleActivator(LogicalKeyboardKey.keyX, control: true, shift: true):
+            _CodeMarkdownIntent(),
+        SingleActivator(LogicalKeyboardKey.keyX, meta: true, shift: true):
+            _CodeMarkdownIntent(),
+        SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            _FindMarkdownIntent(replace: false),
+        SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+            _FindMarkdownIntent(replace: false),
+        SingleActivator(LogicalKeyboardKey.keyH, control: true):
+            _FindMarkdownIntent(replace: true),
+        SingleActivator(LogicalKeyboardKey.keyH, meta: true):
+            _FindMarkdownIntent(replace: true),
+        // Arrow/Enter are intentionally NOT claimed here: intercepting them
+        // in Shortcuts would swallow caret movement and newlines. Slash
+        // activation is by tap; Escape only dismisses (no default action).
+        SingleActivator(LogicalKeyboardKey.escape): _DismissSlashIntent(),
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
@@ -2049,94 +3057,65 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
               return null;
             },
           ),
+          _CodeMarkdownIntent: CallbackAction<_CodeMarkdownIntent>(
+            onInvoke: (_) {
+              if (_markdownFocusNode.hasFocus) {
+                _toggleFormat(prefix: '`', suffix: '`');
+              }
+              return null;
+            },
+          ),
+          _FindMarkdownIntent: CallbackAction<_FindMarkdownIntent>(
+            onInvoke: (intent) {
+              if (_markdownFocusNode.hasFocus || _findOpen) {
+                _openFindPanel(replaceMode: intent.replace);
+              }
+              return null;
+            },
+          ),
+          _SlashNavigateIntent: CallbackAction<_SlashNavigateIntent>(
+            onInvoke: (intent) {
+              if (_slashQuery == null || _slashDismissed) return null;
+              final suggestions = _slashSuggestions();
+              if (suggestions.isEmpty) return null;
+              setState(() {
+                _slashIndex =
+                    ((_slashIndex + intent.delta) % suggestions.length +
+                        suggestions.length) %
+                    suggestions.length;
+              });
+              return null;
+            },
+          ),
+          _SlashActivateIntent: CallbackAction<_SlashActivateIntent>(
+            onInvoke: (_) {
+              if (_slashQuery == null || _slashDismissed) return null;
+              final suggestions = _slashSuggestions();
+              if (suggestions.isEmpty) return null;
+              final command =
+                  suggestions[_slashIndex.clamp(0, suggestions.length - 1)];
+              _insertSlashCommand(command);
+              return null;
+            },
+          ),
+          _DismissSlashIntent: CallbackAction<_DismissSlashIntent>(
+            onInvoke: (_) {
+              if (_slashQuery != null && !_slashDismissed) {
+                setState(() => _slashDismissed = true);
+              } else if (_findOpen) {
+                setState(() {
+                  _findOpen = false;
+                  _findIndex = -1;
+                });
+              }
+              return null;
+            },
+          ),
         },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              decoration: BoxDecoration(
-                color: tokens.panel,
-                border: Border(bottom: BorderSide(color: tokens.panelBorder)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('note-title-field'),
-                      controller: _titleController,
-                      decoration: const InputDecoration(
-                        border: InputBorder.none,
-                        hintText: 'Untitled Note',
-                      ),
-                      style: Theme.of(context).textTheme.titleSmall,
-                      textInputAction: TextInputAction.done,
-                    ),
-                  ),
-                  IconButton(
-                    key: const ValueKey('note-template-insert-action'),
-                    tooltip: 'Insert template',
-                    onPressed: _insertTemplate,
-                    icon: const Icon(Icons.post_add_outlined),
-                  ),
-                  IconButton(
-                    key: const ValueKey('note-properties-action'),
-                    tooltip: 'Edit Properties',
-                    onPressed: _openProperties,
-                    icon: const Icon(Icons.tune_outlined),
-                  ),
-                  if (narrow)
-                    IconButton(
-                      key: const ValueKey('note-source-preview-toggle'),
-                      tooltip: _sourceMode
-                          ? 'Show Markdown preview'
-                          : 'Edit Markdown source',
-                      onPressed: () =>
-                          setState(() => _sourceMode = !_sourceMode),
-                      icon: Icon(
-                        _sourceMode ? Icons.visibility_outlined : Icons.code,
-                      ),
-                    ),
-                  IconButton(
-                    key: const ValueKey('note-history-action'),
-                    tooltip: _historyOpen ? 'Hide history' : 'Show history',
-                    onPressed: _toggleHistory,
-                    icon: const Icon(Icons.history),
-                  ),
-                  IconButton(
-                    key: const ValueKey('note-export-action'),
-                    tooltip: 'Export Markdown',
-                    onPressed: _exportNote,
-                    icon: const Icon(Icons.download_outlined),
-                  ),
-                  IconButton(
-                    key: const ValueKey('note-delete-action'),
-                    tooltip: 'Move to Trash',
-                    onPressed: _confirmDelete,
-                    icon: const Icon(Icons.delete_outline),
-                  ),
-                  if (notesState.savingNoteIds.contains(_note!.id))
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                      child: UiProgressIndicator(
-                        semanticsLabel: 'Saving note',
-                        size: 16,
-                      ),
-                    )
-                  else if (_dirty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xs,
-                      ),
-                      child: Text(
-                        'Unsaved',
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                    ),
-                ],
-              ),
-            ),
+            isSplit ? documentHeader : obsidianDocumentFrame(documentHeader),
             if (_historyOpen)
               NotesHistoryPanel(
                 versions: _versions,
@@ -2144,271 +3123,470 @@ class _NotesEditorState extends ConsumerState<NotesEditor> {
                 onRestore: _restoreHistoryVersion,
               ),
             if (notesState.queuedNoteIds.contains(_note!.id))
-              MaterialBanner(
-                content: Text(
-                  notesState.accessPausedNoteIds.contains(_note!.id)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.xs,
+                  AppSpacing.md,
+                  0,
+                ),
+                child: UiAlert(
+                  title: 'Encrypted changes are queued',
+                  description:
+                      notesState.accessPausedNoteIds.contains(_note!.id)
                       ? 'Project access could not be verified. Your encrypted draft stays on this device and will not sync until access is restored.'
                       : 'Encrypted changes are queued on this device and will retry when access is available.',
-                ),
-                actions: [
-                  TextButton(
+                  icon: shadcn.LucideIcons.cloudUpload,
+                  variant: UiAlertVariant.warning,
+                  trailing: UiButton(
                     onPressed: () => unawaited(
                       ref
                           .read(workspaceNotesProvider.notifier)
                           .retryOfflineSync(),
                     ),
+                    variant: UiButtonVariant.secondary,
                     child: Text(
                       notesState.accessPausedNoteIds.contains(_note!.id)
                           ? 'Check access'
                           : 'Retry sync',
                     ),
                   ),
-                ],
+                ),
               ),
             if (_conflictRemote case final remote?)
-              MaterialBanner(
-                content: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'This Note changed elsewhere. Your draft is preserved.',
-                    ),
-                    Text('Original base title: ${_note!.title}'),
-                    Text('Original base Markdown: ${_note!.markdownContent}'),
-                    Text('Latest remote revision: ${remote.revision}'),
-                    Text('Remote title: ${remote.title}'),
-                    Text('Remote Markdown: ${remote.markdownContent}'),
-                    Text('Your draft title: ${_titleController.text}'),
-                    Text('Your draft Markdown: ${_markdownController.text}'),
-                  ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.xs,
+                  AppSpacing.md,
+                  0,
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: _reloadRemote,
-                    child: const Text('Reload remote'),
+                child: UiAlert(
+                  title: 'This Note changed elsewhere',
+                  description: [
+                    'Your draft is preserved.',
+                    'Original base title: ${_note!.title}',
+                    'Original base Markdown: ${_note!.markdownContent}',
+                    'Latest remote revision: ${remote.revision}',
+                    'Remote title: ${remote.title}',
+                    'Remote Markdown: ${remote.markdownContent}',
+                    'Your draft title: ${_titleController.text}',
+                    'Your draft Markdown: ${_markdownController.text}',
+                  ].join('\n'),
+                  icon: shadcn.LucideIcons.triangleAlert,
+                  variant: UiAlertVariant.warning,
+                  trailing: Wrap(
+                    spacing: AppSpacing.xs,
+                    children: [
+                      UiButton(
+                        onPressed: _reloadRemote,
+                        variant: UiButtonVariant.secondary,
+                        child: const Text('Reload remote'),
+                      ),
+                      UiButton(
+                        onPressed: _recoverLocalDraft,
+                        variant: UiButtonVariant.secondary,
+                        child: const Text('Keep my draft'),
+                      ),
+                    ],
                   ),
-                  TextButton(
-                    onPressed: _recoverLocalDraft,
-                    child: const Text('Keep my draft'),
-                  ),
-                ],
+                ),
               ),
             if (_renameFailureMessage != null)
-              MaterialBanner(
-                content: Text(_renameFailureMessage!),
-                actions: [
-                  TextButton(
-                    onPressed: _retryRename,
-                    child: const Text('Retry'),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.xs,
+                  AppSpacing.md,
+                  0,
+                ),
+                child: UiAlert(
+                  title: 'Could not rename this Note',
+                  description: _renameFailureMessage!,
+                  icon: shadcn.LucideIcons.pencil,
+                  variant: UiAlertVariant.destructive,
+                  trailing: Wrap(
+                    spacing: AppSpacing.xs,
+                    children: [
+                      UiButton(
+                        onPressed: _retryRename,
+                        variant: UiButtonVariant.secondary,
+                        child: const Text('Retry'),
+                      ),
+                      UiButton(
+                        onPressed: _reloadRename,
+                        variant: UiButtonVariant.secondary,
+                        child: const Text('Reload'),
+                      ),
+                    ],
                   ),
-                  TextButton(
-                    onPressed: _reloadRename,
-                    child: const Text('Reload'),
-                  ),
-                ],
+                ),
               ),
             if (_anchorNavigationMessage case final message?)
-              MaterialBanner(
-                content: Text(message),
-                actions: [
-                  TextButton(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.xs,
+                  AppSpacing.md,
+                  0,
+                ),
+                child: UiAlert(
+                  title: 'Note navigation',
+                  description: message,
+                  icon: shadcn.LucideIcons.link,
+                  variant: UiAlertVariant.info,
+                  trailing: UiButton(
                     onPressed: () =>
                         setState(() => _anchorNavigationMessage = null),
+                    variant: UiButtonVariant.ghost,
                     child: const Text('Dismiss'),
                   ),
-                ],
+                ),
               ),
             if (notesState.error != null &&
                 _conflictRemote == null &&
                 _renameFailureMessage == null)
-              MaterialBanner(
-                content: Text(
-                  'Note save failed: ${workspaceNotesFailureMessage(notesState.error, accountId: notesState.accountId)}',
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.xs,
+                  AppSpacing.md,
+                  0,
                 ),
-                actions: [
-                  TextButton(onPressed: _save, child: const Text('Retry')),
-                ],
-              ),
-            if (!narrow || _sourceMode)
-              SizedBox(
-                height: 42,
-                child: Row(
-                  children: [
-                    IconButton(
-                      key: const ValueKey('markdown-bold-action'),
-                      tooltip: 'Bold',
-                      onPressed: () => _applyMarkdown('**', '**'),
-                      icon: const Icon(Icons.format_bold),
-                    ),
-                    IconButton(
-                      key: const ValueKey('markdown-italic-action'),
-                      tooltip: 'Italic',
-                      onPressed: () => _applyMarkdown('*', '*'),
-                      icon: const Icon(Icons.format_italic),
-                    ),
-                    IconButton(
-                      key: const ValueKey('markdown-undo-action'),
-                      tooltip: 'Undo',
-                      onPressed: _markdownUndoStack.isEmpty
-                          ? null
-                          : _undoMarkdown,
-                      icon: const Icon(Icons.undo),
-                    ),
-                    IconButton(
-                      key: const ValueKey('markdown-redo-action'),
-                      tooltip: 'Redo',
-                      onPressed: _markdownRedoStack.isEmpty
-                          ? null
-                          : _redoMarkdown,
-                      icon: const Icon(Icons.redo),
-                    ),
-                    IconButton(
-                      key: const ValueKey('markdown-heading-action'),
-                      tooltip: 'Heading',
-                      onPressed: () => _applyMarkdown('## ', ''),
-                      icon: const Icon(Icons.title),
-                    ),
-                    IconButton(
-                      key: const ValueKey('note-attachment-insert-action'),
-                      tooltip: 'Attach image or PDF',
-                      onPressed: _uploadingAttachment
-                          ? null
-                          : _insertNoteAttachment,
-                      icon: _uploadingAttachment
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.attach_file),
-                    ),
-                  ],
+                child: UiAlert(
+                  title: 'Note save failed',
+                  description: workspaceNotesFailureMessage(
+                    notesState.error,
+                    accountId: notesState.accountId,
+                  ),
+                  icon: shadcn.LucideIcons.cloud,
+                  variant: UiAlertVariant.destructive,
+                  trailing: UiButton(
+                    onPressed: _save,
+                    variant: UiButtonVariant.secondary,
+                    child: const Text('Retry'),
+                  ),
                 ),
               ),
-            if (_wikiQuery != null && (!narrow || _sourceMode))
-              SizedBox(
-                height:
-                    (_wikiSuggestions(notesState.notes).length.clamp(1, 4) * 48)
-                        .toDouble(),
-                child: Material(
-                  color: tokens.panel,
-                  child: _wikiSuggestions(notesState.notes).isEmpty
-                      ? _wikiQuery!.trim().isEmpty
-                            ? const Center(child: Text('No matching notes'))
-                            : ListTile(
-                                dense: true,
-                                key: const ValueKey(
-                                  'wiki-create-target-action',
-                                ),
-                                leading: const Icon(Icons.note_add_outlined),
-                                title: Text('Create "${_wikiQuery!.trim()}"'),
-                                trailing: _wikiCreateInFlight
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : null,
-                                onTap: _wikiCreateInFlight
-                                    ? null
-                                    : _createWikiTarget,
-                              )
-                      : ListView(
-                          padding: EdgeInsets.zero,
-                          children: [
-                            for (final suggestion in _wikiSuggestions(
-                              notesState.notes,
-                            ))
-                              ListTile(
-                                dense: true,
-                                key: ValueKey(
-                                  'wiki-suggestion-${suggestion.id}',
-                                ),
-                                leading: const Icon(Icons.note_outlined),
-                                title: Text(suggestion.title),
-                                onTap: () => _insertWikiLink(suggestion),
-                              ),
-                          ],
+            if (!isReading) ...[
+              (() {
+                final formattingStrip = SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      UiIconButton(
+                        key: const ValueKey('markdown-bold-action'),
+                        tooltip: 'Bold',
+                        onPressed: () => _applyMarkdown('**', '**'),
+                        icon: shadcn.LucideIcons.bold,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-italic-action'),
+                        tooltip: 'Italic',
+                        onPressed: () => _applyMarkdown('*', '*'),
+                        icon: shadcn.LucideIcons.italic,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-code-action'),
+                        tooltip: 'Inline code',
+                        onPressed: () =>
+                            _toggleFormat(prefix: '`', suffix: '`'),
+                        icon: shadcn.LucideIcons.code,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-strikethrough-action'),
+                        tooltip: 'Strikethrough',
+                        onPressed: () =>
+                            _toggleFormat(prefix: '~~', suffix: '~~'),
+                        icon: shadcn.LucideIcons.strikethrough,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-highlight-action'),
+                        tooltip: 'Highlight',
+                        onPressed: () =>
+                            _toggleFormat(prefix: '==', suffix: '=='),
+                        icon: shadcn.LucideIcons.highlighter,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('note-find-action'),
+                        tooltip: 'Find & replace',
+                        onPressed: () =>
+                            _openFindPanel(replaceMode: _findReplaceMode),
+                        icon: shadcn.LucideIcons.search,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-undo-action'),
+                        tooltip: 'Undo',
+                        onPressed: _markdownUndoStack.isEmpty
+                            ? null
+                            : _undoMarkdown,
+                        icon: shadcn.LucideIcons.undo,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-redo-action'),
+                        tooltip: 'Redo',
+                        onPressed: _markdownRedoStack.isEmpty
+                            ? null
+                            : _redoMarkdown,
+                        icon: shadcn.LucideIcons.redo,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-code-block-action'),
+                        tooltip: 'Code block',
+                        onPressed: _toggleCodeBlock,
+                        icon: shadcn.LucideIcons.squareCode,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('markdown-heading-action'),
+                        tooltip: 'Heading',
+                        onPressed: () => _applyMarkdown('## ', ''),
+                        icon: shadcn.LucideIcons.type,
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('note-attachment-insert-action'),
+                        tooltip: 'Attach image or PDF',
+                        onPressed: _uploadingAttachment
+                            ? null
+                            : _insertNoteAttachment,
+                        icon: shadcn.LucideIcons.paperclip,
+                        iconWidget: _uploadingAttachment
+                            ? const UiProgressIndicator(size: 16)
+                            : const Icon(shadcn.LucideIcons.paperclip),
+                      ),
+                    ],
+                  ),
+                );
+                if (isSplit) {
+                  return Container(
+                    height: AppControlSize.minimumHitTarget,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                    ),
+                    child: formattingStrip,
+                  );
+                }
+                return obsidianDocumentFrame(
+                  Container(
+                    margin: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.xl,
+                    ),
+                    height: AppControlSize.minimumHitTarget + AppBorder.thin,
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: tokens.panelBorder.withValues(alpha: 0.5),
+                          width: AppBorder.thin,
                         ),
+                      ),
+                    ),
+                    child: formattingStrip,
+                  ),
+                );
+              })(),
+            ],
+            if (!isReading && _findOpen)
+              obsidianDocumentFrame(_buildFindPanel(tokens, isSplit: isSplit)),
+            if (!isReading &&
+                _markdownController.selection.isValid &&
+                !_markdownController.selection.isCollapsed &&
+                _markdownController.selection.start !=
+                    _markdownController.selection.end)
+              obsidianDocumentFrame(
+                _buildFloatingSelectionToolbar(tokens, isSplit: isSplit),
+              ),
+            if (_slashQuery != null && !_slashDismissed && !isReading)
+              obsidianDocumentFrame(_buildSlashMenu(tokens, isSplit: isSplit)),
+            if (_wikiQuery != null && !isReading)
+              obsidianDocumentFrame(
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isSplit ? AppSpacing.md : AppSpacing.xl,
+                  ),
+                  child: SizedBox(
+                    height:
+                        (_wikiSuggestions(notesState.notes).length.clamp(1, 4) *
+                                48)
+                            .toDouble(),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: tokens.panelElevated,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: _wikiSuggestions(notesState.notes).isEmpty
+                          ? _wikiQuery!.trim().isEmpty
+                                ? const Center(child: Text('No matching notes'))
+                                : AppInteractiveRow(
+                                    key: const ValueKey(
+                                      'wiki-create-target-action',
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.md,
+                                      vertical: AppSpacing.sm,
+                                    ),
+                                    onTap: _wikiCreateInFlight
+                                        ? null
+                                        : _createWikiTarget,
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          shadcn.LucideIcons.copy,
+                                          size: AppIconSize.regular,
+                                          color: tokens.textMuted,
+                                        ),
+                                        const SizedBox(width: AppSpacing.md),
+                                        Expanded(
+                                          child: Text(
+                                            'Create "${_wikiQuery!.trim()}"',
+                                            style: TextStyle(
+                                              color: tokens.text,
+                                            ),
+                                          ),
+                                        ),
+                                        if (_wikiCreateInFlight)
+                                          const UiProgressIndicator(size: 18),
+                                      ],
+                                    ),
+                                  )
+                          : ListView(
+                              padding: EdgeInsets.zero,
+                              children: [
+                                for (final suggestion in _wikiSuggestions(
+                                  notesState.notes,
+                                ))
+                                  AppInteractiveRow(
+                                    key: ValueKey(
+                                      'wiki-suggestion-${suggestion.id}',
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.md,
+                                      vertical: AppSpacing.sm,
+                                    ),
+                                    onTap: () => _insertWikiLink(suggestion),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          shadcn.LucideIcons.fileText,
+                                          size: AppIconSize.regular,
+                                          color: tokens.textMuted,
+                                        ),
+                                        const SizedBox(width: AppSpacing.md),
+                                        Expanded(
+                                          child: Text(
+                                            suggestion.title,
+                                            style: TextStyle(
+                                              color: tokens.text,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                    ),
+                  ),
                 ),
               ),
             Expanded(
-              child: _sourceMode
-                  ? TextField(
-                      key: const ValueKey('note-markdown-source'),
-                      controller: _markdownController,
-                      focusNode: _markdownFocusNode,
-                      undoController: _markdownUndoController,
-                      expands: true,
-                      maxLines: null,
-                      minLines: null,
-                      textAlignVertical: TextAlignVertical.top,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        height: 1.55,
-                      ),
-                      decoration: const InputDecoration(
-                        border: InputBorder.none,
-                        contentPadding: EdgeInsets.all(AppSpacing.lg),
-                        hintText: '# Start writing in Markdown…',
-                      ),
-                    )
-                  : narrow
-                  ? Markdown(
-                      key: const ValueKey('note-markdown-preview'),
-                      data: _renderNotePreviewMarkdown(notesState.notes),
-                      selectable: true,
-                      imageBuilder: _notePreviewImage,
-                      blockSyntaxes: const [NotesBlockMathSyntax()],
-                      inlineSyntaxes: [NotesInlineMathSyntax()],
-                      builders: notesMarkdownElementBuilders,
-                      onTapLink: (text, href, title) => _openPreviewLink(href),
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                    )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            key: const ValueKey('note-markdown-editor'),
-                            controller: _markdownController,
-                            focusNode: _markdownFocusNode,
-                            undoController: _markdownUndoController,
-                            expands: true,
-                            maxLines: null,
-                            minLines: null,
-                            textAlignVertical: TextAlignVertical.top,
-                            style: const TextStyle(height: 1.55),
-                            decoration: const InputDecoration(
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.all(AppSpacing.lg),
-                              hintText: 'Write your note…',
-                            ),
-                          ),
-                        ),
-                        VerticalDivider(width: 1, color: tokens.panelBorder),
-                        Expanded(
-                          child: Markdown(
-                            key: const ValueKey('note-markdown-preview'),
-                            data: _renderNotePreviewMarkdown(notesState.notes),
-                            selectable: true,
-                            imageBuilder: _notePreviewImage,
-                            blockSyntaxes: const [NotesBlockMathSyntax()],
-                            inlineSyntaxes: [NotesInlineMathSyntax()],
-                            builders: notesMarkdownElementBuilders,
-                            onTapLink: (text, href, title) =>
-                                _openPreviewLink(href),
-                            padding: const EdgeInsets.all(AppSpacing.lg),
-                          ),
-                        ),
-                      ],
+              child: switch (viewMode) {
+                ObsidianViewMode.editing => obsidianDocumentFrame(
+                  shadcn.TextField(
+                    key: const ValueKey('note-markdown-editor'),
+                    controller: _markdownController,
+                    focusNode: _markdownFocusNode,
+                    undoController: _markdownUndoController,
+                    expands: true,
+                    maxLines: null,
+                    minLines: null,
+                    textAlignVertical: TextAlignVertical.top,
+                    style: const TextStyle(height: 1.65, fontSize: 15),
+                    border: const Border.fromBorderSide(BorderSide.none),
+                    filled: false,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.xl,
+                      AppSpacing.md,
+                      AppSpacing.xl,
+                      AppSpacing.xl,
                     ),
+                    placeholder: const Text('Start writing… (type [[ to link)'),
+                  ),
+                ),
+                ObsidianViewMode.reading => obsidianDocumentFrame(
+                  Markdown(
+                    key: const ValueKey('note-markdown-preview'),
+                    data: _renderNotePreviewMarkdown(notesState.notes),
+                    selectable: true,
+                    imageBuilder: _notePreviewImage,
+                    blockSyntaxes: const [NotesBlockMathSyntax()],
+                    inlineSyntaxes: [NotesInlineMathSyntax()],
+                    builders: notesMarkdownElementBuilders,
+                    onTapLink: (text, href, title) => _openPreviewLink(href),
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.xl,
+                      AppSpacing.md,
+                      AppSpacing.xl,
+                      AppSpacing.xl,
+                    ),
+                  ),
+                ),
+                ObsidianViewMode.split => Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: shadcn.TextField(
+                        key: const ValueKey('note-markdown-editor'),
+                        controller: _markdownController,
+                        focusNode: _markdownFocusNode,
+                        undoController: _markdownUndoController,
+                        expands: true,
+                        maxLines: null,
+                        minLines: null,
+                        textAlignVertical: TextAlignVertical.top,
+                        style: const TextStyle(height: 1.55),
+                        border: const Border.fromBorderSide(BorderSide.none),
+                        filled: false,
+                        padding: const EdgeInsets.all(AppSpacing.lg),
+                        placeholder: const Text('Write your note…'),
+                      ),
+                    ),
+                    VerticalDivider(width: 1, color: tokens.panelBorder),
+                    Expanded(
+                      child: Markdown(
+                        key: const ValueKey('note-markdown-preview'),
+                        data: _renderNotePreviewMarkdown(notesState.notes),
+                        selectable: true,
+                        imageBuilder: _notePreviewImage,
+                        blockSyntaxes: const [NotesBlockMathSyntax()],
+                        inlineSyntaxes: [NotesInlineMathSyntax()],
+                        builders: notesMarkdownElementBuilders,
+                        onTapLink: (text, href, title) =>
+                            _openPreviewLink(href),
+                        padding: const EdgeInsets.all(AppSpacing.lg),
+                      ),
+                    ),
+                  ],
+                ),
+              },
             ),
           ],
         ),
       ),
+    );
+    if (context.dependOnInheritedWidgetOfExactType<shadcn.Theme>() != null) {
+      return editorContent;
+    }
+    return shadcn.Theme(
+      data: AppTheme.shadcnThemeFor(
+        AppColorTheme.slate,
+        brightness: Theme.of(context).brightness,
+      ),
+      child: editorContent,
     );
   }
 }

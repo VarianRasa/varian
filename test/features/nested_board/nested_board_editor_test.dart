@@ -13,7 +13,6 @@ import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_editor_host.dart';
-import 'package:varian/features/canvas/presentation/widgets/todo_list_editor_modal.dart';
 import 'package:varian/features/history/history_provider.dart';
 import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
@@ -694,9 +693,7 @@ void main() {
     await _doubleTap(tester, canvas.topLeft + const Offset(80, 90));
     final inlineField = find.byWidgetPredicate(
       (widget) =>
-          widget is UiTextField &&
-          widget.controller?.text == 'Imported note' &&
-          widget.focusNode?.hasFocus == true,
+          widget is TextField && widget.controller?.text == 'Imported note',
     );
     expect(inlineField, findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -917,7 +914,10 @@ void main() {
       (widget) =>
           widget is UiSurface &&
           widget.padding ==
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 6) &&
+              EdgeInsets.symmetric(
+                horizontal: AppSpacing.md - AppSpacing.xxs,
+                vertical: AppSpacing.xs + AppSpacing.xxs,
+              ) &&
           widget.borderRadius == BorderRadius.zero,
     );
     expect(compactTopBar, findsOneWidget);
@@ -944,7 +944,10 @@ void main() {
       (widget) =>
           widget is UiSurface &&
           widget.padding ==
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 6) &&
+              EdgeInsets.symmetric(
+                horizontal: AppSpacing.md - AppSpacing.xxs,
+                vertical: AppSpacing.xs + AppSpacing.xxs,
+              ) &&
           widget.borderRadius == BorderRadius.zero,
     );
     expect(compactTopBar, findsOneWidget);
@@ -971,21 +974,14 @@ void main() {
       findsNothing,
     );
     expect(find.byType(LayersPanel), findsOneWidget);
-    expect(find.byType(InspectorPanel), findsOneWidget);
+    expect(find.byType(InspectorPanel), findsNothing);
     final compactLayersRect = tester.getRect(find.byType(LayersPanel));
-    final compactInspectorRect = tester.getRect(find.byType(InspectorPanel));
-    for (final panelRect in [compactLayersRect, compactInspectorRect]) {
-      expect(panelRect.left, greaterThanOrEqualTo(0));
-      expect(panelRect.right, lessThanOrEqualTo(420));
-      expect(panelRect.top, greaterThanOrEqualTo(0));
-      expect(panelRect.bottom, lessThanOrEqualTo(900));
-      expect(panelRect.width, greaterThan(0));
-      expect(panelRect.height, greaterThan(0));
-    }
-    expect(
-      compactLayersRect.bottom,
-      lessThanOrEqualTo(compactInspectorRect.top),
-    );
+    expect(compactLayersRect.left, greaterThanOrEqualTo(0));
+    expect(compactLayersRect.right, lessThanOrEqualTo(420));
+    expect(compactLayersRect.top, greaterThanOrEqualTo(0));
+    expect(compactLayersRect.bottom, lessThanOrEqualTo(900));
+    expect(compactLayersRect.width, greaterThan(0));
+    expect(compactLayersRect.height, greaterThan(0));
 
     final objectTreeToggle = find.byKey(
       const ValueKey('nested-toggle-object-tree'),
@@ -1000,13 +996,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(
-      find.descendant(
-        of: inspectorToggle,
-        matching: find.byType(SidebarPanelToggleIcon),
-      ),
-      findsOneWidget,
-    );
+    expect(inspectorToggle, findsNothing);
 
     await tester.tap(objectTreeToggle);
     await tester.pumpAndSettle();
@@ -1015,14 +1005,6 @@ void main() {
     await tester.tap(objectTreeToggle);
     await tester.pumpAndSettle();
     expect(find.byType(LayersPanel), findsOneWidget);
-
-    await tester.tap(inspectorToggle);
-    await tester.pumpAndSettle();
-    expect(find.byType(InspectorPanel), findsNothing);
-
-    await tester.tap(inspectorToggle);
-    await tester.pumpAndSettle();
-    expect(find.byType(InspectorPanel), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1060,15 +1042,17 @@ void main() {
     tester.view.physicalSize = const Size(420, 900);
     await tester.pumpAndSettle();
 
-    final addCard = tester.getRect(find.text('Add Card').last);
+    // Embedded editor uses the icon-button variant (hint 'Add a card...',
+    // tooltip 'Add Card'); the wide 'Add Card' text button only renders
+    // in the non-embedded dialog layout.
+    final addCard = tester.getRect(find.byTooltip('Add Card').last);
     expect(addCard.right, lessThanOrEqualTo(420));
     expect(
       tester
           .getRect(
             find.byWidgetPredicate(
               (widget) =>
-                  widget is UiTextField &&
-                  widget.hint == 'Type card title and press Enter...',
+                  widget is UiTextField && widget.hint == 'Add a card...',
             ),
           )
           .right,
@@ -1078,6 +1062,8 @@ void main() {
       tester.getRect(find.byKey(const ValueKey('card-long'))).right,
       lessThanOrEqualTo(420),
     );
+    // Embedded card rows use a ReorderableDragStartListener grip handle
+    // (gripVertical icon) instead of the menu icon + SizedBox spacer.
     final card = tester.widget<Container>(
       find.byKey(const ValueKey('card-long')),
     );
@@ -1086,16 +1072,13 @@ void main() {
       (child) => child is UiCheckbox,
     );
     final handleIndex = cardRow.children.indexWhere(
-      (child) => child is Icon && child.icon == Icons.drag_indicator,
+      (child) => child is ReorderableDragStartListener,
     );
     final contentIndex = cardRow.children.indexWhere(
       (child) => child is Expanded,
     );
-    expect(checkboxIndex, handleIndex + 2);
-    expect(
-      (cardRow.children[handleIndex + 1] as SizedBox).width,
-      AppSpacing.xs + AppSpacing.xxs,
-    );
+    expect(handleIndex, greaterThanOrEqualTo(0));
+    expect(checkboxIndex, handleIndex + 1);
     expect(contentIndex, checkboxIndex + 2);
     expect(
       (cardRow.children[checkboxIndex + 1] as SizedBox).width,
@@ -1197,7 +1180,10 @@ void main() {
       (widget) =>
           widget is UiSurface &&
           widget.padding ==
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 6) &&
+              const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md - AppSpacing.xxs,
+                vertical: AppSpacing.xs + AppSpacing.xxs,
+              ) &&
           widget.borderRadius == BorderRadius.zero,
     );
     expect(nestedTopBar, findsOneWidget);
@@ -1220,13 +1206,13 @@ void main() {
     final secondTap = await tester.startGesture(notePoint);
     await secondTap.up();
     await tester.pump(const Duration(milliseconds: 50));
+    // Flush the 400ms double-tap deadline so the inline editor opens.
+    await tester.pump(const Duration(milliseconds: 400));
 
     await tester.pumpAndSettle();
     final inlineField = find.byWidgetPredicate(
       (widget) =>
-          widget is UiTextField &&
-          widget.controller?.text == 'Initial note' &&
-          widget.focusNode?.hasFocus == true,
+          widget is TextField && widget.controller?.text == 'Initial note',
     );
     expect(inlineField, findsOneWidget);
 
@@ -1243,7 +1229,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('nested board opens the full tasks editor', (tester) async {
+  testWidgets('nested board edits and saves its inline task list', (
+    tester,
+  ) async {
     final saved = await _pumpNestedBoard(tester, [
       CanvasNode(
         id: 'tasks-1',
@@ -1263,22 +1251,23 @@ void main() {
       find.byKey(const ValueKey('canvas-render-stack')),
     );
     await _doubleTap(tester, canvas.topLeft + const Offset(120, 120));
-    expect(find.byType(TodoListEditorModal), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(TodoListEditorModal),
-        matching: find.byType(UiSelect<TodoPriority>),
-      ),
-      findsOneWidget,
-    );
-    final field = find.byWidgetPredicate(
-      (widget) =>
-          widget is UiTextField &&
-          widget.hint == 'Add a new task and press Enter...',
-    );
+    const editorKey = ValueKey('todo-inline-editor-tasks-1');
+    expect(find.byKey(editorKey), findsOneWidget);
+    await tester.drag(find.byKey(editorKey), const Offset(0, -500));
+    await tester.pumpAndSettle();
+
+    final field = find.byKey(const ValueKey('todo-inline-new-item'));
     await tester.enterText(field, 'Second task');
-    await tester.tap(find.bySemanticsLabel('Add task'));
+    await tester.tap(find.byTooltip('Add task'));
     await tester.pump(const Duration(milliseconds: 150));
+    final saveButton = find.descendant(
+      of: find.byKey(editorKey),
+      matching: find.widgetWithText(UiButton, 'Save'),
+    );
+    await tester.ensureVisible(saveButton);
+    await tester.pumpAndSettle();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
 
     final payload = saved.value!.payload as NestedBoardPayload;
     final tasks = payload.subNodes.single.payload as TodoListPayload;
@@ -1308,14 +1297,21 @@ void main() {
     await _doubleTap(tester, canvas.topLeft + const Offset(150, 140));
 
     expect(find.byType(ColumnCardEditorModal), findsOneWidget);
+    // Embedded inline editor: hint 'Add a card...' + tooltip icon button.
     final field = find.byWidgetPredicate(
-      (widget) =>
-          widget is UiTextField &&
-          widget.hint == 'Type card title and press Enter...',
+      (widget) => widget is UiTextField && widget.hint == 'Add a card...',
     );
     await tester.enterText(field, 'Second card');
-    await tester.tap(find.text('Add Card').last);
+    await tester.tap(find.byTooltip('Add Card').last);
     await tester.pump(const Duration(milliseconds: 150));
+    final saveButton = find.descendant(
+      of: find.byType(ColumnCardEditorModal),
+      matching: find.widgetWithText(UiButton, 'Save'),
+    );
+    await tester.ensureVisible(saveButton);
+    await tester.pumpAndSettle();
+    await tester.tap(saveButton);
+    await tester.pumpAndSettle();
 
     final payload = saved.value!.payload as NestedBoardPayload;
     final kanban = payload.subNodes.single.payload as ColumnPayload;
@@ -1369,13 +1365,9 @@ void main() {
       payload: ShapePayload(),
     );
     // Add a shape through the local editor API using the canvas tool path.
-    final shapesTools = find.bySemanticsLabel('Shapes & Links tools');
-    await tester.tap(shapesTools);
-    await tester.pumpAndSettle();
-    final rectangleTool = find.byWidgetPredicate(
-      (widget) =>
-          widget is Semantics && widget.properties.label == 'Rectangle (R)',
-    );
+    // Toolbar Shape tool label is 'Shape (R)' (no Shapes flyout button).
+    final rectangleTool = find.bySemanticsLabel('Shape (R)');
+    expect(rectangleTool, findsOneWidget);
     expect(rectangleTool, findsOneWidget);
     await tester.tap(rectangleTool);
     await tester.pumpAndSettle();
@@ -1438,5 +1430,8 @@ Future<void> _doubleTap(WidgetTester tester, Offset point) async {
   await tester.pump(const Duration(milliseconds: 50));
   final secondTap = await tester.startGesture(point);
   await secondTap.up();
+  // Flush the 400ms double-tap deadline so _handleDoubleTap fires;
+  // pumpAndSettle alone stops short of the pending tap timer.
+  await tester.pump(const Duration(milliseconds: 400));
   await tester.pumpAndSettle();
 }

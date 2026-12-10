@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/data/remote/supabase_sync_provider.dart';
 import 'package:varian/data/remote/supabase_service.dart';
@@ -26,8 +27,11 @@ void main() {
       assetStore: MemoryCaptureAssetStore(),
     );
     final item = await repository.createCapture(CaptureInput.text('Keep me'));
+    const longProjectName =
+        'Creative project name used to plan the upcoming campaign';
     await _seedProjects([
       _project('active-local', 'Active local'),
+      _project('long-local', longProjectName),
       _project(
         'archived-local',
         'Archived local',
@@ -54,6 +58,7 @@ void main() {
 
     expect(find.text('Add capture to canvas'), findsOneWidget);
     expect(find.text('Active local'), findsOneWidget);
+    expect(find.byTooltip(longProjectName), findsOneWidget);
     expect(find.text('Archived local'), findsNothing);
     expect(find.text('Trashed local'), findsNothing);
     expect(find.text('Room owner'), findsNothing);
@@ -140,7 +145,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final scrollable = find.descendant(
-      of: find.byType(Dialog),
+      of: find.byType(UiDialog).last,
       matching: find.byType(Scrollable),
     );
     expect(find.text('Add capture to canvas'), findsOneWidget);

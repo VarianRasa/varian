@@ -31,7 +31,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final paletteContext = tester.element(find.byType(QuickCapturePalette));
-    final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
+    final dialog = tester.widget<UiDialog>(find.byType(UiDialog).last);
     expect(
       dialog.constraints,
       AppResponsive.dialogConstraints(
@@ -40,7 +40,7 @@ void main() {
         maxHeight: 520,
       ),
     );
-    final dialogBounds = tester.getRect(find.byType(Dialog));
+    final dialogBounds = tester.getRect(find.byType(UiDialog).last);
     expect(dialogBounds.left, greaterThanOrEqualTo(0));
     expect(dialogBounds.right, lessThanOrEqualTo(320));
     expect(dialogBounds.top, greaterThanOrEqualTo(0));
@@ -48,7 +48,7 @@ void main() {
 
     for (final finder in [
       find.text('QUICK CAPTURE'),
-      find.byType(TextField),
+      find.byType(UiTextField),
       find.text('Add text'),
       find.text('↑ ↓ Navigate   Enter Select   Esc Close'),
     ]) {
@@ -64,6 +64,7 @@ void main() {
     'quick capture commands remain selectable and explain shortcuts',
     (tester) async {
       QuickCaptureAction? selectedAction;
+      final semantics = tester.ensureSemantics();
 
       await tester.pumpWidget(
         testApp(
@@ -87,6 +88,19 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Add text'), findsOneWidget);
+      expect(find.byTooltip('Add text'), findsOneWidget);
+      expect(
+        find.byTooltip('Insert a text object at the viewport center'),
+        findsOneWidget,
+      );
+      final commandSemantics = tester.getSemantics(
+        find.bySemanticsLabel('Add text'),
+      );
+      expect(commandSemantics.getSemanticsData().label, 'Add text');
+      expect(
+        commandSemantics.getSemanticsData().hint,
+        'Insert a text object at the viewport center. Shortcut T',
+      );
       final commandLabel = find.text('Add text');
       final theme = Theme.of(tester.element(commandLabel));
       final tokens = theme.extension<AppTokens>()!;
@@ -108,6 +122,7 @@ void main() {
 
       expect(selectedAction, QuickCaptureAction.text);
       expect(tester.takeException(), isNull);
+      semantics.dispose();
     },
   );
 }

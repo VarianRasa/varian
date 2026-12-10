@@ -3,12 +3,17 @@
     "short_name": "varian",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#101828",
-    "theme_color": "#101828",
+    "background_color": "#063587",
+    "theme_color": "#063587",
     "description": "Varian Creative Canvas Studio",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
+        {
+            "src": "favicon.png",
+            "sizes": "64x64",
+            "type": "image/png"
+        },
         {
             "src": "favicon.svg",
             "sizes": "any",

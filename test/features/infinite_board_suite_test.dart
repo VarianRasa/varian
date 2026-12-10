@@ -86,9 +86,10 @@ void main() {
       expect(restored.artist, 'Braun Sound');
       expect(AudioPayload().artist, isEmpty);
       expect(restored.durationSeconds, 134);
-      // Playback state is runtime-only and is restored to safe defaults.
-      expect(restored.isLooping, isFalse);
-      expect(restored.playbackSpeed, 1.0);
+      // Looping/speed are durable settings (persisted in toJson/fromJson);
+      // only isPlaying/audioPath/audioUrl are runtime-only.
+      expect(restored.isLooping, isTrue);
+      expect(restored.playbackSpeed, 1.25);
     });
 
     test('Audio payload identifies supported source schemes', () {

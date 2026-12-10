@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 import 'dart:io';
 
@@ -203,7 +204,7 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
                     builder: (context, snapshot) {
                       final playing = snapshot.data?.playing ?? false;
                       return UiIconButton(
-                        icon: playing ? Icons.pause : Icons.play_arrow,
+                        icon: playing ? LucideIcons.pause : LucideIcons.play,
                         tooltip: playing ? 'Pause' : 'Play',
                         size: UiButtonSize.sm,
                         onPressed: () =>
@@ -216,23 +217,28 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: tokens.text,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
+                        Tooltip(
+                          message: widget.title,
+                          child: Text(
+                            widget.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelMedium!
+                                .copyWith(
+                                  color: tokens.text,
+                                  fontWeight: FontWeight.bold,
+                                ),
                           ),
                         ),
-                        Text(
-                          '${widget.artist.isEmpty ? '' : '${widget.artist} • '}${_format(duration)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: tokens.textMuted,
-                            fontSize: 9,
+                        Tooltip(
+                          message:
+                              '${widget.artist.isEmpty ? '' : '${widget.artist} • '}${_format(duration)}',
+                          child: Text(
+                            '${widget.artist.isEmpty ? '' : '${widget.artist} • '}${_format(duration)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelSmall!
+                                .copyWith(color: tokens.textMuted),
                           ),
                         ),
                         const SizedBox(
@@ -247,7 +253,7 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
                     ),
                   ),
                   UiIconButton(
-                    icon: _muted ? Icons.volume_off : Icons.volume_up,
+                    icon: _muted ? LucideIcons.volumeX : LucideIcons.volume2,
                     tooltip: _muted ? 'Unmute' : 'Mute',
                     size: UiButtonSize.sm,
                     onPressed: _toggleMute,
@@ -265,7 +271,7 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
                       builder: (context, snapshot) {
                         final playing = snapshot.data?.playing ?? false;
                         return UiIconButton(
-                          icon: playing ? Icons.pause : Icons.play_arrow,
+                          icon: playing ? LucideIcons.pause : LucideIcons.play,
                           tooltip: playing ? 'Pause' : 'Play',
                           size: UiButtonSize.sm,
                           onPressed: () =>
@@ -274,44 +280,47 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
                       },
                     ),
                     Expanded(
-                      child: Text(
-                        widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: tokens.text,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
+                      child: Tooltip(
+                        message: widget.title,
+                        child: Text(
+                          widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelMedium!
+                              .copyWith(
+                                color: tokens.text,
+                                fontWeight: FontWeight.bold,
+                              ),
                         ),
                       ),
                     ),
                     UiMenuButton<double>(
                       tooltip: 'Playback speed',
-                      icon: Icons.speed,
+                      icon: LucideIcons.gauge,
                       items: const [
                         UiMenuAction(
                           value: 0.75,
-                          icon: Icons.speed,
+                          icon: LucideIcons.gauge,
                           label: '0.75x',
                         ),
                         UiMenuAction(
                           value: 1.0,
-                          icon: Icons.speed,
+                          icon: LucideIcons.gauge,
                           label: '1.0x',
                         ),
                         UiMenuAction(
                           value: 1.25,
-                          icon: Icons.speed,
+                          icon: LucideIcons.gauge,
                           label: '1.25x',
                         ),
                         UiMenuAction(
                           value: 1.5,
-                          icon: Icons.speed,
+                          icon: LucideIcons.gauge,
                           label: '1.5x',
                         ),
                         UiMenuAction(
                           value: 2.0,
-                          icon: Icons.speed,
+                          icon: LucideIcons.gauge,
                           label: '2.0x',
                         ),
                       ],
@@ -319,11 +328,16 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
                     ),
                   ],
                 ),
-                Text(
-                  widget.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: tokens.textMuted, fontSize: 9),
+                Tooltip(
+                  message: widget.artist,
+                  child: Text(
+                    widget.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+                  ),
                 ),
                 if (widget.timeline?.waveformSamples.isNotEmpty == true) ...[
                   const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
@@ -335,6 +349,8 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
                         samples: widget.timeline!.waveformSamples,
                         markers: widget.timeline!.markers,
                         sourceDurationMs: widget.timeline!.sourceDurationMs,
+                        waveformColor: tokens.accent,
+                        markerColor: tokens.warning,
                       ),
                     ),
                   ),
@@ -347,13 +363,19 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
                 ),
                 Row(
                   children: [
-                    Text(
-                      '${_format(position)} / ${_format(duration)}',
-                      style: TextStyle(color: tokens.textMuted, fontSize: 8),
+                    Expanded(
+                      child: Text(
+                        '${_format(position)} / ${_format(duration)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.mono(
+                          context,
+                          color: tokens.textMuted,
+                        ),
+                      ),
                     ),
-                    const Spacer(),
                     UiIconButton(
-                      icon: _muted ? Icons.volume_off : Icons.volume_up,
+                      icon: _muted ? LucideIcons.volumeX : LucideIcons.volume2,
                       tooltip: _muted ? 'Unmute' : 'Mute',
                       size: UiButtonSize.sm,
                       onPressed: _toggleMute,
@@ -372,7 +394,7 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
     final tokens = context.appTokens;
     return Row(
       children: [
-        Icon(Icons.error_outline, color: tokens.danger, size: 18),
+        Icon(LucideIcons.circleAlert, color: tokens.danger, size: 18),
         const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
         Expanded(
           child: Text(
@@ -383,7 +405,7 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
           ),
         ),
         UiIconButton(
-          icon: Icons.refresh,
+          icon: LucideIcons.refreshCw,
           tooltip: 'Retry',
           size: UiButtonSize.sm,
           onPressed: _init,
@@ -430,20 +452,24 @@ class _AudioWaveformPainter extends CustomPainter {
   final List<double> samples;
   final List<MediaMarker> markers;
   final int sourceDurationMs;
+  final Color waveformColor;
+  final Color markerColor;
 
   const _AudioWaveformPainter({
     required this.samples,
     required this.markers,
     required this.sourceDurationMs,
+    required this.waveformColor,
+    required this.markerColor,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final bars = Paint()
-      ..color = const Color(0xFF60A5FA)
+      ..color = waveformColor
       ..strokeWidth = 1.5;
     final markerPaint = Paint()
-      ..color = const Color(0xFFF59E0B)
+      ..color = markerColor
       ..strokeWidth = 1;
     if (samples.isEmpty) return;
     final step = size.width / samples.length;
@@ -468,5 +494,7 @@ class _AudioWaveformPainter extends CustomPainter {
   bool shouldRepaint(covariant _AudioWaveformPainter oldDelegate) =>
       oldDelegate.samples != samples ||
       oldDelegate.markers != markers ||
-      oldDelegate.sourceDurationMs != sourceDurationMs;
+      oldDelegate.sourceDurationMs != sourceDurationMs ||
+      oldDelegate.waveformColor != waveformColor ||
+      oldDelegate.markerColor != markerColor;
 }

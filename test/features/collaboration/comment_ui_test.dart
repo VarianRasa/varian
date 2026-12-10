@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/collaboration.dart';
 
+import 'package:varian/features/collaboration/presentation/widgets/comment_attachment_preview.dart';
 import 'package:varian/features/collaboration/presentation/widgets/comment_thread_dialog.dart';
 import 'package:varian/features/collaboration/presentation/widgets/comment_ui.dart';
 import '../../test_app.dart';
@@ -71,6 +73,8 @@ void main() {
     expect(find.text('I will update it before review.'), findsOneWidget);
     expect(find.text('1 balasan'), findsOneWidget);
     expect(find.textContaining('·'), findsAtLeastNWidgets(2));
+    expect(find.byTooltip('Amber Otter 01'), findsOneWidget);
+    expect(find.byTooltip('Bright Fox 02'), findsOneWidget);
   });
   testWidgets('comment card shell uses the shared surface primitive', (
     tester,
@@ -125,7 +129,123 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('comment card exposes editable review metadata', (tester) async {
+  testWidgets('long comment and reply content remain readable at 2x', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final longCommentText = List.filled(
+      5,
+      'Review the spacing and alignment before approving this collaborative canvas note.',
+    ).join(' ');
+    final longReplyText = List.filled(
+      3,
+      'I will update the frame and post a second pass for review.',
+    ).join(' ');
+    final longComment = CanvasComment(
+      id: 'long-comment',
+      authorId: 'author-1',
+      authorName: 'Amber Otter 01',
+      text: longCommentText,
+      x: 12,
+      y: 18,
+      createdAt: DateTime.utc(2026, 1, 9, 10, 15),
+      replies: [
+        CommentReply(
+          id: 'long-reply',
+          authorId: 'author-2',
+          authorName: 'Bright Fox 02',
+          text: longReplyText,
+          createdAt: DateTime.utc(2026, 1, 9, 11, 30),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 640),
+              devicePixelRatio: 1,
+              textScaler: TextScaler.linear(2),
+            ),
+            child: SingleChildScrollView(
+              child: SizedBox(
+                width: 320,
+                child: CanvasCommentCard(
+                  comment: longComment,
+                  readOnly: true,
+                  onReply: (_) {},
+                  onEdit: (_) {},
+                  onReaction: (_) {},
+                  onResolve: (_) {},
+                  onDelete: () {},
+                ),
+              ),
+            ),
+          ),
+          data: AppTheme.darkTheme,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final value in [longCommentText, longReplyText]) {
+      final textFinder = find.text(value);
+      expect(textFinder, findsOneWidget);
+      final text = tester.widget<Text>(textFinder);
+      expect(text.maxLines, isNull);
+      expect(text.overflow, isNull);
+      expect(tester.getSize(textFinder).height, greaterThan(100));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('new comment instructions wrap at large text scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(240, 480);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      testApp(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(240, 480),
+            devicePixelRatio: 1,
+            textScaler: TextScaler.linear(2),
+          ),
+          child: SizedBox(
+            width: 216,
+            child: NewCommentComposer(
+              threadId: 'compact-comment-thread',
+              readOnly: false,
+              onSubmit: (_) {},
+            ),
+          ),
+        ),
+        data: AppTheme.darkTheme,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('comment-new-field-compact-comment-thread')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('comment-new-send-compact-comment-thread')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('comment card exposes editable review metadata on demand', (
+    tester,
+  ) async {
     CanvasComment? updated;
     await tester.pumpWidget(
       ProviderScope(
@@ -147,6 +267,16 @@ void main() {
         ),
       ),
     );
+
+    // Metadata panel stays collapsed by default for a clean minimalist card.
+    expect(
+      find.byKey(const ValueKey('comment-metadata-comment-1')),
+      findsNothing,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('comment-metadata-toggle-comment-1')),
+    );
+    await tester.pumpAndSettle();
 
     expect(
       find.byKey(const ValueKey('comment-metadata-comment-1')),
@@ -352,7 +482,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final dialog = find.byType(Dialog);
+    final dialog = find.byType(UiDialog);
     final dialogRect = tester.getRect(dialog);
     final closeControl = find.byTooltip('Tutup thread komentar');
     final body = find.descendant(
@@ -433,7 +563,7 @@ void main() {
     );
     final border = (replyCard.decoration! as BoxDecoration).border! as Border;
     expect(border.top.width, AppBorder.thin);
-    expect(border.top.color, AppTokens.dark.panelBorder);
+    expect(border.top.color, AppTheme.darkTheme.appTokens.panelBorder);
     expect(tester.takeException(), isNull);
   });
 
@@ -476,7 +606,10 @@ void main() {
 
     expect(find.text('Feedback'), findsOneWidget);
     expect(find.text('2 komentar'), findsOneWidget);
-    expect(find.text('Komentar baru'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('comment-new-field-comment-1')),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey('comment-menu-comment-1')),
       findsOneWidget,
@@ -495,4 +628,136 @@ void main() {
 
     expect(newCommentText, equals('Komentar utama baru'));
   });
+
+  testWidgets(
+    'composer supports inline attachment and searchable categorized emoji picker',
+    (tester) async {
+      String? submittedText;
+      var attachCount = 0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: testApp(
+            SizedBox(
+              width: 340,
+              child: NewCommentComposer(
+                threadId: 'emoji-attach-thread',
+                readOnly: false,
+                onSubmit: (text) => submittedText = text,
+                onPickAttachment: () async {
+                  attachCount++;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final attachButton = find.byKey(
+        const ValueKey('comment-new-attach-emoji-attach-thread'),
+      );
+      final emojiButton = find.byKey(
+        const ValueKey('comment-new-emoji-emoji-attach-thread'),
+      );
+      expect(attachButton, findsOneWidget);
+      expect(emojiButton, findsOneWidget);
+      // Attachment button sits directly to the left of the emoji button.
+      expect(
+        tester.getCenter(attachButton).dx,
+        lessThan(tester.getCenter(emojiButton).dx),
+      );
+
+      await tester.tap(attachButton);
+      await tester.pumpAndSettle();
+      expect(attachCount, 1);
+
+      await tester.tap(emojiButton);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('comment-emoji-picker-dialog')),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('comment-emoji-search-field')),
+        'rocket',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('🚀'), findsOneWidget);
+
+      await tester.tap(find.text('🚀'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('comment-new-send-emoji-attach-thread')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(submittedText, '🚀');
+    },
+  );
+
+  testWidgets(
+    'CommentAttachmentList renders image previews, document icon+title cards, and download triggers',
+    (tester) async {
+      final downloadedIds = <String>[];
+      final imgAttachment = CommentAttachment(
+        id: 'att-img-1',
+        name: 'hero-banner.png',
+        mimeType: 'image/png',
+        sizeBytes: 4096,
+        uri:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        createdAt: DateTime.utc(2026, 11, 30),
+      );
+      final docAttachment = CommentAttachment(
+        id: 'att-doc-1',
+        name: 'design-brief.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: 24576,
+        uri: 'data:application/pdf;base64,JVBERi0xLjQ=',
+        createdAt: DateTime.utc(2026, 11, 30),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: testApp(
+            SizedBox(
+              width: 300,
+              child: CommentAttachmentList(
+                attachments: [imgAttachment, docAttachment],
+                onDownload: (att) async {
+                  downloadedIds.add(att.id);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('comment-attachment-image-att-img-1')),
+        findsOneWidget,
+      );
+      expect(find.byType(Image), findsOneWidget);
+
+      expect(
+        find.byKey(const ValueKey('comment-attachment-doc-att-doc-1')),
+        findsOneWidget,
+      );
+      expect(find.text('design-brief.pdf'), findsOneWidget);
+      expect(find.byIcon(LucideIcons.fileText), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('comment-attachment-download-att-img-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('comment-attachment-download-att-doc-1')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(downloadedIds, ['att-img-1', 'att-doc-1']);
+    },
+  );
 }

@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -197,17 +198,11 @@ class _DesignTokenManagerDialogState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('Design Tokens', style: style.titleTextStyle),
-                  ),
-                  UiIconButton(
-                    icon: Icons.close,
-                    tooltip: 'Close design tokens',
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                  ),
-                ],
+              AppDialogHeader(
+                title: 'Design Tokens',
+                icon: LucideIcons.paintbrush,
+                closeTooltip: 'Close design tokens',
+                onClose: () => Navigator.of(dialogContext).pop(),
               ),
               const SizedBox(height: AppSpacing.md),
               Flexible(
@@ -265,7 +260,7 @@ class _DesignTokenManagerDialogState
           key: const ValueKey('token-search'),
           label: 'Search tokens',
           hint: 'ID, name, or description',
-          prefix: const Icon(Icons.search),
+          prefix: const Icon(LucideIcons.search),
           clearable: true,
           onChanged: (value) => setState(() => _query = value),
         ),
@@ -314,23 +309,32 @@ class _DesignTokenManagerDialogState
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      token.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
+                                    Tooltip(
+                                      message: token.name,
+                                      child: Text(
+                                        token.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(height: AppSpacing.xxs + 1),
-                                    Text(
-                                      '${token.id} / ${token.resolve(previewMode ?? 'base')}',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelSmall!
-                                          .copyWith(color: appTokens.textMuted),
+                                    Tooltip(
+                                      message:
+                                          '${token.id} / ${token.resolve(previewMode ?? 'base')}',
+                                      child: Text(
+                                        '${token.id} / ${token.resolve(previewMode ?? 'base')}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall!
+                                            .copyWith(
+                                              color: appTokens.textMuted,
+                                            ),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -338,7 +342,7 @@ class _DesignTokenManagerDialogState
                             ),
                             if (!widget.readOnly)
                               UiIconButton(
-                                icon: Icons.delete_outline,
+                                icon: LucideIcons.trash2,
                                 tooltip: 'Delete token ${token.name}',
                                 onPressed: () => _delete(token),
                               ),
@@ -429,7 +433,7 @@ class _DesignTokenManagerDialogState
               UiButton(
                 key: const ValueKey('save-token'),
                 onPressed: _save,
-                prefix: const Icon(Icons.save_outlined, size: 16),
+                prefix: const Icon(LucideIcons.save, size: 16),
                 child: Text(_editingId == null ? 'Create' : 'Save'),
               ),
             ],

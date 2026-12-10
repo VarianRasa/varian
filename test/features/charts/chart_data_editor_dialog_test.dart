@@ -185,8 +185,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       final dialog = tester.widget<UiDialog>(find.byType(UiDialog));
-      expect(dialog.constraints!.maxWidth, 296);
-      final dialogRect = tester.getRect(find.byType(Dialog));
+      expect(dialog.constraints!.maxWidth, 320 - AppSpacing.md * 2);
+      final dialogRect = tester.getRect(find.byType(UiDialog).last);
       expect(dialogRect.left, greaterThanOrEqualTo(0));
       expect(dialogRect.right, lessThanOrEqualTo(320));
       expect(dialogRect.top, greaterThanOrEqualTo(0));
@@ -207,11 +207,8 @@ void main() {
         isTrue,
       );
       final addSeries = find.byKey(const ValueKey('chart-data-add-series'));
-      await tester.scrollUntilVisible(
-        addSeries,
-        240,
-        scrollable: find.byType(Scrollable).first,
-      );
+      await tester.ensureVisible(addSeries);
+      await tester.pumpAndSettle();
       final addSeriesRect = tester.getRect(addSeries);
       expect(addSeriesRect.left, greaterThanOrEqualTo(dialogRect.left));
       expect(addSeriesRect.right, lessThanOrEqualTo(dialogRect.right));
@@ -228,11 +225,15 @@ void main() {
       final footerBorder =
           (footer.decoration! as BoxDecoration).border! as Border;
       expect(headerBorder.bottom.width, AppBorder.thin);
-      expect(headerBorder.bottom.color, AppTokens.dark.panelBorder);
+      // Live theme panelBorder (shadcn-derived), not legacy AppTokens.dark.
+      final headerContext = tester.element(
+        find.byKey(const ValueKey('chart-data-header-surface')),
+      );
+      expect(headerBorder.bottom.color, headerContext.appTokens.panelBorder);
       expect(footerBorder.top.width, AppBorder.thin);
-      expect(footerBorder.top.color, AppTokens.dark.panelBorder);
+      expect(footerBorder.top.color, headerContext.appTokens.panelBorder);
 
-      final compactDialog = tester.getRect(find.byType(Dialog));
+      final compactDialog = tester.getRect(find.byType(UiDialog).last);
       for (final finder in [
         find.byKey(const ValueKey('chart-data-header-surface')),
         find.byKey(const ValueKey('chart-data-footer-surface')),
@@ -274,7 +275,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final dialog = find.byType(Dialog);
+      final dialog = find.byType(UiDialog).last;
       final dialogRect = tester.getRect(dialog);
       final header = find.byKey(const ValueKey('chart-data-header-surface'));
       final body = find.descendant(of: dialog, matching: find.byType(ListView));
@@ -297,6 +298,9 @@ void main() {
           .descendant(of: body, matching: find.byType(Scrollable))
           .first;
       await tester.scrollUntilVisible(addRow, 100, scrollable: bodyScrollable);
+      // scrollUntilVisible leaves a ballistic animation running; settle
+      // it so the measured rect is the resting position inside the body.
+      await tester.pumpAndSettle();
       expect(
         tester.getRect(addRow).bottom,
         lessThanOrEqualTo(tester.getRect(body).bottom),
@@ -332,7 +336,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final dialog = tester.getRect(find.byType(Dialog));
+    final dialog = tester.getRect(find.byType(UiDialog).last);
     expect(dialog.left, greaterThanOrEqualTo(0));
     expect(dialog.right, lessThanOrEqualTo(1280));
     expect(dialog.top, greaterThanOrEqualTo(0));

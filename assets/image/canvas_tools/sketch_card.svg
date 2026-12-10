@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="cardBg" x1="4" y1="6" x2="32" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B5B9A" />
+      <stop offset="1" stop-color="#1E3A6E" />
+    </linearGradient>
+    <linearGradient id="pencilBody" x1="21" y1="19" x2="31" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FDE047" />
+      <stop offset="1" stop-color="#F59E0B" />
+    </linearGradient>
+  </defs>
+  <!-- Shadow -->
+  <rect x="3" y="7" width="28" height="22" rx="4" transform="translate(1 1.4)" fill="#0F172A" opacity=".28" />
+  <!-- Blueprint Sketch Card -->
+  <rect x="3" y="7" width="28" height="22" rx="4" fill="url(#cardBg)" stroke="#CBD5E1" stroke-width="1.4" />
+  <!-- Subtle dot grid -->
+  <circle cx="8.5" cy="12" r=".9" fill="#93C5FD" opacity=".55" />
+  <circle cx="14.5" cy="12" r=".9" fill="#93C5FD" opacity=".55" />
+  <circle cx="20.5" cy="12" r=".9" fill="#93C5FD" opacity=".55" />
+  <circle cx="26.5" cy="12" r=".9" fill="#93C5FD" opacity=".55" />
+  <circle cx="8.5" cy="18" r=".9" fill="#93C5FD" opacity=".55" />
+  <circle cx="14.5" cy="18" r=".9" fill="#93C5FD" opacity=".55" />
+  <circle cx="20.5" cy="18" r=".9" fill="#93C5FD" opacity=".55" />
+  <circle cx="8.5" cy="24" r=".9" fill="#93C5FD" opacity=".55" />
+  <circle cx="14.5" cy="24" r=".9" fill="#93C5FD" opacity=".55" />
+  <!-- Freehand sketch wave -->
+  <path d="M7.5 19.5C10.5 13.5 14.5 13.5 17 18C19.5 22.5 23 22 26 16.5" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" />
+  <!-- Small angled pencil badge on bottom-right -->
+  <g transform="translate(21 19)">
+    <path d="M9.5 1.5L12.5 4.5L5.2 11.8L1.5 12.5L2.2 8.8L9.5 1.5Z" fill="url(#pencilBody)" stroke="#1E293B" stroke-width="1" stroke-linejoin="round" />
+    <path d="M1.5 12.5L3.2 10.8L2.2 8.8L1.5 12.5Z" fill="#1E293B" />
+  </g>
+</svg>

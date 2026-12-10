@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,7 +16,9 @@ Widget _appWithBootstrap({
   required Widget child,
   required Future<void> initialization,
   SupabaseBootstrapController? bootstrap,
+  ValueListenable<RouteInformation>? routeInformation,
 }) => MaterialApp(
+  theme: AppTheme.darkTheme,
   supportedLocales: CreativeStudioLocalizations.supportedLocales,
   localizationsDelegates: const [
     CreativeStudioLocalizations.delegate,
@@ -25,10 +29,37 @@ Widget _appWithBootstrap({
   builder: (context, appChild) => RuntimeBootstrap(
     initialization: initialization,
     bootstrap: bootstrap,
+    routeInformation: routeInformation,
     child: appChild ?? const SizedBox.shrink(),
   ),
   home: child,
 );
+
+class _CanvasNoticeTestSurface extends StatelessWidget {
+  final double leftInset;
+  final double rightInset;
+  final double topInset;
+
+  const _CanvasNoticeTestSurface({
+    required this.leftInset,
+    required this.rightInset,
+    required this.topInset,
+  });
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      const Center(child: Text('LOCAL CANVAS')),
+      RuntimeBootstrapNoticeOverlay(
+        leftInset: leftInset,
+        rightInset: rightInset,
+        topInset: topInset,
+      ),
+    ],
+  );
+}
+
 void main() {
   test('manual bootstrap diagnostics are redacted to safe text', () {
     final bootstrap = SupabaseBootstrapController();
@@ -52,7 +83,10 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      const MaterialApp(home: BootstrapFatalErrorSurface()),
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: BootstrapFatalErrorSurface(),
+      ),
     );
 
     final title = tester.getRect(
@@ -82,7 +116,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      const MaterialApp(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
         locale: Locale('id'),
         supportedLocales: CreativeStudioLocalizations.supportedLocales,
         localizationsDelegates: [
@@ -130,6 +165,14 @@ void main() {
         ),
         findsOneWidget,
       );
+      final statusSemantics = tester.getSemantics(
+        find.byKey(const ValueKey('runtime-bootstrap-status')),
+      );
+      expect(
+        statusSemantics.label,
+        'Cloud services unavailable. Local projects remain available.',
+      );
+      expect(statusSemantics.flagsCollection.isLiveRegion, isTrue);
       final status = find.text(
         'Cloud services unavailable. Local projects remain available.',
       );
@@ -273,20 +316,70 @@ void main() {
     expect(find.text('LOCAL LIBRARY'), findsOneWidget);
     bootstrap.dispose();
   });
+
+  testWidgets('announces bootstrap status without grouping its actions', (
+    tester,
+  ) async {
+    final bootstrap = SupabaseBootstrapController()..markUnavailable();
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: _appWithBootstrap(
+            initialization: Future<void>.value(),
+            bootstrap: bootstrap,
+            child: const Text('LOCAL LIBRARY'),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      const statusLabel =
+          'Cloud services unavailable. Local projects remain available.';
+      final statusSemantics = tester.getSemantics(find.text(statusLabel));
+      expect(statusSemantics.flagsCollection.isLiveRegion, isTrue);
+
+      final dismiss = find.byKey(const ValueKey('dismiss-bootstrap-status'));
+      expect(
+        tester
+            .getSemantics(dismiss)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isTrue,
+      );
+      expect(find.bySemanticsLabel('Dismiss'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+      bootstrap.dispose();
+    }
+  });
+
   testWidgets('bootstrap status banner fits a compact viewport', (
     tester,
   ) async {
     final bootstrap = SupabaseBootstrapController()..markUnavailable();
+    final routeInformation = ValueNotifier(
+      RouteInformation(uri: Uri(path: '/project/compact')),
+    );
     tester.view.physicalSize = const Size(320, 480);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    addTearDown(routeInformation.dispose);
 
     await tester.pumpWidget(
       ProviderScope(
         child: _appWithBootstrap(
           initialization: Future<void>.value(),
           bootstrap: bootstrap,
-          child: const Text('LOCAL LIBRARY'),
+          routeInformation: routeInformation,
+          child: const _CanvasNoticeTestSurface(
+            leftInset: AppSpacing.md,
+            rightInset: AppSpacing.md,
+            topInset:
+                AppSpacing.md +
+                AppControlSize.minimumHitTarget * 2 +
+                AppSpacing.md,
+          ),
         ),
       ),
     );
@@ -301,8 +394,18 @@ void main() {
     final bannerRect = tester.getRect(banner.first);
     expect(bannerRect.left, greaterThanOrEqualTo(0));
     expect(bannerRect.right, lessThanOrEqualTo(320));
-    expect(bannerRect.top, greaterThanOrEqualTo(0));
-    expect(bannerRect.bottom, lessThanOrEqualTo(480));
+    expect(
+      bannerRect.top,
+      greaterThanOrEqualTo(
+        AppSpacing.md + AppControlSize.minimumHitTarget * 2 + AppSpacing.md,
+      ),
+    );
+    expect(
+      bannerRect.bottom,
+      lessThanOrEqualTo(
+        480 - AppSpacing.md - AppControlSize.minimumHitTarget - AppSpacing.md,
+      ),
+    );
     for (final action in [
       find.text('Retry'),
       find.byKey(const ValueKey('dismiss-bootstrap-status')),
@@ -313,6 +416,143 @@ void main() {
       expect(rect.top, greaterThanOrEqualTo(0));
       expect(rect.bottom, lessThanOrEqualTo(480));
     }
+    expect(tester.takeException(), isNull);
+    bootstrap.dispose();
+  });
+
+  testWidgets('keeps the notice clear of medium-width minimap controls', (
+    tester,
+  ) async {
+    final bootstrap = SupabaseBootstrapController()..markUnavailable();
+    final routeInformation = ValueNotifier(
+      RouteInformation(uri: Uri(path: '/project/medium')),
+    );
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(routeInformation.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: _appWithBootstrap(
+          initialization: Future<void>.value(),
+          bootstrap: bootstrap,
+          routeInformation: routeInformation,
+          child: const _CanvasNoticeTestSurface(
+            leftInset:
+                340 +
+                AppSpacing.md +
+                AppControlSize.minimumHitTarget +
+                AppSpacing.sm,
+            rightInset:
+                AppSpacing.md + AppControlSize.minimumHitTarget + AppSpacing.sm,
+            topInset:
+                AppSpacing.md +
+                AppControlSize.minimumHitTarget * 2 +
+                AppSpacing.md,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final banner = find.ancestor(
+      of: find.text(
+        'Cloud services unavailable. Local projects remain available.',
+      ),
+      matching: find.byType(UiSurface),
+    );
+    final rect = tester.getRect(banner.first);
+    expect(
+      rect.top,
+      greaterThanOrEqualTo(
+        AppSpacing.md + AppControlSize.minimumHitTarget * 2 + AppSpacing.md,
+      ),
+    );
+    expect(rect.left, greaterThanOrEqualTo(340));
+    expect(rect.right, lessThanOrEqualTo(1024 - AppSpacing.md));
+    expect(rect.width, lessThanOrEqualTo(AppOverlaySize.statusNoticeMaxWidth));
+    expect(tester.takeException(), isNull);
+    bootstrap.dispose();
+  });
+
+  testWidgets('keeps the bootstrap notice clear of settings content', (
+    tester,
+  ) async {
+    final bootstrap = SupabaseBootstrapController()..markUnavailable();
+    final routeInformation = ValueNotifier(
+      RouteInformation(uri: Uri(path: '/settings/appearance')),
+    );
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(routeInformation.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: _appWithBootstrap(
+          initialization: Future<void>.value(),
+          bootstrap: bootstrap,
+          routeInformation: routeInformation,
+          child: const Text('SETTINGS CONTENT'),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final banner = find.ancestor(
+      of: find.text(
+        'Cloud services unavailable. Local projects remain available.',
+      ),
+      matching: find.byType(UiSurface),
+    );
+    final rect = tester.getRect(banner.first);
+    expect(rect.center.dx, closeTo(512, 1));
+    expect(rect.bottom, closeTo(768 - AppSpacing.md, 1));
+    expect(rect.top, greaterThan(600));
+    expect(tester.takeException(), isNull);
+    bootstrap.dispose();
+  });
+
+  testWidgets('places the desktop bootstrap notice inside the canvas surface', (
+    tester,
+  ) async {
+    final bootstrap = SupabaseBootstrapController()..markUnavailable();
+    final routeInformation = ValueNotifier(
+      RouteInformation(uri: Uri(path: '/project/desktop')),
+    );
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(routeInformation.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: _appWithBootstrap(
+          initialization: Future<void>.value(),
+          bootstrap: bootstrap,
+          routeInformation: routeInformation,
+          child: const _CanvasNoticeTestSurface(
+            leftInset: AppSpacing.md + AppControlSize.minimumHitTarget,
+            rightInset: AppSpacing.md + AppControlSize.minimumHitTarget,
+            topInset: 64 + AppSpacing.xs,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final banner = find.ancestor(
+      of: find.text(
+        'Cloud services unavailable. Local projects remain available.',
+      ),
+      matching: find.byType(UiSurface),
+    );
+    final rect = tester.getRect(banner.first);
+    expect(rect.width, lessThanOrEqualTo(AppOverlaySize.statusNoticeMaxWidth));
+    expect(rect.center.dx, closeTo(720, 1));
+    expect(rect.top, greaterThanOrEqualTo(64 + AppSpacing.xs));
+    expect(rect.bottom, lessThan(900));
     expect(tester.takeException(), isNull);
     bootstrap.dispose();
   });
@@ -329,6 +569,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
+          theme: AppTheme.darkTheme,
           supportedLocales: CreativeStudioLocalizations.supportedLocales,
           localizationsDelegates: const [
             CreativeStudioLocalizations.delegate,
@@ -354,7 +595,11 @@ void main() {
       find.text('Cloud services unavailable. Local projects remain available.'),
     );
     final retryRect = tester.getRect(find.text('Retry'));
-    expect(retryRect.left, lessThan(statusRect.left));
+    final dismissRect = tester.getRect(
+      find.byKey(const ValueKey('dismiss-bootstrap-status')),
+    );
+    expect(retryRect.left, greaterThan(dismissRect.right));
+    expect(retryRect.right, lessThanOrEqualTo(statusRect.right));
     expect(tester.takeException(), isNull);
     bootstrap.dispose();
   });

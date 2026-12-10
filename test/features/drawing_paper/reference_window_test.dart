@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -50,6 +51,16 @@ void main() {
       const ValueKey('drawing-reference-window-drag-handle'),
     );
     expect(tester.getSize(header).height, AppControlSize.minimumHitTarget);
+    final headerTitle = tester.widget<Text>(find.text('REFERENCE (PIP)'));
+    expect(headerTitle.style?.letterSpacing, AppTypography.overlineTracking);
+    expect(
+      tester.widget<Icon>(find.byIcon(LucideIcons.copy)).size,
+      AppIconSize.compact,
+    );
+    expect(
+      find.descendant(of: header, matching: find.byType(Spacer)),
+      findsNothing,
+    );
     final closeButton = find.byTooltip('Close reference window');
     final closeButtonRect = tester.getRect(closeButton);
     expect(

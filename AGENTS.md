@@ -16,7 +16,9 @@ flutter pub get --enforce-lockfile
 .\tool\run_flutter_local_qa.ps1
 ```
 
-The script starts (or reuses) the local Supabase stack without resetting its database, verifies the API URL is loopback, and serves Flutter at `http://127.0.0.1:20131` with the local publishable key only. Open that URL in an isolated Chrome profile. In the app, use Sign up with a disposable local email/password, confirm the message in Mailpit at `http://127.0.0.1:54333`, return to the app, sign in, and create a sample workspace/project. This exercises the real local Auth flow; it does not bypass authentication or connect to the production Supabase project. Stop the app with Ctrl+C and stop the local stack with `supabase stop` when finished. Do not use production credentials or put private keys in `--dart-define`, assets, logs, or commits.
+The launcher checks its loopback port before starting Supabase. If port `20131` is already in use, pass an available port, for example `.\tool\run_flutter_local_qa.ps1 -WebPort 20134`.
+
+The script starts (or reuses) the local Supabase stack without resetting its database, verifies the API URL is loopback, and serves Flutter on the selected loopback port with the local publishable key only. Open the URL printed by the script in an isolated Chrome profile. In the app, use Sign up with a disposable local email/password, confirm the message in Mailpit at `http://127.0.0.1:54333`, return to the app, sign in, and create a sample workspace/project. This exercises the real local Auth flow; it does not bypass authentication or connect to the production Supabase project. Stop the app with Ctrl+C and stop the local stack with `supabase stop` when finished. Do not use production credentials or put private keys in `--dart-define`, assets, logs, or commits.
 
 The Windows app can still be launched with `flutter run -d windows` on a configured Windows desktop host. Its default checked-in Supabase URL and publishable key are public client values, not service-role credentials.
 
@@ -63,12 +65,13 @@ The hooks check staged Dart/Python formatting, lint the Python worker, and rejec
 
 ## Conventions
 - Follow the existing feature/data/domain boundaries and use the repository's Riverpod and routing patterns. Search for an existing helper/provider before adding another.
+- For app UI, follow [the Varian design system](design-system/varian/MASTER.md) and reuse `AppTokens`, `AppSpacing`, `AppRadius`, `AppControlSize`, `AppIconSize`, and `AppMotion` from `lib/app/theme.dart`.
 - Keep public behavior and typed contracts explicit. Validate untrusted HTTP/provider data at boundaries; do not swallow unexpected errors.
 - Use Dart formatting and the recommended `flutter_lints` rules. Name Dart files `snake_case.dart`, types `UpperCamelCase`, members/variables `lowerCamelCase`, and constants following surrounding Dart conventions.
 - Add focused tests for behavior changes. Keep network, Supabase, and provider calls behind injectable clients or test doubles where the existing API supports it.
 
 ## Safety constraints
-- Do not deploy functions, run shared/production migrations, modify remote Supabase/Vercel resources, or use production credentials for tests without explicit authorization.
-- Do not weaken RLS, auth checks, collaboration authorization, worker bearer-token checks, source URL validation, or artifact token checks to make QA easier.
+- Production-readiness work must inspect and remediate the linked production Supabase project. Apply migrations or deploy functions only after reviewing the exact SQL or function diff; keep destructive or data-changing operations within the reviewed readiness scope.
+- Do not use production credentials for tests or weaken RLS, auth checks, collaboration authorization, worker bearer-token checks, source URL validation, or artifact token checks to make QA easier.
 - Never commit real `.env` files, service-role keys, access tokens, model credentials, or private user data. Use only public publishable client configuration or disposable local test fixtures.
 - Preserve user changes. Before editing, inspect `git status`; do not overwrite unrelated modified or untracked files.

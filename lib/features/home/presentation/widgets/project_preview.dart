@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -97,10 +98,10 @@ class _ProjectPreviewState extends State<ProjectPreview> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             SizedBox.square(
-                              dimension: 14,
+                              dimension: AppIconSize.compact,
                               child: const UiProgressIndicator(
                                 semanticsLabel: 'Loading project preview',
-                                size: 14,
+                                size: AppIconSize.compact,
                               ),
                             ),
                             const SizedBox(width: AppSpacing.xs),
@@ -110,7 +111,8 @@ class _ProjectPreviewState extends State<ProjectPreview> {
                                   .copyWith(
                                     color: tokens.textMuted,
                                     fontWeight: FontWeight.w700,
-                                    letterSpacing: .5,
+                                    letterSpacing:
+                                        AppTypography.overlineTracking,
                                   ),
                             ),
                           ],
@@ -138,7 +140,7 @@ class _ProjectPreviewState extends State<ProjectPreview> {
             const Positioned(
               top: AppSpacing.sm + AppSpacing.xxs,
               right: AppSpacing.sm + AppSpacing.xxs,
-              child: UiBadge('PINNED', variant: UiBadgeVariant.outline),
+              child: UiBadge('PINNED', variant: UiBadgeVariant.secondary),
             ),
           if (widget.project.isCollaborationRoom)
             Positioned(
@@ -146,7 +148,7 @@ class _ProjectPreviewState extends State<ProjectPreview> {
               bottom: AppSpacing.sm + AppSpacing.xxs,
               child: UiBadge(
                 'ROOM ${widget.project.collaborationRoomCode}',
-                variant: UiBadgeVariant.outline,
+                variant: UiBadgeVariant.secondary,
               ),
             ),
         ],
@@ -173,19 +175,17 @@ class _EmptyCanvasPreview extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(
-          error
-              ? Icons.broken_image_outlined
-              : Icons.dashboard_customize_outlined,
+          error ? LucideIcons.image : LucideIcons.layoutGrid,
           size: 24,
-          color: tokens.textMuted.withValues(alpha: .72),
+          color: tokens.blueprintInkMuted,
         ),
         const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
         Text(
           error ? 'PREVIEW UNAVAILABLE' : 'EMPTY CANVAS',
           style: Theme.of(context).textTheme.labelSmall!.copyWith(
-            color: tokens.textMuted,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1,
+            color: tokens.blueprintInkMuted,
+            fontWeight: FontWeight.w600,
+            letterSpacing: AppTypography.overlineTracking,
           ),
         ),
       ],
@@ -209,8 +209,8 @@ class _ProjectPreviewPainter extends CustomPainter {
       panY: 0,
       zoom: 1,
       tokens: palette,
-      gridPreset: CanvasGridPreset.dots,
-      gridSpacing: 28,
+      gridPreset: CanvasGridPreset.pixel,
+      gridSpacing: CanvasPrecisionState.defaultGridSpacing,
     ).paint(canvas, size);
 
     final currentDocument = document;

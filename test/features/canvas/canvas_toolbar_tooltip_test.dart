@@ -1,0 +1,217 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
+import 'package:varian/features/canvas/state/tool_provider.dart';
+import '../../test_app.dart';
+
+void main() {
+  testWidgets(
+    'CanvasToolbar tooltips appear immediately at 0ms on hover and dismiss cleanly',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: testApp(
+            const Stack(
+              children: [
+                Positioned.fill(child: SizedBox.shrink()),
+                CanvasToolbar(),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+
+      final handToolFinder = find.byKey(
+        const ValueKey('canvas-toolbar-tool-hand'),
+      );
+      expect(handToolFinder, findsOneWidget);
+
+      await gesture.moveTo(tester.getCenter(handToolFinder));
+      // Pump a single frame with zero delay: tooltip must appear at 0ms.
+      await tester.pump();
+
+      expect(find.textContaining('Pan'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await gesture.moveTo(const Offset(10, 10));
+      await tester.pump();
+
+      expect(find.textContaining('Pan'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'CanvasToolbar unifies core tools into 1 category dock with horizontal flyouts & studio switcher',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const Stack(
+              children: [
+                Positioned.fill(child: SizedBox.shrink()),
+                CanvasToolbar(showCollaborationTools: true),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Unified dock shows shrunk polymorphic primary slots across 1 category.
+      for (final expectedTool in const [
+        'frame',
+        'rectangle',
+        'arrow',
+        'text',
+        'stickyNote',
+        'tableGrid',
+        'mindMap',
+        'document',
+        'chart',
+        'mathNode',
+        'fileCard',
+        'poll',
+      ]) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-tool-$expectedTool')),
+          findsOneWidget,
+          reason: 'Expected unified dock tool $expectedTool',
+        );
+      }
+
+      // Drawing tools and sub-variants do not clutter the primary dock.
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-drawingPaper')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-connector')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-colorSwatch')),
+        findsNothing,
+      );
+
+      // Right-side switcher hosts all 5 workspace studio tabs.
+      for (final tabId in const [
+        'canvas',
+        'drawing',
+        'motion',
+        'dev',
+        'decks',
+      ]) {
+        expect(
+          find.byKey(ValueKey('workspace-studio-tab-$tabId')),
+          findsOneWidget,
+        );
+      }
+
+      // Tapping Arrow opens horizontal ARROWS & CONNECTORS flyout and swaps active slot tool.
+      await tester.tap(find.byKey(const ValueKey('canvas-toolbar-tool-arrow')));
+      await tester.pumpAndSettle();
+      expect(find.text('ARROWS & CONNECTORS'), findsOneWidget);
+      final arrowChip = tester.getRect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-arrow')),
+      );
+      final connectorChip = tester.getRect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-connector')),
+      );
+      expect(connectorChip.left, greaterThanOrEqualTo(arrowChip.right));
+      expect(connectorChip.center.dy, closeTo(arrowChip.center.dy, 1.0));
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-connector')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(container.read(activeToolProvider), CanvasTool.connector);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-connector')),
+        findsOneWidget,
+      );
+
+      // Tapping Board opens BOARDS & PLANNING flyout (Kanban, To-do, Matrix, Timeline).
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('BOARDS & PLANNING'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-timeline')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'CanvasToolbar flyout panels center directly above the toolbar dock',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: testApp(
+            const Stack(
+              children: [
+                Positioned.fill(child: SizedBox.shrink()),
+                CanvasToolbar(showCollaborationTools: true),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
+      );
+      await tester.pumpAndSettle();
+
+      final dockRect = tester.getRect(
+        find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+      );
+      final flyout = find.byKey(const ValueKey('canvas-toolbar-flyout-scroll'));
+      final panel = find
+          .ancestor(of: flyout, matching: find.byType(AppFloatingBar))
+          .first;
+      final panelRect = tester.getRect(panel);
+
+      expect(panelRect.center.dx, closeTo(dockRect.center.dx, 2.0));
+      expect(panelRect.bottom, lessThanOrEqualTo(dockRect.top));
+
+      // Switch directly to Chart tool and verify no Charts flyout opens.
+      await tester.tap(find.byKey(const ValueKey('canvas-toolbar-tool-chart')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-flyout-scroll')),
+        findsNothing,
+      );
+      expect(find.text('CHART TYPES'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

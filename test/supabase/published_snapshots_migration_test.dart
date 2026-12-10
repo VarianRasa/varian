@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   final migration = File(
     'supabase/migrations/20260914050000_create_published_snapshots.sql',
-  ).readAsStringSync().toLowerCase();
+  ).readAsStringSync().replaceAll('\r\n', '\n').toLowerCase();
 
   test('creates immutable published snapshot storage and link binding', () {
     expect(

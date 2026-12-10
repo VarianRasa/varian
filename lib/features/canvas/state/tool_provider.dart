@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
@@ -13,6 +14,7 @@ enum CanvasTool {
   hand,
   text,
   stickyNote,
+  stickyStack,
   rectangle,
   ellipse,
   line,
@@ -24,6 +26,10 @@ enum CanvasTool {
   parallelogram,
   connector,
   brush,
+  eraser,
+  highlight,
+  laser,
+  zoom,
   pen,
   component,
   comment,
@@ -44,8 +50,19 @@ enum CanvasTool {
   document,
   embed,
   mermaid,
+  mindMap,
   chart,
   diagramShape,
+  codeBlock,
+  flipCard,
+  actionButton,
+  matrix2x2,
+  timeline,
+  poll,
+  alignmentScale,
+  spinnerWheel,
+  aiFlowNode,
+  mathNode,
 }
 
 const double minBrushWidth = 1.0;
@@ -62,7 +79,7 @@ class BrushConfig {
   const BrushConfig({
     this.brushType = BrushType.ink,
     this.eraserMode = EraserMode.stroke,
-    this.color = const Color(0xFFF97316),
+    this.color = CanvasBlueprintDefaults.ink,
     this.strokeWidth = 3.0,
     this.opacity = 1.0,
     this.smoothCurves = true,
@@ -98,6 +115,7 @@ class ActiveBrushConfigNotifier extends StateNotifier<BrushConfig> {
   late final Future<void> ready;
   Future<void> _colorWriteQueue = Future<void>.value();
   bool _colorWasSet = false;
+  bool _hasStoredColor = false;
 
   ActiveBrushConfigNotifier() : super(const BrushConfig()) {
     ready = _loadColor();
@@ -125,12 +143,18 @@ class ActiveBrushConfigNotifier extends StateNotifier<BrushConfig> {
   void setSmoothCurves(bool smooth) =>
       state = state.copyWith(smoothCurves: smooth);
 
+  void setThemeDefaultColor(Color color) {
+    if (_colorWasSet || _hasStoredColor || state.color == color) return;
+    state = state.copyWith(color: color);
+  }
+
   Future<void> _loadColor() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (_colorWasSet) return;
       final storedColor = prefs.getInt(_brushColorKey);
       if (storedColor != null) {
+        _hasStoredColor = true;
         state = state.copyWith(color: Color(storedColor));
       }
     } catch (error) {
@@ -216,6 +240,8 @@ class CanvasToolHistoryNotifier
   }
 }
 
+final isToolLockedProvider = StateProvider<bool>((ref) => false);
+
 final activeDiagramShapeProvider = StateProvider<DiagramShapeDefinition>(
   (ref) => DiagramShapeCatalog.resolve('rectangle'),
 );
@@ -223,3 +249,7 @@ final activeDiagramShapeProvider = StateProvider<DiagramShapeDefinition>(
 final activeChartTypeProvider = StateProvider<ChartType>(
   (ref) => ChartType.line,
 );
+
+/// When enabled, finishing a freehand brush stroke automatically snaps
+/// recognizable straight lines, ovals/circles, and boxes into editable shapes.
+final drawAutoSnapShapeProvider = StateProvider<bool>((ref) => false);

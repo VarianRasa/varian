@@ -1,3 +1,4 @@
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 import 'dart:convert';
 
@@ -192,10 +193,14 @@ class _MermaidNodePreviewState extends State<MermaidNodePreview> {
         : widget.payload.diagramType;
     final hasSvg = _svg != null && _svg!.isNotEmpty;
     final semanticLabel = 'Mermaid $diagramType diagram';
+    final previewSemanticLabel = hasSvg || _loading
+        ? semanticLabel
+        : '$semanticLabel. $_statusMessage';
 
     return Semantics(
+      key: const ValueKey('mermaid-preview-semantics'),
       container: true,
-      label: semanticLabel,
+      label: previewSemanticLabel,
       child: IgnorePointer(
         child: DecoratedBox(
           decoration: BoxDecoration(
@@ -215,7 +220,7 @@ class _MermaidNodePreviewState extends State<MermaidNodePreview> {
                   alignment: Alignment.center,
                   semanticsLabel: semanticLabel,
                   errorBuilder: (context, error, stackTrace) => _StatusMessage(
-                    icon: Icons.broken_image_outlined,
+                    icon: LucideIcons.image,
                     message: 'Mermaid preview could not be displayed.',
                     color: tokens.warning,
                   ),
@@ -224,8 +229,8 @@ class _MermaidNodePreviewState extends State<MermaidNodePreview> {
                 _StatusMessage(
                   key: const ValueKey('mermaid-preview-status'),
                   icon: _diagnostic == null
-                      ? Icons.account_tree_outlined
-                      : Icons.warning_amber_rounded,
+                      ? LucideIcons.gitBranch
+                      : LucideIcons.triangleAlert,
                   message: _statusMessage,
                   color: _diagnostic == null ? tokens.textMuted : tokens.danger,
                 ),
