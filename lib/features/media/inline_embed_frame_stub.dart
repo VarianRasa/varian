@@ -55,13 +55,20 @@ class _InlineEmbedFrameState extends State<InlineEmbedFrame> {
 
   void _reportInvalidUrlIfNeeded() {
     if (_safeUri == null) {
-      widget.onFailure?.call(
-        PreviewFailure(
-          kind: PreviewFailureKind.invalidUrl,
-          message: 'Invalid embed URL',
-          url: widget.url,
-        ),
-      );
+      final rawUrl = widget.url;
+      // Item 4: lifecycle (initState/didUpdateWidget) must never call
+      // the host synchronously — defer post-frame, guard mounted.
+      // Async event reports (e.g. resource errors) stay immediate.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        widget.onFailure?.call(
+          PreviewFailure(
+            kind: PreviewFailureKind.invalidUrl,
+            message: 'Invalid embed URL',
+            url: redactedPreviewUrl(rawUrl),
+          ),
+        );
+      });
     }
   }
 

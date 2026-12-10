@@ -54,7 +54,7 @@ class _InlineWebsitePreviewWidgetState
     super.initState();
     _ownsClient = widget.client == null;
     _client = widget.client ?? http.Client();
-    unawaited(_navigateTo(widget.url, pushHistory: true));
+    unawaited(_navigateTo(widget.url, pushHistory: true, fromLifecycle: true));
   }
 
   @override
@@ -63,7 +63,9 @@ class _InlineWebsitePreviewWidgetState
     if (oldWidget.url != widget.url) {
       _history.clear();
       _historyIndex = -1;
-      unawaited(_navigateTo(widget.url, pushHistory: true));
+      unawaited(
+        _navigateTo(widget.url, pushHistory: true, fromLifecycle: true),
+      );
     }
   }
 
@@ -78,7 +80,11 @@ class _InlineWebsitePreviewWidgetState
       ? _history[_historyIndex]
       : widget.url;
 
-  Future<void> _navigateTo(String rawUrl, {required bool pushHistory}) async {
+  Future<void> _navigateTo(
+    String rawUrl, {
+    required bool pushHistory,
+    bool fromLifecycle = false,
+  }) async {
     final generation = ++_loadGeneration;
     Uri uri;
     try {
@@ -88,13 +94,24 @@ class _InlineWebsitePreviewWidgetState
       final failure = PreviewFailure(
         kind: PreviewFailureKind.invalidUrl,
         message: error.toString(),
-        url: rawUrl,
+        url: redactedPreviewUrl(rawUrl),
       );
       setState(() {
         _loading = false;
         _failure = failure;
       });
-      widget.onFailure?.call(failure);
+      if (fromLifecycle) {
+        // Item 4: initState/didUpdateWidget drove this navigation, so
+        // the host report is deferred post-frame (guarded by mounted).
+        // Async-event navigations keep the immediate report below.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && generation == _loadGeneration) {
+            widget.onFailure?.call(failure);
+          }
+        });
+      } else {
+        widget.onFailure?.call(failure);
+      }
       return;
     }
 
@@ -148,7 +165,7 @@ class _InlineWebsitePreviewWidgetState
             kind: PreviewFailureKind.blockedRedirect,
             message:
                 'Redirect to an unsupported address while loading ${current.host}',
-            url: current.toString(),
+            url: redactedPreviewUrl(current.toString()),
           );
           setState(() {
             _loading = false;
@@ -168,7 +185,7 @@ class _InlineWebsitePreviewWidgetState
           kind: PreviewFailureKind.httpStatus,
           message: 'HTTP ${response.statusCode} while loading ${current.host}',
           httpStatus: response.statusCode,
-          url: current.toString(),
+          url: redactedPreviewUrl(current.toString()),
         );
         setState(() {
           _loading = false;
@@ -183,7 +200,7 @@ class _InlineWebsitePreviewWidgetState
         final failure = PreviewFailure(
           kind: PreviewFailureKind.tooLarge,
           message: 'Webpage preview is too large for ${current.host}.',
-          url: current.toString(),
+          url: redactedPreviewUrl(current.toString()),
         );
         setState(() {
           _loading = false;
@@ -204,7 +221,7 @@ class _InlineWebsitePreviewWidgetState
       final failure = PreviewFailure(
         kind: PreviewFailureKind.fetchFailed,
         message: 'Unable to fetch webpage preview for ${uri.host}.',
-        url: uri.toString(),
+        url: redactedPreviewUrl(uri.toString()),
       );
       setState(() {
         _loading = false;

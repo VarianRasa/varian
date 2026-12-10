@@ -202,6 +202,46 @@ void main() {
       expect(captured?.kind, PreviewFailureKind.invalidUrl);
     });
 
+    testWidgets(
+      'invalid-URL report from initState fires after first build (item 4)',
+      (tester) async {
+        final events = <String>[];
+        PreviewFailure? captured;
+
+        // A synchronous initState report would land BEFORE the first
+        // build event; the deferred post-frame report lands after it.
+        await tester.pumpWidget(
+          testApp(
+            Builder(
+              builder: (context) {
+                events.add('build');
+                return SizedBox(
+                  width: 360,
+                  height: 300,
+                  child: InlineWebsitePreviewWidget(
+                    url: 'not-a-url',
+                    onFailure: (f) {
+                      events.add('failure:${f.kind.name}');
+                      captured = f;
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        final firstFailure = events.indexWhere((e) => e.startsWith('failure:'));
+        expect(firstFailure, isNot(-1), reason: 'failure must be reported');
+        expect(
+          firstFailure,
+          greaterThan(events.indexOf('build')),
+          reason: 'failure reported before first build: $events',
+        );
+        expect(captured?.kind, PreviewFailureKind.invalidUrl);
+      },
+    );
+
     testWidgets('successful load never reports a failure', (tester) async {
       var failureCount = 0;
       final client = MockClient(
