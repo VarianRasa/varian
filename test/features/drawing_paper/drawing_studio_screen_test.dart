@@ -288,6 +288,7 @@ void main() {
     await tester.tap(menuButton);
     await tester.pumpAndSettle();
 
+    expect(find.text('Canva & Decks'), findsOneWidget);
     expect(find.text('Stacki'), findsNothing);
     expect(tester.takeException(), isNull);
   });

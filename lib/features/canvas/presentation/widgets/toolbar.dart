@@ -953,8 +953,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         CanvasTool.fileCard,
       ],
       WorkspaceStudioMode.stacki => <CanvasTool>[
-        CanvasTool.select,
-        CanvasTool.hand,
         CanvasTool.frame,
         CanvasTool.component,
         CanvasTool.rectangle,

@@ -359,13 +359,10 @@ void main() {
         container.read(workspaceStudioModeProvider),
         WorkspaceStudioMode.stacki,
       );
-      // select/hand also render in the always-on navigation group ahead of
-      // the mode tools, so they legitimately appear twice in the dock;
-      // the remaining five Stacki tools appear exactly once.
       for (final expectedTool in const ['select', 'hand']) {
         expect(
           find.byKey(ValueKey('canvas-toolbar-tool-$expectedTool')),
-          findsWidgets,
+          findsOneWidget,
           reason: 'Expected Stacki dock tool $expectedTool',
         );
       }
