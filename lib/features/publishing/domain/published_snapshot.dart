@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../domain/models/document.dart';
+import 'publishing_destination.dart';
 
 enum PublishedAccess { link, password, private }
 
@@ -24,10 +25,18 @@ class PublishedSnapshot {
   final String? passwordDigest;
   final String contentHash;
 
+  /// Publishing destination this snapshot belongs to. Defaults to
+  /// `production` so snapshots created before destinations existed keep
+  /// their meaning. Deliberately excluded from [contentHash]: the hash
+  /// covers the document only, so hashes issued before destinations
+  /// existed remain valid.
+  final PublishingDestinationId destinationId;
+
   const PublishedSnapshot({
     required this.id,
     required this.projectId,
     required this.version,
+    this.destinationId = PublishingDestinationId.production,
     required this.document,
     required this.publishedBy,
     required this.publishedAt,
@@ -77,6 +86,7 @@ class PublishedSnapshot {
     'watermarkEnabled': watermarkEnabled,
     'passwordDigest': passwordDigest,
     'contentHash': contentHash,
+    'destinationId': destinationId.value,
   };
 
   factory PublishedSnapshot.fromJson(Map<String, dynamic> json) =>
@@ -104,7 +114,19 @@ class PublishedSnapshot {
         watermarkEnabled: json['watermarkEnabled'] as bool? ?? false,
         passwordDigest: json['passwordDigest'] as String?,
         contentHash: json['contentHash'] as String? ?? '',
+        destinationId: _destinationFromJson(json['destinationId']),
       );
+
+  /// Reads a stored destination id. Missing or malformed values fall back
+  /// to `production`, matching how the other tolerated fields above behave
+  /// and keeping legacy payloads readable.
+  static PublishingDestinationId _destinationFromJson(Object? raw) {
+    if (raw is! String) return PublishingDestinationId.production;
+    final parsed = PublishingDestinationId.tryParse(raw);
+    return parsed is PublishingDestinationParseSuccess
+        ? parsed.id
+        : PublishingDestinationId.production;
+  }
 
   static PublishedSnapshot publish(
     CanvasDocument document, {
@@ -118,6 +140,7 @@ class PublishedSnapshot {
     bool watermarkEnabled = false,
     String? password,
     DateTime? publishedAt,
+    PublishingDestinationId destinationId = PublishingDestinationId.production,
   }) {
     final snapshotId = id ?? const Uuid().v4();
     final passwordDigest =
@@ -141,6 +164,7 @@ class PublishedSnapshot {
       watermarkEnabled: watermarkEnabled,
       passwordDigest: passwordDigest,
       contentHash: contentHash,
+      destinationId: destinationId,
     );
   }
 
