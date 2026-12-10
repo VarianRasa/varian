@@ -215,10 +215,15 @@ jobs:
                 config_args+=(--gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
               fi
             else
-              # First-import: base predates .gitleaks.toml. Use the trusted
-              # inline config/ignore below (mirrors the checked-in files).
-              # TODO(release): remove once base always carries .gitleaks.toml.
-              echo "::warning::Base ref $base has no .gitleaks.toml; using trusted inline config (first-import)."
+              # First-import bootstrap, scoped to the single known
+              # pre-import base SHA (2b248ec9, PR #28 base). Any other base
+              # without .gitleaks.toml fails closed. Remove this whole
+              # bootstrap once the import PR has merged.
+              if [ "$base" != "2b248ec9a0d1d5b1a245466b322bec7c5ef60d34" ]; then
+                echo "::error::Base ref $base has no .gitleaks.toml and is not the known first-import base; refusing to scan."
+                exit 1
+              fi
+              echo "::warning::Base ref $base has no .gitleaks.toml; using scoped first-import inline config (PR #28 bootstrap)."
               cat > "$RUNNER_TEMP/.gitleaks.toml" <<'TRUSTED_TOML'
           [extend]
           useDefault = true
@@ -263,7 +268,13 @@ jobs:
                 config_args+=(--gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
               fi
             else
-              echo "::warning::origin/main has no .gitleaks.toml (first-import); using trusted inline config."
+              # Same scoped bootstrap: only origin/main still pointing at
+              # the known pre-import SHA may use the inline config.
+              if [ "$(git rev-parse origin/main)" != "2b248ec9a0d1d5b1a245466b322bec7c5ef60d34" ]; then
+                echo "::error::origin/main has no .gitleaks.toml and is not the known first-import base; refusing to scan."
+                exit 1
+              fi
+              echo "::warning::origin/main has no .gitleaks.toml (first-import); using scoped inline config (PR #28 bootstrap)."
               cat > "$RUNNER_TEMP/.gitleaks.toml" <<'TRUSTED_TOML2'
           [extend]
           useDefault = true
