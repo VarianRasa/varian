@@ -65,7 +65,26 @@ class _InlineWindowsWebViewWidgetState
     super.initState();
     _currentUrl = widget.url;
     _controller = (widget.controllerFactory ?? WebviewController.new)();
+    // Item 5: an invalid stored URL is a named failure, not a silent
+    // blank WebView. Lifecycle-synchronous, so the report is deferred
+    // post-frame (guarded by mounted) like the other frames.
+    _reportInvalidUrlIfNeeded();
     unawaited(_initWebView());
+  }
+
+  void _reportInvalidUrlIfNeeded() {
+    if (_safeUrl != null) return;
+    final rawUrl = widget.url;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onFailure?.call(
+        PreviewFailure(
+          kind: PreviewFailureKind.invalidUrl,
+          message: 'Invalid embed URL',
+          url: redactedPreviewUrl(rawUrl),
+        ),
+      );
+    });
   }
 
   /// Normalized initial URL, or null for stored values that must not load.
@@ -77,6 +96,9 @@ class _InlineWindowsWebViewWidgetState
     if (oldWidget.url != widget.url) {
       _currentUrl = widget.url;
       _loadFailure = null;
+      // Item 5: report the invalid-URL transition post-frame; stale
+      // WebView content is replaced by the placeholder in build.
+      _reportInvalidUrlIfNeeded();
       final safeUrl = _safeUrl;
       if (_initialized && !_fallbackToReader && safeUrl != null) {
         setState(() => _loadingState = LoadingState.loading);
@@ -203,20 +225,37 @@ class _InlineWindowsWebViewWidgetState
         setState(() => _initialized = true);
       }
     } on MissingPluginException {
+      _reportInitFailure();
       if (mounted) {
         setState(() => _fallbackToReader = true);
       }
     } on PlatformException catch (error) {
       debugPrint('[InlineWindowsWebViewWidget] WebView2 init failed: $error');
+      _reportInitFailure();
       if (mounted) {
         setState(() => _fallbackToReader = true);
       }
     } catch (error) {
       debugPrint('[InlineWindowsWebViewWidget] WebView2 init failed: $error');
+      _reportInitFailure();
       if (mounted) {
         setState(() => _fallbackToReader = true);
       }
     }
+  }
+
+  /// Item 5: name the init failure instead of falling back silently.
+  /// Runs in the async catch, so (unlike lifecycle reports) it fires
+  /// immediately; guarded by mounted so a disposed widget stays quiet.
+  void _reportInitFailure() {
+    if (!mounted) return;
+    widget.onFailure?.call(
+      PreviewFailure(
+        kind: PreviewFailureKind.webViewUnavailable,
+        message: 'WebView2 is unavailable on this device.',
+        url: redactedPreviewUrl(widget.url),
+      ),
+    );
   }
 
   WebviewPermissionDecision _onPermissionRequested(
@@ -242,6 +281,12 @@ class _InlineWindowsWebViewWidgetState
 
   @override
   Widget build(BuildContext context) {
+    // Item 5: an invalid stored URL never shows stale WebView
+    // content — the same fallback text as the other frames replaces
+    // it until a valid URL arrives.
+    if (_safeUrl == null) {
+      return const Center(child: Text('Invalid embed URL'));
+    }
     final parsedUri = Uri.tryParse(_currentUrl) ?? Uri.tryParse(widget.url);
     final youtubeVideoId = parsedUri == null
         ? null
