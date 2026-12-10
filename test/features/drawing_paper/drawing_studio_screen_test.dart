@@ -272,6 +272,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('hides the Stacki tab from the compact studio menu', (
+    tester,
+  ) async {
+    await _pumpStudio(
+      tester,
+      _payload(),
+      size: const Size(800, 844),
+      embeddedInWorkspace: true,
+    );
+
+    final menuButton = find.byKey(const ValueKey('workspace-studio-menu'));
+    expect(menuButton, findsOneWidget);
+
+    await tester.tap(menuButton);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Stacki'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('renders the shared studio toolbar surface', (tester) async {
     await _pumpStudio(tester, _payload());
 
