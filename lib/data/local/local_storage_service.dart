@@ -16,6 +16,7 @@ import '../../features/drawing_paper/domain/services/drawing_paper_persistence.d
 import '../../features/history/snapshot_manager.dart';
 import '../../features/canvas/commands/command_replay.dart';
 import '../../features/publishing/domain/published_snapshot.dart';
+import '../../features/publishing/domain/publishing_destination.dart';
 import '../../features/components/domain/component_library.dart';
 import '../../features/canvas/domain/canvas_navigation.dart';
 import '../../features/review/domain/review_workflow.dart';
@@ -1067,6 +1068,20 @@ class LocalStorageService {
                         '$projectKeyPrefix$_collaborationQueueGenerationSuffix'),
           ),
         );
+        // Published snapshots are stored per (project, destination):
+        // `ccs_published_snapshot_<projectId>_<destinationId>`, plus the
+        // legacy bare production slot. Purge every destination slot of
+        // this project only — the trailing `_` keeps `proj-f` from
+        // matching `proj-f2`'s slots.
+        final publishedSnapshotKeyPrefix =
+            '$_publishedSnapshotPrefix$projectId';
+        keys.addAll(
+          prefs.getKeys().where(
+            (key) =>
+                key == publishedSnapshotKeyPrefix ||
+                key.startsWith('${publishedSnapshotKeyPrefix}_'),
+          ),
+        );
         for (final key in keys) {
           if (prefs.containsKey(key)) await _remove(prefs, key);
         }
@@ -1460,15 +1475,44 @@ class LocalStorageService {
     });
   }
 
-  Future<PublishedSnapshot?> loadPublishedSnapshot(String projectId) async {
+  /// Loads the locally cached snapshot for [projectId] in [destinationId]
+  /// (default: `production`).
+  ///
+  /// Keys written before destinations existed use the bare
+  /// `ccs_published_snapshot_<projectId>` slot; when the per-destination
+  /// production slot is absent, that legacy slot is read as `production`
+  /// (read-only — it is not migrated or deleted on read).
+  Future<PublishedSnapshot?> loadPublishedSnapshot(
+    String projectId, {
+    PublishingDestinationId destinationId = PublishingDestinationId.production,
+  }) async {
     await _waitForWrites();
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('$_publishedSnapshotPrefix$projectId');
+    var raw = prefs.getString(
+      '$_publishedSnapshotPrefix$projectId'
+      '_${destinationId.value}',
+    );
+    if (raw == null && destinationId.isProduction) {
+      raw = prefs.getString('$_publishedSnapshotPrefix$projectId');
+    }
     if (raw == null) return null;
     try {
-      return PublishedSnapshot.fromJson(
+      final parsed = PublishedSnapshot.fromJson(
         Map<String, dynamic>.from(jsonDecode(raw) as Map),
       );
+      // Cross-check the parsed snapshot against the slot it was read
+      // from: a payload claiming another project or destination is
+      // corrupt storage, never a valid seed for this request. The
+      // legacy bare slot is only read when asking for production, so
+      // its payload must claim production as well.
+      if (parsed.projectId != projectId ||
+          parsed.destinationId != destinationId) {
+        throw StateError(
+          'Stored published snapshot does not match the requested '
+          'project/destination.',
+        );
+      }
+      return parsed;
     } catch (error) {
       throw LocalStorageException(
         'Published snapshot is corrupt and could not be recovered.',
@@ -1482,17 +1526,30 @@ class LocalStorageService {
       final prefs = await SharedPreferences.getInstance();
       await _setString(
         prefs,
-        '$_publishedSnapshotPrefix${snapshot.projectId}',
+        '$_publishedSnapshotPrefix${snapshot.projectId}'
+        '_${snapshot.destinationId.value}',
         jsonEncode(snapshot.toJson()),
         message: 'Published snapshot could not be saved.',
       );
     });
   }
 
-  Future<void> clearPublishedSnapshot(String projectId) async {
+  Future<void> clearPublishedSnapshot(
+    String projectId, {
+    PublishingDestinationId destinationId = PublishingDestinationId.production,
+  }) async {
     await _enqueue(() async {
       final prefs = await SharedPreferences.getInstance();
-      await _remove(prefs, '$_publishedSnapshotPrefix$projectId');
+      await _remove(
+        prefs,
+        '$_publishedSnapshotPrefix$projectId'
+        '_${destinationId.value}',
+      );
+      if (destinationId.isProduction) {
+        // Also drop the pre-destination legacy slot so a stale production
+        // copy cannot resurrect after an explicit clear.
+        await _remove(prefs, '$_publishedSnapshotPrefix$projectId');
+      }
     });
   }
 

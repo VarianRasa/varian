@@ -234,7 +234,10 @@ import 'package:varian/features/link_card/presentation/link_card_widget.dart';
 import 'package:varian/features/link_card/state/link_preview_controller.dart';
 import 'package:varian/features/presentation/presentation_screen.dart';
 import 'package:varian/features/presentation/presentation_remote_dialogs.dart';
+import 'package:varian/features/publishing/domain/publish_failure.dart';
 import 'package:varian/features/publishing/domain/published_snapshot.dart';
+import 'package:varian/features/publishing/domain/publishing_destination.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/features/publishing/presentation/published_snapshot_dialog.dart';
 import 'package:varian/features/governance/presentation/workspace_governance_dialog.dart';
 import 'package:varian/features/review/presentation/review_workflow_dialog.dart';
@@ -16456,16 +16459,62 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     if (!mounted) return;
 
+    // Stacki Fase 5: also load the latest snapshot of every other known
+    // local destination so the dialog can seed the picker and keep the
+    // version counter per destination. Only destinations with a local
+    // snapshot are known here; server-registry destinations without a
+    // local copy still publish fine (version 1 for that destination).
+    final existingByDestination =
+        <PublishingDestinationId, PublishedSnapshot?>{};
+    if (existing != null) {
+      existingByDestination[existing.destinationId] = existing;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = 'ccs_published_snapshot_${widget.projectId}_';
+      for (final key in prefs.getKeys()) {
+        if (!key.startsWith(prefix)) continue;
+        // Per-key parsing: a malformed suffix (stale or foreign key)
+        // skips that slot instead of aborting the whole enumeration
+        // into a wrong production-only seed. Only the getInstance()
+        // failure above is an outer-catch concern.
+        final parsed = PublishingDestinationId.tryParse(
+          key.substring(prefix.length),
+        );
+        if (parsed is! PublishingDestinationParseSuccess) continue;
+        final destination = parsed.id;
+        if (existingByDestination.containsKey(destination) ||
+            destination == existing?.destinationId) {
+          continue;
+        }
+        try {
+          existingByDestination[destination] = await storage
+              .loadPublishedSnapshot(
+                widget.projectId,
+                destinationId: destination,
+              );
+        } catch (_) {
+          // A corrupt destination slot must not block publishing elsewhere.
+        }
+      }
+    } catch (_) {
+      // SharedPreferences unavailable: fall back to the production seed.
+    }
+    if (!mounted) return;
+
     showUiDialog(
       context: context,
       builder: (_) => PublishedSnapshotDialog(
         document: _currentCanvasDocument(),
         publishedBy: 'local-user',
         existingSnapshot: existing,
+        existingSnapshots: existingByDestination,
         onPublish: (snapshot) async {
           await storage.savePublishedSnapshot(snapshot);
           final sync = ref.read(supabaseSyncServiceProvider);
           if (!sync.isConfigured || !sync.isAuthenticated) {
+            // Genuine local-only: nothing was attempted remotely, so a
+            // null (no link) result is honest here.
             return null;
           }
           try {
@@ -16477,9 +16526,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   queryParameters: {'token': link.token},
                 )
                 .toString();
+          } on PublishFailure {
+            // Fail-closed rejections (e.g. unsupported destination,
+            // owner check, version conflict) must reach the dialog as
+            // named failures — never a fake local-only success.
+            rethrow;
+          } on SyncException {
+            // Transport/config failures are named too; swallowing them
+            // would tell the user the snapshot published when it did not.
+            rethrow;
           } catch (error) {
             debugPrint('[CanvasEditorSurface] Share link unavailable: $error');
-            return null;
+            rethrow;
           }
         },
       ),

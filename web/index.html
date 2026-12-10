@@ -40,6 +40,17 @@
       --accent-hover: #1d4ed8;
       --link: #7cb3ff;
     }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #ffffff;
+        --surface: #f4f6fa;
+        --surface-elevated: #ffffff;
+        --border: rgba(15, 23, 42, 0.12);
+        --text: #0f172a;
+        --text-muted: #52617a;
+        --link: #2563eb;
+      }
+    }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
@@ -50,9 +61,69 @@
       line-height: 1.65;
       -webkit-font-smoothing: antialiased;
     }
+    /* Stacki Fase 5 Jalur C: generic boot snapshot. Static per build,
+       identical on apex and plus hosts, no user data. app_shell.js
+       hides it on flutter-first-frame. */
+    #varian-boot-snapshot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: var(--bg);
+      color: var(--text);
+      z-index: 2147483647;
+    }
+    #varian-boot-snapshot .boot-panel {
+      text-align: center;
+      padding: 24px;
+    }
+    #varian-boot-snapshot .boot-title {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      margin: 0 0 8px;
+    }
+    #varian-boot-snapshot .boot-subtitle {
+      color: var(--text-muted);
+      font-size: 15px;
+      margin: 0;
+    }
+    #varian-boot-snapshot .boot-bar {
+      width: 160px;
+      height: 4px;
+      margin: 20px auto 0;
+      border-radius: 999px;
+      background-color: var(--surface-elevated);
+      overflow: hidden;
+    }
+    #varian-boot-snapshot .boot-bar-fill {
+      height: 100%;
+      width: 40%;
+      border-radius: 999px;
+      background-color: var(--accent);
+      animation: varian-boot-slide 1.2s ease-in-out infinite;
+    }
+    @keyframes varian-boot-slide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(350%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #varian-boot-snapshot .boot-bar-fill {
+        animation: none;
+        width: 100%;
+      }
+    }
   </style>
 </head>
 <body>
+  <div id="varian-boot-snapshot" aria-hidden="true">
+    <div class="boot-panel">
+      <p class="boot-title">Varian</p>
+      <p class="boot-subtitle">Memuat kanvas…</p>
+      <div class="boot-bar"><div class="boot-bar-fill"></div></div>
+    </div>
+  </div>
   <script src="app_shell.js"></script>
 </body>
 </html>
