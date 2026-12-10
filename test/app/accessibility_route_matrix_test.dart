@@ -60,9 +60,9 @@ void main() {
     ),
   ];
   final routes = <({String location, Type host})>[
-    (location: '/', host: LandingScreen),
+    (location: '/', host: CanvasScreen),
     (location: '/plus', host: LandingScreen),
-    (location: '/studio', host: CanvasScreen),
+    (location: '/studio', host: CanvasScreen), // legacy redirect to /
     (location: '/library', host: HomeScreen),
     (location: '/capture', host: CaptureInboxPanel),
     (location: '/canvas/save', host: AuthScreen),

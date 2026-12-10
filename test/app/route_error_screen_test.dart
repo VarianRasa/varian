@@ -392,7 +392,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         expect(find.byType(RouteErrorScreen), findsNothing);
-        expect(find.byType(LandingScreen), findsOneWidget);
+        // The apex root now opens the guest canvas directly; the landing
+        // serves on the plus host (and at /plus on this host).
+        expect(find.byType(CanvasScreen), findsOneWidget);
+        expect(find.byType(LandingScreen), findsNothing);
         expect(find.byType(HomeScreen), findsNothing);
         expect(router.routeInformationProvider.value.uri.path, '/');
         expect(tester.takeException(), isNull);

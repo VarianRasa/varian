@@ -53,7 +53,7 @@ void main() {
     await tester.pumpAndSettle();
     final landingCanvas = find.byKey(const ValueKey('landing-live-canvas'));
     if (landingCanvas.evaluate().isEmpty) {
-      GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/');
+      GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/plus');
       await tester.pumpAndSettle();
     }
     return durableStore;
@@ -135,7 +135,7 @@ void main() {
     expect(tokens.accent, expected.accent);
   });
 
-  testWidgets('start creating hands over to the workspace at /studio', (
+  testWidgets('start creating hands over to the workspace at /', (
     tester,
   ) async {
     await pumpLanding(tester);
@@ -149,10 +149,10 @@ void main() {
     expect(find.byKey(const ValueKey('landing-live-canvas')), findsNothing);
     expect(find.text('Untitled Project'), findsOneWidget);
     final router = GoRouter.of(tester.element(find.byType(CanvasScreen)));
-    expect(router.routeInformationProvider.value.uri.path, '/studio');
+    expect(router.routeInformationProvider.value.uri.path, '/');
   });
 
-  testWidgets('root route shows the landing before the workspace', (
+  testWidgets('root route shows the guest canvas before the workspace', (
     tester,
   ) async {
     await pumpLanding(tester);
@@ -161,8 +161,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.byType(LandingScreen), findsOneWidget);
-    expect(find.byKey(const ValueKey('landing-live-canvas')), findsOneWidget);
+    expect(find.byType(LandingScreen), findsNothing);
+    expect(find.byType(CanvasScreen), findsOneWidget);
     expect(router.routeInformationProvider.value.uri.path, '/');
   });
 

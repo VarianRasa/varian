@@ -54,7 +54,10 @@ class _GuestCanvasRouteScreenState
     try {
       final preferences = await SharedPreferences.getInstance();
       if (!mounted) return;
-      if (!widget.saveAfterAuthentication) {
+      // A staged rename survives ordinary mounts of the guest canvas
+      // (including returning to `/` after abandoning sign-in); it is only
+      // consumed/discarded by the save-after-authentication promotion path.
+      if (widget.saveAfterAuthentication) {
         await preferences.remove(guestPendingRenamePreferenceKey);
       }
       final storage = ref.read(localStorageServiceProvider);
@@ -249,7 +252,7 @@ class _GuestCanvasRouteScreenState
     try {
       await _flushGuestBeforeNavigation(projectId);
       if (!context.mounted) return;
-      context.go('/');
+      context.go('/library');
     } catch (error) {
       if (context.mounted) {
         showUiToast(

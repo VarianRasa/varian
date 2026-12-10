@@ -28,6 +28,7 @@ import 'domain/models/collaboration.dart';
 import 'features/ai/data/comfy_ui_bridge_manager.dart';
 import 'app/theme.dart';
 import 'app/theme_mode_provider.dart';
+import 'app/web_host.dart';
 import 'app/localization/app_localizations.dart';
 import 'app/accessibility_runtime.dart';
 import 'features/governance/state/accessibility_settings_provider.dart';
@@ -270,14 +271,23 @@ final _router = GoRouter(
   refreshListenable: _routerRefresh,
   initialLocation: '/',
   errorBuilder: buildRouteErrorScreen,
+  redirect: (context, state) {
+    final path = state.uri.path;
+    // Legacy deep links: the guest canvas moved to the root route, so
+    // /studio lands on /, and a stray /plus on the plus host does too.
+    if (path == '/studio') return '/';
+    if (isPlusWebHost && path == '/plus') return '/';
+    return null;
+  },
   routes: [
-    GoRoute(path: '/', builder: (context, state) => const LandingScreen()),
-    GoRoute(path: '/plus', builder: (context, state) => const LandingScreen()),
     GoRoute(
-      path: '/studio',
+      path: '/',
       onExit: _onExitGuestCanvas,
-      builder: (context, state) => const GuestCanvasRouteScreen(),
+      builder: (context, state) => isPlusWebHost
+          ? const LandingScreen()
+          : const GuestCanvasRouteScreen(),
     ),
+    GoRoute(path: '/plus', builder: (context, state) => const LandingScreen()),
     GoRoute(path: '/library', builder: (context, state) => const HomeScreen()),
     GoRoute(
       path: '/capture',

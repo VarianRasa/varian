@@ -16,7 +16,13 @@ try {
     }
 
     $firebaseConfig = Get-Content $firebaseConfigPath -Raw | ConvertFrom-Json
-    $hostingPublicRelative = $firebaseConfig.hosting.public
+    # Hosting may be a single object or an array of multi-site targets;
+    # every target shares the same build output (build/web).
+    $hostingConfig = $firebaseConfig.hosting
+    if ($hostingConfig -is [System.Array]) {
+        $hostingConfig = $hostingConfig[0]
+    }
+    $hostingPublicRelative = $hostingConfig.public
     if ([string]::IsNullOrWhiteSpace($hostingPublicRelative)) {
         $hostingPublicRelative = "varian-capture-build-diag/web"
     }

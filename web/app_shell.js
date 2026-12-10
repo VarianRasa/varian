@@ -22,9 +22,12 @@
   }
 
   function shouldBootFlutterImmediately() {
-    var path = window.location.pathname || '/';
-    if (path !== '/' && path !== '/index.html') return true;
-    return hasAuthCallbackParams() || hasActiveSupabaseSession();
+    // The static-shell era is over: every host boots the Flutter app right
+    // away — the apex opens the canvas, the plus host opens the landing.
+    // (Auth-callback/session checks remain as documentation of intent.)
+    void hasAuthCallbackParams;
+    void hasActiveSupabaseSession;
+    return true;
   }
 
   function appendScript(src, attrs, onLoad) {
@@ -52,6 +55,8 @@
   }
 
   function hidePublicShell() {
+    // Kept for already-cached pages that still carry the static shell
+    // markup; new builds have no shell element to hide.
     var shell = document.getElementById('varian-public-shell');
     if (shell) {
       shell.setAttribute('aria-hidden', 'true');
@@ -59,13 +64,40 @@
     }
   }
 
+  function setHostRelativeSeoUrls() {
+    // The same build serves two surfaces (canvas on the apex, landing on
+    // the plus host), so canonical/og:url must be host-relative. Set them
+    // from the live origin; on the apex the landing URL is the plus site
+    // (root of the landing), on the plus host it is this origin itself.
+    try {
+      var host = window.location.host || '';
+      var origin = window.location.origin || '';
+      if (!origin || origin === 'null') return;
+      var isPlusHost = host.indexOf('plus.') === 0 || host === 'plus-varian.web.app';
+      var landingOrigin = isPlusHost ? origin : 'https://plus-varian.web.app';
+      var canonical = document.querySelector('link[rel="canonical"]');
+      if (!canonical) {
+        canonical = document.createElement('link');
+        canonical.setAttribute('rel', 'canonical');
+        document.head.appendChild(canonical);
+      }
+      canonical.setAttribute('href', landingOrigin + '/');
+      var ogUrl = document.querySelector('meta[property="og:url"]');
+      if (!ogUrl) {
+        ogUrl = document.createElement('meta');
+        ogUrl.setAttribute('property', 'og:url');
+        document.head.appendChild(ogUrl);
+      }
+      ogUrl.setAttribute('content', landingOrigin);
+    } catch (_) {
+      // SEO hints must never block boot.
+    }
+  }
+
   function bootFlutterApp() {
     if (window.__varianBootStarted) return;
     window.__varianBootStarted = true;
-    var shell = document.getElementById('varian-public-shell');
-    if (shell) {
-      shell.classList.add('varian-booting');
-    }
+    setHostRelativeSeoUrls();
     window.addEventListener('flutter-first-frame', hidePublicShell, { once: true });
     appendScript('assets/assets/mermaid/mermaid.min.js');
     appendScript(

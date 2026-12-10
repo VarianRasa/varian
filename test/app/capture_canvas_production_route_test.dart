@@ -181,7 +181,7 @@ void main() {
       final guestProjectId = tester
           .widget<CanvasScreen>(find.byType(CanvasScreen))
           .projectId;
-      expect(router.routeInformationProvider.value.uri.path, '/studio');
+      expect(router.routeInformationProvider.value.uri.path, '/');
       final savedOnExit = await durableStore.loadCanvasDocument(projectId);
       expect(
         savedOnExit?.nodes.any(

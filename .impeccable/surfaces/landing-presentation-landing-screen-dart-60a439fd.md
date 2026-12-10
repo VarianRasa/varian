@@ -7,12 +7,12 @@ related_targets: ["lib/app/theme.dart","lib/app/widgets/ui_primitives.dart","lib
 
 # Surface Brief — Varian Landing Page (Persuade, canvas-integrated)
 
-- **Scope:** New landing surface at `lib/features/landing/presentation/landing_screen.dart`, routed at `/` in `lib/main.dart`. Related: `lib/app/theme.dart`, `lib/app/widgets/ui_primitives.dart`, `lib/features/canvas/presentation/guest_canvas_route_screen.dart` (workspace at `/studio`).
+- **Scope:** Landing surface at `lib/features/landing/presentation/landing_screen.dart`, served at `/` on the plus Firebase site (`plus-varian.web.app`, detected by `lib/app/web_host.dart`; any future `plus.*` custom domain also matches) and at `/plus` on the apex host as a fallback alias. Related: `lib/app/theme.dart`, `lib/app/widgets/ui_primitives.dart`, `lib/features/canvas/presentation/guest_canvas_route_screen.dart` (workspace canvas now at apex `/`; legacy `/studio` redirects there).
 - **Visitor mode:** Persuade (first-time visitor decides and acts).
 - **Audience & Task:** Creative practitioners arriving cold. They must understand what Varian is, see the real canvas working, configure it lightly, and enter the workspace in one action.
-- **Action:** "Start creating" enters the real guest canvas at `/studio` (existing `GuestCanvasRouteScreen`, unchanged). Secondary actions: sign in (`/auth`), open Settings appearance (`/settings/appearance`).
+- **Action:** "Start creating" enters the real guest canvas at the apex root (existing `GuestCanvasRouteScreen`, unchanged); on the plus host it opens the apex origin in a new tab via `openWorkspaceCanvas`. Secondary actions: sign in (`/auth`), open Settings appearance (`/settings/appearance`).
 - **Proof:** The real `CanvasScreen` editor embedded live and interactive in the first viewport — not a mockup, screenshot, or illustration. Visitor can pan, zoom, select, and add shapes on the actual product surface.
-- **Constraints:** Preserve Varian name/logo, `/studio` guest-canvas behavior and promotion flow, GoRouter auth redirects, token rules (`context.appTokens`, no hardcoded hex in features), 44px hit targets, reduced-motion gating via `AppMotion.durationFor`. No invented commercial claims (no prices, customer counts, or benchmarks). Localization for en/id via `CreativeStudioLocalizations` keys is the target; if the bump is large, landing copy lives in the landing file with the same en/id switch so behavior is identical.
+- **Constraints:** Preserve Varian name/logo, guest-canvas behavior and promotion flow (canvas now at apex `/`, `/studio` redirects there), GoRouter auth redirects, token rules (`context.appTokens`, no hardcoded hex in features), 44px hit targets, reduced-motion gating via `AppMotion.durationFor`. No invented commercial claims (no prices, customer counts, or benchmarks). Localization for en/id via `CreativeStudioLocalizations` keys is the target; if the bump is large, landing copy lives in the landing file with the same en/id switch so behavior is identical.
 
 ## Direction contract
 
@@ -25,4 +25,4 @@ related_targets: ["lib/app/theme.dart","lib/app/widgets/ui_primitives.dart","lib
 
 ## Unresolved
 
-- Whether signed-in users should skip the landing and return to the project library. Default for v1: landing always at `/`; the existing back-to-canvas from Auth returns to `/`, which now shows the landing whose canvas opens the same guest draft. Workspace entry never loses the draft (autosave flush is owned by the existing `/studio` onExit).
+- Whether signed-in users should skip the landing and return to the project library. Default: landing at plus-host `/` (apex `/plus` alias); the existing back-to-canvas from Auth returns to `/`, which on the apex host now reopens the same guest draft directly. Workspace entry never loses the draft (autosave flush is owned by the root route's onExit). Owner-gated follow-up only if the `varian.app` registrar account is recovered: attach `plus.varian.app` as a custom domain and add its origin to the Supabase Auth redirect allowlist — see RELEASE_CHECKLIST.md. The static pre-boot shell that used to mask the plus host has been deleted; both hosts boot Flutter immediately.
