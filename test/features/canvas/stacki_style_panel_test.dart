@@ -77,8 +77,8 @@ void main() {
     expect((stored.payload as TextPayload).fontSize, 24);
     expect(
       container.read(historyProvider).undoStack,
-      isNotEmpty,
-      reason: 'perubahan ukuran harus tercatat sebagai command undoable',
+      hasLength(1),
+      reason: 'satu edit ukuran yang disubmit harus satu command undoable',
     );
 
     await tester.pumpWidget(panelApp(stored));
@@ -86,23 +86,11 @@ void main() {
     await tester.pumpAndSettle();
 
     stored = container.read(documentNodesProvider).single;
-    // UiTextField fires onChanged per keystroke, so enterText below creates
-    // one UpdateNodeCommand per intermediate value
-    // (inspector_panel.dart:302 commits on every change). That is the
-    // existing inspector behaviour, not a contract of this panel; the
-    // contract asserted here is a single undo returns to the initial
-    // value when the user types a complete new size and submits once.
-    // Because the harness above typed '24' in one enterText call, the
-    // intermediate commands step through 2 -> 24, so one undo may land
-    // on an intermediate step. Undo until the stack returns to the
-    // initial value instead of assuming a single history entry.
-    while ((stored.payload as TextPayload).fontSize != 18 &&
-        container.read(historyProvider).canUndo) {
-      container.read(documentNodesProvider.notifier).undo();
-      await tester.pumpAndSettle();
-      stored = container.read(documentNodesProvider).single;
-    }
-    expect((stored.payload as TextPayload).fontSize, 18);
+    expect(
+      (stored.payload as TextPayload).fontSize,
+      18,
+      reason: 'satu undo harus kembali ke nilai awal',
+    );
     expect(tester.takeException(), isNull);
   });
 }

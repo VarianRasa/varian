@@ -309,9 +309,16 @@ class _StackiNumberFieldRowState extends State<_StackiNumberFieldRow> {
   bool _syncing = false;
   bool _invalid = false;
 
+  /// Last value this field wrote. The panel receives [value] as a prop, so
+  /// during an editing session widget.value can lag behind the controller
+  /// text; this guard keeps submit followed by focus-loss from writing the
+  /// same value twice.
+  late double _lastCommitted;
+
   @override
   void initState() {
     super.initState();
+    _lastCommitted = widget.value;
     _focusNode.addListener(_handleFocusChange);
   }
 
@@ -319,6 +326,7 @@ class _StackiNumberFieldRowState extends State<_StackiNumberFieldRow> {
   void didUpdateWidget(covariant _StackiNumberFieldRow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!_editing && oldWidget.value != widget.value) {
+      _lastCommitted = widget.value;
       _syncController(_rawNumberText(widget.value));
       _invalid = false;
     }
@@ -338,23 +346,42 @@ class _StackiNumberFieldRowState extends State<_StackiNumberFieldRow> {
     setState(() => _editing = hasFocus);
     if (!hasFocus) {
       _commit(_controller.text);
-      _syncController(_rawNumberText(widget.value));
+      _syncController(_rawNumberText(_lastCommitted));
     }
   }
 
+  /// Updates the invalid visual state only; never writes a command. Typing
+  /// must not create undo entries, so the write happens in [_commit] on
+  /// submit / focus-loss.
+  void _validate(String value) {
+    if (_syncing) return;
+    final valid = _parseValid(value) != null;
+    if (valid == !_invalid) return;
+    setState(() => _invalid = !valid);
+  }
+
+  /// The only write path for this field: submit or focus-loss. One
+  /// completed edit therefore creates exactly one undoable command, and a
+  /// single undo returns to the initial value.
   void _commit(String value) {
     if (_syncing) return;
-    final parsed = double.tryParse(value.trim());
-    final valid =
-        parsed != null && parsed.isFinite && parsed > 0 && parsed <= 1000;
-    if (!valid) {
+    final parsed = _parseValid(value);
+    if (parsed == null) {
       if (!_invalid) setState(() => _invalid = true);
       return;
     }
     if (_invalid) setState(() => _invalid = false);
-    if (parsed != widget.value) {
-      widget.onChanged?.call(parsed);
+    if (parsed == _lastCommitted) return;
+    _lastCommitted = parsed;
+    widget.onChanged?.call(parsed);
+  }
+
+  double? _parseValid(String value) {
+    final parsed = double.tryParse(value.trim());
+    if (parsed == null || !parsed.isFinite || parsed <= 0 || parsed > 1000) {
+      return null;
     }
+    return parsed;
   }
 
   void _syncController(String value) {
@@ -411,7 +438,7 @@ class _StackiNumberFieldRowState extends State<_StackiNumberFieldRow> {
                     decimal: true,
                   ),
                   textAlign: TextAlign.end,
-                  onChanged: editable ? _commit : null,
+                  onChanged: editable ? _validate : null,
                   onSubmitted: editable ? _commit : null,
                 ),
               ),
