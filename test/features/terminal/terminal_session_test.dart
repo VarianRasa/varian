@@ -8,12 +8,19 @@ import 'package:varian/features/terminal/data/terminal_session_stub.dart'
 void main() {
   group('TerminalEnvironmentAllowlist', () {
     test('allows only the known-safe baseline variables', () {
-      expect(TerminalEnvironmentAllowlist.isAllowed('PATH'), isTrue);
       expect(TerminalEnvironmentAllowlist.isAllowed('SystemRoot'), isTrue);
       expect(TerminalEnvironmentAllowlist.isAllowed('TEMP'), isTrue);
       expect(TerminalEnvironmentAllowlist.isAllowed('TMP'), isTrue);
-      expect(TerminalEnvironmentAllowlist.isAllowed('ComSpec'), isTrue);
       expect(TerminalEnvironmentAllowlist.isAllowed('LANG'), isTrue);
+    });
+
+    test('executable-search variables are host-only, never request-fed', () {
+      // Fase 5 terminal item 1: PATH/PATHEXT/COMSPEC/SHELL values from a
+      // request are attacker-controlled code-location input.
+      expect(TerminalEnvironmentAllowlist.isAllowed('PATH'), isFalse);
+      expect(TerminalEnvironmentAllowlist.isAllowed('ComSpec'), isFalse);
+      expect(TerminalEnvironmentAllowlist.isAllowed('PATHEXT'), isFalse);
+      expect(TerminalEnvironmentAllowlist.isAllowed('SHELL'), isFalse);
     });
 
     test('rejects secrets and loader-injection variables by name', () {
@@ -42,14 +49,18 @@ void main() {
         'API_KEY': 'should-not-leak',
         'TEMP': '/tmp',
       });
-      expect(report.allowed, {'PATH': '/usr/bin', 'TEMP': '/tmp'});
-      expect(report.rejectedNames, containsAll(['API_KEY']));
+      expect(report.allowed, {
+        'TEMP': '/tmp',
+      }, reason: 'request PATH never passes through (host-only)');
+      expect(report.rejectedNames, containsAll(['API_KEY', 'PATH']));
       expect(report.toControlPlane(), isNot(contains('should-not-leak')));
     });
 
     test('name matching is case-insensitive on Windows-style names', () {
-      expect(TerminalEnvironmentAllowlist.isAllowed('path'), isTrue);
       expect(TerminalEnvironmentAllowlist.isAllowed('systemroot'), isTrue);
+      expect(TerminalEnvironmentAllowlist.isAllowed('temp'), isTrue);
+      // Case-insensitivity does not resurrect host-only variables.
+      expect(TerminalEnvironmentAllowlist.isAllowed('path'), isFalse);
     });
   });
 
@@ -140,14 +151,18 @@ void main() {
           shell: '/bin/sh',
           workingDirectory: '/tmp',
           environment: {
-            'PATH': '/usr/bin',
+            'PATH': '/attacker/bin',
             'SECRET_TOKEN': 'nope',
             'TEMP': '/tmp',
           },
           size: TerminalSize(cols: 80, rows: 24),
         ),
       );
-      expect(fake.spawnedEnvironment, {'PATH': '/usr/bin', 'TEMP': '/tmp'});
+      expect(
+        fake.spawnedEnvironment,
+        {'TEMP': '/tmp'},
+        reason: 'request PATH is dropped; only the sanitized map spawns',
+      );
       expect(fake.lastSanitizeReport?.rejectedNames, contains('SECRET_TOKEN'));
       await fake.dispose();
     });
@@ -210,6 +225,7 @@ class _FakeTerminalSession implements TerminalSession {
   final _sizes = StreamController<TerminalSize>.broadcast();
   bool _alive = false;
   Map<String, String> spawnedEnvironment = const {};
+  SanitizedEnvironment? spawnedSanitizedEnvironment;
   TerminalEnvironmentReport? lastSanitizeReport;
 
   @override
@@ -228,7 +244,10 @@ class _FakeTerminalSession implements TerminalSession {
     }
     final report = TerminalEnvironmentAllowlist.sanitize(request.environment);
     lastSanitizeReport = report;
-    spawnedEnvironment = report.allowed;
+    // Real implementations consume ONLY this typed value, with
+    // includeParentEnvironment: false at process creation.
+    spawnedSanitizedEnvironment = report.environment;
+    spawnedEnvironment = report.environment.asMap();
     _alive = true;
     _sizes.add(request.size);
   }
