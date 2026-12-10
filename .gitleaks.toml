@@ -8,7 +8,10 @@ title = "Varian gitleaks config"
 useDefault = true
 
 [allowlist]
-description = "Agent-harness state under .omc/ (gitignored; commit ad1c0354 left session-end-jobs JSON holding run nonces/IDs in history)"
+description = "Legacy harness state under .omc/ in commit ad1c0354 only (gitignored since a5410dfa; session-end-jobs JSON holding run nonces/IDs). New commits are scanned normally."
+commits = [
+    "ad1c03549770553085f5208647c79d11fa463e90",
+]
 paths = [
     '''^\.omc/''',
 ]

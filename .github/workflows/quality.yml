@@ -163,14 +163,16 @@ jobs:
       #   - no trustworthy event base (workflow_call/dispatch, e.g. the manual
       #     Deploy quality gate) -> full-history scan (never a tip-only scan;
       #     the .omc/ harness allowlist in .gitleaks.toml keeps it clean)
-      # Scanner config + ignore list are taken from the base ref and passed
-      # explicitly (--config / --gitleaks-ignore-path), so scanned code
-      # cannot weaken its own scan with a crafted .gitleaks.toml or
-      # .gitleaksignore (both bypasses verified locally). First-import
-      # exception: if the base predates .gitleaks.toml, a trusted inline
-      # config/ignore (below) is used; remove it once this PR has merged
-      # and base always carries the file. With no base ref
-      # (workflow_call/dispatch on trusted refs) the checked-out files apply.
+      # Scanner config + ignore list are taken from the base ref (or, with
+      # no event base, from origin/main) and passed explicitly
+      # (--config / --gitleaks-ignore-path), so scanned code cannot weaken
+      # its own scan with a crafted .gitleaks.toml or .gitleaksignore (both
+      # bypasses verified locally). The no-base branch never auto-loads
+      # config from the checkout. First-import exception: if the trusted
+      # ref predates .gitleaks.toml, a trusted inline config/ignore (below)
+      # is used; remove it once this PR has merged and the base always
+      # carries the file. The .omc/ allowlist is commit-scoped to the legacy
+      # harness commit, so new .omc/ commits are scanned normally.
       - name: Install Gitleaks 8.24.3
         run: |
           set -euo pipefail
@@ -223,6 +225,9 @@ jobs:
 
           [allowlist]
           description = "Inline first-import trusted config (mirrors checked-in .gitleaks.toml)"
+          commits = [
+              "ad1c03549770553085f5208647c79d11fa463e90",
+          ]
           paths = [
               '''^\.omc/''',
           ]
@@ -246,8 +251,42 @@ jobs:
               --report-format=sarif --report-path="$RUNNER_TEMP/results.sarif" \
               --log-opts="--no-merges $range"
           else
+            # No trustworthy event base (workflow_call/dispatch): pin config
+            # to origin/main so the checkout cannot weaken its own scan.
             echo "Scanning full history (no trustworthy event base)"
+            if git show "origin/main:.gitleaks.toml" > "$RUNNER_TEMP/.gitleaks.toml" 2>/dev/null; then
+              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml")
+              if git show "origin/main:.gitleaksignore" > "$RUNNER_TEMP/.gitleaksignore" 2>/dev/null; then
+                config_args+=(--gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
+              else
+                : > "$RUNNER_TEMP/.gitleaksignore"
+                config_args+=(--gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
+              fi
+            else
+              echo "::warning::origin/main has no .gitleaks.toml (first-import); using trusted inline config."
+              cat > "$RUNNER_TEMP/.gitleaks.toml" <<'TRUSTED_TOML2'
+          [extend]
+          useDefault = true
+
+          [allowlist]
+          description = "Inline first-import trusted config (mirrors checked-in .gitleaks.toml)"
+          commits = [
+              "ad1c03549770553085f5208647c79d11fa463e90",
+          ]
+          paths = [
+              '''^\.omc/''',
+          ]
+          TRUSTED_TOML2
+              cat > "$RUNNER_TEMP/.gitleaksignore" <<'TRUSTED_IGNORE2'
+          63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20
+          63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62
+          ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20
+          ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62
+          TRUSTED_IGNORE2
+              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
+            fi
             gitleaks detect --no-banner --no-color --redact=100 --exit-code=2 \
+              "${config_args[@]}" \
               --report-format=sarif --report-path="$RUNNER_TEMP/results.sarif" \
               --log-opts="--no-merges"
           fi
