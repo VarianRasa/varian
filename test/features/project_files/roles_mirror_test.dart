@@ -81,7 +81,7 @@ void main() {
       final store = MemoryProjectFileStore({path: jsonEncode(rolesDoc())});
       final service = RolesMirrorService(
         store: store,
-        policyClient: const StubProjectPolicyClient(),
+        policyClient: VerifiedStubPolicyClient(),
       );
       final comparison = await service.compare(path);
       expect(comparison.status, RolesMirrorStatus.inSync);
@@ -95,12 +95,24 @@ void main() {
       });
       final service = RolesMirrorService(
         store: store,
-        policyClient: const StubProjectPolicyClient(),
+        policyClient: VerifiedStubPolicyClient(),
       );
       final comparison = await service.compare(path);
       expect(comparison.status, RolesMirrorStatus.drifted);
       expect(comparison.detail, contains('viewer'));
       expect(comparison.detail, contains('edit'));
+    });
+
+    test('unverified stub projection is NEVER inSync (item 25)', () async {
+      final store = MemoryProjectFileStore({path: jsonEncode(rolesDoc())});
+      final service = RolesMirrorService(
+        store: store,
+        policyClient: const StubProjectPolicyClient(),
+      );
+      final comparison = await service.compare(path);
+      expect(comparison.status, isNot(RolesMirrorStatus.inSync));
+      expect(comparison.exitCode, unverifiedProjectionExitCode);
+      expect(comparison.detail, contains('notDeployed'));
     });
 
     test('apply-policy always stops at named notAuthorized stub', () async {
@@ -118,15 +130,53 @@ void main() {
 
   group('StubProjectPolicyClient', () {
     test(
-      'projection reads back default grants; apply refuses by name',
+      'projection is attested notDeployed; apply refuses by name (item 25)',
       () async {
         const client = StubProjectPolicyClient();
-        final projection = await client.fetchServerGrants('proj-1');
-        expect(projection[WorkspaceRole.guest], {FeatureKey.open});
-        final apply = await client.applyGrants('proj-1', projection);
+        final fetched = await client.fetchServerGrants('proj-1');
+        expect(fetched.grants[WorkspaceRole.guest], {FeatureKey.open});
+        expect(fetched.attestation.isVerified, isFalse);
+        expect(
+          fetched.attestation.verification,
+          ProjectPolicyVerification.notDeployed,
+        );
+        final apply = await client.applyGrants('proj-1', fetched.grants);
         expect(apply.status, ProjectPolicyApplyStatus.notAuthorized);
         expect(apply.reason, contains('notAuthorized'));
       },
     );
   });
+}
+
+/// A verified test double standing in for the future deployed RPC:
+/// attests verified grants so compare()/applyPolicy() behavior against
+/// a real projection can be proven (item 25/26).
+class VerifiedStubPolicyClient implements ProjectPolicyClient {
+  int applyCalls = 0;
+
+  @override
+  Future<
+    ({
+      Map<WorkspaceRole, Set<String>> grants,
+      ServerGrantsAttestation attestation,
+    })
+  >
+  fetchServerGrants(String projectId) async => (
+    grants: defaultRoleFeatureGrants(),
+    attestation: const ServerGrantsAttestation(
+      ProjectPolicyVerification.verified,
+    ),
+  );
+
+  @override
+  Future<ProjectPolicyApplyOutcome> applyGrants(
+    String projectId,
+    Map<WorkspaceRole, Set<String>> grants,
+  ) async {
+    applyCalls++;
+    return const ProjectPolicyApplyOutcome(
+      status: ProjectPolicyApplyStatus.applied,
+      reason: 'applied',
+    );
+  }
 }

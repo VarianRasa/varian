@@ -22,11 +22,44 @@ class ProjectPolicyApplyOutcome {
   const ProjectPolicyApplyOutcome({required this.status, required this.reason});
 }
 
+/// Whether a [ProjectPolicyClient.fetchServerGrants] result is a
+/// *verified* server projection, as opposed to an unverified stub
+/// default (item 25). The stub marks itself
+/// [ProjectPolicyVerification.notDeployed]; [RolesMirrorService] maps
+/// that to a named failure — never a silent `inSync`.
+enum ProjectPolicyVerification {
+  /// Grants came from the reviewed server projection.
+  verified,
+
+  /// No reviewed RPC is deployed yet; grants are seed defaults only.
+  notDeployed,
+}
+
+/// Attestation attached to a server-grants fetch (item 25): the mirror
+/// service must refuse to call an unverified projection "in sync".
+class ServerGrantsAttestation {
+  final ProjectPolicyVerification verification;
+
+  const ServerGrantsAttestation(this.verification);
+
+  bool get isVerified => verification == ProjectPolicyVerification.verified;
+}
+
 /// Server policy boundary behind an injectable client (repo pattern):
 /// reads project the current server grants; writes go through the
 /// future RPC only. No service-role key ever lives in this client.
 abstract interface class ProjectPolicyClient {
-  Future<Map<WorkspaceRole, Set<String>>> fetchServerGrants(String projectId);
+  /// Fetches the server grants projection for [projectId] together with
+  /// its attestation (item 25). Implementations that cannot prove the
+  /// projection (the not-yet-deployed stub) MUST attest
+  /// [ProjectPolicyVerification.notDeployed].
+  Future<
+    ({
+      Map<WorkspaceRole, Set<String>> grants,
+      ServerGrantsAttestation attestation,
+    })
+  >
+  fetchServerGrants(String projectId);
 
   Future<ProjectPolicyApplyOutcome> applyGrants(
     String projectId,
@@ -34,18 +67,28 @@ abstract interface class ProjectPolicyClient {
   );
 }
 
-/// Named enforcing stub used until task 10 lands: read projection is
-/// the seeded default grants (the same values the gated migration
-/// seeds from today's hardcoded `can_*` lists); apply is refused with
-/// `notAuthorized:RpcNotDeployed` — a named stop, never a client-side
-/// bypass and never a silent write.
+/// Named enforcing stub used until task 10 lands: the read projection
+/// is the seeded default grants (the same values the gated migration
+/// seeds from today's hardcoded `can_*` lists) *attested as
+/// not-deployed* (item 25) — compare() can never report `inSync` from
+/// it; apply is refused with `notAuthorized:RpcNotDeployed` — a named
+/// stop, never a client-side bypass and never a silent write.
 final class StubProjectPolicyClient implements ProjectPolicyClient {
   const StubProjectPolicyClient();
 
   @override
-  Future<Map<WorkspaceRole, Set<String>>> fetchServerGrants(
-    String projectId,
-  ) async => defaultRoleFeatureGrants();
+  Future<
+    ({
+      Map<WorkspaceRole, Set<String>> grants,
+      ServerGrantsAttestation attestation,
+    })
+  >
+  fetchServerGrants(String projectId) async => (
+    grants: defaultRoleFeatureGrants(),
+    attestation: const ServerGrantsAttestation(
+      ProjectPolicyVerification.notDeployed,
+    ),
+  );
 
   @override
   Future<ProjectPolicyApplyOutcome> applyGrants(
