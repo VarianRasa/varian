@@ -121,6 +121,7 @@ void main() {
         'motion',
         'dev',
         'decks',
+        'stacki',
       ]) {
         expect(
           find.byKey(ValueKey('workspace-studio-tab-$tabId')),
