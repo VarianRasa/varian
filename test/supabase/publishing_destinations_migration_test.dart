@@ -132,15 +132,28 @@ void main() {
   );
 
   test('share-link side effects are gated to the production destination', () {
-    expect(migration, contains("v_destination_id = 'production'"));
+    // The gate is NESTED (Fase 5 queue item 5 fix): one outer
+    // `if v_destination_id = 'production'` wraps both the private-link
+    // revocation and the unconditional is_shared update, so a
+    // production+private publish clears is_shared too while
+    // non-production destinations never touch projects/share_links.
+    // (The flat `... and p_access = 'private'` / `elsif` shape this test
+    // originally expected predates that fix and no longer matches the
+    // reviewed migration.)
+    expect(migration, contains("if v_destination_id = 'production' then"));
+    final gate = migration.indexOf("if v_destination_id = 'production' then");
+    final revoke = migration.indexOf("if p_access = 'private' then", gate);
+    final isShared = migration.indexOf("set is_shared = p_access <> 'private'", gate);
+    expect(gate, greaterThanOrEqualTo(0));
+    expect(revoke, greaterThan(gate));
+    expect(isShared, greaterThan(revoke));
+    expect(migration, contains("set is_shared ="));
+    // The outer production gate must close before the RPC returns the
+    // destination result — non-production skips every side effect.
     expect(
       migration,
-      contains(
-        'if v_destination_id = \'production\' and p_access = \'private\'',
-      ),
+      contains("'destination_id', v_destination_id"),
     );
-    expect(migration, contains('elsif v_destination_id = \'production\' then'));
-    expect(migration, contains("set is_shared ="));
   });
 
   test('function privileges target the exact new signature only', () {
