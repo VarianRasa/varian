@@ -64,6 +64,18 @@
     }
   }
 
+  function hideBootSnapshot() {
+    // Stacki Fase 5 Jalur C: the generic static boot snapshot (see
+    // web/index.html) is removed on the first Flutter frame, reusing
+    // the hidePublicShell pattern above. Nothing is kept in the DOM:
+    // after hiding, the element is dropped entirely.
+    var snapshot = document.getElementById('varian-boot-snapshot');
+    if (!snapshot) return;
+    snapshot.setAttribute('aria-hidden', 'true');
+    snapshot.style.display = 'none';
+    if (snapshot.parentNode) snapshot.parentNode.removeChild(snapshot);
+  }
+
   function setHostRelativeSeoUrls() {
     // The same build serves two surfaces (canvas on the apex, landing on
     // the plus host), so canonical/og:url must be host-relative. Set them
@@ -99,6 +111,7 @@
     window.__varianBootStarted = true;
     setHostRelativeSeoUrls();
     window.addEventListener('flutter-first-frame', hidePublicShell, { once: true });
+    window.addEventListener('flutter-first-frame', hideBootSnapshot, { once: true });
     appendScript('assets/assets/mermaid/mermaid.min.js');
     appendScript(
       'https://cdn.jsdelivr.net/gh/Knightro63/flutter_angle/assets/gles_bindings.js',
