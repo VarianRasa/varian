@@ -23,36 +23,193 @@ abstract final class SettingsMutationRedaction {
   /// raw value.
   static const String placeholder = '[redacted]';
 
-  /// Path segments (lower-cased, dot-separated) that always redact. A path
-  /// is sensitive when any of its segments contains one of these tokens, so
-  /// `apiToken`, `auth.password`, and `credentials.secretKey` all redact
-  /// without the caller enumerating every JSON key.
+  /// Path segments (normalized below) that always redact. A path is
+  /// sensitive when any segment, after normalization, contains one of these
+  /// tokens, so `apiToken`, `auth.password`, `credentials.secretKey`,
+  /// `api.key`, `x-api-key`, and `accessToken` all redact without the
+  /// caller enumerating every JSON key.
   static const List<String> sensitiveTokens = [
     'secret',
     'password',
     'passwd',
+    'pwd',
+    'passphrase',
     'token',
     'credential',
     'apikey',
-    'api_key',
     'privatekey',
-    'private_key',
     'accesskey',
     'sessionkey',
     'authkey',
     'bearer',
+    'authorization',
+    'cookie',
+    'session',
+    'jwt',
   ];
 
   /// Whether a dot-joined JSON [path] must be redacted per [sensitiveTokens].
+  ///
+  /// A key that itself contains a dot (`api.key`) is indistinguishable from
+  /// a nested path in the dot-joined form, so segment matching alone would
+  /// miss it: the whole-path normalized form is checked too, which joins
+  /// `api` + `key` into the `apikey` token.
   static bool isSensitivePath(String path) {
-    final lowered = path.toLowerCase();
-    return sensitiveTokens.any(lowered.contains);
+    if (_pathSegments(path).any((segment) => _isSensitiveSegment(segment))) {
+      return true;
+    }
+    final joined = _normalizedSegment(path);
+    return sensitiveTokens.any(joined.contains);
   }
 
   /// A path is redacted when the caller listed it explicitly in
-  /// `redactedPaths` or when [isSensitivePath] matches it.
-  static bool shouldRedact(String path, Set<String> explicitPaths) =>
-      explicitPaths.contains(path) || isSensitivePath(path);
+  /// `redactedPaths` (matched per-segment, case-insensitively, or as a
+  /// suffix path) or when [isSensitivePath] matches it. Matching is
+  /// segment-wise so `Profile.ENDPOINT` redacts `profile.endpoint`, and a
+  /// bare-segment explicit path redacts that key at any depth.
+  static bool shouldRedact(String path, Set<String> explicitPaths) {
+    if (isSensitivePath(path)) return true;
+    final segments = _pathSegments(path);
+    for (final explicit in explicitPaths) {
+      final explicitSegments = _pathSegments(explicit);
+      if (explicitSegments.isEmpty) continue;
+      if (_isPathSuffix(segments, explicitSegments)) return true;
+      if (explicitSegments.length == 1 &&
+          segments.contains(explicitSegments.single)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether an entry's own values carry a sensitive key anywhere inside
+  /// them. List values have no key of their own, and a map-to-scalar
+  /// replacement hides the map's keys from the entry path, so path checks
+  /// alone leak those values; this recursive scan over both sides closes
+  /// that bypass. Explicit `redactedPaths` also apply to descendant paths.
+  static bool containsSensitiveValue(
+    MutationDiffEntry entry,
+    Set<String> explicitPaths,
+  ) {
+    if (entry.before is Map || entry.before is List) {
+      if (_containsSensitiveKey(entry.before, entry.path, explicitPaths)) {
+        return true;
+      }
+    }
+    if (entry.after is Map || entry.after is List) {
+      if (_containsSensitiveKey(entry.after, entry.path, explicitPaths)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _containsSensitiveKey(
+    Object? value,
+    String path,
+    Set<String> explicitPaths,
+  ) {
+    if (value is Map) {
+      for (final mapEntry in value.entries) {
+        final key = mapEntry.key.toString();
+        final childPath = path.isEmpty ? key : '$path.$key';
+        if (_isSensitiveSegment(key) ||
+            shouldRedact(childPath, explicitPaths) ||
+            _valueLooksSensitive(mapEntry.value)) {
+          return true;
+        }
+        if (_containsSensitiveKey(mapEntry.value, childPath, explicitPaths)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (value is List) {
+      for (final item in value) {
+        if (_valueLooksSensitive(item) ||
+            _containsSensitiveKey(item, path, explicitPaths)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// A bare string item carries no key, so the only signal left is the
+  /// value itself: when it reads like a credential (`x-api-key-123`, a
+  /// bearer token, a JWT), the whole entry redacts. Display names and
+  /// ordinary strings do not match these shapes.
+  static bool _valueLooksSensitive(Object? value) {
+    if (value is! String) return false;
+    final normalized = _normalizedSegment(value);
+    return _isSensitiveSegment(value) ||
+        normalized.contains('apikey') ||
+        normalized.contains('bearertoken') ||
+        _looksLikeJwt(value);
+  }
+
+  static bool _looksLikeJwt(String value) {
+    final trimmed = value.trim();
+    if (!trimmed.startsWith('eyJ')) return false;
+    final parts = trimmed.split('.');
+    if (parts.length != 3) return false;
+    final segmentPattern = RegExp(r'^[A-Za-z0-9_-]+$');
+    return parts.every(segmentPattern.hasMatch);
+  }
+
+  static List<String> _pathSegments(String path) {
+    return [
+      for (final segment in path.split('.'))
+        if (segment.trim().isNotEmpty) segment.toLowerCase(),
+    ];
+  }
+
+  static bool _isPathSuffix(List<String> segments, List<String> suffix) {
+    if (suffix.isEmpty || suffix.length > segments.length) return false;
+    final offset = segments.length - suffix.length;
+    for (var index = 0; index < suffix.length; index++) {
+      if (segments[offset + index] != suffix[index]) return false;
+    }
+    return true;
+  }
+
+  static bool _isSensitiveSegment(String segment) {
+    final normalized = _normalizedSegment(segment);
+    if (normalized.isEmpty) return false;
+    for (final token in sensitiveTokens) {
+      if (normalized == token || normalized.contains(token)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Lowercases [segment], splits camelCase humps, and strips `-`/`_`/`.`
+  /// so `apiKey`, `x-api-key`, `api.key`, and `API_KEY` all normalize to a
+  /// comparable form (`apikey`).
+  static String _normalizedSegment(String segment) {
+    final buffer = StringBuffer();
+    final codes = segment.codeUnits;
+    for (var index = 0; index < codes.length; index++) {
+      final code = codes[index];
+      final isSeparator = code == 0x2D || code == 0x5F || code == 0x2E;
+      if (isSeparator) continue;
+      final isUppercase = code >= 0x41 && code <= 0x5A;
+      if (isUppercase && index > 0) {
+        final previous = codes[index - 1];
+        final previousIsLowerOrDigit =
+            (previous >= 0x61 && previous <= 0x7A) ||
+            (previous >= 0x30 && previous <= 0x39);
+        final previousIsSeparator =
+            previous == 0x2D || previous == 0x5F || previous == 0x2E;
+        if (previousIsLowerOrDigit && !previousIsSeparator) {
+          buffer.writeCharCode(0x5F);
+        }
+      }
+      buffer.writeCharCode(isUppercase ? code + 32 : code);
+    }
+    return buffer.toString().replaceAll('_', '');
+  }
 }
 
 /// Typed before/after binding of one settings subject inside a plan.
@@ -140,9 +297,21 @@ abstract final class SettingsMutationPlanner {
       );
     }
 
-    final afterValue = after(current.value);
-    final beforeJson = _asJsonMap(codec.encode(current.value));
-    final afterJson = _asJsonMap(codec.encode(afterValue));
+    final T afterValue;
+    final Map<String, dynamic>? beforeJson;
+    final Map<String, dynamic>? afterJson;
+    try {
+      afterValue = after(current.value);
+      beforeJson = _asJsonMap(codec.encode(current.value));
+      afterJson = _asJsonMap(codec.encode(afterValue));
+    } on Object {
+      return MutationPlanRejected<SettingsMutationBinding<T>>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail:
+            'Settings value cannot form a reviewable JSON diff '
+            '(the change callback or codec threw).',
+      );
+    }
     if (beforeJson == null ||
         afterJson == null ||
         !_isEncodableFiniteJson(beforeJson) ||
@@ -163,7 +332,11 @@ abstract final class SettingsMutationPlanner {
     }
     final entries = [
       for (final entry in rawEntries)
-        SettingsMutationRedaction.shouldRedact(entry.path, redactedPaths)
+        SettingsMutationRedaction.shouldRedact(entry.path, redactedPaths) ||
+                SettingsMutationRedaction.containsSensitiveValue(
+                  entry,
+                  redactedPaths,
+                )
             ? entry.copyWith(
                 before: SettingsMutationRedaction.placeholder,
                 after: SettingsMutationRedaction.placeholder,
@@ -266,13 +439,34 @@ class SettingsMutationApplier {
       );
     }
     final binding = plan.bindings.single;
+    if (binding.subjectId.trim().isEmpty || binding.setting.trim().isEmpty) {
+      return _rejected<T>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail: 'binding subject and setting must not be empty',
+      );
+    }
     if (binding.beforeRevision != basis.revision) {
       return _rejected<T>(
         MutationPlanRejectionReason.invalidPlanInput,
         detail: 'basis revision does not match binding revision',
       );
     }
-    if (!_listEquals(plan.subjectIds, [binding.keyFor(repository)])) {
+    if (plan.entries.isEmpty) {
+      return _rejected<T>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail: 'settings plan must carry at least one entry',
+      );
+    }
+    final String bindingKey;
+    try {
+      bindingKey = binding.keyFor(repository);
+    } on ArgumentError {
+      return _rejected<T>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail: 'binding subject and setting must not be empty',
+      );
+    }
+    if (!_listEquals(plan.subjectIds, [bindingKey])) {
       return _rejected<T>(
         MutationPlanRejectionReason.invalidPlanInput,
         detail: 'subjectIds do not match the binding key',
@@ -280,6 +474,7 @@ class SettingsMutationApplier {
     }
     final expectedEntries = _expectedEntries(binding, codec);
     if (expectedEntries == null ||
+        expectedEntries.isEmpty ||
         !_listEquals(plan.entries, expectedEntries)) {
       return _rejected<T>(
         MutationPlanRejectionReason.invalidPlanInput,
@@ -310,7 +505,7 @@ class SettingsMutationApplier {
     } on Object catch (error) {
       return _rejected<T>(
         MutationPlanRejectionReason.applyFailed,
-        detail: '$error',
+        detail: '${error.runtimeType}',
       );
     }
   }
@@ -339,8 +534,29 @@ class SettingsMutationApplier {
       );
     }
     final binding = plan.bindings.single;
+    if (binding.subjectId.trim().isEmpty || binding.setting.trim().isEmpty) {
+      return _rejected<T>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail: 'binding subject and setting must not be empty',
+      );
+    }
+    if (plan.entries.isEmpty) {
+      return _rejected<T>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail: 'settings plan must carry at least one entry',
+      );
+    }
+    final String bindingKey;
+    try {
+      bindingKey = binding.keyFor(repository);
+    } on ArgumentError {
+      return _rejected<T>(
+        MutationPlanRejectionReason.invalidPlanInput,
+        detail: 'binding subject and setting must not be empty',
+      );
+    }
     if (binding.beforeRevision != basis.revision ||
-        !_listEquals(plan.subjectIds, [binding.keyFor(repository)])) {
+        !_listEquals(plan.subjectIds, [bindingKey])) {
       return _rejected<T>(
         MutationPlanRejectionReason.invalidPlanInput,
         detail: 'plan binding does not match its basis guard',
@@ -378,7 +594,7 @@ class SettingsMutationApplier {
     } on Object catch (error) {
       return _rejected<T>(
         MutationPlanRejectionReason.applyFailed,
-        detail: '$error',
+        detail: '${error.runtimeType}',
       );
     }
   }
@@ -414,9 +630,13 @@ class SettingsMutationApplier {
       final redacted = [
         for (final entry in derived)
           SettingsMutationRedaction.shouldRedact(
-                entry.path,
-                binding.redactedPaths,
-              )
+                    entry.path,
+                    binding.redactedPaths,
+                  ) ||
+                  SettingsMutationRedaction.containsSensitiveValue(
+                    entry,
+                    binding.redactedPaths,
+                  )
               ? entry.copyWith(
                   before: SettingsMutationRedaction.placeholder,
                   after: SettingsMutationRedaction.placeholder,

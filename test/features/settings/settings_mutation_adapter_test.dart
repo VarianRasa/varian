@@ -26,7 +26,9 @@ class _FailingSharedPreferencesStore extends SharedPreferencesStorePlatform {
 
   _FailingSharedPreferencesStore(this._inner);
 
-  static const String failureMessage = 'persist failed';
+  static const String failureMessage =
+      'persist failed token=new-token-value '
+      'key=settings:device:device-a:accessibility';
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
@@ -256,6 +258,61 @@ void main() {
       expect(result.reason, MutationPlanRejectionReason.invalidPlanInput);
       expect(result.planOrNull, isNull);
     });
+
+    test('callback after yang melempar ditolak invalidPlanInput', () async {
+      final repository = await _repository();
+      await _seedAccessibility(repository);
+
+      MutationPlanResult<SettingsMutationBinding<AccessibilitySettings>> result;
+      try {
+        result = await SettingsMutationPlanner.buildPlan<AccessibilitySettings>(
+          repository: repository,
+          scope: SettingsScope.device,
+          subjectId: 'device-a',
+          setting: 'accessibility',
+          fallback: const AccessibilitySettings(),
+          codec: _accessibilityCodec,
+          after: (_) => throw StateError('after gagal rahasia'),
+        );
+      } on Object catch (error) {
+        fail('buildPlan melempar ${error.runtimeType} alih-alih rejection');
+      }
+
+      expect(result.reason, MutationPlanRejectionReason.invalidPlanInput);
+      expect(result.planOrNull, isNull);
+      final stored = await _readAccessibility(repository);
+      expect(stored.revision, 1);
+    });
+
+    test('codec encode yang melempar ditolak invalidPlanInput', () async {
+      final repository = await _repository();
+      await _seedAccessibility(repository);
+
+      final throwingCodec = JsonSettingsCodec<AccessibilitySettings>(
+        encode: (_) => throw const FormatException('encode rahasia'),
+        decode: (raw) => AccessibilitySettings.fromJson(raw),
+      );
+
+      MutationPlanResult<SettingsMutationBinding<AccessibilitySettings>> result;
+      try {
+        result = await SettingsMutationPlanner.buildPlan<AccessibilitySettings>(
+          repository: repository,
+          scope: SettingsScope.device,
+          subjectId: 'device-a',
+          setting: 'accessibility',
+          fallback: const AccessibilitySettings(),
+          codec: throwingCodec,
+          after: (current) => current.copyWith(largerText: true),
+        );
+      } on Object catch (error) {
+        fail('buildPlan melempar ${error.runtimeType} alih-alih rejection');
+      }
+
+      expect(result.reason, MutationPlanRejectionReason.invalidPlanInput);
+      expect(result.planOrNull, isNull);
+      final stored = await _readAccessibility(repository);
+      expect(stored.revision, 1);
+    });
   });
 
   group('SettingsMutationApplier.apply', () {
@@ -401,6 +458,113 @@ void main() {
       expect(stored.revision, 1);
     });
 
+    test('plan entries kosong ditolak tanpa menulis', () async {
+      final repository = await _repository();
+      await _seedAccessibility(repository);
+      final plan = (await _buildAccessibilityPlan(
+        repository,
+        after: (current) => current.copyWith(largerText: true),
+      )).plan;
+      final forged = _tamperedPlan(plan, entries: const []);
+      final applier = SettingsMutationApplier(repository: repository);
+
+      MutationApplyResult<
+        SettingsMutationBinding<AccessibilitySettings>,
+        SettingsEnvelope<AccessibilitySettings>
+      >
+      result;
+      try {
+        result = await applier.apply(forged, codec: _accessibilityCodec);
+      } on Object catch (error) {
+        fail('apply melempar ${error.runtimeType} alih-alih rejection');
+      }
+
+      expect(result.reason, MutationPlanRejectionReason.invalidPlanInput);
+      expect(result.command, isNull);
+      final stored = await _readAccessibility(repository);
+      expect(stored.revision, 1);
+      expect(stored.value.largerText, false);
+    });
+
+    test(
+      'binding subjectId kosong ditolak invalidPlanInput tanpa throw',
+      () async {
+        final repository = await _repository();
+        await _seedAccessibility(repository);
+        final plan = (await _buildAccessibilityPlan(
+          repository,
+          after: (current) => current.copyWith(largerText: true),
+        )).plan;
+        final original = plan.bindings.single;
+        final forgedBinding = SettingsMutationBinding<AccessibilitySettings>(
+          scope: original.scope,
+          subjectId: '   ',
+          setting: original.setting,
+          beforeValue: original.beforeValue,
+          afterValue: original.afterValue,
+          beforeRevision: original.beforeRevision,
+        );
+        final forged = _tamperedPlan(plan, bindings: [forgedBinding]);
+        final applier = SettingsMutationApplier(repository: repository);
+
+        MutationApplyResult<
+          SettingsMutationBinding<AccessibilitySettings>,
+          SettingsEnvelope<AccessibilitySettings>
+        >
+        result;
+        try {
+          result = await applier.apply(forged, codec: _accessibilityCodec);
+        } on Object catch (error) {
+          fail('apply melempar ${error.runtimeType} alih-alih rejection');
+        }
+
+        expect(result.reason, MutationPlanRejectionReason.invalidPlanInput);
+        expect(result.command, isNull);
+        final stored = await _readAccessibility(repository);
+        expect(stored.revision, 1);
+        expect(stored.value.largerText, false);
+      },
+    );
+
+    test(
+      'binding setting kosong ditolak invalidPlanInput tanpa throw',
+      () async {
+        final repository = await _repository();
+        await _seedAccessibility(repository);
+        final plan = (await _buildAccessibilityPlan(
+          repository,
+          after: (current) => current.copyWith(largerText: true),
+        )).plan;
+        final original = plan.bindings.single;
+        final forgedBinding = SettingsMutationBinding<AccessibilitySettings>(
+          scope: original.scope,
+          subjectId: original.subjectId,
+          setting: '   ',
+          beforeValue: original.beforeValue,
+          afterValue: original.afterValue,
+          beforeRevision: original.beforeRevision,
+        );
+        final forged = _tamperedPlan(plan, bindings: [forgedBinding]);
+        final applier = SettingsMutationApplier(repository: repository);
+
+        MutationApplyResult<
+          SettingsMutationBinding<AccessibilitySettings>,
+          SettingsEnvelope<AccessibilitySettings>
+        >
+        result;
+        try {
+          result = await applier.apply(forged, codec: _accessibilityCodec);
+        } on Object catch (error) {
+          fail('apply melempar ${error.runtimeType} alih-alih rejection');
+        }
+
+        expect(result.reason, MutationPlanRejectionReason.invalidPlanInput);
+        expect(result.command, isNull);
+        final stored = await _readAccessibility(repository);
+        expect(stored.revision, 1);
+      },
+    );
+
     test('bindings ganda ditolak tanpa menulis', () async {
       final repository = await _repository();
       await _seedAccessibility(repository);
@@ -516,15 +680,16 @@ void main() {
           >(),
         );
         expect(result.reason, MutationPlanRejectionReason.applyFailed);
-        expect(
-          (result
-                  as MutationApplyRejected<
-                    SettingsMutationBinding<AccessibilitySettings>,
-                    SettingsEnvelope<AccessibilitySettings>
-                  >)
-              .detail,
-          contains(_FailingSharedPreferencesStore.failureMessage),
-        );
+        final detail =
+            (result
+                    as MutationApplyRejected<
+                      SettingsMutationBinding<AccessibilitySettings>,
+                      SettingsEnvelope<AccessibilitySettings>
+                    >)
+                .detail;
+        expect(detail, isNot(contains('new-token-value')));
+        expect(detail, isNot(contains('settings:device:device-a')));
+        expect(detail, contains('Exception'));
         final stored = await _readAccessibility(repository);
         expect(stored.revision, 1);
         expect(stored.value.largerText, false);
@@ -641,6 +806,267 @@ void main() {
       );
       expect(stored.value['endpoint'], 'https://new.example');
     });
+
+    Future<SettingsEnvelope<Map<String, dynamic>>> seedPrefs(
+      SettingsRepository repository,
+      Map<String, dynamic> value,
+    ) {
+      return repository.update<Map<String, dynamic>>(
+        scope: SettingsScope.device,
+        subjectId: 'device-a',
+        setting: 'prefs',
+        fallback: value,
+        codec: _mapCodec,
+        change: (current) => value,
+      );
+    }
+
+    Future<MutationPlanResult<SettingsMutationBinding<Map<String, dynamic>>>>
+    buildPrefs(
+      SettingsRepository repository,
+      Map<String, dynamic> after, {
+      Set<String> redactedPaths = const {},
+    }) {
+      return SettingsMutationPlanner.buildPlan<Map<String, dynamic>>(
+        repository: repository,
+        scope: SettingsScope.device,
+        subjectId: 'device-a',
+        setting: 'prefs',
+        fallback: const {},
+        codec: _mapCodec,
+        redactedPaths: redactedPaths,
+        after: (_) => after,
+      );
+    }
+
+    Map<String, MutationDiffEntry> byPath(
+      MutationPlanResult<SettingsMutationBinding<Map<String, dynamic>>> result,
+    ) {
+      return {for (final entry in result.plan.entries) entry.path: entry};
+    }
+
+    test('rahasia dalam list nested teredaksi oleh nilai', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'displayName': 'Ada',
+        'aliases': ['x-api-key-123'],
+      });
+
+      final result = await buildPrefs(repository, {
+        'displayName': 'Grace',
+        'aliases': ['x-api-key-456'],
+      });
+
+      final entries = byPath(result);
+      expect(entries['displayName']!.before, 'Ada');
+      expect(entries['displayName']!.after, 'Grace');
+      expect(entries['aliases']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['aliases']!.after, SettingsMutationRedaction.placeholder);
+      expect(result.plan.entries.toString(), isNot(contains('x-api-key-123')));
+      expect(result.plan.entries.toString(), isNot(contains('x-api-key-456')));
+    });
+
+    test('replacement map ke scalar dengan rahasia di map teredaksi', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'displayName': 'Ada',
+        'profile': {'apiKey': 'old-secret-value', 'theme': 'light'},
+      });
+
+      final result = await buildPrefs(repository, {
+        'displayName': 'Grace',
+        'profile': 'redacted-profile',
+      });
+
+      final entries = byPath(result);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(entries['profile']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['profile']!.after, SettingsMutationRedaction.placeholder);
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('old-secret-value')),
+      );
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('redacted-profile')),
+      );
+    });
+
+    test('varian key api.key teredaksi', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'api.key': 'old-dot-secret',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'api.key': 'new-dot-secret',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['api.key']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['api.key']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(result.plan.entries.toString(), isNot(contains('old-dot-secret')));
+      expect(result.plan.entries.toString(), isNot(contains('new-dot-secret')));
+    });
+
+    test('varian key x-api-key teredaksi', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'x-api-key': 'old-x-secret',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'x-api-key': 'new-x-secret',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(
+        entries['x-api-key']!.before,
+        SettingsMutationRedaction.placeholder,
+      );
+      expect(
+        entries['x-api-key']!.after,
+        SettingsMutationRedaction.placeholder,
+      );
+      expect(entries['displayName']!.after, 'Grace');
+      expect(result.plan.entries.toString(), isNot(contains('old-x-secret')));
+      expect(result.plan.entries.toString(), isNot(contains('new-x-secret')));
+    });
+
+    test('camelCase accessToken teredaksi dan displayName tidak', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'accessToken': 'old-access-token',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'accessToken': 'new-access-token',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(
+        entries['accessToken']!.before,
+        SettingsMutationRedaction.placeholder,
+      );
+      expect(
+        entries['accessToken']!.after,
+        SettingsMutationRedaction.placeholder,
+      );
+      expect(entries['displayName']!.before, 'Ada');
+      expect(entries['displayName']!.after, 'Grace');
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('old-access-token')),
+      );
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('new-access-token')),
+      );
+    });
+
+    test(
+      'token pwd, passphrase, authorization, cookie, session, jwt teredaksi',
+      () async {
+        final repository = await _repository();
+        await seedPrefs(repository, {
+          'pwd': 'old-pwd',
+          'passphrase': 'old-passphrase',
+          'authorization': 'old-authorization',
+          'cookie': 'old-cookie',
+          'session': 'old-session',
+          'jwt': 'old-jwt',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          'pwd': 'new-pwd',
+          'passphrase': 'new-passphrase',
+          'authorization': 'new-authorization',
+          'cookie': 'new-cookie',
+          'session': 'new-session',
+          'jwt': 'new-jwt',
+          'displayName': 'Grace',
+        });
+
+        final entries = byPath(result);
+        for (final path in [
+          'pwd',
+          'passphrase',
+          'authorization',
+          'cookie',
+          'session',
+          'jwt',
+        ]) {
+          expect(
+            entries[path]!.before,
+            SettingsMutationRedaction.placeholder,
+            reason: path,
+          );
+          expect(
+            entries[path]!.after,
+            SettingsMutationRedaction.placeholder,
+            reason: path,
+          );
+        }
+        expect(entries['displayName']!.after, 'Grace');
+        expect(result.plan.entries.toString(), isNot(contains('old-pwd')));
+        expect(
+          result.plan.entries.toString(),
+          isNot(contains('old-passphrase')),
+        );
+        expect(
+          result.plan.entries.toString(),
+          isNot(contains('old-authorization')),
+        );
+        expect(result.plan.entries.toString(), isNot(contains('old-cookie')));
+        expect(result.plan.entries.toString(), isNot(contains('old-session')));
+        expect(result.plan.entries.toString(), isNot(contains('old-jwt')));
+      },
+    );
+
+    test('explicit nested path teredaksi per-segment', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'profile': {'endpoint': 'https://old.example', 'theme': 'light'},
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(
+        repository,
+        {
+          'profile': {'endpoint': 'https://new.example', 'theme': 'dark'},
+          'displayName': 'Grace',
+        },
+        redactedPaths: const {'Profile.ENDPOINT'},
+      );
+
+      final entries = byPath(result);
+      expect(
+        entries['profile.endpoint']!.before,
+        SettingsMutationRedaction.placeholder,
+      );
+      expect(
+        entries['profile.endpoint']!.after,
+        SettingsMutationRedaction.placeholder,
+      );
+      expect(entries['profile.theme']!.after, 'dark');
+      expect(entries['displayName']!.after, 'Grace');
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('https://old.example')),
+      );
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('https://new.example')),
+      );
+    });
   });
 
   group('SettingsMutationApplier.undo (best-effort)', () {
@@ -703,6 +1129,89 @@ void main() {
       expect(stored.value.largerText, true);
       expect(stored.value.highContrast, true);
     });
+
+    test(
+      'applyFailed dari persist tidak membocorkan string error mentah',
+      () async {
+        final repository = await _repository();
+        await _seedAccessibility(repository);
+        final plan = (await _buildAccessibilityPlan(
+          repository,
+          after: (current) => current.copyWith(largerText: true),
+        )).plan;
+
+        final preferences = await SharedPreferences.getInstance();
+        final originalStore = SharedPreferencesStorePlatform.instance;
+        final failingStore = _FailingSharedPreferencesStore(originalStore);
+        SharedPreferencesStorePlatform.instance = failingStore;
+        addTearDown(() async {
+          SharedPreferencesStorePlatform.instance = originalStore;
+          await preferences.reload();
+        });
+
+        final applier = SettingsMutationApplier(repository: repository);
+        final result = await applier.apply(plan, codec: _accessibilityCodec);
+
+        final detail =
+            (result
+                    as MutationApplyRejected<
+                      SettingsMutationBinding<AccessibilitySettings>,
+                      SettingsEnvelope<AccessibilitySettings>
+                    >)
+                .detail;
+        expect(result.reason, MutationPlanRejectionReason.applyFailed);
+        expect(detail, isNot(contains('new-token-value')));
+        expect(detail, isNot(contains('settings:device:device-a')));
+        expect(detail, contains('Exception'));
+        final stored = await _readAccessibility(repository);
+        expect(stored.revision, 1);
+      },
+    );
+
+    test(
+      'undo binding subjectId kosong ditolak invalidPlanInput tanpa throw',
+      () async {
+        final repository = await _repository();
+        await _seedAccessibility(repository);
+        final plan = (await _buildAccessibilityPlan(
+          repository,
+          after: (current) => current.copyWith(largerText: true),
+        )).plan;
+        final applier = SettingsMutationApplier(repository: repository);
+        final applied = await applier.apply(plan, codec: _accessibilityCodec);
+        final original = plan.bindings.single;
+        final forgedBinding = SettingsMutationBinding<AccessibilitySettings>(
+          scope: original.scope,
+          subjectId: '   ',
+          setting: original.setting,
+          beforeValue: original.beforeValue,
+          afterValue: original.afterValue,
+          beforeRevision: original.beforeRevision,
+        );
+        final forged = _tamperedPlan(plan, bindings: [forgedBinding]);
+
+        MutationApplyResult<
+          SettingsMutationBinding<AccessibilitySettings>,
+          SettingsEnvelope<AccessibilitySettings>
+        >
+        result;
+        try {
+          result = await applier.undo(
+            plan: forged,
+            codec: _accessibilityCodec,
+            appliedEnvelope: applied.command!,
+          );
+        } on Object catch (error) {
+          fail('undo melempar ${error.runtimeType} alih-alih rejection');
+        }
+
+        expect(result.reason, MutationPlanRejectionReason.invalidPlanInput);
+        expect(result.command, isNull);
+        final stored = await _readAccessibility(repository);
+        expect(stored.revision, 2);
+        expect(stored.value.largerText, true);
+      },
+    );
 
     test(
       'undo dengan envelope hasil subjek lain ditolak invalidPlanInput',
