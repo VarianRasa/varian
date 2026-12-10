@@ -132,28 +132,103 @@ void main() {
   );
 
   test('share-link side effects are gated to the production destination', () {
-    // The gate is NESTED (Fase 5 queue item 5 fix): one outer
-    // `if v_destination_id = 'production'` wraps both the private-link
-    // revocation and the unconditional is_shared update, so a
-    // production+private publish clears is_shared too while
-    // non-production destinations never touch projects/share_links.
-    // (The flat `... and p_access = 'private'` / `elsif` shape this test
-    // originally expected predates that fix and no longer matches the
-    // reviewed migration.)
-    expect(migration, contains("if v_destination_id = 'production' then"));
-    final gate = migration.indexOf("if v_destination_id = 'production' then");
-    final revoke = migration.indexOf("if p_access = 'private' then", gate);
-    final isShared = migration.indexOf(
-      "set is_shared = p_access <> 'private'",
-      gate,
+    // Containment, not ordering (wave-2 addendum 3): every assertion is
+    // scoped to the publish_canvas_snapshot BODY (CREATE .. following
+    // REVOKE EXECUTE, comments stripped). The gate is NESTED (Fase 5
+    // queue item 5 fix): one outer
+    // `if v_destination_id = 'production'` wraps the inner
+    // private-revoke / else-insert branch AND the unconditional
+    // is_shared update, so production+private clears is_shared too
+    // while non-production never touches projects/share_links. The old
+    // flat/elsif expectation predates that fix.
+    final createIdx = migration.indexOf(
+      'create or replace function public.publish_canvas_snapshot(',
     );
-    expect(gate, greaterThanOrEqualTo(0));
-    expect(revoke, greaterThan(gate));
-    expect(isShared, greaterThan(revoke));
-    expect(migration, contains("set is_shared ="));
-    // The outer production gate must close before the RPC returns the
-    // destination result — non-production skips every side effect.
-    expect(migration, contains("'destination_id', v_destination_id"));
+    expect(createIdx, greaterThanOrEqualTo(0));
+    final revokeExecIdx = migration.indexOf(
+      'revoke execute on function public.publish_canvas_snapshot(',
+      createIdx,
+    );
+    expect(revokeExecIdx, greaterThan(createIdx));
+    final body = migration
+        .substring(createIdx, revokeExecIdx)
+        .replaceAll(RegExp(r'--[^\n]*'), '');
+
+    int countOccurrences(String needle) => needle.allMatches(body).length;
+    int indexOf(String needle, int from) => body.indexOf(needle, from);
+
+    // Exactly one of each side effect in the whole body, each inside
+    // the production gate — no duplicate unconditional side effect
+    // outside the gate can exist.
+    expect(countOccurrences('update public.share_links'), 1);
+    expect(countOccurrences('insert into public.share_links'), 1);
+    expect(countOccurrences('set is_shared ='), 1);
+
+    // Gate structure: outer production-if → inner private-if → matching
+    // inner end-if → is_shared update → outer-gate end-if → return.
+    final gateIdx = indexOf("if v_destination_id = 'production' then", 0);
+    expect(gateIdx, greaterThanOrEqualTo(0));
+    final revokeIdx = indexOf("if p_access = 'private' then", gateIdx);
+    expect(revokeIdx, greaterThan(gateIdx));
+    final revokeUpdateIdx = indexOf('update public.share_links', revokeIdx);
+    expect(revokeUpdateIdx, greaterThan(revokeIdx));
+    final insertIdx = indexOf('insert into public.share_links', revokeIdx);
+    expect(insertIdx, greaterThan(revokeUpdateIdx));
+    // The else branch of the inner if holds the only share-link insert,
+    // with its token_hash / published_snapshot_id columns.
+    final elseIdx = indexOf('else', revokeUpdateIdx);
+    expect(elseIdx, greaterThan(revokeUpdateIdx));
+    expect(elseIdx, lessThan(insertIdx));
+    final insertSlice = body.substring(
+      insertIdx,
+      indexOf('returning id into v_share_link_id', insertIdx),
+    );
+    expect(insertSlice, contains('token_hash'));
+    expect(insertSlice, contains('published_snapshot_id'));
+    // Inner if closes at its end-if; is_shared is AFTER that close but
+    // still INSIDE the outer gate (unconditional within production).
+    final innerEndIfIdx = indexOf('end if;', insertIdx);
+    expect(innerEndIfIdx, greaterThan(insertIdx));
+    final isSharedIdx = indexOf('set is_shared =', innerEndIfIdx);
+    expect(isSharedIdx, greaterThan(innerEndIfIdx));
+    // Outer gate closes at the end-if immediately before the return.
+    final returnIdx = indexOf('return jsonb_build_object(', isSharedIdx);
+    expect(returnIdx, greaterThan(isSharedIdx));
+    final outerEndIfIdx = body.lastIndexOf('end if;', returnIdx);
+    expect(outerEndIfIdx, greaterThan(isSharedIdx));
+    expect(outerEndIfIdx, lessThan(returnIdx));
+
+    // Full containment chain.
+    expect(gateIdx, lessThan(revokeIdx));
+    expect(revokeIdx, lessThan(revokeUpdateIdx));
+    expect(revokeUpdateIdx, lessThan(insertIdx));
+    expect(insertIdx, lessThan(innerEndIfIdx));
+    expect(innerEndIfIdx, lessThan(isSharedIdx));
+    expect(isSharedIdx, lessThan(outerEndIfIdx));
+    expect(outerEndIfIdx, lessThan(returnIdx));
+
+    // All three side effects live strictly inside (gate, gateEnd).
+    for (final sideEffectIdx in [revokeUpdateIdx, insertIdx, isSharedIdx]) {
+      expect(sideEffectIdx, greaterThan(gateIdx));
+      expect(sideEffectIdx, lessThan(outerEndIfIdx));
+    }
+
+    // Revoke slice: from the share-link UPDATE to the inner end-if it
+    // must carry the revoke + scoped-where shape, exactly once.
+    final revokeSlice = body.substring(revokeUpdateIdx, elseIdx);
+    expect(revokeSlice, contains('update public.share_links'));
+    expect(revokeSlice, contains('set revoked_at = now()'));
+    expect(revokeSlice, contains('where project_id = p_project_id'));
+    expect(revokeSlice, contains('revoked_at is null'));
+    expect(countOccurrences('set revoked_at = now()'), 1);
+
+    // Return-after-gate within the function body scope.
+    expect(isSharedIdx, lessThan(outerEndIfIdx));
+    expect(outerEndIfIdx, lessThan(returnIdx));
+    expect(
+      body.substring(returnIdx),
+      contains("'destination_id', v_destination_id"),
+    );
   });
 
   test('function privileges target the exact new signature only', () {
