@@ -73,6 +73,11 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
+    // Fase 2: commit field membangun plan; canvas berubah setelah Apply.
+    expect(find.byKey(const ValueKey('stacki-review-panel')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('stacki-review-apply')));
+    await tester.pumpAndSettle();
+
     var stored = container.read(documentNodesProvider).single;
     expect((stored.payload as TextPayload).fontSize, 24);
     expect(
@@ -286,11 +291,15 @@ void main() {
     await tester.pump();
 
     // Tanpa rebuild panel dengan node baru, picu write ukuran dari panel.
+    // Fase 2: commit membangun plan dari payload terkini provider, lalu
+    // Apply mengeksekusinya — teks eksternal tetap tidak tertimpa.
     final sizeField = find.byKey(const ValueKey('stacki-typography-size'));
     expect(sizeField, findsOneWidget);
     await tester.ensureVisible(sizeField);
     await tester.enterText(sizeField, '24');
     await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('stacki-review-apply')));
     await tester.pumpAndSettle();
 
     final stored = container.read(documentNodesProvider).single;

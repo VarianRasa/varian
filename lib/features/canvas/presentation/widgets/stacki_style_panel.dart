@@ -4,19 +4,24 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/data/canvas_style_mutation_adapter.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/mutation_review/domain/mutation_plan.dart';
 
 /// Style panel for the Stacki studio mode.
 ///
-/// The Typography section edits the selected node's text payload through the
-/// existing undoable document command path. Other sections remain read-only
-/// display of the values already stored on the payload and geometry.
-class StackiStylePanel extends ConsumerWidget {
+/// Typography edits follow the phase-2 review-before-write flow: committing
+/// a field builds a [MutationPlan] from the current provider node (never a
+/// build-time snapshot), the derived before/after diff is shown inline for
+/// review, and Apply executes the plan as one undoable command through the
+/// existing document command path. Other sections remain read-only display
+/// of the values already stored on the payload and geometry.
+class StackiStylePanel extends ConsumerStatefulWidget {
   final CanvasNode? selectedNode;
 
   /// Collaboration read-only gate forwarded from the editor surface. When
-  /// true (or the node is locked) every write callback stays null and
-  /// [_updatePayload] re-checks provider state before writing.
+  /// true (or the node is locked) every write callback stays null, and the
+  /// mutation planner/applier re-check the gate against provider state.
   final bool readOnly;
 
   const StackiStylePanel({
@@ -26,9 +31,32 @@ class StackiStylePanel extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<StackiStylePanel> createState() => _StackiStylePanelState();
+}
+
+class _StackiStylePanelState extends ConsumerState<StackiStylePanel> {
+  MutationPlan<MutationPlanNodeBinding>? _pendingPlan;
+  MutationPlanRejectionReason? _rejection;
+
+  /// Bumped whenever a pending plan is resolved (applied, dismissed, or
+  /// rejected) so the size field's internal text state is rebuilt from the
+  /// node's committed value instead of the discarded edit.
+  int _reviewEpoch = 0;
+
+  @override
+  void didUpdateWidget(covariant StackiStylePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedNode?.id != widget.selectedNode?.id) {
+      _pendingPlan = null;
+      _rejection = null;
+      _reviewEpoch++;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final node = selectedNode;
+    final node = widget.selectedNode;
     if (node == null) {
       return Container(
         decoration: BoxDecoration(
@@ -47,36 +75,35 @@ class StackiStylePanel extends ConsumerWidget {
       );
     }
 
+    final pendingPlan = _pendingPlan;
     final payload = node.payload;
     // Same gating the sibling inspector applies: collaboration read-only
     // mode and locked nodes keep the read-only display phase.
-    final editable = !readOnly && !node.locked;
+    final editable = !widget.readOnly && !node.locked;
     final sections = <Widget>[
       _StackiBaseSection(node: node),
       if (payload case final TextPayload textPayload)
         _StackiTypographySection(
           heading: 'Typography',
+          reviewEpoch: _reviewEpoch,
           fontSize: textPayload.fontSize,
           color: textPayload.color,
           fontWeight: textPayload.fontWeight,
           onFontSizeChanged: editable
-              ? (fontSize) => _updatePayload(
-                  ref,
+              ? (fontSize) => _requestPayloadChange(
                   node.id,
                   (current) =>
                       (current as TextPayload).copyWith(fontSize: fontSize),
                 )
               : null,
           onColorChanged: editable
-              ? (color) => _updatePayload(
-                  ref,
+              ? (color) => _requestPayloadChange(
                   node.id,
                   (current) => (current as TextPayload).copyWith(color: color),
                 )
               : null,
           onFontWeightChanged: editable
-              ? (fontWeight) => _updatePayload(
-                  ref,
+              ? (fontWeight) => _requestPayloadChange(
                   node.id,
                   (current) =>
                       (current as TextPayload).copyWith(fontWeight: fontWeight),
@@ -86,12 +113,12 @@ class StackiStylePanel extends ConsumerWidget {
       else if (payload case final StickyNotePayload stickyPayload)
         _StackiTypographySection(
           heading: 'Typography',
+          reviewEpoch: _reviewEpoch,
           fontSize: stickyPayload.fontSize,
           color: stickyPayload.textColor,
           fontWeight: FontWeight.normal,
           onFontSizeChanged: editable
-              ? (fontSize) => _updatePayload(
-                  ref,
+              ? (fontSize) => _requestPayloadChange(
                   node.id,
                   (current) => (current as StickyNotePayload).copyWith(
                     fontSize: fontSize,
@@ -99,8 +126,7 @@ class StackiStylePanel extends ConsumerWidget {
                 )
               : null,
           onColorChanged: editable
-              ? (color) => _updatePayload(
-                  ref,
+              ? (color) => _requestPayloadChange(
                   node.id,
                   (current) =>
                       (current as StickyNotePayload).copyWith(textColor: color),
@@ -111,12 +137,12 @@ class StackiStylePanel extends ConsumerWidget {
       else if (payload case final ShapePayload shapePayload)
         _StackiTypographySection(
           heading: 'Typography',
+          reviewEpoch: _reviewEpoch,
           fontSize: shapePayload.labelFontSize,
           color: shapePayload.labelColor,
           fontWeight: FontWeight.normal,
           onFontSizeChanged: editable
-              ? (fontSize) => _updatePayload(
-                  ref,
+              ? (fontSize) => _requestPayloadChange(
                   node.id,
                   (current) => (current as ShapePayload).copyWith(
                     labelFontSize: fontSize,
@@ -124,8 +150,7 @@ class StackiStylePanel extends ConsumerWidget {
                 )
               : null,
           onColorChanged: editable
-              ? (color) => _updatePayload(
-                  ref,
+              ? (color) => _requestPayloadChange(
                   node.id,
                   (current) =>
                       (current as ShapePayload).copyWith(labelColor: color),
@@ -158,39 +183,93 @@ class StackiStylePanel extends ConsumerWidget {
               if (index > 0) const SizedBox(height: AppSpacing.lg),
               sections[index],
             ],
+            if (pendingPlan != null) ...[
+              const SizedBox(height: AppSpacing.lg),
+              _StackiReviewSection(
+                plan: pendingPlan,
+                rejection: _rejection,
+                onApply: _rejection == null ? _applyPendingPlan : null,
+                onCancel: _dismissPendingPlan,
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  /// Applies a one-field payload change to the *current* provider node.
+  /// Builds a reviewable plan for one payload change on the *current*
+  /// provider node (phase 2, master spec sections 5.3/5.6).
   ///
   /// Callers pass only the node id (never a captured build-time snapshot):
-  /// this re-reads [documentNodesProvider], aborts when the node is gone,
-  /// locked, or the panel is read-only, then applies [apply] to the current
-  /// payload instance so concurrent external edits survive the write. The
-  /// undoable command path is the same one the inspector uses: updateNode
-  /// builds an UpdateNodeCommand via executeCommand.
-  void _updatePayload(
-    WidgetRef ref,
+  /// the planner re-reads documentNodesProvider state, aborts through the
+  /// readOnly/locked gate or an empty diff, and captures the
+  /// payload-inclusive basis fingerprint. Nothing is written until the
+  /// user applies the plan in the review section.
+  void _requestPayloadChange(
     String nodeId,
     NodePayload Function(NodePayload current) apply,
   ) {
-    if (readOnly) return;
-    final nodes = ref.read(documentNodesProvider);
-    CanvasNode? currentNode;
-    for (final candidate in nodes) {
-      if (candidate.id == nodeId) {
-        currentNode = candidate;
-        break;
+    final result = CanvasStyleMutationPlanner.buildPlan(
+      currentNodes: ref.read(documentNodesProvider),
+      readOnly: widget.readOnly,
+      label: 'Typography',
+      changes: [CanvasNodePayloadChange(nodeId: nodeId, applyPayload: apply)],
+    );
+    setState(() {
+      switch (result) {
+        case MutationPlanReady<MutationPlanNodeBinding> ready:
+          _pendingPlan = ready.plan;
+          _rejection = null;
+        case MutationPlanRejected<MutationPlanNodeBinding> rejected:
+          _pendingPlan = null;
+          _rejection = rejected.reason;
+          _reviewEpoch++;
       }
-    }
-    if (currentNode == null || currentNode.locked) return;
-    final nextPayload = apply(currentNode.payload);
-    ref
-        .read(documentNodesProvider.notifier)
-        .updateNode(currentNode.copyWith(payload: nextPayload));
+    });
+  }
+
+  /// Applies the pending plan through the applier: gate and basis
+  /// fingerprint are rechecked against current provider state, and success
+  /// executes one undoable command via executeCommand.
+  void _applyPendingPlan() {
+    final plan = _pendingPlan;
+    if (plan == null) return;
+    final applier = CanvasStyleMutationApplier(
+      readNodes: () => ref.read(documentNodesProvider),
+      executeCommand: ref.read(documentNodesProvider.notifier).executeCommand,
+      isReadOnly: () => widget.readOnly,
+    );
+    final result = applier.apply(plan);
+    setState(() {
+      _reviewEpoch++;
+      switch (result) {
+        case MutationApplyApplied<
+          MutationPlanNodeBinding,
+          CanvasStyleMutationCommand
+        >():
+          _pendingPlan = null;
+          _rejection = null;
+        case MutationApplyRejected<
+          MutationPlanNodeBinding,
+          CanvasStyleMutationCommand
+        >(
+          :final reason,
+        ):
+          // The diff stays visible with the named rejection; Apply is
+          // disabled until a fresh commit rebuilds the plan.
+          _rejection = reason;
+      }
+    });
+  }
+
+  /// Discards the pending plan. The canvas was never touched.
+  void _dismissPendingPlan() {
+    setState(() {
+      _pendingPlan = null;
+      _rejection = null;
+      _reviewEpoch++;
+    });
   }
 }
 
@@ -304,6 +383,10 @@ class _StackiBaseSection extends StatelessWidget {
 
 class _StackiTypographySection extends StatelessWidget {
   final String heading;
+
+  /// Rebuilt-key epoch for the size field; bumped when a review plan is
+  /// resolved so discarded text does not linger in the field.
+  final int reviewEpoch;
   final double fontSize;
   final Color color;
   final FontWeight fontWeight;
@@ -313,6 +396,7 @@ class _StackiTypographySection extends StatelessWidget {
 
   const _StackiTypographySection({
     required this.heading,
+    this.reviewEpoch = 0,
     required this.fontSize,
     required this.color,
     required this.fontWeight,
@@ -327,6 +411,7 @@ class _StackiTypographySection extends StatelessWidget {
       heading: heading,
       children: [
         _StackiNumberFieldRow(
+          key: ValueKey('stacki-size-row-$reviewEpoch'),
           label: 'Size',
           value: fontSize,
           onChanged: onFontSizeChanged,
@@ -349,6 +434,7 @@ class _StackiNumberFieldRow extends StatefulWidget {
   final ValueChanged<double>? onChanged;
 
   const _StackiNumberFieldRow({
+    super.key,
     required this.label,
     required this.value,
     required this.onChanged,
@@ -738,6 +824,154 @@ class _StackiSizeSection extends StatelessWidget {
         _StackiFieldRow(label: 'Height', value: _formatNumber(height)),
       ],
     );
+  }
+}
+
+/// Inline review surface for a pending [MutationPlan] (phase 2, master
+/// spec section 5.6): the derived before/after diff per field, Apply and
+/// Batal actions, and the named rejection message when the basis moved.
+///
+/// State is never conveyed by color alone: the stale rejection renders its
+/// full message text, and Apply is disabled (not merely recolored) while a
+/// rejection is showing. All surfaces use Varian tokens only.
+class _StackiReviewSection extends StatelessWidget {
+  final MutationPlan<MutationPlanNodeBinding> plan;
+  final MutationPlanRejectionReason? rejection;
+  final VoidCallback? onApply;
+  final VoidCallback onCancel;
+
+  const _StackiReviewSection({
+    required this.plan,
+    required this.rejection,
+    required this.onApply,
+    required this.onCancel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final stale = rejection == MutationPlanRejectionReason.staleBasis;
+    return Container(
+      key: const ValueKey('stacki-review-panel'),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+      ),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Tinjau perubahan',
+            style: TextStyle(
+              color: tokens.text,
+              fontSize: AppTypography.labelSize,
+              fontWeight: FontWeight.bold,
+              letterSpacing: AppTypography.labelTracking,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          for (var index = 0; index < plan.entries.length; index++) ...[
+            if (index > 0) const SizedBox(height: AppSpacing.xs),
+            _StackiReviewDiffRow(entry: plan.entries[index]),
+          ],
+          if (rejection case final reason?) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              stale
+                  ? 'Canvas changed since this preview. Retry the action.'
+                  : reason.userMessage,
+              key: stale ? const ValueKey('stacki-review-stale-message') : null,
+              style: TextStyle(
+                color: tokens.danger,
+                fontSize: AppTypography.metadataSize,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              UiButton(
+                key: const ValueKey('stacki-review-cancel'),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.md,
+                onPressed: onCancel,
+                child: const Text('Batal'),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              UiButton(
+                key: const ValueKey('stacki-review-apply'),
+                variant: UiButtonVariant.primary,
+                size: UiButtonSize.md,
+                onPressed: onApply,
+                child: const Text('Terapkan'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One `path: before → after` line of the review diff.
+class _StackiReviewDiffRow extends StatelessWidget {
+  final MutationDiffEntry entry;
+
+  const _StackiReviewDiffRow({required this.entry});
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            entry.path,
+            style: TextStyle(
+              color: tokens.textMuted,
+              fontSize: AppTypography.labelSize,
+              letterSpacing: AppTypography.labelTracking,
+            ),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.md),
+        Flexible(
+          child: Text(
+            '${_reviewValueText(entry.before)} → ${_reviewValueText(entry.after)}',
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              color: tokens.text,
+              fontSize: AppTypography.labelSize,
+              fontWeight: FontWeight.w500,
+              letterSpacing: AppTypography.labelTracking,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Human-readable diff value. Colors render as `#AARRGGBB` (the same
+/// notation the color field uses); numbers use the raw payload text so an
+/// unchanged commit is never silently rounded.
+String _reviewValueText(Object? value) {
+  switch (value) {
+    case null:
+      return '—';
+    case num _:
+      return _rawNumberText(value.toDouble());
+    case bool _:
+      return value.toString();
+    case String text:
+      return text;
+    default:
+      return value.toString();
   }
 }
 
