@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -18,6 +19,19 @@ import '../../test_app.dart';
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+  });
+
+  test('stacki adalah anggota enum terakhir dengan metadata yang benar', () {
+    expect(WorkspaceStudioMode.values.last, WorkspaceStudioMode.stacki);
+    expect(WorkspaceStudioMode.stacki.id, 'stacki');
+    expect(WorkspaceStudioMode.stacki.title, 'Stacki');
+    expect(WorkspaceStudioMode.stacki.shortLabel, 'Stacki');
+    expect(
+      WorkspaceStudioMode.stacki.description,
+      'Visual style & layout editing, ala Stacki',
+    );
+    expect(WorkspaceStudioMode.stacki.icon, LucideIcons.component);
+    expect(WorkspaceStudioMode.fromId('stacki'), WorkspaceStudioMode.stacki);
   });
 
   group('NodeMorpher polymorphic card conversions', () {
@@ -224,7 +238,7 @@ void main() {
   );
 
   testWidgets(
-    'WorkspaceStudioSwitcher adapts dock and contextual panels inside the live Canvas Page across all 5 studio modes',
+    'WorkspaceStudioSwitcher adapts dock and contextual panels inside the live Canvas Page across all 6 studio modes',
     (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -335,6 +349,36 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('1 slides'), findsOneWidget);
+
+      // Switching to Stacki keeps Canvas & dock with the Stacki tool set.
+      await tester.tap(
+        find.byKey(const ValueKey('workspace-studio-tab-stacki')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container.read(workspaceStudioModeProvider),
+        WorkspaceStudioMode.stacki,
+      );
+      for (final expectedTool in const ['select', 'hand']) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-tool-$expectedTool')),
+          findsOneWidget,
+          reason: 'Expected Stacki dock tool $expectedTool',
+        );
+      }
+      for (final expectedTool in const [
+        'frame',
+        'component',
+        'rectangle',
+        'text',
+        'stickyNote',
+      ]) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-tool-$expectedTool')),
+          findsOneWidget,
+          reason: 'Expected Stacki dock tool $expectedTool',
+        );
+      }
 
       // Returning to Canvas restores the full 1-category dock and closes extra strips.
       await tester.tap(

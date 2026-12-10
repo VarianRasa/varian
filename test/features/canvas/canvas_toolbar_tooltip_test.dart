@@ -114,13 +114,14 @@ void main() {
         findsNothing,
       );
 
-      // Right-side switcher hosts all 5 workspace studio tabs.
+      // Right-side switcher hosts all 6 workspace studio tabs.
       for (final tabId in const [
         'canvas',
         'drawing',
         'motion',
         'dev',
         'decks',
+        'stacki',
       ]) {
         expect(
           find.byKey(ValueKey('workspace-studio-tab-$tabId')),
