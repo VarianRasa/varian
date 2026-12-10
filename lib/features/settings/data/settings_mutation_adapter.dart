@@ -19,14 +19,17 @@ import 'settings_repository.dart';
 /// agree on exactly what "redacted" looks like.
 ///
 /// Boundary, stated honestly: value-shape detection is a heuristic. It
-/// recognizes credentials in known forms (JWTs, HTTP Basic headers,
-/// credentialed URLs, high-entropy tokens, hex secrets, and base64 blobs
-/// that decode to `user:password`-shaped text) wherever they appear inside
-/// a longer string, but an arbitrary credential with no recognizable shape
-/// stored under a non-sensitive key cannot be guaranteed detection from its
-/// value alone. Explicit redacted paths are the reliable mechanism for
-/// those: when a caller knows a value is secret, listing its path is the
-/// contract that guarantees redaction.
+/// recognizes credentials in known forms (JWTs — including percent-encoded
+/// `%2E` separators — HTTP Basic headers, credentialed URLs, embedded
+/// high-entropy/hex token runs, and base64 blobs that decode to
+/// `user:password`-shaped text) wherever they appear inside a longer
+/// string, but an arbitrary credential with no recognizable shape stored
+/// under a non-sensitive key cannot be guaranteed detection from its
+/// value alone. Redaction by key and by explicit path is the deterministic
+/// mechanism: whenever a caller knows a value (or a path segment) is
+/// secret, listing its path is the contract that guarantees redaction —
+/// and credential-shaped segments inside a displayed path are masked out
+/// of the path itself, never rendered raw.
 abstract final class SettingsMutationRedaction {
   /// Replacement shown in place of a sensitive before/after value. Never
   /// `null` (in [MutationDiffEntry] that means "key absent") and never the
@@ -65,11 +68,245 @@ abstract final class SettingsMutationRedaction {
   /// miss it: the whole-path normalized form is checked too, which joins
   /// `api` + `key` into the `apikey` token.
   static bool isSensitivePath(String path) {
-    if (_pathSegments(path).any((segment) => _isSensitiveSegment(segment))) {
+    // A credential-shaped *segment* (a JWT used as a map key, a token run,
+    // Basic payload, ...) makes the whole path sensitive — not only a
+    // token-named `apiKey` segment — because the segment itself is rendered
+    // as part of the displayed path.
+    final segments = _pathSegments(path);
+    if (segments.any(
+      (segment) =>
+          _isSensitiveSegment(segment) || _valueLooksSensitive(segment),
+    )) {
       return true;
     }
     final joined = _normalizedSegment(path);
     return sensitiveTokens.any(joined.contains);
+  }
+
+  /// Masks every credential-shaped segment of [path] with [placeholder],
+  /// keeping the surrounding segments for review context.
+  ///
+  /// A map key that is itself credential material (a JWT key) would
+  /// otherwise survive in the displayed `path` even when both values are
+  /// redacted — both sides of the entry hide the *values*, never the path.
+  /// This helper is the single masking rule shared identically by the
+  /// planner and by the applier's re-derivation, so a masked path produced
+  /// at plan time re-derives byte-for-byte at apply time.
+  static String maskSensitivePath(String path) {
+    if (path.isEmpty) return path;
+    // A credential-shaped map key can itself contain dots (a JWT key), so
+    // splitting the dot-joined path on `.` would leave its tail segments
+    // visible. Instead, repeatedly replace the LONGEST match of any
+    // credential shape inside the string with the placeholder. Sensitive
+    // *names* (`accessToken`, `apiKey`) are labels, not credential
+    // material, and stay visible for review context — only shape matches
+    // (JWT/Basic/credentialed-URL/token-run) mask.
+    var masked = path;
+    for (var guard = 0; guard < 16; guard++) {
+      final span = _longestCredentialSpan(masked);
+      if (span == null) break;
+      masked =
+          masked.substring(0, span.$1) +
+          placeholder +
+          masked.substring(span.$2);
+    }
+    return masked;
+  }
+
+  /// The longest `[start, end)` span of [value] matching a credential
+  /// shape (JWT, Basic payload, credentialed URL authority, token run),
+  /// or null when no shape matches. Used by [maskSensitivePath].
+  static (int, int)? _longestCredentialSpan(String value) {
+    (int, int)? best;
+    void considerSpan(int start, int end) {
+      final length = end - start;
+      if (length <= 0) return;
+      if (best == null || length > best!.$2 - best!.$1) {
+        best = (start, end);
+      }
+    }
+
+    void consider(Match? match) {
+      if (match == null) return;
+      considerSpan(match.start, match.end);
+    }
+
+    for (final match in RegExp(
+      r'[A-Za-z0-9+/=_-]{8,}(?:\.|%2[eE])[A-Za-z0-9+/=_-]{8,}'
+      r'(?:(?:\.|%2[eE])[A-Za-z0-9+/=_-]*)?',
+    ).allMatches(value)) {
+      // URL-tail guard (same as [_looksLikeJwt]): `//host/path` matches
+      // textually but is a path, never a credential span.
+      if (match.start + 2 <= value.length &&
+          value.substring(match.start, match.start + 2) == '//') {
+        continue;
+      }
+      if (match.start >= 3 &&
+          value.substring(match.start - 3, match.start) == '://') {
+        continue;
+      }
+      // A JWT match whose span starts right after a `.` is the tail of a
+      // longer dot-joined path: the credential segment begins at that
+      // dot's following segment, not at the match start (which may have
+      // swallowed a preceding short path segment like `credentials`).
+      // When the match start is preceded by `.` inside the path, trim
+      // leading segments shorter than the JWT minimum (8) — but never
+      // trim the first segment itself when it passed the regex minimum;
+      // the regex already required 8+, so trimming only applies to a
+      // leading segment ABOVE the path start that regex swallowed via a
+      // dot boundary. The mask loop handles the remainder iteratively.
+      var start = match.start;
+      // When the value contains a dot BEFORE the match (the match is the
+      // tail of a dot-joined path), the first matched segment may belong
+      // to the path prefix rather than the credential: `credentials` +
+      // JWT header both satisfy {8,}. Trim the first segment (and its
+      // separator) when a shorter-or-equal prefix segment precedes the
+      // real credential segments — determined by checking whether the
+      // segment before the match start exists and the match spans 3+
+      // segments: the credential needs at most 3 segments, so leading
+      // segments beyond the last 3 are path prefix, not credential.
+      final text = value.substring(start, match.end);
+      final segments = text.split(RegExp(r'\.|%2[eE]', caseSensitive: false));
+      // Two plain identifier segments are path labels, not a JWT (same
+      // guard as [_looksLikeJwt]).
+      if (segments.length == 2 &&
+          !segments[0].startsWith('eyJ') &&
+          !RegExp(r'[+/=]').hasMatch(segments[0]) &&
+          !RegExp(r'[+/=]').hasMatch(segments[1])) {
+        continue;
+      }
+      // A 3-segment match whose middle segment is a JSON-header (`eyJ...`)
+      // and whose first segment is a plain lowercase path word
+      // (`credentials`) is a 2-segment JWT behind a path prefix: trim the
+      // word so the prefix stays visible.
+      var trimCount = segments.length - 3;
+      if (trimCount == 0 &&
+          segments.length == 3 &&
+          segments[1].startsWith('eyJ') &&
+          RegExp(r'^[a-z]+$').hasMatch(segments[0])) {
+        trimCount = 1;
+      }
+      if (trimCount > 0) {
+        var consumed = start;
+        for (var i = 0; i < trimCount; i++) {
+          consumed += segments[i].length;
+          if (consumed < match.end && value[consumed] == '.') {
+            consumed++;
+          } else if (consumed + 3 <= match.end &&
+              value.substring(consumed, consumed + 3).toLowerCase() == '%2e') {
+            consumed += 3;
+          }
+        }
+        start = consumed;
+      }
+      // Extend a span by ALL following dot/%2E-separated segments: the
+      // regex match may stop at 2 segments when a `credentials.` prefix
+      // was swallowed (3 segments total, trimmed to a 2-segment span),
+      // leaving the signature segment visible. Consuming every trailing
+      // segment keeps the whole credential masked while the trimmed
+      // start keeps the path prefix visible.
+      var end = match.end;
+      while (true) {
+        if (end < value.length && value[end] == '.') {
+          final tail = RegExp(
+            r'[A-Za-z0-9+/=_-]+',
+          ).matchAsPrefix(value, end + 1);
+          if (tail != null && tail.end > end + 1) {
+            end = tail.end;
+            continue;
+          }
+        } else if (end + 3 <= value.length &&
+            value.substring(end, end + 3).toLowerCase() == '%2e') {
+          final tail = RegExp(
+            r'[A-Za-z0-9+/=_-]+',
+          ).matchAsPrefix(value, end + 3);
+          if (tail != null && tail.end > end + 3) {
+            end = tail.end;
+            continue;
+          }
+        }
+        break;
+      }
+      considerSpan(start, end);
+    }
+    consider(
+      RegExp(
+        r'basic\s*[:=(\[]?\s*[A-Za-z0-9+/=_-]+(?:\s+[A-Za-z0-9+/=_-]+)*',
+        caseSensitive: false,
+      ).firstMatch(value),
+    );
+    for (final match in RegExp(r'[A-Za-z0-9+/=_%.~-]{32,}').allMatches(value)) {
+      final runText = match.group(0)!;
+      // A run containing a JWT-shaped `%2E`/dot structure is handled by
+      // the JWT span above (which masks exactly the credential, keeping
+      // path prefixes); the run span is for dot-free tokens only.
+      final runSegments = runText.split(
+        RegExp(r'\.|%2[eE]', caseSensitive: false),
+      );
+      final jwtShapedRun =
+          runSegments.length >= 2 &&
+          runSegments.take(2).every((seg) => seg.length >= 8);
+      if (jwtShapedRun) continue;
+      if (_looksLikeUuid(runText)) continue;
+      consider(match);
+    }
+    // Credentialed-URL authority span: from the authority start (after
+    // `://`, `//`, or a scheme-less candidate start) through the `@`
+    // userinfo. Considered only when the userinfo check fires.
+    var searchIndex = 0;
+    while (searchIndex < value.length) {
+      final schemeEnd = value.indexOf('://', searchIndex);
+      final slashIndex = value.indexOf('//', searchIndex);
+      final int? authorityStart;
+      if (schemeEnd >= 0 && (slashIndex < 0 || schemeEnd + 1 <= slashIndex)) {
+        authorityStart = schemeEnd + 3;
+      } else if (slashIndex >= 0) {
+        authorityStart = slashIndex + 2;
+      } else {
+        break;
+      }
+      if (_userinfoLooksCredentialed(value, authorityStart)) {
+        var authorityEnd = value.length;
+        for (final terminator in const ['/', '?', '#', r'\']) {
+          final index = value.indexOf(terminator, authorityStart);
+          if (index >= 0 && index < authorityEnd) authorityEnd = index;
+        }
+        final atIndex = value
+            .substring(authorityStart, authorityEnd)
+            .lastIndexOf('@');
+        if (atIndex > 0) {
+          final span = (authorityStart, authorityStart + atIndex + 1);
+          if (best == null || span.$2 - span.$1 > best!.$2 - best!.$1) {
+            best = span;
+          }
+        }
+      }
+      searchIndex = authorityStart + 2;
+    }
+    return best;
+  }
+
+  /// The display entry for [entry]: when [entry] must redact, BOTH the
+  /// before/after values are replaced with [placeholder] AND every
+  /// credential-shaped segment of the displayed path is masked (see
+  /// [maskSensitivePath]); otherwise the entry is returned unchanged.
+  ///
+  /// Planner and applier re-derivation both route through this one helper
+  /// so the reviewed entries and the apply-time re-derivation can never
+  /// diverge on path masking.
+  static MutationDiffEntry redactEntry(
+    MutationDiffEntry entry,
+    Set<String> explicitPaths,
+  ) {
+    if (shouldRedact(entry.path, explicitPaths) ||
+        containsSensitiveValue(entry, explicitPaths)) {
+      return entry.copyWith(
+        path: maskSensitivePath(entry.path),
+        before: placeholder,
+        after: placeholder,
+      );
+    }
+    return entry;
   }
 
   /// A path is redacted when the caller listed it explicitly in
@@ -97,26 +334,24 @@ abstract final class SettingsMutationRedaction {
       if (_isPathPrefix(normalizedSegments, normalizedExplicitSegments)) {
         return true;
       }
-      // Joined-form prefix/contains, mirroring [isSensitivePath]: explicit
+      // Joined-form contains, mirroring [isSensitivePath]: explicit
       // `homeAddress` must match the path `home.address`, and explicit
       // `webhookUrl` must match `x-webhook-url`, even though no single
       // segment is equal to the explicit form. Joining the normalized
-      // segments makes those spellings comparable; a multi-segment
-      // explicit still redacts only descendant-or-equal joined paths
-      // (prefix), while a single-segment explicit matches anywhere inside
-      // the joined path (contains), which also covers prefixed segments.
-      // An empty joined explicit (whitespace/separator-only) never matches.
+      // segments makes those spellings comparable. For a multi-segment
+      // explicit (`home.address`) the joined form contains-matches at ANY
+      // position — root (`home.address.x`), mid-path
+      // (`account.home.address`), or fused (`myhome.address` join to
+      // `myhomeaddress`) — which also covers the prefix (ancestor) case.
+      // This direction is deliberate: an explicit with a *prefix*
+      // (`x-webhook-url`) still never matches the plainer shorter path
+      // (`webhookUrl`), because the longer joined form is not contained in
+      // the shorter one; that asymmetry is semantically correct. An empty
+      // joined explicit (whitespace/separator-only) never matches.
       final joinedPath = normalizedSegments.join();
       final joinedExplicit = normalizedExplicitSegments.join();
-      if (joinedExplicit.isNotEmpty) {
-        if (normalizedExplicitSegments.length > 1 &&
-            joinedPath.startsWith(joinedExplicit)) {
-          return true;
-        }
-        if (normalizedExplicitSegments.length == 1 &&
-            joinedPath.contains(joinedExplicit)) {
-          return true;
-        }
+      if (joinedExplicit.isNotEmpty && joinedPath.contains(joinedExplicit)) {
+        return true;
       }
       // Normalized bare-segment variant of the bare rule below: explicit
       // `apiKey` matches a path segment `api_key` at any depth. A plain
@@ -243,44 +478,140 @@ abstract final class SettingsMutationRedaction {
   }
 
   /// A JWT-shaped substring anywhere in the value: two or three
-  /// dot-separated base64 segments, the trailing signature segment
-  /// optionally empty (`<header>.<payload>.`), segments of at least 8
-  /// characters from the standard (`+/`) or URL-safe (`-_`) base64
-  /// alphabets with optional `=` padding. The header need not start with
-  /// `eyJ`. Minimum segment lengths keep short dotted prose (`a.b.c`,
-  /// `version-1.2.3`) from matching. The whole-string case is just the
-  /// substring search succeeding at offset 0.
+  /// base64 segments separated by a literal `.` OR its percent-encoded
+  /// form `%2E`/`%2e` (as it appears inside URLs and list payloads), the
+  /// trailing signature segment optionally empty (`<h>.<p>.`), segments
+  /// of at least 8 characters from the standard (`+/`) or URL-safe (`-_`)
+  /// base64 alphabets with optional `=` padding. The header need not
+  /// start with `eyJ`. Minimum segment lengths keep short dotted prose
+  /// (`a.b.c`, `version-1.2.3`) from matching.
   static bool _looksLikeJwt(String value) {
     final pattern = RegExp(
-      r'[A-Za-z0-9+/=_-]{8,}\.[A-Za-z0-9+/=_-]{8,}(?:\.[A-Za-z0-9+/=_-]*)?',
+      r'[A-Za-z0-9+/=_-]{8,}(?:\.|%2[eE])[A-Za-z0-9+/=_-]{8,}'
+      r'(?:(?:\.|%2[eE])[A-Za-z0-9+/=_-]*)?',
     );
-    return pattern.hasMatch(value);
+    for (final match in pattern.allMatches(value)) {
+      // `//example.com/path` matches the shape textually (`/` is a
+      // base64 char) but is a URL path, not a JWT: a match starting with
+      // `//`, or immediately after `://`, is a URL tail, never a token.
+      if (match.start + 2 <= value.length &&
+          value.substring(match.start, match.start + 2) == '//') {
+        continue;
+      }
+      if (match.start >= 3 &&
+          value.substring(match.start - 3, match.start) == '://') {
+        continue;
+      }
+      final text = value.substring(match.start, match.end);
+      final segments = text.split(RegExp(r'\.|%2[eE]', caseSensitive: false));
+      // A path-like match (`example.com/path`) has a slash segment
+      // structure; a JWT segment never contains `/` as its *only*
+      // structural role... guard: first segment carrying a trailing
+      // path slash pattern is rejected when a later segment holds a `/`
+      // beyond position 0.
+      var pathLike = false;
+      for (var i = 1; i < segments.length; i++) {
+        final seg = segments[i];
+        final slashAt = seg.indexOf('/');
+        if (slashAt > 0) {
+          // `/path` after a dotted host segment = URL path, not base64.
+          pathLike = true;
+          break;
+        }
+        if (slashAt == 0 && seg.length > 1 && i == segments.length - 1) {
+          pathLike = true;
+          break;
+        }
+      }
+      if (pathLike) continue;
+      // Two plain identifier segments (`credentials.password`,
+      // `home.address`) satisfy the {8,} minimums textually but are path
+      // labels, not a JWT: a genuine 2-segment match needs either a
+      // third (signature) segment or a header segment that decodes to
+      // JSON-ish base64 (`eyJ...`). Three-segment matches always pass.
+      if (segments.length == 2 &&
+          !segments[0].startsWith('eyJ') &&
+          !RegExp(r'[+/=]').hasMatch(segments[0]) &&
+          !RegExp(r'[+/=]').hasMatch(segments[1])) {
+        continue;
+      }
+      return true;
+    }
+    return false;
   }
 
-  /// An HTTP Basic credentials substring anywhere in the value
-  /// (`Basic\s+<base64>` as a word-bounded, case-insensitive search, with
-  /// a payload of at least 8 base64 characters) so a `header: Basic ...`
-  /// label cannot hide it. Prose that merely contains the word "basic"
-  /// without a base64-shaped token after it does not redact.
+  /// An HTTP Basic credentials substring anywhere in the value: the word
+  /// `basic` (case-insensitive, no word boundary required before it, so
+  /// `auth_Basic` and `myBasic` count), any of the usual separators after
+  /// it (`Basic <b64>`, `Basic:<b64>`, `Basic=<b64>`, `Basic(<b64>)`,
+  /// `Basic[<b64>]`), and a base64 payload of at least 8 characters.
+  /// Whitespace *inside* the payload (a line-wrapped token) is normalized
+  /// away before the length/alphabet check. Prose that merely contains
+  /// the word "basic" without a separator+payload after it does not
+  /// redact.
   static bool _looksLikeBasicAuth(String value) {
-    final pattern = RegExp(
-      r'\bBasic\s+([A-Za-z0-9+/=_-]{8,})',
+    // Separator-led forms (`Basic:<b64>`, `Basic=<b64>`, `Basic(<b64>)`,
+    // `Basic[<b64>]`) bind directly; the whitespace form (`Basic <b64>`,
+    // including a line-wrapped payload) requires the first payload token
+    // to be followed by end/`=`/punctuation or another tight token, so
+    // prose like `basic configuration untuk semua` never matches.
+    final separatorPattern = RegExp(
+      r'basic\s*[:=(\[]\s*([A-Za-z0-9+/=_-]+(?:\s+[A-Za-z0-9+/=_-]+)*)',
       caseSensitive: false,
     );
-    return pattern.hasMatch(value);
+    final whitespacePattern = RegExp(
+      r'basic\s+([A-Za-z0-9+/=_-]+(?:\s+[A-Za-z0-9+/=_-]+)?)',
+      caseSensitive: false,
+    );
+    bool payloadOk(String? payload) {
+      final cleaned = payload?.replaceAll(RegExp(r'\s+'), '') ?? '';
+      return cleaned.length >= 8 &&
+          RegExp(r'^[A-Za-z0-9+/=_-]+$').hasMatch(cleaned);
+    }
+
+    if (separatorPattern
+        .allMatches(value)
+        .any((match) => payloadOk(match.group(1)))) {
+      return true;
+    }
+    for (final match in whitespacePattern.allMatches(value)) {
+      final payloadText = match.group(1) ?? '';
+      final joined = payloadText.replaceAll(RegExp(r'\s+'), '');
+      final tokens = payloadText.split(RegExp(r'\s+'));
+      final nextIsEndOrPunct =
+          match.end >= value.length ||
+          !RegExp(r'[A-Za-z0-9+/=_-]').hasMatch(value[match.end]);
+      // Whitespace form: a single long payload token, or a wrapped
+      // payload whose second token still looks like base64 material
+      // (contains a digit, `+`, `/`, or `=`) and which ends the string
+      // or hits punctuation. Prose word pairs (`basic configuration
+      // untuk semua`) stay clean.
+      final singleLong =
+          tokens.length == 1 && joined.length >= 16 && nextIsEndOrPunct;
+      final wrapped =
+          tokens.length == 2 &&
+          joined.length >= 16 &&
+          nextIsEndOrPunct &&
+          RegExp(r'[0-9+/=]').hasMatch(tokens[1]);
+      if (payloadOk(payloadText) && (singleLong || wrapped)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// A URL bearing credentials in its userinfo, checked at *every*
   /// `://` occurrence (a credentialed URL nested in a query string still
-  /// counts), plus protocol-relative (`//user:password@host`) and
-  /// scheme-less (`user:password@host`) forms. The authority ends at the
-  /// first `/`, `?`, `#` or `\`, and the userinfo is percent-decoded before
-  /// the password check so `user%3Apass@` cannot hide its colon. A colon
-  /// in the userinfo means a password is present; a userinfo without one
-  /// still redacts when it is not a plausible plain username (longer than
-  /// 24 characters, or not identifier-shaped) — token-as-username is a
-  /// common credential shape ([fail-safe] over-redaction). A bare
-  /// `user@host` whose userinfo is a short identifier stays visible.
+  /// counts), at *every* `//` occurrence (protocol-relative authority
+  /// embedded anywhere — in prose, after a label, or in a query), and for
+  /// scheme-less `user:password@host` substrings anywhere in the value
+  /// (delimited by whitespace/quotes/label punctuation). The authority
+  /// ends at the first `/`, `?`, `#` or `\`, and the userinfo is
+  /// percent-decoded before the checks so `user%3Apass@` cannot hide its
+  /// colon. A colon in the userinfo means a password is present; a
+  /// password-less userinfo also redacts when it is not a plausible plain
+  /// username (longer than 24 characters, not identifier-shaped, or
+  /// token-like by class mix — see [_userinfoLooksCredentialed]).
   static bool _looksLikeCredentialedUrl(String value) {
     final trimmed = value.trim();
     // Every `scheme://` authority, including nested ones in queries.
@@ -291,14 +622,42 @@ abstract final class SettingsMutationRedaction {
       if (_userinfoLooksCredentialed(trimmed, schemeEnd + 3)) return true;
       searchIndex = schemeEnd + 3;
     }
-    // Protocol-relative authority at the start of the value.
-    if (trimmed.startsWith('//')) {
-      if (_userinfoLooksCredentialed(trimmed, 2)) return true;
+    // Every protocol-relative `//` authority anywhere in the value
+    // (`note: //user:pass@host`, a query parameter, ...). The `//` of a
+    // `scheme://` pair re-checks the same authority harmlessly.
+    searchIndex = 0;
+    while (true) {
+      final slashIndex = trimmed.indexOf('//', searchIndex);
+      if (slashIndex < 0) break;
+      if (_userinfoLooksCredentialed(trimmed, slashIndex + 2)) return true;
+      searchIndex = slashIndex + 2;
     }
-    // Scheme-less `user:password@host` at the start of the value: the
-    // value itself begins with the userinfo, so examine its first
-    // authority segment directly.
-    if (_userinfoLooksCredentialed(trimmed, 0)) return true;
+    // Scheme-less candidates anywhere: substrings delimited by whitespace
+    // or label punctuation (space, quotes, brackets, `=`, `,`, `;`, `:`
+    // labels) that themselves look like `user:password@host`. Each
+    // candidate start is run through the same userinfo check.
+    final candidatePattern = RegExp(r'[^\s"<>()\[\]{}=,;]+');
+    for (final candidate in candidatePattern.allMatches(trimmed)) {
+      final text = candidate.group(0)!;
+      if (!text.contains('@')) continue;
+      // A candidate that is the tail of a `scheme://` URL was already
+      // checked against its real authority above; re-checking it from an
+      // inner start would misread the host as userinfo. Only scheme-less
+      // candidates (no `://` before their `@`) belong here.
+      final candidateAt = text.indexOf('@');
+      final beforeAt = text.substring(0, candidateAt);
+      if (beforeAt.contains('://')) continue;
+      // Require a host-shaped tail after `@` (non-empty before any `/`
+      // path). The authority scan itself stops at the first `/`, so a
+      // scheme-less `user:pass@host/path` is still examined correctly.
+      final atIndex = text.indexOf('@');
+      final tail = text.substring(atIndex + 1);
+      final tailAuthority = tail.split('/').first;
+      if (tailAuthority.isEmpty) continue;
+      if (_userinfoLooksCredentialed(trimmed, candidate.start)) {
+        return true;
+      }
+    }
     return false;
   }
 
@@ -322,7 +681,45 @@ abstract final class SettingsMutationRedaction {
     // Token-as-username: no password colon, but the userinfo is too long
     // or too unstructured to be a plausible account name.
     if (userinfo.length > 24) return true;
-    return !RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(userinfo);
+    if (!RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(userinfo)) return true;
+    // Short but token-like: 3+ character classes (lower/upper/digit)
+    // at 14+ characters is a token wearing a username's clothes, and a
+    // well-known token prefix (`ghp_`, `sk-`, ...) is one at any length
+    // past 8. Plain single-class usernames (`deploy`, `svc-backup`,
+    // `user.name`) keep passing — over-redaction stays fail-safe, not
+    // indiscriminate.
+    if (_userinfoLooksTokenLike(userinfo)) return true;
+    return false;
+  }
+
+  /// Whether a colon-less userinfo already reads like a token rather than
+  /// an account name: mixed classes (lowercase+uppercase+digit) at 14+
+  /// characters, or a known token prefix. See
+  /// [_userinfoLooksCredentialed].
+  static bool _userinfoLooksTokenLike(String userinfo) {
+    final lower = userinfo.toLowerCase();
+    const tokenPrefixes = [
+      'ghp_',
+      'gho_',
+      'github_pat_',
+      'sk-',
+      'sk_',
+      'pk-',
+      'rk-',
+      'xoxb-',
+      'xoxp-',
+      'glpat-',
+      'akia',
+    ];
+    for (final prefix in tokenPrefixes) {
+      if (lower.startsWith(prefix) && userinfo.length > 8) return true;
+    }
+    if (userinfo.length < 14) return false;
+    var classes = 0;
+    if (RegExp(r'[a-z]').hasMatch(userinfo)) classes++;
+    if (RegExp(r'[A-Z]').hasMatch(userinfo)) classes++;
+    if (RegExp(r'[0-9]').hasMatch(userinfo)) classes++;
+    return classes >= 3;
   }
 
   /// Best-effort percent-decoding for the userinfo check. Malformed
@@ -335,32 +732,53 @@ abstract final class SettingsMutationRedaction {
     }
   }
 
-  /// A plain high-entropy credential: a single whitespace-free token of
-  /// at least 32 characters from the base64 alphabets (standard `+/=` and
-  /// URL-safe `-_`, plus `.`/`~` token punctuation). Three-or-more
-  /// character classes (lowercase, uppercase, digit) redact at 32+; a
-  /// 1–2-class string redacts at 48+ chars, far beyond an identifier.
-  /// Pure hex redacts at 32 chars (a stripped UUID is 36 chars *with*
-  /// dashes, so dashless 32/64-char hex is a secret, not an ID). A UUID —
-  /// two classes, 36 chars with dashes — stays visible below every
-  /// threshold here. Finally, a token that base64-decodes to text
+  /// A high-entropy credential *run* anywhere in the value: a maximal
+  /// run of token-alphabet characters (`[A-Za-z0-9+/=_%.~-]`) of at least
+  /// 32 characters, bounded by non-token characters (whitespace, quotes,
+  /// label punctuation, sentence ends) or the string ends. The same
+  /// criteria apply per run — three-or-more character classes (lowercase,
+  /// uppercase, digit; the symbol class `+/=` counts as a fourth for runs
+  /// of 32–47 chars) redact at 32+; a 1–2-class run redacts at 48+ chars,
+  /// far beyond an identifier. Pure hex redacts at 32 chars (a stripped
+  /// UUID is 36 chars *with* dashes, so dashless 32/64-char hex is a
+  /// secret, not an ID). Finally, a run that base64-decodes to text
   /// containing `:` (the `user:password` shape) redacts even when its
   /// surface classes are unremarkable. Long-ID false positives are
   /// accepted: hiding one display value beats leaking a credential.
+  ///
+  /// UUID exemption is whole-run: a hyphenated UUID is one 36-char run
+  /// (the `-` is a token character), and it is exempted as a whole — its
+  /// 8/4/4/4/12 sub-runs are never evaluated separately, so an identifier
+  /// can never surface as a false positive by being split. The
+  /// percent-encoded-JWT run (`%2E` separators) is likewise consumed as
+  /// one run and left to [_looksLikeJwt].
   static bool _looksLikeTokenString(String value) {
-    final trimmed = value.trim();
-    if (trimmed.length < 32) return false;
-    if (RegExp(r'\s').hasMatch(trimmed)) return false;
-    if (!RegExp(r'^[A-Za-z0-9+/=_~.-]+$').hasMatch(trimmed)) return false;
-    if (_looksLikeUuid(trimmed)) return false;
+    final runPattern = RegExp(r'[A-Za-z0-9+/=_%.~-]{32,}');
+    for (final match in runPattern.allMatches(value)) {
+      final run = match.group(0)!;
+      if (_looksLikeUuid(run)) continue;
+      if (_runLooksLikeToken(run)) return true;
+    }
+    return false;
+  }
+
+  /// Per-run token criteria; see [_looksLikeTokenString]. [run] is a
+  /// maximal token-alphabet run of at least 32 characters.
+  static bool _runLooksLikeToken(String run) {
+    // Hex secrets redact at 32 regardless of class profile (hex is at
+    // most 2 classes: a-f/A-F + digits), before the generic thresholds.
+    if (RegExp(r'^[0-9a-fA-F]+$').hasMatch(run)) return true;
     var classes = 0;
-    if (RegExp(r'[a-z]').hasMatch(trimmed)) classes++;
-    if (RegExp(r'[A-Z]').hasMatch(trimmed)) classes++;
-    if (RegExp(r'[0-9]').hasMatch(trimmed)) classes++;
+    if (RegExp(r'[a-z]').hasMatch(run)) classes++;
+    if (RegExp(r'[A-Z]').hasMatch(run)) classes++;
+    if (RegExp(r'[0-9]').hasMatch(run)) classes++;
+    // The base64 symbol class counts as a fourth class in the 32–47
+    // band, and is what keeps a short credential-shaped run (`...+/...`)
+    // from sliding under the generic-class threshold.
+    if (run.length < 48 && RegExp(r'[+/=]').hasMatch(run)) classes++;
     if (classes >= 3) return true;
-    if (trimmed.length >= 48) return true;
-    if (RegExp(r'^[0-9a-fA-F]+$').hasMatch(trimmed)) return true;
-    return _base64DecodesToCredential(trimmed);
+    if (run.length >= 48) return true;
+    return _base64DecodesToCredential(run);
   }
 
   /// Canonical hyphenated UUID shape, exempt from the token heuristics:
@@ -422,37 +840,74 @@ abstract final class SettingsMutationRedaction {
   }
 
   /// Lowercases [segment], splits camelCase humps, and strips separators
-  /// and whitespace (`-`, `_`, `.`, and space/tab/…) so `apiKey`,
-  /// `x-api-key`, `api.key`, `API_KEY`, and ` api key ` all normalize to a
-  /// comparable form (`apikey`). Whitespace inside an explicit path
-  /// (`home address`) must not defeat the joined-form comparison.
+  /// and whitespace (`-`, `_`, `.`, space/tab/…, plus `/`, `:`, `|`, the
+  /// no-break space U+00A0, the zero-width space U+200B, and other
+  /// invisible format characters) so `apiKey`, `x-api-key`, `api.key`,
+  /// `API_KEY`, `home/address`, `home:address`, `home|address`, and
+  /// ` api key ` all normalize to comparable forms (`apikey`,
+  /// `homeaddress`). Whitespace inside an explicit path (`home address`)
+  /// must not defeat the joined-form comparison.
   static String _normalizedSegment(String segment) {
     final buffer = StringBuffer();
     final codes = segment.codeUnits;
     for (var index = 0; index < codes.length; index++) {
       final code = codes[index];
-      final isSeparator =
-          code == 0x2D ||
-          code == 0x5F ||
-          code == 0x2E ||
-          code == 0x20 ||
-          (code >= 0x09 && code <= 0x0D);
-      if (isSeparator) continue;
+      if (_isPathSeparator(code)) continue;
       final isUppercase = code >= 0x41 && code <= 0x5A;
       if (isUppercase && index > 0) {
         final previous = codes[index - 1];
         final previousIsLowerOrDigit =
             (previous >= 0x61 && previous <= 0x7A) ||
             (previous >= 0x30 && previous <= 0x39);
-        final previousIsSeparator =
-            previous == 0x2D || previous == 0x5F || previous == 0x2E;
-        if (previousIsLowerOrDigit && !previousIsSeparator) {
+        if (previousIsLowerOrDigit && !_isPathSeparator(previous)) {
           buffer.writeCharCode(0x5F);
         }
       }
       buffer.writeCharCode(isUppercase ? code + 32 : code);
     }
     return buffer.toString().replaceAll('_', '');
+  }
+
+  /// Whether [code] is a separator stripped by [_normalizedSegment]:
+  /// `- _ .`, whitespace (space/tab/…), `/ : |`, the no-break space
+  /// (U+00A0) and other Unicode spaces, and invisible format characters
+  /// (zero-width space/joiner U+200B–200D, word joiner U+2060, BOM/feff,
+  /// soft hyphen U+00AD). JSON keys and explicit paths can carry any of
+  /// these (`home/address`, a key with an embedded NBSP/ZWSP); treating
+  /// them as separators keeps such spellings comparable while a bare
+  /// display name is unaffected (it never reaches this normalization as a
+  /// path segment for redaction unless it sits under a sensitive path).
+  static bool _isPathSeparator(int code) {
+    if (code == 0x2D || // -
+        code == 0x5F || // _
+        code == 0x2E || // .
+        code == 0x2F || // /
+        code == 0x3A || // :
+        code == 0x7C || // |
+        code == 0x20 || // space
+        (code >= 0x09 && code <= 0x0D)) {
+      // tab, LF, VT, FF, CR
+      return true;
+    }
+    // Unicode spaces beyond ASCII whitespace: NBSP, ogham space,
+    // en/em/.../figure spaces, line/paragraph separator, narrow NBSP,
+    // medium mathematical space, ideographic space.
+    if ((code >= 0x2000 && code <= 0x200A) ||
+        code == 0x00A0 ||
+        code == 0x1680 ||
+        code == 0x2028 ||
+        code == 0x2029 ||
+        code == 0x202F ||
+        code == 0x205F ||
+        code == 0x3000) {
+      return true;
+    }
+    // Invisible format characters: zero-width space/joiner/non-joiner
+    // (200B–200D), word joiner (2060), BOM (FEFF), soft hyphen (00AD).
+    return (code >= 0x200B && code <= 0x200D) ||
+        code == 0x2060 ||
+        code == 0xFEFF ||
+        code == 0x00AD;
   }
 }
 
@@ -576,16 +1031,7 @@ abstract final class SettingsMutationPlanner {
     }
     final entries = [
       for (final entry in rawEntries)
-        SettingsMutationRedaction.shouldRedact(entry.path, redactedPaths) ||
-                SettingsMutationRedaction.containsSensitiveValue(
-                  entry,
-                  redactedPaths,
-                )
-            ? entry.copyWith(
-                before: SettingsMutationRedaction.placeholder,
-                after: SettingsMutationRedaction.placeholder,
-              )
-            : entry,
+        SettingsMutationRedaction.redactEntry(entry, redactedPaths),
     ];
 
     final binding = SettingsMutationBinding<T>(
@@ -873,19 +1319,7 @@ class SettingsMutationApplier {
       // against entries that were reviewed with more redaction than this.
       final redacted = [
         for (final entry in derived)
-          SettingsMutationRedaction.shouldRedact(
-                    entry.path,
-                    binding.redactedPaths,
-                  ) ||
-                  SettingsMutationRedaction.containsSensitiveValue(
-                    entry,
-                    binding.redactedPaths,
-                  )
-              ? entry.copyWith(
-                  before: SettingsMutationRedaction.placeholder,
-                  after: SettingsMutationRedaction.placeholder,
-                )
-              : entry,
+          SettingsMutationRedaction.redactEntry(entry, binding.redactedPaths),
       ];
       return redacted;
     } on Object {

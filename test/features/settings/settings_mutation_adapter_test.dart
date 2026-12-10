@@ -1799,6 +1799,470 @@ void main() {
       );
     });
 
+    // Gelombang redaksi keempat: detektor token/hex/decode berbasis run
+    // tertanam, URL tertanam, Basic ber-separator alternatif, JWT
+    // persen-encoded, joined explicit mid-path, dan normalisasi
+    // separator diperluas — end-to-end lewat planner.
+    test(
+      'token high-entropy tertanam label backup teredaksi end-to-end',
+      () async {
+        final repository = await _repository();
+        await seedPrefs(repository, {
+          'note': 'backup: aB3dE6fH9jK2mN5pQ8sT1vW4xY7zA0cD',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          'note': 'backup: zA0cD2eF4gH6jK8mN0pQ2sT4vW6xY8zA1bC',
+          'displayName': 'Grace',
+        });
+
+        final entries = byPath(result);
+        expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+        expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+        expect(entries['displayName']!.after, 'Grace');
+        expect(
+          result.plan.entries.toString(),
+          isNot(contains('aB3dE6fH9jK2mN5pQ8sT1vW4xY7zA0cD')),
+        );
+        expect(
+          result.plan.entries.toString(),
+          isNot(contains('zA0cD2eF4gH6jK8mN0pQ2sT4vW6xY8zA1bC')),
+        );
+
+        final applier = SettingsMutationApplier(repository: repository);
+        final applied = await applier.apply(result.plan, codec: _mapCodec);
+        expect(applied.reason, isNull);
+      },
+    );
+
+    test('hex32 tertanam label teredaksi end-to-end', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'note': 'kunci: 0123456789abcdef0123456789abcdef',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'kunci: fedcba9876543210fedcba9876543210',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('0123456789abcdef')),
+      );
+    });
+
+    test('kredensial base64 tertanam teredaksi oleh dekode user:pass', () async {
+      final repository = await _repository();
+      // Token hanya 2 kelas permukaan (huruf kecil + simbol `=`/`:`-hasil-dekode);
+      // terdeteksi murni karena decode menghasilkan `user:password`.
+      await seedPrefs(repository, {
+        'note': 'token: YndieXlqamZwdGdkOmpubHVsYWtvaWVv (lama)',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'token: ZGZvanpwYXVjcXFoOnNzZndxYXhiYXdl',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('YndieXlqamZwdGdk')),
+      );
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('ZGZvanpwYXVjcXFo')),
+      );
+    });
+
+    test(
+      'kontrol negatif run tetap bersih: UUID, versi, prosa biasa',
+      () async {
+        final repository = await _repository();
+        await seedPrefs(repository, {
+          'note': 'perangkat 550e8400-e29b-41d4-a716-446655440000 aktif',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          'note': 'rilis version-1.2.3 untuk pengguna',
+          'deviceId': '660f9501-e29b-41d4-a716-446655440001',
+          'displayName': 'Grace',
+        });
+
+        final entries = byPath(result);
+        expect(
+          entries['note']!.before,
+          'perangkat 550e8400-e29b-41d4-a716-446655440000 aktif',
+        );
+        expect(entries['note']!.after, 'rilis version-1.2.3 untuk pengguna');
+        expect(
+          entries['deviceId']!.after,
+          '660f9501-e29b-41d4-a716-446655440001',
+        );
+        expect(entries['displayName']!.after, 'Grace');
+      },
+    );
+
+    test('URL protocol-relative tertanam prosa teredaksi end-to-end', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'note': 'koneksi: //deploy:hunter2-lama@db.example.com/app aktif',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'pakai //deploy:hunter2-baru@api.example.com/v1',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(result.plan.entries.toString(), isNot(contains('hunter2')));
+    });
+
+    test('URL scheme-less di tengah nilai teredaksi end-to-end', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'note': 'hubungi deploy:s3cret-lama@db.internal/app sekarang',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'tujuan: deploy:s3cret-baru@db.internal/app',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(result.plan.entries.toString(), isNot(contains('s3cret')));
+    });
+
+    test('kontrol negatif URL tanpa kredensial tetap bersih', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'note': 'docs di https://example.com/path sekarang',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'info: //cdn.example.com/assets/logo.png',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(
+        entries['note']!.before,
+        'docs di https://example.com/path sekarang',
+      );
+      expect(entries['note']!.after, 'info: //cdn.example.com/assets/logo.png');
+      expect(entries['displayName']!.after, 'Grace');
+    });
+
+    test('Basic ber-separator non-spasi teredaksi end-to-end', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'note': 'Basic:dXNlcjpwYXNzd29yZA==',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'auth_Basic bmV3LXBhc3N3b3JkLXRva2Vu',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('dXNlcjpwYXNzd29yZA')),
+      );
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('bmV3LXBhc3N3b3Jk')),
+      );
+    });
+
+    test('Basic ter-wrap newline teredaksi end-to-end', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'note': 'Basic ZGVwbG95LXNlY3JldA==\nZGVwbG95LW9sZA==',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'Basic bmV3c2VjcmV0LXZhbHVl\nLWJhcnUtdG9rZW4=',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('ZGVwbG95LXNlY3JldA')),
+      );
+    });
+
+    test(
+      'kontrol negatif kata basic biasa tanpa payload tetap bersih',
+      () async {
+        final repository = await _repository();
+        await seedPrefs(repository, {
+          'note': 'paket very-basic configuration untuk semua',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          'note': 'mode basic saja, tanpa perubahan',
+          'displayName': 'Grace',
+        });
+
+        final entries = byPath(result);
+        expect(
+          entries['note']!.before,
+          'paket very-basic configuration untuk semua',
+        );
+        expect(entries['note']!.after, 'mode basic saja, tanpa perubahan');
+        expect(entries['displayName']!.after, 'Grace');
+      },
+    );
+
+    test('JWT persen-encoded di bawah note teredaksi end-to-end', () async {
+      final repository = await _repository();
+      const oldJwt =
+          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9%2E'
+          'eyJzdWIiOiIxMjM0NTY3ODkwIn0%2E'
+          'c2lnbmF0dXJlLXdpdGgtc2VjcmV0';
+      const newJwt =
+          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9%2e'
+          'eyJzdWIiOiI5ODc2NTQzMjEwIn0%2e'
+          'bmV3c2lnbmF0dXJlLXdpdGgtc2VjcmV0';
+      await seedPrefs(repository, {'note': oldJwt, 'displayName': 'Ada'});
+
+      final result = await buildPrefs(repository, {
+        'note': 'lihat $newJwt ya',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('eyJzdWIiOiIxMjM0')),
+      );
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('eyJzdWIiOiI5ODc2')),
+      );
+    });
+
+    test('explicit multi-segmen cocok pada posisi mid-path', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'account': {
+          'profile': {
+            'home': {'address': 'Jl. Lama No. 1'},
+          },
+        },
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(
+        repository,
+        {
+          'account': {
+            'profile': {
+              'home': {'address': 'Jl. Baru No. 2'},
+            },
+          },
+          'displayName': 'Grace',
+        },
+        redactedPaths: const {'profile.homeAddress'},
+      );
+
+      final entries = byPath(result);
+      expect(
+        entries['account.profile.home.address']!.before,
+        SettingsMutationRedaction.placeholder,
+      );
+      expect(
+        entries['account.profile.home.address']!.after,
+        SettingsMutationRedaction.placeholder,
+      );
+      expect(entries['displayName']!.after, 'Grace');
+      expect(result.plan.entries.toString(), isNot(contains('Jl. Lama')));
+      expect(result.plan.entries.toString(), isNot(contains('Jl. Baru')));
+    });
+
+    test(
+      'kunci dengan separator / dan NBSP cocok explicit homeAddress',
+      () async {
+        final repository = await _repository();
+        await seedPrefs(repository, {
+          'home/address': 'Jl. Lama No. 1',
+          'home address': 'Jl. Lama No. 3',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(
+          repository,
+          {
+            'home/address': 'Jl. Baru No. 2',
+            'home address': 'Jl. Baru No. 4',
+            'displayName': 'Grace',
+          },
+          redactedPaths: const {'homeAddress'},
+        );
+
+        final entries = byPath(result);
+        expect(
+          entries['home/address']!.before,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['home/address']!.after,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['home address']!.before,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['home address']!.after,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(entries['displayName']!.after, 'Grace');
+        expect(result.plan.entries.toString(), isNot(contains('Jl. Lama')));
+        expect(result.plan.entries.toString(), isNot(contains('Jl. Baru')));
+      },
+    );
+
+    test('explicit tak terkait tetap bersih terhadap pemisah baru', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'home/address': 'Jl. Lama No. 1',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(
+        repository,
+        {'home/address': 'Jl. Baru No. 2', 'displayName': 'Grace'},
+        redactedPaths: const {'officeAddress'},
+      );
+
+      final entries = byPath(result);
+      expect(entries['home/address']!.before, 'Jl. Lama No. 1');
+      expect(entries['home/address']!.after, 'Jl. Baru No. 2');
+      expect(entries['displayName']!.after, 'Grace');
+    });
+
+    test(
+      'segmen path berbentuk JWT dimask dan teredaksi dengan paritas apply',
+      () async {
+        final repository = await _repository();
+        const jwt =
+            'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.'
+            'eyJzdWIiOiIxMjM0NTY3ODkwIn0.'
+            'c2lnbmF0dXJlLXdpdGgtc2VjcmV0';
+        await seedPrefs(repository, {
+          'credentials': {jwt: 'lama'},
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          'credentials': {jwt: 'baru'},
+          'displayName': 'Grace',
+        });
+
+        final entries = byPath(result);
+        final credentialEntry = entries.values.singleWhere(
+          (entry) => entry.path.contains(SettingsMutationRedaction.placeholder),
+        );
+        expect(
+          credentialEntry.path,
+          'credentials.${SettingsMutationRedaction.placeholder}',
+        );
+        expect(credentialEntry.path, isNot(contains(jwt)));
+        expect(credentialEntry.before, SettingsMutationRedaction.placeholder);
+        expect(credentialEntry.after, SettingsMutationRedaction.placeholder);
+        expect(result.plan.entries.toString(), isNot(contains(jwt)));
+        expect(entries['displayName']!.after, 'Grace');
+
+        // Paritas planner/applier: plan bermask apply sukses.
+        final applier = SettingsMutationApplier(repository: repository);
+        final applied = await applier.apply(result.plan, codec: _mapCodec);
+        expect(applied.reason, isNull);
+        final stored = await repository.read<Map<String, dynamic>>(
+          scope: SettingsScope.device,
+          subjectId: 'device-a',
+          setting: 'prefs',
+          fallback: const {},
+          codec: _mapCodec,
+        );
+        expect(
+          (stored.value['credentials'] as Map<String, dynamic>)[jwt],
+          'baru',
+        );
+      },
+    );
+
+    test('userinfo token-like kelas-campuran teredaksi', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'note': 'https://aB3dE6fH9jK2mN@db.example.com/app',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'https://svc:aB3dE6fH9jK2mN@api.example.com/v1',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(result.plan.entries.toString(), isNot(contains('aB3dE6fH9jK2mN')));
+    });
+
+    test('username polos tetap bersih pada URL tanpa password', () async {
+      final repository = await _repository();
+      await seedPrefs(repository, {
+        'note': 'https://deploy@db.example.com/app',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'https://svc-backup@db.example.com/app',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, 'https://deploy@db.example.com/app');
+      expect(entries['note']!.after, 'https://svc-backup@db.example.com/app');
+      expect(entries['displayName']!.after, 'Grace');
+    });
     test(
       'plan palsu entries kosong ditolak pada apply tanpa menaikkan revision',
       () async {
