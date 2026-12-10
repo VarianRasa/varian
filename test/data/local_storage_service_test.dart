@@ -141,6 +141,78 @@ void main() {
   );
 
   test(
+    'tampered plugin registry loads as blocked instead of crashing',
+    () async {
+      final registry = PluginRegistry(clock: () => DateTime.utc(2026, 9, 14));
+      registry.register(
+        const PluginManifest(
+          id: 'sample.plugin',
+          name: 'Sample plugin',
+          version: '1.0.0',
+          permissions: [PluginPermission.readSelection],
+        ),
+      );
+      registry.approve(
+        'sample.plugin',
+        permissions: {PluginPermission.readSelection},
+      );
+      final storage = LocalStorageService();
+      await storage.savePluginRegistry(registry);
+
+      // Tamper with the persisted manifest + approval consistently while
+      // keeping the original digest (Stacki Fase 6A tamper case).
+      final prefs = await SharedPreferences.getInstance();
+      final persisted =
+          jsonDecode(prefs.getString('ccs_plugin_registry')!) as List<dynamic>;
+      final entry = Map<String, dynamic>.from(persisted.single as Map);
+      final manifest = Map<String, dynamic>.from(entry['manifest'] as Map)
+        ..['name'] = 'Tampered plugin'
+        ..['permissions'] = ['network']
+        ..['capabilities'] = ['network'];
+      entry['manifest'] = manifest;
+      entry['approvedPermissions'] = ['network'];
+      await prefs.setString('ccs_plugin_registry', jsonEncode([entry]));
+
+      final restored = await LocalStorageService().loadPluginRegistry(
+        clock: () => DateTime.utc(2026, 9, 15),
+      );
+      final registration = restored.find('sample.plugin');
+
+      expect(registration, isNotNull);
+      expect(registration!.state, PluginRegistrationState.blocked);
+      expect(registration.errors, contains(PluginDigestReason.digestMismatch));
+      expect(registration.isRunnable, isFalse);
+    },
+  );
+
+  test(
+    'structurally corrupt plugin registry still throws LocalStorageException',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'ccs_plugin_registry': jsonEncode([
+          {
+            'manifest': {
+              'id': 'broken.plugin',
+              'name': 'Broken plugin',
+              'version': '1.0.0',
+              'permissions': ['readSelection', 'admin'],
+            },
+            'state': 'enabled',
+            'approvedPermissions': ['readSelection'],
+            'installedAt': '2026-09-14T00:00:00.000Z',
+            'updatedAt': '2026-09-14T00:00:00.000Z',
+          },
+        ]),
+      });
+
+      expect(
+        () => LocalStorageService().loadPluginRegistry(),
+        throwsA(isA<LocalStorageException>()),
+      );
+    },
+  );
+
+  test(
     'recovers asset library and folder caches from malformed JSON',
     () async {
       SharedPreferences.setMockInitialValues({

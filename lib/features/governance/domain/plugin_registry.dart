@@ -3,6 +3,16 @@ import 'plugin_compatibility.dart';
 
 enum PluginRegistrationState { pendingReview, enabled, disabled, blocked }
 
+/// Named reasons recorded in [PluginRegistration.errors] when manifest
+/// digest verification fails closed (Stacki Fase 6A).
+abstract final class PluginDigestReason {
+  /// No persisted digest (legacy entry) — must be re-registered.
+  static const String digestMissing = 'digestMissing';
+
+  /// Persisted digest does not match the current manifest.
+  static const String digestMismatch = 'digestMismatch';
+}
+
 class PluginRegistration {
   final PluginManifest manifest;
   final PluginRegistrationState state;
@@ -11,6 +21,15 @@ class PluginRegistration {
   final DateTime updatedAt;
   final List<String> errors;
 
+  /// SHA-256 hex digest of [manifest] under the frozen canonicalization
+  /// rule (see `canonicalPluginManifestJson` in workspace_governance.dart).
+  ///
+  /// `null` only for legacy entries persisted before Fase 6A; the registry
+  /// blocks those fail-closed with [PluginDigestReason.digestMissing].
+  /// This is a tamper-evidence digest, NOT a signature: anyone who can
+  /// write local storage can recompute a valid digest.
+  final String? manifestDigest;
+
   const PluginRegistration({
     required this.manifest,
     required this.state,
@@ -18,6 +37,7 @@ class PluginRegistration {
     required this.updatedAt,
     this.approvedPermissions = const {},
     this.errors = const [],
+    this.manifestDigest,
   });
 
   bool get isRunnable {
@@ -33,17 +53,23 @@ class PluginRegistration {
     Set<PluginPermission>? approvedPermissions,
     DateTime? updatedAt,
     List<String>? errors,
+    PluginManifest? manifest,
+    Object? manifestDigest = _unset,
   }) => PluginRegistration(
-    manifest: manifest,
+    manifest: manifest ?? this.manifest,
     state: state ?? this.state,
     approvedPermissions: approvedPermissions ?? this.approvedPermissions,
     installedAt: installedAt,
     updatedAt: updatedAt ?? this.updatedAt,
     errors: errors ?? this.errors,
+    manifestDigest: identical(manifestDigest, _unset)
+        ? this.manifestDigest
+        : manifestDigest as String?,
   );
 
   Map<String, dynamic> toJson() => {
     'manifest': manifest.toJson(),
+    'manifestDigest': manifestDigest,
     'state': state.name,
     'approvedPermissions': approvedPermissions
         .map((permission) => permission.name)
@@ -59,6 +85,7 @@ class PluginRegistration {
     );
     return PluginRegistration(
       manifest: manifest,
+      manifestDigest: _manifestDigestFromJson(json['manifestDigest']),
       state: PluginRegistrationState.values.firstWhere(
         (value) => value.name == json['state'],
         orElse: () => PluginRegistrationState.pendingReview,
@@ -71,6 +98,14 @@ class PluginRegistration {
           .toList(growable: false),
     );
   }
+
+  static String? _manifestDigestFromJson(Object? raw) {
+    if (raw == null) return null;
+    if (raw is String) return raw;
+    throw const FormatException('Plugin manifest digest must be a string.');
+  }
+
+  static const Object _unset = Object();
 
   static Set<PluginPermission> _permissionsFromJson(Object? raw) {
     if (raw is! List) return const {};
@@ -103,7 +138,74 @@ class PluginRegistry {
     DateTime Function()? clock,
   }) : clock = clock ?? DateTime.now {
     for (final registration in registrations) {
-      _registrations[registration.manifest.id] = registration;
+      // Centralized fail-closed verification (PERLUASAN A): every entry
+      // path — fromJson, local load, remote sync — flows through here.
+      // Structurally corrupt entries never reach this point (parsing
+      // throws first); only digest failures become blocked here.
+      _registrations[registration.manifest.id] = _verified(registration);
+    }
+  }
+
+  /// Returns [registration] unchanged when its persisted digest matches
+  /// its manifest; otherwise a `blocked` copy carrying the named reason
+  /// ([PluginDigestReason.digestMissing] or
+  /// [PluginDigestReason.digestMismatch]) appended to existing errors.
+  /// A blocked registration is never runnable (see `isRunnable`).
+  PluginRegistration _verified(PluginRegistration registration) {
+    final stored = registration.manifestDigest;
+    if (stored == null) {
+      return _blockedWithReason(registration, PluginDigestReason.digestMissing);
+    }
+    if (stored != pluginManifestDigest(registration.manifest)) {
+      return _blockedWithReason(
+        registration,
+        PluginDigestReason.digestMismatch,
+      );
+    }
+    return registration;
+  }
+
+  PluginRegistration _blockedWithReason(
+    PluginRegistration registration,
+    String reason,
+  ) {
+    if (registration.state == PluginRegistrationState.blocked &&
+        registration.errors.contains(reason)) {
+      return registration;
+    }
+    return registration.copyWith(
+      state: PluginRegistrationState.blocked,
+      errors: registration.errors.contains(reason)
+          ? registration.errors
+          : [...registration.errors, reason],
+    );
+  }
+
+  /// Re-verifies the stored registration for [pluginId] at enable time.
+  /// On mismatch the blocked state + reason is persisted, then a
+  /// [StateError] is thrown (PERLUASAN C; callers already catch it).
+  void _requireDigestValid(String pluginId) {
+    final registration = _require(pluginId);
+    final stored = registration.manifestDigest;
+    if (stored == null) {
+      _registrations[pluginId] = _blockedWithReason(
+        registration,
+        PluginDigestReason.digestMissing,
+      );
+      _runtimes.remove(pluginId);
+      throw StateError(
+        'Plugin manifest digest is missing and cannot be enabled.',
+      );
+    }
+    if (stored != pluginManifestDigest(registration.manifest)) {
+      _registrations[pluginId] = _blockedWithReason(
+        registration,
+        PluginDigestReason.digestMismatch,
+      );
+      _runtimes.remove(pluginId);
+      throw StateError(
+        'Plugin manifest digest mismatch and cannot be enabled.',
+      );
     }
   }
 
@@ -122,6 +224,7 @@ class PluginRegistry {
         : PluginRegistrationState.blocked;
     final registration = PluginRegistration(
       manifest: manifest,
+      manifestDigest: pluginManifestDigest(manifest),
       state: state,
       installedAt: now,
       updatedAt: now,
@@ -165,6 +268,7 @@ class PluginRegistry {
       _setState(pluginId, PluginRegistrationState.disabled);
 
   PluginRegistration enable(String pluginId) {
+    _requireDigestValid(pluginId);
     final registration = _require(pluginId);
     final compatibility = PluginCompatibilityKit.evaluate(
       registration.manifest,

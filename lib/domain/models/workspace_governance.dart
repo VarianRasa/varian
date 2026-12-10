@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 enum PluginPermission {
   readSelection,
   readDocument,
@@ -228,6 +232,47 @@ class PluginManifest {
     }
     return permissions;
   }
+}
+
+/// Frozen canonical JSON for a [PluginManifest] (Stacki Fase 6A task 1).
+///
+/// Rule: normalize `manifest.toJson()` recursively — map keys sorted
+/// lexicographically, the `permissions`/`capabilities` lists sorted by
+/// enum name, `uiExtensionPoints` sorted as strings, and `sandboxLimits`
+/// keys sorted. Digests computed under this rule are stable under
+/// construction order. Changing this rule is a deliberate version bump:
+/// it invalidates every persisted digest (fail-closed to
+/// `blocked`/`digestMismatch`).
+Map<String, dynamic> canonicalPluginManifestJson(PluginManifest manifest) =>
+    _canonicalizePluginManifestJson(manifest.toJson());
+
+/// Lowercase hex SHA-256 of the UTF-8 canonical JSON of [manifest].
+String pluginManifestDigest(PluginManifest manifest) => sha256
+    .convert(utf8.encode(jsonEncode(canonicalPluginManifestJson(manifest))))
+    .toString();
+
+/// Recursive canonicalization backing [canonicalPluginManifestJson].
+///
+/// Sorts map keys lexicographically at every level, and sorts the three
+/// list fields (`permissions`, `capabilities`, `uiExtensionPoints`) whose
+/// construction order carries no semantics. All other values pass through.
+Map<String, dynamic> _canonicalizePluginManifestJson(Map<String, dynamic> raw) {
+  final sortedValues = <String, Object?>{};
+  for (final key in raw.keys.toList()..sort()) {
+    final value = raw[key];
+    if (value is Map<String, dynamic>) {
+      sortedValues[key] = _canonicalizePluginManifestJson(value);
+    } else if (value is List &&
+        (key == 'permissions' ||
+            key == 'capabilities' ||
+            key == 'uiExtensionPoints')) {
+      sortedValues[key] = List<Object?>.from(value)
+        ..sort((a, b) => a.toString().compareTo(b.toString()));
+    } else {
+      sortedValues[key] = value;
+    }
+  }
+  return sortedValues;
 }
 
 enum PluginEventType { selectionChanged, documentChanged, exportRequested }
