@@ -22,6 +22,7 @@ import 'package:varian/features/auth/state/auth_provider.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
+import 'package:varian/features/landing/presentation/landing_feature_video.dart';
 
 /// Persuasion surface for the public landing host (`plus.*`) and its
 /// `/plus` path alias on the apex host.
@@ -731,29 +732,6 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
     );
   }
 
-  Widget _parallaxLayer(
-    BuildContext context, {
-    required double factor,
-    required Widget child,
-  }) {
-    return IgnorePointer(
-      child: AnimatedBuilder(
-        animation: _scrollController,
-        child: child,
-        builder: (context, child) {
-          final reducedMotion = MediaQuery.disableAnimationsOf(context);
-          final scrollOffset = _scrollController.hasClients
-              ? _scrollController.offset
-              : 0.0;
-          final offset = reducedMotion
-              ? 0.0
-              : (scrollOffset * factor).clamp(0.0, 72.0).toDouble();
-          return Transform.translate(offset: Offset(0, -offset), child: child);
-        },
-      ),
-    );
-  }
-
   // ---------------------------------------------------------------------------
   // Feature theatre — two anchored stories over the blueprint field.
   // ---------------------------------------------------------------------------
@@ -789,7 +767,22 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
                   actionLabel: isIndonesian
                       ? 'Coba di kanvas'
                       : 'Try it on the canvas',
-                  visual: _buildIdeaPreview(context),
+                  visual: LandingFeatureVideo(
+                    slug: 'connectors',
+                    title: isIndonesian ? 'Hubungkan gagasan' : 'Connect ideas',
+                    description: isIndonesian
+                        ? 'Tarik panah antar frame — keputusan dan alur menjadi terbaca.'
+                        : 'Draw arrows between frames — decisions and flows read at a glance.',
+                    playLabel: isIndonesian
+                        ? 'Putar video Menghubungkan gagasan'
+                        : 'Play video: Connect ideas',
+                    pauseLabel: isIndonesian
+                        ? 'Jeda video Menghubungkan gagasan'
+                        : 'Pause video: Connect ideas',
+                    unavailableLabel: isIndonesian
+                        ? 'Video tidak dapat dimuat.'
+                        : 'Video unavailable.',
+                  ),
                   visualFirst: false,
                   narrow: narrow,
                 );
@@ -804,7 +797,22 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
                   actionLabel: isIndonesian
                       ? 'Jelajahi workspace'
                       : 'Explore the workspace',
-                  visual: _buildLayersPreview(context),
+                  visual: LandingFeatureVideo(
+                    slug: 'frames-layers',
+                    title: isIndonesian ? 'Frame & layer' : 'Frames & layers',
+                    description: isIndonesian
+                        ? 'Susun frame bersarang, atur warnanya, dan buka panel layer untuk melihat strukturnya.'
+                        : 'Nest frames, tint them, and open the layers panel to see the structure.',
+                    playLabel: isIndonesian
+                        ? 'Putar video Frame dan layer'
+                        : 'Play video: Frames and layers',
+                    pauseLabel: isIndonesian
+                        ? 'Jeda video Frame dan layer'
+                        : 'Pause video: Frames and layers',
+                    unavailableLabel: isIndonesian
+                        ? 'Video tidak dapat dimuat.'
+                        : 'Video unavailable.',
+                  ),
                   visualFirst: true,
                   narrow: narrow,
                 );
@@ -836,6 +844,8 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
                     firstStory,
                     SizedBox(height: AppSpacing.xl * 4),
                     secondStory,
+                    SizedBox(height: AppSpacing.xl * 4),
+                    _buildFeatureVideoGrid(context, narrow: narrow),
                   ],
                 );
               },
@@ -843,6 +853,224 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
           ),
         ),
       ),
+    );
+  }
+
+  /// Per-feature clips recorded from the real app on a local guest
+  /// profile. Every card is a genuine screen recording of the working
+  /// feature — no mockups, no fabricated results.
+  Widget _buildFeatureVideoGrid(BuildContext context, {required bool narrow}) {
+    final tokens = context.appTokens;
+    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
+
+    ({
+      String slug,
+      String titleEn,
+      String titleId,
+      String descEn,
+      String descId,
+    })
+    card(String slug, String en, String id, String descEn, String descId) =>
+        (slug: slug, titleEn: en, titleId: id, descEn: descEn, descId: descId);
+
+    final cards =
+        <
+          ({
+            String slug,
+            String titleEn,
+            String titleId,
+            String descEn,
+            String descId,
+          })
+        >[
+          card(
+            'canvas-basics',
+            'Start anywhere on the canvas',
+            'Mulai dari mana saja di kanvas',
+            'Frames, flyouts, and tools — the board is ready before you are.',
+            'Frame, flyout, dan tool — papan siap sebelum kamu mulai.',
+          ),
+          card(
+            'canvas-search',
+            'Find anything on the board',
+            'Temukan apa saja di papan',
+            'Search the canvas by text and jump straight to the node.',
+            'Cari di kanvas berdasarkan teks dan lompat langsung ke node-nya.',
+          ),
+          card(
+            'freehand-drawing',
+            'Sketch right on the board',
+            'Sketsa langsung di papan',
+            'Brush strokes land on the canvas like ink on paper.',
+            'Goresan brush mendarat di kanvas seperti tinta di kertas.',
+          ),
+          card(
+            'drawing-studio',
+            'Drawing Paper Studio',
+            'Studio Kertas Gambar',
+            'A dedicated paper workspace with size, opacity, and stabilizer.',
+            'Ruang kertas khusus dengan ukuran, opasitas, dan stabilizer.',
+          ),
+          card(
+            'charts',
+            'Charts on the board',
+            'Chart di papan',
+            'Turn numbers into a chart you can edit in place.',
+            'Ubah angka menjadi chart yang bisa kamu edit di tempat.',
+          ),
+          card(
+            'mermaid',
+            'Mermaid diagrams, live',
+            'Diagram Mermaid, langsung',
+            'Write Mermaid code and watch the diagram render.',
+            'Tulis kode Mermaid dan lihat diagramnya ter-render.',
+          ),
+          card(
+            'document-blocks',
+            'Document blocks',
+            'Blok dokumen',
+            'Drop a document block on the board and open it in a full editor.',
+            'Letakkan blok dokumen di papan dan buka di editor lengkap.',
+          ),
+          card(
+            'present-mode',
+            'Present mode',
+            'Mode presentasi',
+            'Present the board fullscreen, one frame at a time.',
+            'Presentasikan papan fullscreen, satu frame setiap kali.',
+          ),
+          card(
+            'planning-nodes',
+            'Planning nodes',
+            'Node perencanaan',
+            'To-do lists and tables keep the plan next to the ideas.',
+            'Daftar to-do dan tabel menjaga rencana tetap di samping ide.',
+          ),
+          card(
+            'history-undo',
+            'Undo and redo',
+            'Undo dan redo',
+            'One keystroke back, one forward — the board keeps up.',
+            'Satu keystroke kembali, satu maju — papan mengikuti.',
+          ),
+          card(
+            'capture-inbox',
+            'Capture inbox',
+            'Kotak tangkapan',
+            'Catch a thought now, place it on a canvas when ready.',
+            'Tangkap ide sekarang, tempatkan di kanvas saat siap.',
+          ),
+          card(
+            'notes-writing',
+            'Private notes vault',
+            'Vault catatan pribadi',
+            'Your notes live privately on this device — create a page in one click.',
+            'Catatanmu hidup pribadi di perangkat ini — buat halaman dalam satu klik.',
+          ),
+          card(
+            'appearance',
+            'Make it yours',
+            'Sesuaikan dengan gayamu',
+            'Palettes, corner radius, and scaling — tune the studio live.',
+            'Palet, radius sudut, dan skala — atur studio secara langsung.',
+          ),
+          card(
+            'ai-panel',
+            'AI panel',
+            'Panel AI',
+            'Your own endpoint, your own model — configure it when ready.',
+            'Endpoint milikmu, model milikmu — konfigurasikan kapan siap.',
+          ),
+          card(
+            'guest-save-prompt',
+            'No account needed to start',
+            'Tanpa akun untuk memulai',
+            'Start as a guest — your board saves on this device.',
+            'Mulai sebagai tamu — papanmu tersimpan di perangkat ini.',
+          ),
+          card(
+            'sign-in-form',
+            'Sign in when you are ready',
+            'Masuk saat kamu siap',
+            'Pick up your visual work where you left off.',
+            'Lanjutkan pekerjaan visualmu dari tempat terakhir.',
+          ),
+        ];
+
+    Widget buildCard(
+      ({
+        String slug,
+        String titleEn,
+        String titleId,
+        String descEn,
+        String descId,
+      })
+      item,
+    ) {
+      final title = isIndonesian ? item.titleId : item.titleEn;
+      return LandingFeatureVideo(
+        key: ValueKey('landing-feature-video-card-${item.slug}'),
+        slug: item.slug,
+        title: title,
+        description: isIndonesian ? item.descId : item.descEn,
+        playLabel: isIndonesian
+            ? 'Putar video $title'
+            : 'Play video: ${item.titleEn}',
+        pauseLabel: isIndonesian
+            ? 'Jeda video $title'
+            : 'Pause video: ${item.titleEn}',
+        unavailableLabel: isIndonesian
+            ? 'Video tidak dapat dimuat.'
+            : 'Video unavailable.',
+      );
+    }
+
+    final columns = narrow ? 1 : 2;
+    final rows = <Widget>[];
+    for (var i = 0; i < cards.length; i += columns) {
+      final slice = cards.sublist(i, (i + columns).clamp(0, cards.length));
+      rows.add(
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var j = 0; j < slice.length; j++) ...[
+              Expanded(child: buildCard(slice[j])),
+              if (j < slice.length - 1)
+                const SizedBox(width: AppSpacing.xl * 2),
+            ],
+          ],
+        ),
+      );
+      if (i + columns < cards.length) {
+        rows.add(const SizedBox(height: AppSpacing.xl * 3));
+      }
+    }
+
+    return Column(
+      key: const ValueKey('landing-feature-videos-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: Text(
+              isIndonesian
+                  ? 'Lihat setiap fitur bekerja.'
+                  : 'See every feature at work.',
+              style: Theme.of(context).textTheme.headlineMedium!.copyWith(
+                color: tokens.text,
+                fontWeight: FontWeight.w700,
+                fontSize: 30,
+                height: 1.12,
+                letterSpacing: AppTypography.landingHeroTracking,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xl * 2),
+        ...rows,
+      ],
     );
   }
 
@@ -910,290 +1138,6 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
         if (!visualFirst) const SizedBox(width: AppSpacing.xl * 3),
         if (!visualFirst) Expanded(flex: 6, child: visual),
       ],
-    );
-  }
-
-  /// Tilted stage preview: a token panel in perspective with floating
-  /// idea tiles, so the feature section speaks the same 3D grammar as
-  /// the hero slab instead of flat mock cards.
-  Widget _buildIdeaPreview(BuildContext context) {
-    final tokens = context.appTokens;
-    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-    final reduced = _reducedMotion;
-
-    Widget stage() {
-      return SizedBox(
-        height: 300,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(tokens.panelRadius),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: tokens.canvas,
-              border: Border.all(color: tokens.panelBorder),
-              borderRadius: BorderRadius.circular(tokens.panelRadius),
-            ),
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: _LandingConnectorPainter(tokens.selection),
-                  ),
-                ),
-                Positioned(
-                  left: 28,
-                  top: 54,
-                  child: Container(
-                    width: 150,
-                    height: 104,
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: tokens.warning.withValues(alpha: 0.78),
-                      borderRadius: BorderRadius.circular(tokens.controlRadius),
-                      border: Border.all(color: tokens.panelBorder),
-                    ),
-                    child: Text(
-                      isIndonesian ? 'Catatan ide' : 'Idea note',
-                      style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  right: 34,
-                  top: 92,
-                  child: Container(
-                    width: 126,
-                    height: 90,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: tokens.panelElevated,
-                      borderRadius: BorderRadius.circular(tokens.controlRadius),
-                      border: Border.all(color: tokens.panelBorder),
-                    ),
-                    child: Text(
-                      isIndonesian ? 'Bentuk' : 'Shape',
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall!.copyWith(color: tokens.text),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 96,
-                  bottom: 44,
-                  child: Text(
-                    isIndonesian
-                        ? 'Hubungkan ide yang saling terkait'
-                        : 'Connect related ideas',
-                    style: AppTypography.bodySmall(
-                      context,
-                      color: tokens.textMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (reduced) return stage();
-    final matrix = Matrix4.identity()
-      ..setEntry(3, 2, 0.0012)
-      ..rotateX(0.22)
-      ..rotateY(-0.08);
-    return _parallaxLayer(
-      context,
-      factor: 0.10,
-      child: Transform(
-        transform: matrix,
-        alignment: Alignment.center,
-        child: stage(),
-      ),
-    );
-  }
-
-  Widget _buildLayersPreview(BuildContext context) {
-    final tokens = context.appTokens;
-    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-    final itemLabels = isIndonesian
-        ? ['Frame utama', 'Catatan', 'Bentuk']
-        : ['Main frame', 'Sticky note', 'Shape'];
-    final reduced = _reducedMotion;
-
-    Widget layerItem(int index, {bool compact = false}) {
-      return Container(
-        constraints: BoxConstraints(minHeight: compact ? 34 : 40),
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-        decoration: BoxDecoration(
-          color: index == 0 ? tokens.accentSoft : tokens.panel,
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          border: Border.all(color: tokens.panelBorder),
-        ),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            itemLabels[index],
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTypography.bodySmall(context, color: tokens.text),
-          ),
-        ),
-      );
-    }
-
-    Widget board({required bool compact}) => Container(
-      width: compact ? 150 : 220,
-      height: compact ? 120 : 190,
-      decoration: BoxDecoration(
-        color: tokens.panelElevated,
-        borderRadius: BorderRadius.circular(tokens.panelRadius),
-        border: Border.all(color: tokens.panelBorder),
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            width: compact ? 112 : 150,
-            height: compact ? 76 : 112,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              border: Border.all(color: tokens.selection, width: 1.5),
-            ),
-          ),
-          Positioned(
-            left: compact ? 28 : 42,
-            top: compact ? 30 : 44,
-            child: Container(
-              width: compact ? 56 : 72,
-              height: compact ? 40 : 56,
-              decoration: BoxDecoration(
-                color: tokens.warning.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(tokens.controlRadius),
-              ),
-            ),
-          ),
-          Positioned(
-            right: compact ? 26 : 40,
-            bottom: compact ? 30 : 48,
-            child: Container(
-              width: compact ? 42 : 54,
-              height: compact ? 34 : 46,
-              decoration: BoxDecoration(
-                color: tokens.accentSoft,
-                borderRadius: BorderRadius.circular(tokens.controlRadius),
-                border: Border.all(color: tokens.panelBorder),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    Widget stage() {
-      return SizedBox(
-        height: 300,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: tokens.canvas,
-            borderRadius: BorderRadius.circular(tokens.panelRadius),
-            border: Border.all(color: tokens.panelBorder),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.xl),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                if (constraints.maxWidth < 480) {
-                  return Column(
-                    children: [
-                      Expanded(child: Center(child: board(compact: true))),
-                      Text(
-                        isIndonesian ? 'Layer' : 'Layers',
-                        style: Theme.of(context).textTheme.titleSmall!.copyWith(
-                          color: tokens.text,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-                      Row(
-                        children: [
-                          for (
-                            var index = 0;
-                            index < itemLabels.length;
-                            index++
-                          )
-                            Expanded(
-                              child: Padding(
-                                padding: EdgeInsets.only(
-                                  right: index < itemLabels.length - 1
-                                      ? AppSpacing.xs
-                                      : 0,
-                                ),
-                                child: layerItem(index, compact: true),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  );
-                }
-
-                return Row(
-                  children: [
-                    Expanded(child: Center(child: board(compact: false))),
-                    const SizedBox(width: AppSpacing.lg),
-                    SizedBox(
-                      width: 188,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            isIndonesian ? 'Layer' : 'Layers',
-                            style: Theme.of(context).textTheme.titleSmall!
-                                .copyWith(
-                                  color: tokens.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                          const SizedBox(height: AppSpacing.sm),
-                          for (
-                            var index = 0;
-                            index < itemLabels.length;
-                            index++
-                          ) ...[
-                            layerItem(index),
-                            if (index < itemLabels.length - 1)
-                              const SizedBox(height: AppSpacing.xs),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (reduced) return stage();
-    final matrix = Matrix4.identity()
-      ..setEntry(3, 2, 0.0012)
-      ..rotateX(0.22)
-      ..rotateY(0.08);
-    return _parallaxLayer(
-      context,
-      factor: 0.10,
-      child: Transform(
-        transform: matrix,
-        alignment: Alignment.center,
-        child: stage(),
-      ),
     );
   }
 
@@ -1698,36 +1642,6 @@ class _BlueprintFieldPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _BlueprintFieldPainter oldDelegate) =>
       oldDelegate.tokens != tokens;
-}
-
-class _LandingConnectorPainter extends CustomPainter {
-  final Color color;
-
-  const _LandingConnectorPainter(this.color);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color.withValues(alpha: 0.76)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round;
-    final path = Path()
-      ..moveTo(size.width * 0.42, size.height * 0.4)
-      ..cubicTo(
-        size.width * 0.58,
-        size.height * 0.22,
-        size.width * 0.57,
-        size.height * 0.68,
-        size.width * 0.72,
-        size.height * 0.5,
-      );
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _LandingConnectorPainter oldDelegate) =>
-      oldDelegate.color != color;
 }
 
 class _LandingAppearanceControls extends ConsumerWidget {

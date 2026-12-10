@@ -225,6 +225,34 @@ void main() {
     expect(cueOpacity.opacity, 0);
   });
 
+  testWidgets('feature video section shows posters and play controls', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+
+    // The per-feature recording grid is part of the theatre; every card
+    // starts on its poster with an explicit play affordance.
+    final section = find.byKey(
+      const ValueKey('landing-feature-videos-section'),
+    );
+    expect(section, findsOneWidget);
+    await tester.ensureVisible(section);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('landing-feature-video-connectors')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('landing-feature-video-card-canvas-search')),
+      findsOneWidget,
+    );
+    // Play affordances only exist on web (kIsWeb); widget tests run on
+    // the desktop harness, so the poster is what must be present here.
+    expect(find.byType(Image), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('landing fits a narrow viewport without overflow', (
     tester,
   ) async {
