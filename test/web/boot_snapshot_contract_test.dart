@@ -9,20 +9,70 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   final index = File('web/index.html').readAsStringSync();
   final shellJs = File('web/app_shell.js').readAsStringSync();
-  final lowerIndex = index.toLowerCase();
+
+  // Region-scoped extraction (Fase 5 terminal item 6): assertions target
+  // the snapshot element itself — from its opening tag to its closing
+  // tag — not substrings anywhere in the file, so innocent markup
+  // elsewhere cannot mask a hostile snapshot and vice versa.
+  String regionOf(String html) {
+    final start = html.indexOf('id="varian-boot-snapshot"');
+    if (start < 0) throw StateError('snapshot div must exist');
+    final tagStart = html.lastIndexOf('<', start);
+    final end = html.indexOf('</div>', start);
+    if (end <= tagStart) throw StateError('snapshot region is not closed');
+    return html.substring(tagStart, end + '</div>'.length);
+  }
 
   test('index.html carries the generic boot snapshot element', () {
-    expect(index, contains('id="varian-boot-snapshot"'));
-    expect(index, contains('aria-hidden="true"'));
-    expect(index, contains('Varian'));
+    final region = regionOf(index);
+    // aria-hidden and the title text must be on the snapshot div itself,
+    // not merely present somewhere else in the file.
+    expect(region, contains('aria-hidden="true"'));
+    expect(region, contains('Varian'));
   });
 
   test('boot snapshot is generic: no user data, no secrets, no scripts', () {
-    expect(lowerIndex, isNot(contains('supabase')));
-    expect(lowerIndex, isNot(contains('api_key')));
-    expect(lowerIndex, isNot(contains('token=')));
-    expect(lowerIndex, isNot(contains('password')));
-    expect(lowerIndex, isNot(contains('<script src="http')));
+    final lowerRegion = regionOf(index).toLowerCase();
+    // Expanded denylist, case-insensitive, scoped to the region.
+    for (final token in const [
+      'supabase',
+      'apikey',
+      'api-key',
+      'api_key',
+      'secret',
+      'authorization',
+      'bearer',
+      'access_token',
+      'passwd',
+      'pwd',
+      'password',
+      'token=',
+    ]) {
+      expect(
+        lowerRegion,
+        isNot(contains(token)),
+        reason: 'boot snapshot region must not contain "$token"',
+      );
+    }
+    // No executable/embedding elements, handler attributes, javascript:
+    // URIs, or remote src/href inside the snapshot region. Attribute
+    // patterns tolerate whitespace and quote variation.
+    for (final tag in const ['<script', '<iframe', '<embed', '<object']) {
+      expect(
+        lowerRegion,
+        isNot(contains(tag)),
+        reason: 'boot snapshot region must not contain $tag',
+      );
+    }
+    expect(RegExp(r'\son[a-z]+\s*=').hasMatch(regionOf(index)), isFalse);
+    expect(lowerRegion, isNot(contains('javascript:')));
+    expect(
+      RegExp(
+        r'''\b(?:src|href)\s*=\s*['"]?\s*(?:https?:)?//''',
+        caseSensitive: false,
+      ).hasMatch(regionOf(index)),
+      isFalse,
+    );
   });
 
   test(
