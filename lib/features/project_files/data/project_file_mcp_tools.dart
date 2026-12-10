@@ -39,7 +39,9 @@ const List<Map<String, dynamic>> projectFileMcpTools = [
     'name': 'varian_project_apply',
     'description':
         'Apply a planned project change. Without confirmed:true this '
-        'returns the plan and writes nothing (dry-run default).',
+        'returns the plan and writes nothing (dry-run default). '
+        'With confirmed:true BOTH expectedRevision and '
+        'basisFingerprint from varian_project_diff are required.',
     'inputSchema': {
       'type': 'object',
       'properties': {
@@ -139,7 +141,35 @@ Future<Map<String, dynamic>> handleProjectFileMcpTool(
         };
       }
       final basisRevision = (plan.basisGuard as SettingsRevisionBasis).revision;
-      if (expectedRevision != null &&
+      final confirmed = arguments['confirmed'] == true;
+      // Item 32 (complete-basis gate): the previous condition only
+      // checked the fingerprint when a revision was ALSO supplied —
+      // a fingerprint-only caller was never checked at all, and a
+      // revision-only caller let same-revision edits through. A
+      // CONFIRMED apply now requires BOTH fields, exactly matching
+      // the freshly built plan; anything missing/stale is a named
+      // conflict (exit 3) with no write. Unconfirmed dry-runs write
+      // nothing and need no basis.
+      final suppliedRevision = expectedRevision is int
+          ? expectedRevision
+          : (expectedRevision is num ? expectedRevision.toInt() : null);
+      if (confirmed &&
+          (suppliedRevision == null ||
+              suppliedRevision != basisRevision ||
+              basisFingerprint == null ||
+              basisFingerprint != plan.bindings.single.basisFingerprint)) {
+        return {
+          'ok': false,
+          'exitCode': conflictExitCode,
+          'status': ProjectFileApplyStatus.conflict.name,
+          'message':
+              'Missing/incomplete or stale basis: a confirmed apply '
+              'requires both expectedRevision and basisFingerprint '
+              'from diff.',
+        };
+      }
+      if (!confirmed &&
+          expectedRevision != null &&
           (expectedRevision != basisRevision ||
               (basisFingerprint != null &&
                   basisFingerprint != plan.bindings.single.basisFingerprint))) {
@@ -150,7 +180,6 @@ Future<Map<String, dynamic>> handleProjectFileMcpTool(
           'message': 'Stale basis: file changed since diff.',
         };
       }
-      final confirmed = arguments['confirmed'] == true;
       final outcome = await service.apply(plan: plan, confirmed: confirmed);
       return {
         'ok': outcome.exitCode == 0,

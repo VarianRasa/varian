@@ -107,6 +107,44 @@ int _compareCodePoints(String a, String b) {
   return aPoints.length.compareTo(bPoints.length);
 }
 
+/// Whether [value] contains an unpaired surrogate (item 12): such a
+/// string has no UTF-8 encoding and must never silently collide with
+/// U+FFFD. Exported for the strict parser, which applies the same
+/// well-formedness rule at parse time (item 12 surface).
+bool hasUnpairedSurrogate(String value) {
+  final units = value.codeUnits;
+  for (var i = 0; i < units.length; i++) {
+    final unit = units[i];
+    if (unit >= 0xD800 && unit <= 0xDBFF) {
+      if (i + 1 >= units.length ||
+          units[i + 1] < 0xDC00 ||
+          units[i + 1] > 0xDFFF) {
+        return true;
+      }
+      i++;
+    } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Whether [value] contains a non-finite double at any depth (items
+/// 11/17): `Infinity`/`NaN` have no JSON representation, so `jsonEncode`
+/// throws [JsonUnsupportedObjectError] on them — validate BEFORE any
+/// probe encode.
+bool hasNonFiniteNumber(Object? value, {int depth = 0}) {
+  if (value is double && !value.isFinite) return true;
+  if (depth > canonicalMaxDepth) return false;
+  if (value is Map) {
+    return value.values.any((v) => hasNonFiniteNumber(v, depth: depth + 1));
+  }
+  if (value is List) {
+    return value.any((v) => hasNonFiniteNumber(v, depth: depth + 1));
+  }
+  return false;
+}
+
 /// Rejects strings containing unpaired surrogates (item 12): they
 /// cannot be encoded to UTF-8 losslessly, and `utf8.encode` would
 /// silently map them to U+FFFD, colliding fingerprints.

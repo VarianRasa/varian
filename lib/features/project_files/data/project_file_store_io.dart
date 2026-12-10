@@ -124,8 +124,16 @@ final class IoProjectFileStore implements ProjectFileStore {
   }
 
   /// Journal file path for [journalId], validated + contained (items
-  /// 8/30). The id must match the generated format — this is the single
-  /// funnel every journal sink (write/delete) goes through.
+  /// 8/20/30). The id must match the generated format — this is the
+  /// single funnel every journal sink (write/delete) goes through.
+  ///
+  /// Item 8/20: the undo directory itself must be symlink-resolved
+  /// exactly like tracked paths (`_resolveExistingPrefix`): a
+  /// `.varian/.undo` symlink pointing outside the root previously
+  /// let writeUndo/deleteUndo escape confinement entirely, because
+  /// only the lexical path was checked. The RESOLVED undo dir and
+  /// the file's resolved parent must both stay within the canonical
+  /// root, and the file must be a direct child of the resolved dir.
   Future<String> _resolveJournal(String journalId) async {
     if (!isValidJournalId(journalId)) {
       throw ProjectFileStoreFailure(
@@ -135,9 +143,20 @@ final class IoProjectFileStore implements ProjectFileStore {
     }
     final root = await _canonicalRoot();
     final undoDir = p.join(root, '.varian', undoDirectoryName);
-    final file = p.join(undoDir, '$journalId.json');
-    if (!_isWithin(undoDir, file) ||
-        p.dirname(p.normalize(file)) != p.normalize(undoDir)) {
+    final resolvedUndoDir = await _resolveExistingPrefix(undoDir);
+    // The resolved undo dir must stay inside the canonical root. (A
+    // legitimate in-root symlink for `.varian` itself resolves under
+    // the root and passes; an escape symlink does not.)
+    if (!_isWithin(root, resolvedUndoDir)) {
+      throw ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.invalidPath,
+        path: journalId,
+      );
+    }
+    final file = p.join(resolvedUndoDir, '$journalId.json');
+    final resolvedFile = await _resolveExistingPrefix(file);
+    if (!_isWithin(resolvedUndoDir, resolvedFile) ||
+        p.dirname(p.normalize(resolvedFile)) != p.normalize(resolvedUndoDir)) {
       throw ProjectFileStoreFailure(
         ProjectFileStoreFailureKind.invalidPath,
         path: journalId,
@@ -278,6 +297,15 @@ final class IoProjectFileStore implements ProjectFileStore {
 
   @override
   Future<void> writeUndo(ProjectFileUndoRecord record) {
+    // Item 19: a journal record without fingerprintBefore can never
+    // be a genuine service-written journal — refuse it at the store
+    // boundary too, so no caller can plant an unverifiable journal.
+    if (record.fingerprintBefore.isEmpty) {
+      throw ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.malformedJournal,
+        path: record.path,
+      );
+    }
     return _serializedWrite(() async {
       final filePath = await _resolveJournal(record.journalId);
       final file = File(filePath);
@@ -327,6 +355,10 @@ final class IoProjectFileStore implements ProjectFileStore {
       } on ProjectFileStoreFailure {
         continue; // corrupt/oversized entry: skip, never throw (item 10)
       } on FileSystemException {
+        continue;
+      } catch (_) {
+        // Item 10 belt-and-braces: a hostile journal entry must never
+        // throw ANYTHING (Error included) out of latestUndo — skip it.
         continue;
       }
     }

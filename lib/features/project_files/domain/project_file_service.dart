@@ -157,9 +157,13 @@ final class ProjectFileService {
       );
     }
     final before = parsed.envelope!;
+    // One timestamp per plan (item 18): the after-envelope's
+    // updatedAt IS the plan's createdAt, so plan-integrity can bind
+    // updatedAt to the reviewed plan instead of trusting the binding.
+    final now = _now().toUtc();
     final after = before.copyWith(
       revision: before.revision + 1,
-      updatedAt: _now().toUtc(),
+      updatedAt: now,
       value: nextValue,
     );
 
@@ -185,7 +189,7 @@ final class ProjectFileService {
     final plan = MutationPlan<ProjectFilePlanBinding>(
       id: 'project-file:$path',
       label: 'project.json',
-      createdAt: _now().toUtc(),
+      createdAt: now,
       entries: entries,
       subjectIds: [before.subjectId],
       basisGuard: MutationPlanBasis.settingsRevision(before.revision),
@@ -354,6 +358,30 @@ final class ProjectFileService {
     if (!_entriesEqual(reDerived, plan.entries)) {
       return 'Plan entries do not match the re-derived diff.';
     }
+    // Item 18 (extensions/updatedAt binding): the reviewed plan is
+    // built by copyWith(revision+1, updatedAt: plan.createdAt, value)
+    // over the before-envelope — extensions are carried over
+    // untouched. A forged binding that changes ONLY extensions or
+    // ONLY updatedAt changed nothing the diff check above can see,
+    // yet apply would write it. Re-derive the exact expected
+    // after-envelope from before + reviewed value + plan.createdAt
+    // and require deep equality of the WHOLE envelope JSON; the
+    // explicit updatedAt-vs-createdAt check names the failure.
+    if (binding.after.updatedAt != plan.createdAt) {
+      return 'Plan after-envelope updatedAt does not match the review time.';
+    }
+    final expectedAfterJson = _envelopeJson(
+      binding.before.copyWith(
+        revision: expectedRevision + 1,
+        updatedAt: plan.createdAt,
+        value: binding.after.value,
+      ),
+    );
+    final actualAfterJson = _envelopeJson(binding.after);
+    if (canonicalJsonEncode(expectedAfterJson) !=
+        canonicalJsonEncode(actualAfterJson)) {
+      return 'Plan after-envelope does not match the reviewed derivation.';
+    }
     // The after-value itself must pass buildPlan's payload gate
     // (item 17) — a hand-forged binding cannot smuggle secret-motif or
     // unregistered settings past apply.
@@ -383,8 +411,9 @@ final class ProjectFileService {
   /// be the tracked path being undone, strict-parses [beforeJson] for
   /// that file kind, requires its envelope revision to equal
   /// `revisionBefore`, requires the canonical encoding of the parsed
-  /// before-image to match `beforeJson` verbatim, and verifies the
-  /// stored `fingerprintBefore` (when present) against it.
+  /// before-image to match `beforeJson` verbatim, and requires the
+  /// stored `fingerprintBefore` to be present and match it (empty is
+  /// refused — item 19 fail-closed).
   Future<ProjectFileUndoOutcome> undo(String path) =>
       _serialized(() => _undo(path));
 
@@ -442,7 +471,15 @@ final class ProjectFileService {
         message: 'Undo journal content is not in canonical form.',
       );
     }
-    if (record.fingerprintBefore.isNotEmpty &&
+    // Item 19 (fail-closed): fingerprintBefore is MANDATORY. An empty
+    // or missing stored fingerprint previously skipped this gate
+    // entirely, letting an attacker-planted self-consistent journal
+    // (valid beforeJson of their choosing + fingerprintBefore='')
+    // restore arbitrary content. Absent or mismatched now refuses.
+    // Boundary: an attacker who can also write the target file can
+    // forge further — outside this journal threat model; the gate
+    // closes foreign-journal planting.
+    if (record.fingerprintBefore.isEmpty ||
         record.fingerprintBefore != canonicalFingerprint(beforeJsonMap)) {
       return const ProjectFileUndoOutcome(
         status: ProjectFileUndoStatus.failure,

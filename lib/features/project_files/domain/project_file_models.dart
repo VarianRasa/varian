@@ -51,7 +51,17 @@ String sanitizeRejectionDetail(String detail) {
   final stripped = detail.replaceAll(RegExp(r'[\x00-\x1F\x7F-\x9F]'), ' ');
   final collapsed = stripped.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (collapsed.length <= 64) return collapsed;
-  return collapsed.substring(0, 64);
+  // Item 6 detail: cut on a CODE-POINT boundary, never mid-pair. A
+  // naive UTF-16 substring(0, 64) can split a surrogate pair and
+  // leave a lone surrogate at the tail of the rendered detail.
+  var end = 64;
+  final unit = collapsed.codeUnitAt(end - 1);
+  if (unit >= 0xD800 && unit <= 0xDBFF) {
+    // Position 63 is a high surrogate: drop it rather than emit a
+    // dangling half-pair.
+    end -= 1;
+  }
+  return collapsed.substring(0, end);
 }
 
 /// One named rejection of a strict parse.

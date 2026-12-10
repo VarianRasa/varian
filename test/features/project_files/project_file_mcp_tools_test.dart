@@ -86,10 +86,22 @@ void main() {
 
   test('apply with confirmed:true writes like the CLI', () async {
     final store = MemoryProjectFileStore({path: jsonEncode(projectDoc())});
+    // Item 32: a confirmed apply requires the COMPLETE reviewed basis.
+    final diff = await handleProjectFileMcpTool(
+      serviceFor(store),
+      'varian_project_diff',
+      {'path': path, 'name': 'Baru'},
+    );
     final result = await handleProjectFileMcpTool(
       serviceFor(store),
       'varian_project_apply',
-      {'path': path, 'name': 'Baru', 'confirmed': true},
+      {
+        'path': path,
+        'name': 'Baru',
+        'confirmed': true,
+        'expectedRevision': diff['basisRevision'],
+        'basisFingerprint': diff['basisFingerprint'],
+      },
     );
     expect(result['exitCode'], successExitCode);
     expect(result['status'], 'applied');

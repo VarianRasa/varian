@@ -104,13 +104,20 @@ class ProjectFileUndoRecord {
     final revisionAfter = json['revisionAfter'];
     final fingerprintAfter = json['fingerprintAfter'];
     final fingerprintBefore = json['fingerprintBefore'];
+    // Item 10: revisions must be finite, integral, non-negative
+    // integers (same rule as the envelope `_checkEnvelope` int>=0).
+    // `1e999` decodes to Infinity as a double and `.toInt()` on it
+    // throws UnsupportedError OUT of the store — an Error, not an
+    // Exception the callers catch — and 1.9 would silently truncate
+    // while -5 was accepted. All three are named malformedJournal.
+    bool validRevision(Object? v) => v is int && v >= 0;
     if (journalId is! String ||
         path is! String ||
         beforeJson is! String ||
         fingerprintAfter is! String ||
         (fingerprintBefore != null && fingerprintBefore is! String) ||
-        revisionBefore is! num ||
-        revisionAfter is! num) {
+        !validRevision(revisionBefore) ||
+        !validRevision(revisionAfter)) {
       throw ProjectFileStoreFailure(
         ProjectFileStoreFailureKind.malformedJournal,
         path: path is String ? path : '',
@@ -120,8 +127,8 @@ class ProjectFileUndoRecord {
       journalId: journalId,
       path: path,
       beforeJson: beforeJson,
-      revisionBefore: revisionBefore.toInt(),
-      revisionAfter: revisionAfter.toInt(),
+      revisionBefore: revisionBefore as int,
+      revisionAfter: revisionAfter as int,
       fingerprintAfter: fingerprintAfter,
       fingerprintBefore: (fingerprintBefore as String?) ?? '',
     );
@@ -208,6 +215,14 @@ final class MemoryProjectFileStore implements ProjectFileStore {
 
   @override
   Future<void> writeUndo(ProjectFileUndoRecord record) async {
+    // Item 19: same store-boundary gate as the IO store — a record
+    // without fingerprintBefore is never a genuine journal.
+    if (record.fingerprintBefore.isEmpty) {
+      throw ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.malformedJournal,
+        path: record.path,
+      );
+    }
     final journalId = record.journalId;
     if (!isValidJournalId(journalId)) {
       throw ProjectFileStoreFailure(
@@ -286,7 +301,20 @@ ProjectFileUndoRecord decodeUndoRecord(String source) {
       path: '',
     );
   }
-  return ProjectFileUndoRecord.fromJson(decoded);
+  try {
+    return ProjectFileUndoRecord.fromJson(decoded);
+  } on ProjectFileStoreFailure {
+    rethrow;
+  } catch (_) {
+    // Item 10: no Error (UnsupportedError from toInt on Infinity,
+    // TypeError from a cast) may escape the store — callers catch
+    // ProjectFileStoreFailure/FileSystemException only, and the CLI
+    // exit-code contract must never see a raw Error.
+    throw const ProjectFileStoreFailure(
+      ProjectFileStoreFailureKind.malformedJournal,
+      path: '',
+    );
+  }
 }
 
 /// Byte length of [source] in UTF-8 (item 35's bound unit).

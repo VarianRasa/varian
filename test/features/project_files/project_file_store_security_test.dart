@@ -206,6 +206,8 @@ void main() {
           revisionBefore: 1,
           revisionAfter: 2,
           fingerprintAfter: 'fp',
+          // Item 19: writeUndo now refused records without it.
+          fingerprintBefore: 'fbg',
         );
         await store.writeUndo(record);
         expect(
@@ -214,6 +216,90 @@ void main() {
         );
         await store.deleteUndo('journal-0001');
         expect(await store.latestUndo('.varian/project.json'), isNull);
+      },
+    );
+
+    test(
+      'item8/20: .undo symlink escaping root -> write/delete refused',
+      () async {
+        // Symlink creation needs privilege (or Developer Mode) on
+        // Windows; where the platform refuses, skip instead of
+        // failing the suite — the gate is native-resolution based.
+        final store = IoProjectFileStore(tempDir.path);
+        final outside = await Directory.systemTemp.createTemp(
+          'varian_outside_',
+        );
+        addTearDown(() async {
+          if (await outside.exists()) {
+            await outside.delete(recursive: true);
+          }
+        });
+        final varianDir = Directory(p.join(tempDir.path, '.varian'));
+        await varianDir.create(recursive: true);
+        bool linkCreated = false;
+        try {
+          await Link(p.join(varianDir.path, '.undo')).create(outside.path);
+          linkCreated = true;
+        } on FileSystemException {
+          linkCreated = false;
+        }
+        if (!linkCreated) return; // platform without symlink privilege
+        final record = ProjectFileUndoRecord(
+          journalId: 'journal-0001',
+          path: '.varian/project.json',
+          beforeJson: '{}',
+          revisionBefore: 1,
+          revisionAfter: 2,
+          fingerprintAfter: 'fp',
+          fingerprintBefore: 'fb',
+        );
+        Object? writeError;
+        try {
+          await store.writeUndo(record);
+        } catch (e) {
+          writeError = e;
+        }
+        expect(writeError, isA<ProjectFileStoreFailure>());
+        expect(
+          File(p.join(outside.path, 'journal-0001.json')).existsSync(),
+          isFalse,
+        );
+        Object? deleteError;
+        try {
+          await store.deleteUndo('journal-0001');
+        } catch (e) {
+          deleteError = e;
+        }
+        expect(deleteError, isA<ProjectFileStoreFailure>());
+      },
+    );
+
+    test(
+      'item10: journal with revisionBefore=1e999 skipped, latestUndo no throw',
+      () async {
+        final store = IoProjectFileStore(tempDir.path);
+        final undoDir = Directory(p.join(tempDir.path, '.varian', '.undo'));
+        await undoDir.create(recursive: true);
+        await File(p.join(undoDir.path, 'journal-9999.json')).writeAsString(
+          '{"journalId":"journal-9999","path":".varian/project.json",'
+          '"beforeJson":"{}","revisionBefore":1e999,"revisionAfter":2,'
+          '"fingerprintAfter":"fp","fingerprintBefore":"fb"}',
+        );
+        await File(p.join(undoDir.path, 'journal-0001.json')).writeAsString(
+          encodeUndoRecord(
+            const ProjectFileUndoRecord(
+              journalId: 'journal-0001',
+              path: '.varian/project.json',
+              beforeJson: '{}',
+              revisionBefore: 1,
+              revisionAfter: 2,
+              fingerprintAfter: 'fp',
+              fingerprintBefore: 'fbg',
+            ),
+          ),
+        );
+        final latest = await store.latestUndo('.varian/project.json');
+        expect(latest?.journalId, 'journal-0001');
       },
     );
 

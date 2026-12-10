@@ -92,6 +92,11 @@ void main() {
   test('apply --apply --yes writes and exits 0; undo restores', () async {
     final store = MemoryProjectFileStore({path: jsonEncode(projectDoc())});
     final runner = runnerFor(store);
+    // Item 32: confirmed apply requires the complete basis from diff.
+    final diff = await runner.run(['diff', '--file', path, '--name', 'Baru']);
+    final fp = RegExp(
+      r'basis-fingerprint: ([0-9a-f]{64})',
+    ).firstMatch(diff.output)!.group(1)!;
     final applied = await runner.run([
       'apply',
       '--file',
@@ -100,6 +105,10 @@ void main() {
       'Baru',
       '--apply',
       '--yes',
+      '--expected-revision',
+      '1',
+      '--basis-fingerprint',
+      fp,
     ]);
     expect(applied.code, successExitCode);
     expect(jsonDecode((await store.read(path))!)['value']['name'], 'Baru');

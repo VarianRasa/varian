@@ -37,6 +37,8 @@ void main() {
             revisionBefore: 1,
             revisionAfter: after,
             fingerprintAfter: 'fp$after',
+            // Item 19: writeUndo refuses records without it.
+            fingerprintBefore: 'fbg$after',
           );
       await store.writeUndo(record('journal-001', 2));
       await store.writeUndo(record('journal-002', 3));
@@ -140,6 +142,7 @@ void main() {
         revisionBefore: 1,
         revisionAfter: 2,
         fingerprintAfter: 'fp',
+        fingerprintBefore: 'fbg',
       );
       await store.writeUndo(record);
       final journalFile = File(

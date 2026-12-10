@@ -30,10 +30,27 @@ void main() {
   VarianCliRunner runnerFor(MemoryProjectFileStore store) =>
       VarianCliRunner(store: store, now: () => clock);
 
+  /// Runs diff and returns the basis flags a confirmed apply must carry
+  /// (item 32 complete-basis gate).
+  Future<List<String>> basisFlagsFor(
+    VarianCliRunner runner, {
+    String name = 'Baru',
+  }) async {
+    final diff = await runner.run(['diff', '--file', path, '--name', name]);
+    final fp = RegExp(
+      r'basis-fingerprint: ([0-9a-f]{64})',
+    ).firstMatch(diff.output)!.group(1)!;
+    final rev = RegExp(
+      r'expected-revision: (\d+)',
+    ).firstMatch(diff.output)!.group(1)!;
+    return ['--expected-revision', rev, '--basis-fingerprint', fp];
+  }
+
   group('CLI security regression (items 27-36)', () {
     test('item27: bare undo changes nothing (exit 5 pending)', () async {
       final store = MemoryProjectFileStore({path: jsonEncode(projectDoc())});
       final runner = runnerFor(store);
+      final basis = await basisFlagsFor(runner);
       await runner.run([
         'apply',
         '--file',
@@ -42,6 +59,7 @@ void main() {
         'Baru',
         '--apply',
         '--yes',
+        ...basis,
       ]);
       final afterApply = await store.read(path);
       final result = await runner.run(['undo', '--file', path]);
@@ -53,6 +71,7 @@ void main() {
     test('item27: undo --apply alone (no --yes) changes nothing', () async {
       final store = MemoryProjectFileStore({path: jsonEncode(projectDoc())});
       final runner = runnerFor(store);
+      final basis = await basisFlagsFor(runner);
       await runner.run([
         'apply',
         '--file',
@@ -61,6 +80,7 @@ void main() {
         'Baru',
         '--apply',
         '--yes',
+        ...basis,
       ]);
       final afterApply = await store.read(path);
       final result = await runner.run(['undo', '--file', path, '--apply']);
@@ -72,6 +92,7 @@ void main() {
     test('item27: undo --apply --yes restores', () async {
       final store = MemoryProjectFileStore({path: jsonEncode(projectDoc())});
       final runner = runnerFor(store);
+      final basis = await basisFlagsFor(runner);
       await runner.run([
         'apply',
         '--file',
@@ -80,6 +101,7 @@ void main() {
         'Baru',
         '--apply',
         '--yes',
+        ...basis,
       ]);
       final result = await runner.run([
         'undo',
@@ -212,6 +234,7 @@ void main() {
       // runner carries settings through buildPlan by checking the diff:
       // rename-only diff must not mention dropping settings. Here the
       // stored file fails strict-parse (unregistered key), so:
+      final basis = await basisFlagsFor(runner);
       final result = await runner.run([
         'apply',
         '--file',
@@ -220,6 +243,7 @@ void main() {
         'Baru',
         '--apply',
         '--yes',
+        ...basis,
       ]);
       // Either safely refused (strict) or applied preserving settings.
       expect(result.code, isIn([successExitCode, invalidInputExitCode]));
@@ -262,6 +286,7 @@ void main() {
         await file.create(recursive: true);
         await file.writeAsString(jsonEncode(projectDoc()));
         final runner = VarianCliRunner(store: store, now: () => clock);
+        final basis = await basisFlagsFor(runner);
         final applied = await runner.run([
           'apply',
           '--file',
@@ -270,6 +295,7 @@ void main() {
           'Baru',
           '--apply',
           '--yes',
+          ...basis,
         ]);
         expect(applied.code, successExitCode);
         final record = (await store.latestUndo(path))!;

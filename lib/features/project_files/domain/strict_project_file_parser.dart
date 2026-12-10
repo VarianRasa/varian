@@ -90,6 +90,25 @@ bool _isValidSubjectId(String value) => _subjectIdPattern.hasMatch(value);
 bool _nameHasForbiddenChars(String name) =>
     name.contains(RegExp(r'[\x00-\x1F\x7F-\x9F]'));
 
+/// Recursive lone-surrogate scan (item 12): any string key or value at
+/// any depth that is not well-formed UTF-16 is a named rejection,
+/// matching what [canonicalizeJsonValue] would throw downstream.
+bool _containsUnpairedSurrogate(Object? value, {int depth = 0}) {
+  if (depth > canonicalMaxDepth) return false;
+  if (value is String) return hasUnpairedSurrogate(value);
+  if (value is Map) {
+    return value.entries.any(
+      (e) =>
+          (e.key is String && hasUnpairedSurrogate(e.key as String)) ||
+          _containsUnpairedSurrogate(e.value, depth: depth + 1),
+    );
+  }
+  if (value is List) {
+    return value.any((v) => _containsUnpairedSurrogate(v, depth: depth + 1));
+  }
+  return false;
+}
+
 /// Recursive secret-motif scan (item 2): walks [value] at every depth;
 /// any map key matching [projectFileKeyHasSecretMotif] is a rejection.
 /// Bounded by the canonical depth cap so hostile nesting cannot
@@ -245,7 +264,11 @@ abstract final class StrictProjectFileParser {
     }
     // Item 5/34: control characters (LF/CR/ESC/C0/C1) in the name make
     // diff/show output injectable; over-length names are refused too.
+    // Item 12: a lone-surrogate name has no UTF-8/canonical form and
+    // must die here by name, not as an uncaught FormatException inside
+    // canonicalFingerprint downstream in the service.
     if (_nameHasForbiddenChars(name) ||
+        hasUnpairedSurrogate(name) ||
         name.length > StrictProjectFileLimits.maxNameLength) {
       return StrictParseResult.rejected(
         ProjectFileRejection(
@@ -259,6 +282,15 @@ abstract final class StrictProjectFileParser {
     final settings = <String, dynamic>{};
     if (rawSettings != null) {
       if (rawSettings is! Map) {
+        return StrictParseResult.rejected(
+          ProjectFileRejection(
+            ProjectFileRejectionKind.wrongType,
+            detail: 'value.settings',
+          ),
+        );
+      }
+      // Item 12: lone surrogates anywhere in settings die by name here.
+      if (_containsUnpairedSurrogate(rawSettings)) {
         return StrictParseResult.rejected(
           ProjectFileRejection(
             ProjectFileRejectionKind.wrongType,
@@ -298,6 +330,15 @@ abstract final class StrictProjectFileParser {
       }
     }
 
+    // Item 12: lone surrogates in extensions die by name here too.
+    if (_containsUnpairedSurrogate(doc['extensions'])) {
+      return StrictParseResult.rejected(
+        ProjectFileRejection(
+          ProjectFileRejectionKind.wrongType,
+          detail: 'extensions',
+        ),
+      );
+    }
     // Item 2: extensions keys/values are scanned with the same motif
     // gate at every depth before the envelope is built.
     final extensionsMotif = _secretMotifRejectionIn(
@@ -388,6 +429,15 @@ abstract final class StrictProjectFileParser {
       }
     }
 
+    // Item 12: lone surrogates in extensions die by name here too.
+    if (_containsUnpairedSurrogate(doc['extensions'])) {
+      return StrictParseResult.rejected(
+        ProjectFileRejection(
+          ProjectFileRejectionKind.wrongType,
+          detail: 'extensions',
+        ),
+      );
+    }
     // Item 2: extensions scanned recursively before building.
     final extensionsMotif = _secretMotifRejectionIn(
       doc['extensions'],
@@ -534,7 +584,10 @@ abstract final class StrictProjectFileParser {
     final subjectId = doc['subjectId'];
     // Item 5: subjectId must match the identifier allowlist; the value
     // stored on the envelope is the normalized (trimmed) form.
-    if (subjectId is! String || !_isValidSubjectId(subjectId.trim())) {
+    // Item 12: a lone-surrogate subjectId dies by name here as well.
+    if (subjectId is! String ||
+        hasUnpairedSurrogate(subjectId) ||
+        !_isValidSubjectId(subjectId.trim())) {
       return ProjectFileRejection(
         ProjectFileRejectionKind.missingField,
         detail: 'subjectId',
@@ -607,13 +660,33 @@ abstract final class StrictProjectFileParser {
 /// so plan-time and on-disk validation can never diverge.
 abstract final class StrictProjectFileValidation {
   static ProjectFileRejection? validateValue(ProjectFileValue value) {
-    // Non-finite doubles and lone surrogates cannot survive canonical
-    // encoding; refuse them by name before the probe is built.
+    // Items 11/12/17: non-finite doubles (Infinity/NaN) make
+    // `jsonEncode` throw JsonUnsupportedObjectError, and lone
+    // surrogates cannot survive canonical encoding. Refuse both BY
+    // NAME before the probe is built — catching only
+    // FormatException/ArgumentError let the UnsupportedError escape
+    // buildPlan/apply as an uncaught Error instead of the named
+    // invalidPlanInput rejection.
+    if (hasNonFiniteNumber(value.toJson())) {
+      return ProjectFileRejection(
+        ProjectFileRejectionKind.wrongType,
+        detail: 'value.settings',
+      );
+    }
+    if (hasUnpairedSurrogate(value.name) ||
+        _containsUnpairedSurrogate(value.toJson())) {
+      return ProjectFileRejection(
+        ProjectFileRejectionKind.wrongType,
+        detail: 'value.name',
+      );
+    }
     try {
       canonicalizeJsonValue(value.toJson());
     } on FormatException {
       return ProjectFileRejection(ProjectFileRejectionKind.wrongType);
     } on ArgumentError {
+      return ProjectFileRejection(ProjectFileRejectionKind.wrongType);
+    } on UnsupportedError {
       return ProjectFileRejection(ProjectFileRejectionKind.wrongType);
     }
     final probe = jsonEncode({

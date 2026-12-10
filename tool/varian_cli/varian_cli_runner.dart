@@ -195,13 +195,38 @@ final class VarianCliRunner {
           'No plan: ${built.reasonOrNull?.name}.',
         );
       }
-      // Item 32: when the caller supplies the diff basis, it must
-      // match the freshly built plan or the apply is a stale conflict.
+      // Item 32 (complete-basis gate, parity with the TOCTOU fix): a
+      // CONFIRMED apply must carry the COMPLETE reviewed basis —
+      // BOTH --expected-revision AND --basis-fingerprint copied from
+      // `diff`. A partial basis (only one flag) is refused by name
+      // with conflict exit 3 and no write: revision-only would let a
+      // same-revision change through unreviewed, and fingerprint-only
+      // never proved the revision. Unconfirmed (dry-run) applies do
+      // not need the basis — they write nothing either way.
       final expectedRevision = options['expected-revision'];
       final basisFingerprint = options['basis-fingerprint'];
-      if (expectedRevision != null || basisFingerprint != null) {
-        final binding = plan.bindings.single;
-        final suppliedRevision = int.tryParse(expectedRevision ?? '');
+      final binding = plan.bindings.single;
+      if (hasApply && hasYes) {
+        final suppliedRevision = expectedRevision == null
+            ? null
+            : int.tryParse(expectedRevision);
+        if (suppliedRevision == null ||
+            suppliedRevision != binding.before.revision ||
+            basisFingerprint == null ||
+            basisFingerprint != binding.basisFingerprint) {
+          return const VarianCliExit(
+            conflictExitCode,
+            'error: missing/incomplete or stale basis — a confirmed '
+            'apply requires BOTH --expected-revision and '
+            '--basis-fingerprint from diff; re-run diff',
+          );
+        }
+      } else if (expectedRevision != null || basisFingerprint != null) {
+        // Dry-run with flags supplied: still validate completeness so
+        // the user learns their basis is wrong before the real apply.
+        final suppliedRevision = expectedRevision == null
+            ? null
+            : int.tryParse(expectedRevision);
         if ((expectedRevision != null &&
                 suppliedRevision != binding.before.revision) ||
             (basisFingerprint != null &&

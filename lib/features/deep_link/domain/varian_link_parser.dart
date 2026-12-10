@@ -111,9 +111,49 @@ abstract final class VarianLinkParser {
   /// entry point that validates the exact bytes received. Both funnel
   /// into the same grammar checks; [parseRaw] additionally sees the
   /// un-normalized authority/escapes.
+  ///
+  /// Item 23/24 (Uri surface): a [Uri] is a NORMALIZED view. When the
+  /// caller built it via `Uri(scheme:…, host:…, queryParameters:…)`
+  /// (or any constructor that percent-encodes/decodes components),
+  /// `uri.toString()` may not faithfully reproduce hostile raw bytes
+  /// (e.g. `%EF%BB%BF` BOM escapes decode to U+FEFF then re-encode
+  /// differently, `%zz` became `%25zz`). We therefore require the
+  /// round-trip `parseRaw(uri.toString())` to agree with a direct
+  /// structural read of [uri] itself: scheme/authority/path/query
+  /// components of the Uri must themselves satisfy the grammar —
+  /// including rejecting a decoded value that begins with U+FEFF.
+  /// Any disagreement is malformed, never openProject. Production
+  /// callsites holding the original string MUST use [parseRaw].
   static VarianLinkResult parse(Uri uri) {
     if (uri.scheme != 'varian') {
       return const VarianLinkResult(kind: VarianLinkKind.none);
+    }
+    // Direct structural gate on the Uri view (no raw string): empty
+    // path, no userinfo/port/fragment, and no decoded query value
+    // starting with a BOM. An unknown HOST alone stays
+    // unsupportedHost (its own named kind); only the structural
+    // violations above are malformed.
+    if (!uri.hasAuthority ||
+        uri.path.isNotEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasPort ||
+        uri.fragment.isNotEmpty) {
+      return const VarianLinkResult(kind: VarianLinkKind.malformed);
+    }
+    if (uri.host != 'open') {
+      return VarianLinkResult(
+        kind: VarianLinkKind.unsupportedHost,
+        detail: _sanitizeHostDetail(uri.host),
+      );
+    }
+    final uriPairs = _queryPairs(uri.query);
+    if (uriPairs == null) {
+      return const VarianLinkResult(kind: VarianLinkKind.malformed);
+    }
+    for (final pair in uriPairs) {
+      if (pair.$2.startsWith('﻿')) {
+        return const VarianLinkResult(kind: VarianLinkKind.malformed);
+      }
     }
     return parseRaw(uri.toString());
   }
@@ -277,8 +317,20 @@ abstract final class VarianLinkParser {
   /// Fail-closed percent-decode (item 24): FormatException (malformed
   /// escape, invalid UTF-8) → null. A decoded U+FFFD also fails closed
   /// (recipes like %FF or a literal replacement char mean the bytes
-  /// were not valid UTF-8 text).
+  /// were not valid UTF-8 text). A decoded leading U+FEFF (BOM, e.g.
+  /// `%EF%BB%BF` at the start of a value) fails closed too: Dart's
+  /// `decodeQueryComponent` silently drops the BOM, so the value the
+  /// parser sees would not be the value that was sent.
   static String? _strictDecode(String value) {
+    // Item 24 (BOM): a raw value beginning with the percent-encoded
+    // BOM `%EF%BB%BF` is malformed up front — Dart's
+    // decodeQueryComponent silently DROPS the decoded U+FEFF, so
+    // checking only the decoded string would wave `%EF%BB%BFx`
+    // through as the (different) value `x`.
+    if (value.length >= 9 &&
+        value.substring(0, 9).toLowerCase() == '%ef%bb%bf') {
+      return null;
+    }
     final String decoded;
     try {
       decoded = Uri.decodeQueryComponent(value);
@@ -288,6 +340,7 @@ abstract final class VarianLinkParser {
       return null;
     }
     if (decoded.contains('�')) return null;
+    if (decoded.startsWith('﻿')) return null;
     return decoded;
   }
 
