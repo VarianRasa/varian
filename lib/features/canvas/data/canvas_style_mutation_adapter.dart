@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
@@ -48,17 +50,26 @@ class CanvasStyleMutationCommand {
 /// Plan building re-reads the current nodes (the caller passes the live
 /// provider state, mirroring `StackiStylePanel._updatePayload`), derives
 /// the per-field diff from before/after payload persistence JSON, captures
-/// the payload-inclusive [MutationPlanFingerprints] basis, and enforces the
-/// readOnly/locked gate. Apply re-reads the nodes, re-checks the gate,
-/// recomputes every binding's fingerprint, and only then executes one
+/// the live [MutationPlanFingerprints] basis, and enforces the readOnly/
+/// locked gate. Apply re-reads the nodes, re-checks the gate, re-derives
+/// every binding's diff and fingerprint, and only then executes one
 /// undoable command through the injected `executeCommand` — the exact
 /// `DocumentNodesNotifier.executeCommand` seam. Nothing here writes outside
 /// the existing command pattern.
+///
+/// Security contract (2026-12-10 review, findings #1–#6): the plan's
+/// `basisGuard`, `subjectIds`, `entries`, and `bindings` must all agree
+/// with each other before anything executes — see
+/// [CanvasStyleMutationApplier.apply].
 abstract final class CanvasStyleMutationPlanner {
+  /// Separator joining per-binding fingerprints into the plan-level
+  /// [MutationPlanBasis.canvasFingerprint] guard, in binding order.
+  static const String fingerprintSeparator = '||';
+
   static MutationPlanResult<MutationPlanNodeBinding> buildPlan({
     required List<CanvasNode> currentNodes,
     required List<CanvasNodePayloadChange> changes,
-    bool readOnly = false,
+    required bool readOnly,
     String label = 'Style change',
     String? planId,
     DateTime? createdAt,
@@ -93,17 +104,50 @@ abstract final class CanvasStyleMutationPlanner {
           detail: 'Node ${change.nodeId} is missing or locked.',
         );
       }
+      // Finding #7: non-finite numerics cannot be JSON-encoded for the
+      // fingerprint/diff. Reject named before any encoding happens
+      // instead of crashing the commit with JsonUnsupportedObjectError.
+      if (!_isFiniteNode(node)) {
+        return MutationPlanRejected<MutationPlanNodeBinding>(
+          MutationPlanRejectionReason.invalidPlanInput,
+          detail: 'Node ${change.nodeId} has non-finite numeric values.',
+        );
+      }
       final currentPayload = node.payload;
-      final nextPayload = change.applyPayload(currentPayload);
+      NodePayload nextPayload;
+      try {
+        nextPayload = change.applyPayload(currentPayload);
+      } on TypeError {
+        // Finding #8 (defense in depth): a panel closure casting the
+        // provider payload must not crash the commit when the payload
+        // type changed between build and commit. The panel type-guards
+        // its closures; the planner still converts any residual cast
+        // failure into a named rejection.
+        return MutationPlanRejected<MutationPlanNodeBinding>(
+          MutationPlanRejectionReason.invalidPlanInput,
+          detail: 'Payload type changed for node ${change.nodeId}.',
+        );
+      }
       if (nextPayload.runtimeType != currentPayload.runtimeType) {
         return MutationPlanRejected<MutationPlanNodeBinding>(
           MutationPlanRejectionReason.invalidPlanInput,
           detail: 'Change for node ${change.nodeId} replaces the payload type.',
         );
       }
+      if (!_isFiniteJson(nextPayload.toPersistenceJson())) {
+        return MutationPlanRejected<MutationPlanNodeBinding>(
+          MutationPlanRejectionReason.invalidPlanInput,
+          detail:
+              'Change for node ${change.nodeId} produces non-finite values.',
+        );
+      }
       final beforeJson = currentPayload.toPersistenceJson();
       final afterJson = nextPayload.toPersistenceJson();
-      final diffEntries = MutationDiff.derive(beforeJson, afterJson);
+      final diffEntries = MutationDiff.derive(
+        beforeJson,
+        afterJson,
+        nodeId: node.id,
+      );
       if (diffEntries.isEmpty) continue;
       entries.addAll(diffEntries);
       bindings.add(
@@ -113,6 +157,10 @@ abstract final class CanvasStyleMutationPlanner {
           beforePayloadJson: beforeJson,
           afterPayloadJson: afterJson,
           basisFingerprint: MutationPlanFingerprints.canvasNode(node),
+          // Typed clone (finding #2): apply writes this payload directly,
+          // so runtime-only fields (localPath, url, ...) that the
+          // persistence projection drops survive the review round-trip.
+          afterPayload: nextPayload.clone(),
         ),
       );
     }
@@ -123,7 +171,9 @@ abstract final class CanvasStyleMutationPlanner {
       );
     }
 
-    final fingerprint = bindings.map((b) => b.basisFingerprint).join('||');
+    final fingerprint = bindings
+        .map((binding) => binding.basisFingerprint)
+        .join(fingerprintSeparator);
     return MutationPlanReady<MutationPlanNodeBinding>(
       MutationPlan<MutationPlanNodeBinding>(
         id: planId ?? const Uuid().v4(),
@@ -136,12 +186,41 @@ abstract final class CanvasStyleMutationPlanner {
       ),
     );
   }
+
+  /// True when every numeric field of [node]'s live JSON is finite.
+  ///
+  /// Inspects the encoded form (the same representation the fingerprint
+  /// and diff consume) so nested payload numerics are covered too.
+  static bool _isFiniteNode(CanvasNode node) => _isFiniteJson(node.toJson());
+
+  /// Recursively checks that no `double` in [value] is NaN or infinite.
+  static bool _isFiniteJson(Object? value) {
+    return switch (value) {
+      double number => number.isFinite,
+      Map map => map.values.every(_isFiniteJson),
+      List list => list.every(_isFiniteJson),
+      _ => true,
+    };
+  }
 }
 
 /// Applies canvas style plans built by [CanvasStyleMutationPlanner].
 ///
 /// Construction injects only the seams the panel already has: a reader for
 /// the current node list and `DocumentNodesNotifier.executeCommand`.
+/// [isReadOnly] is required (finding #3): there is no fail-open default —
+/// omitting the gate is a compile error, never a silent `false`.
+///
+/// Apply contract (finding #1): before executing anything, the applier
+/// verifies the whole plan is internally consistent — the basis guard is
+/// the `||`-join of the per-binding fingerprints, `subjectIds` equals the
+/// binding node ids in order, bindings are non-empty and duplicate-free,
+/// and `plan.entries` equals the diff re-derived per binding from its
+/// before/after persistence JSON (including each entry's `nodeId`). Only
+/// then does it re-check the live gate/basis per node and build commands.
+/// Malformed input anywhere along that path (unencodable JSON, wrong leaf
+/// types, ...) rejects as `invalidPlanInput` instead of throwing
+/// (finding #4).
 @immutable
 class CanvasStyleMutationApplier {
   /// Reads the current node list at apply time.
@@ -154,14 +233,36 @@ class CanvasStyleMutationApplier {
   /// Whether the collaboration surface is currently read-only.
   final bool Function() isReadOnly;
 
-  CanvasStyleMutationApplier({
+  const CanvasStyleMutationApplier({
     required this.readNodes,
     required this.executeCommand,
-    bool Function()? isReadOnly,
-  }) : isReadOnly = isReadOnly ?? (() => false);
+    required this.isReadOnly,
+  });
 
   MutationApplyResult<MutationPlanNodeBinding, CanvasStyleMutationCommand>
   apply(MutationPlan<MutationPlanNodeBinding> plan) {
+    try {
+      return _applyVerified(plan);
+    } on FormatException catch (error) {
+      return _invalid(error.message);
+    } on TypeError catch (error) {
+      return _invalid('$error');
+    } on JsonUnsupportedObjectError catch (error) {
+      return _invalid('$error');
+    } on UnsupportedError catch (error) {
+      return _invalid('$error');
+    }
+  }
+
+  MutationApplyResult<MutationPlanNodeBinding, CanvasStyleMutationCommand>
+  _invalid(String detail) =>
+      const MutationApplyRejected<
+        MutationPlanNodeBinding,
+        CanvasStyleMutationCommand
+      >(MutationPlanRejectionReason.invalidPlanInput);
+
+  MutationApplyResult<MutationPlanNodeBinding, CanvasStyleMutationCommand>
+  _applyVerified(MutationPlan<MutationPlanNodeBinding> plan) {
     if (isReadOnly()) {
       return const MutationApplyRejected<
         MutationPlanNodeBinding,
@@ -170,12 +271,65 @@ class CanvasStyleMutationApplier {
     }
     final basis = plan.basisGuard;
     if (basis is! CanvasFingerprintBasis) {
-      return const MutationApplyRejected<
-        MutationPlanNodeBinding,
-        CanvasStyleMutationCommand
-      >(MutationPlanRejectionReason.invalidPlanInput);
+      return _invalid('basis guard is not a canvas fingerprint');
     }
 
+    // --- Finding #1: verify the plan is internally consistent. ---
+    if (plan.bindings.isEmpty) {
+      return _invalid('plan has no bindings');
+    }
+    final bindingNodeIds = [
+      for (final binding in plan.bindings) binding.nodeId,
+    ];
+    if (bindingNodeIds.toSet().length != bindingNodeIds.length) {
+      return _invalid('plan has duplicate bindings');
+    }
+    if (!_listEquals(plan.subjectIds, bindingNodeIds)) {
+      return _invalid('subjectIds do not match binding node ids');
+    }
+    final expectedGuard = plan.bindings
+        .map((binding) => binding.basisFingerprint)
+        .join(CanvasStyleMutationPlanner.fingerprintSeparator);
+    if (basis.fingerprint != expectedGuard) {
+      return _invalid('basis guard does not match binding fingerprints');
+    }
+
+    final derivedEntries = <MutationDiffEntry>[];
+    for (final binding in plan.bindings) {
+      if (binding.isMalformed) {
+        return _invalid('binding ${binding.nodeId} is malformed');
+      }
+      // Findings #4/#7: encodability and finiteness are verified before
+      // any fingerprint/diff computation consumes these snapshots, so a
+      // malformed or non-finite plan rejects named instead of throwing.
+      if (!_isEncodableJson(binding.beforePayloadJson) ||
+          !_isEncodableJson(binding.afterPayloadJson) ||
+          !_isFiniteJson(binding.beforePayloadJson) ||
+          !_isFiniteJson(binding.afterPayloadJson)) {
+        return _invalid('binding ${binding.nodeId} is not encodable/finite');
+      }
+      // Cross-check the typed payload against its reviewed JSON snapshot:
+      // the typed clone is what apply writes, so its persistence
+      // projection must equal the after-JSON the diff was derived from.
+      final typedAfterJson = binding.afterPayload.toPersistenceJson();
+      if (!_deepJsonEquals(typedAfterJson, binding.afterPayloadJson)) {
+        return _invalid(
+          'typed payload disagrees with after snapshot for ${binding.nodeId}',
+        );
+      }
+      derivedEntries.addAll(
+        MutationDiff.derive(
+          binding.beforePayloadJson,
+          binding.afterPayloadJson,
+          nodeId: binding.nodeId,
+        ),
+      );
+    }
+    if (!_listEquals(plan.entries, derivedEntries)) {
+      return _invalid('plan entries do not match re-derived diff');
+    }
+
+    // --- Live revalidation: gate + basis per node, then typed write. ---
     final nodesById = {for (final node in readNodes()) node.id: node};
     final commands = <EditorCommand>[];
     final canvasChanges = <CanvasNodePayloadChange>[];
@@ -193,6 +347,12 @@ class CanvasStyleMutationApplier {
           CanvasStyleMutationCommand
         >(MutationPlanRejectionReason.gateBlocked);
       }
+      // Finding #7: a basis node with non-finite numerics can never match
+      // a finite reviewed fingerprint; reject named before fingerprinting
+      // instead of letting the encoder throw.
+      if (!_isFiniteJson(current.toJson())) {
+        return _invalid('live node ${binding.nodeId} is non-finite');
+      }
       if (MutationPlanFingerprints.canvasNode(current) !=
           binding.basisFingerprint) {
         return const MutationApplyRejected<
@@ -200,27 +360,21 @@ class CanvasStyleMutationApplier {
           CanvasStyleMutationCommand
         >(MutationPlanRejectionReason.staleBasis);
       }
-      final payload = CanvasNode.fromJson({
-        'id': current.id,
-        'type': current.type.name,
-        'x': current.x,
-        'y': current.y,
-        'width': current.width,
-        'height': current.height,
-        'payload': binding.afterPayloadJson,
-      }).payload;
-      if (payload.runtimeType != current.payload.runtimeType) {
-        return const MutationApplyRejected<
-          MutationPlanNodeBinding,
-          CanvasStyleMutationCommand
-        >(MutationPlanRejectionReason.invalidPlanInput);
+      // Finding #2: write the planner's typed clone via copyWith — never
+      // rebuild the payload from persistence JSON (that round-trip drops
+      // runtime fields such as localPath/url). The live node's runtime
+      // fields are identical to the reviewed ones: the fingerprint above
+      // covers them, so this cannot silently overwrite a newer handle.
+      final typedNext = binding.afterPayload;
+      if (typedNext.runtimeType != current.payload.runtimeType) {
+        return _invalid('payload type changed for ${binding.nodeId}');
       }
-      final afterNode = current.copyWith(payload: payload);
+      final afterNode = current.copyWith(payload: typedNext);
       commands.add(UpdateNodeCommand(oldNode: current, newNode: afterNode));
       canvasChanges.add(
         CanvasNodePayloadChange(
           nodeId: binding.nodeId,
-          applyPayload: (_) => payload,
+          applyPayload: (_) => typedNext,
         ),
       );
     }
@@ -238,6 +392,57 @@ class CanvasStyleMutationApplier {
         canvasChanges: canvasChanges,
       ),
     );
+  }
+
+  static bool _listEquals<T>(List<T> a, List<T> b) {
+    if (a.length != b.length) return false;
+    for (var index = 0; index < a.length; index++) {
+      if (a[index] != b[index]) return false;
+    }
+    return true;
+  }
+
+  static bool _deepJsonEquals(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final key in a.keys) {
+        if (!b.containsKey(key) || !_deepJsonEquals(a[key], b[key])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var index = 0; index < a.length; index++) {
+        if (!_deepJsonEquals(a[index], b[index])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
+
+  /// Recursively checks that no `double` in [value] is NaN or infinite
+  /// (finding #7 mirror of the planner's guard).
+  static bool _isFiniteJson(Object? value) {
+    return switch (value) {
+      double number => number.isFinite,
+      Map map => map.values.every(_isFiniteJson),
+      List list => list.every(_isFiniteJson),
+      _ => true,
+    };
+  }
+
+  /// True when [value] survives `jsonEncode` (finding #4): cycles and
+  /// arbitrary objects throw [JsonUnsupportedObjectError] there.
+  static bool _isEncodableJson(Object? value) {
+    try {
+      jsonEncode(value);
+      return true;
+    } on Object {
+      return false;
+    }
   }
 }
 

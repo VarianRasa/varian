@@ -92,21 +92,29 @@ class _StackiStylePanelState extends ConsumerState<StackiStylePanel> {
           onFontSizeChanged: editable
               ? (fontSize) => _requestPayloadChange(
                   node.id,
-                  (current) =>
-                      (current as TextPayload).copyWith(fontSize: fontSize),
+                  // Type-guarded (finding #8): if the provider payload
+                  // type changed since build, return it unchanged so the
+                  // planner derives an empty diff (noChanges) instead of
+                  // throwing a cast TypeError out of the commit.
+                  (current) => current is TextPayload
+                      ? current.copyWith(fontSize: fontSize)
+                      : current,
                 )
               : null,
           onColorChanged: editable
               ? (color) => _requestPayloadChange(
                   node.id,
-                  (current) => (current as TextPayload).copyWith(color: color),
+                  (current) => current is TextPayload
+                      ? current.copyWith(color: color)
+                      : current,
                 )
               : null,
           onFontWeightChanged: editable
               ? (fontWeight) => _requestPayloadChange(
                   node.id,
-                  (current) =>
-                      (current as TextPayload).copyWith(fontWeight: fontWeight),
+                  (current) => current is TextPayload
+                      ? current.copyWith(fontWeight: fontWeight)
+                      : current,
                 )
               : null,
         )
@@ -120,16 +128,17 @@ class _StackiStylePanelState extends ConsumerState<StackiStylePanel> {
           onFontSizeChanged: editable
               ? (fontSize) => _requestPayloadChange(
                   node.id,
-                  (current) => (current as StickyNotePayload).copyWith(
-                    fontSize: fontSize,
-                  ),
+                  (current) => current is StickyNotePayload
+                      ? current.copyWith(fontSize: fontSize)
+                      : current,
                 )
               : null,
           onColorChanged: editable
               ? (color) => _requestPayloadChange(
                   node.id,
-                  (current) =>
-                      (current as StickyNotePayload).copyWith(textColor: color),
+                  (current) => current is StickyNotePayload
+                      ? current.copyWith(textColor: color)
+                      : current,
                 )
               : null,
           onFontWeightChanged: null,
@@ -144,16 +153,17 @@ class _StackiStylePanelState extends ConsumerState<StackiStylePanel> {
           onFontSizeChanged: editable
               ? (fontSize) => _requestPayloadChange(
                   node.id,
-                  (current) => (current as ShapePayload).copyWith(
-                    labelFontSize: fontSize,
-                  ),
+                  (current) => current is ShapePayload
+                      ? current.copyWith(labelFontSize: fontSize)
+                      : current,
                 )
               : null,
           onColorChanged: editable
               ? (color) => _requestPayloadChange(
                   node.id,
-                  (current) =>
-                      (current as ShapePayload).copyWith(labelColor: color),
+                  (current) => current is ShapePayload
+                      ? current.copyWith(labelColor: color)
+                      : current,
                 )
               : null,
           onFontWeightChanged: null,

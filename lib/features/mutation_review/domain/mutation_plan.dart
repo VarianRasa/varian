@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+
+import '../../../domain/models/node_payload.dart';
 
 /// A generically typed, reviewable mutation plan (Stacki phase 2).
 ///
@@ -70,31 +74,85 @@ class MutationPlan<T> {
 /// [path] is the dot-joined JSON key path inside the subject snapshot
 /// (payload persistence JSON for canvas nodes, value JSON for settings).
 /// [before] and [after] are the JSON values at that path; `null` values
-/// mean the key was absent on that side.
+/// mean the key was absent on that side. [nodeId] attributes the entry to
+/// one canvas subject (`null` for non-canvas universes) so a multi-node
+/// plan's diff can be re-derived and compared per binding at apply time.
 @immutable
 class MutationDiffEntry {
+  final String? nodeId;
   final String path;
   final Object? before;
   final Object? after;
 
   const MutationDiffEntry({
+    this.nodeId,
     required this.path,
     required this.before,
     required this.after,
   });
 
+  MutationDiffEntry copyWith({
+    Object? nodeId = _unset,
+    String? path,
+    Object? before = _unset,
+    Object? after = _unset,
+  }) {
+    return MutationDiffEntry(
+      nodeId: nodeId == _unset ? this.nodeId : nodeId as String?,
+      path: path ?? this.path,
+      before: before == _unset ? this.before : before,
+      after: after == _unset ? this.after : after,
+    );
+  }
+
+  static const Object _unset = Object();
+
   @override
   bool operator ==(Object other) =>
       other is MutationDiffEntry &&
+      other.nodeId == nodeId &&
       other.path == path &&
-      other.before == before &&
-      other.after == after;
+      _deepEquals(other.before, before) &&
+      _deepEquals(other.after, after);
 
   @override
-  int get hashCode => Object.hash(path, before, after);
+  int get hashCode =>
+      Object.hash(nodeId, path, _deepHash(before), _deepHash(after));
+
+  static bool _deepEquals(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final key in a.keys) {
+        if (!b.containsKey(key) || !_deepEquals(a[key], b[key])) return false;
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var index = 0; index < a.length; index++) {
+        if (!_deepEquals(a[index], b[index])) return false;
+      }
+      return true;
+    }
+    return a == b;
+  }
+
+  static int _deepHash(Object? value) {
+    if (value is Map) {
+      return Object.hashAllUnordered([
+        for (final entry in value.entries)
+          Object.hash(entry.key.toString(), _deepHash(entry.value)),
+      ]);
+    }
+    if (value is List) {
+      return Object.hashAll([for (final item in value) _deepHash(item)]);
+    }
+    return value.hashCode;
+  }
 
   @override
-  String toString() => 'MutationDiffEntry($path: $before -> $after)';
+  String toString() => 'MutationDiffEntry($nodeId:$path: $before -> $after)';
 }
 
 /// Derives per-field diffs from before/after JSON snapshots.
@@ -106,10 +164,11 @@ class MutationDiffEntry {
 abstract final class MutationDiff {
   static List<MutationDiffEntry> derive(
     Map<String, dynamic> before,
-    Map<String, dynamic> after,
-  ) {
+    Map<String, dynamic> after, {
+    String? nodeId,
+  }) {
     final entries = <MutationDiffEntry>[];
-    _collect('', before, after, entries);
+    _collect('', before, after, nodeId, entries);
     return List<MutationDiffEntry>.unmodifiable(entries);
   }
 
@@ -117,6 +176,7 @@ abstract final class MutationDiff {
     String prefix,
     Object? before,
     Object? after,
+    String? nodeId,
     List<MutationDiffEntry> entries,
   ) {
     if (before is Map && after is Map) {
@@ -126,15 +186,37 @@ abstract final class MutationDiff {
       }.toList()..sort();
       for (final key in keys) {
         final path = prefix.isEmpty ? key : '$prefix.$key';
-        _collect(path, before[key], after[key], entries);
+        _collect(path, before[key], after[key], nodeId, entries);
       }
       return;
     }
     if (!_deepEquals(before, after)) {
       entries.add(
-        MutationDiffEntry(path: prefix, before: before, after: after),
+        MutationDiffEntry(
+          nodeId: nodeId,
+          path: prefix,
+          before: _copyValue(before),
+          after: _copyValue(after),
+        ),
       );
     }
+  }
+
+  /// Deep-copies a leaf JSON value so later mutation of the source
+  /// snapshots cannot rewrite a derived diff (security finding #5).
+  static Object? _copyValue(Object? value) {
+    if (value is Map) {
+      return Map<String, dynamic>.unmodifiable({
+        for (final entry in value.entries)
+          entry.key.toString(): _copyValue(entry.value),
+      });
+    }
+    if (value is List) {
+      return List<dynamic>.unmodifiable([
+        for (final item in value) _copyValue(item),
+      ]);
+    }
+    return value;
   }
 
   static bool _deepEquals(Object? a, Object? b) {
@@ -350,6 +432,19 @@ extension MutationApplyResultAccess<T, C> on MutationApplyResult<T, C> {
 /// Kept in the domain layer as plain data (no Flutter, no providers) so the
 /// canvas adapter can turn bindings into [EditorCommand]s at apply time.
 /// `node_payload.dart` types are domain payloads, safe to reference here.
+///
+/// The JSON snapshots are deep-copied and deep-frozen at construction so a
+/// caller mutating the maps it passed in cannot rewrite a reviewed plan
+/// (security finding #5). A snapshot that cannot survive a JSON round-trip
+/// (cyclic maps, `Object()` leaves, non-string keys) is kept verbatim but
+/// flagged [isMalformed]; the applier rejects such plans as
+/// `invalidPlanInput` instead of crashing (finding #4).
+///
+/// [afterPayload] is the typed `clone()` result captured by the planner —
+/// the value apply actually writes. It is never rebuilt from persistence
+/// JSON, so runtime-only fields it carries (e.g. `ImagePayload.localPath`)
+/// survive apply (finding #2). The applier cross-checks that its
+/// persistence projection equals [afterPayloadJson].
 @immutable
 class MutationPlanNodeBinding {
   final String nodeId;
@@ -365,14 +460,103 @@ class MutationPlanNodeBinding {
   final Map<String, dynamic> afterPayloadJson;
 
   /// Per-node fingerprint captured at plan time — this node's slice of the
-  /// plan basis guard.
+  /// plan basis guard. See `MutationPlanFingerprints.canvasNode` for the
+  /// exact (live) representation it hashes.
   final String basisFingerprint;
 
-  const MutationPlanNodeBinding({
+  /// Typed payload after the requested change, cloned by the planner from
+  /// the live payload. Apply writes this (via `copyWith`) directly.
+  final NodePayload afterPayload;
+
+  /// True when any JSON snapshot in this binding failed the encode/decode
+  /// round-trip used for deep-copying. Malformed bindings are rejected at
+  /// apply time with `invalidPlanInput`; they never execute.
+  final bool isMalformed;
+
+  MutationPlanNodeBinding({
     required this.nodeId,
-    required this.beforeNodeJson,
-    required this.beforePayloadJson,
-    required this.afterPayloadJson,
+    required Map<String, dynamic> beforeNodeJson,
+    required Map<String, dynamic> beforePayloadJson,
+    required Map<String, dynamic> afterPayloadJson,
     required this.basisFingerprint,
-  });
+    required this.afterPayload,
+  }) : beforeNodeJson = _freeze(beforeNodeJson).snapshot,
+       beforePayloadJson = _freeze(beforePayloadJson).snapshot,
+       afterPayloadJson = _freeze(afterPayloadJson).snapshot,
+       isMalformed =
+           !_freeze(beforeNodeJson).roundTripOk ||
+           !_freeze(beforePayloadJson).roundTripOk ||
+           !_freeze(afterPayloadJson).roundTripOk;
+
+  /// Deep-copies [source] through JSON and deep-freezes the result.
+  ///
+  /// Returns the frozen copy plus whether the round-trip succeeded. On
+  /// failure the source is deep-frozen structurally (non-cyclic inputs) so
+  /// the binding still holds an immutable snapshot, and `roundTripOk` is
+  /// `false` so the binding is flagged malformed for the applier.
+  static ({Map<String, dynamic> snapshot, bool roundTripOk}) _freeze(
+    Map<String, dynamic> source,
+  ) {
+    try {
+      final decoded = jsonDecode(jsonEncode(source)) as Map<String, dynamic>;
+      return (
+        snapshot: _deepFreeze(decoded) as Map<String, dynamic>,
+        roundTripOk: true,
+      );
+    } on Object {
+      return (
+        snapshot: _deepFreezeLenient(source, <int>{}),
+        roundTripOk: false,
+      );
+    }
+  }
+
+  static Object? _deepFreeze(Object? value) {
+    if (value is Map) {
+      return Map<String, dynamic>.unmodifiable({
+        for (final entry in value.entries)
+          entry.key.toString(): _deepFreeze(entry.value),
+      });
+    }
+    if (value is List) {
+      return List<dynamic>.unmodifiable([
+        for (final item in value) _deepFreeze(item),
+      ]);
+    }
+    return value;
+  }
+
+  /// Structural deep-freeze for values JSON cannot encode. Cycles are cut
+  /// with a `null` placeholder (identity-tracked); the binding is already
+  /// flagged malformed, so apply rejects it before these values matter.
+  static Map<String, dynamic> _deepFreezeLenient(
+    Map<String, dynamic> source,
+    Set<int> seen,
+  ) {
+    return Map<String, dynamic>.unmodifiable({
+      for (final entry in source.entries)
+        entry.key: _freezeValue(entry.value, seen),
+    });
+  }
+
+  static Object? _freezeValue(Object? value, Set<int> seen) {
+    if (value is Map) {
+      if (!seen.add(identityHashCode(value))) return null;
+      final frozen = Map<String, dynamic>.unmodifiable({
+        for (final entry in value.entries)
+          entry.key.toString(): _freezeValue(entry.value, seen),
+      });
+      seen.remove(identityHashCode(value));
+      return frozen;
+    }
+    if (value is List) {
+      if (!seen.add(identityHashCode(value))) return null;
+      final frozen = List<dynamic>.unmodifiable([
+        for (final item in value) _freezeValue(item, seen),
+      ]);
+      seen.remove(identityHashCode(value));
+      return frozen;
+    }
+    return value;
+  }
 }
