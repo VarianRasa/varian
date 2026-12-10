@@ -12,6 +12,7 @@ import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:varian/features/media/embed_url_service.dart';
 import 'package:varian/features/media/inline_website_preview_widget.dart';
 import 'package:varian/features/media/inline_youtube_desktop_player.dart';
+import 'package:varian/features/media/preview_failure.dart';
 import 'package:webview_flutter_windows/webview_flutter_windows.dart';
 
 /// Native Chromium/Edge WebView2 widget rendered as a Flutter [Texture] inside
@@ -24,6 +25,11 @@ import 'package:webview_flutter_windows/webview_flutter_windows.dart';
 class InlineWindowsWebViewWidget extends StatefulWidget {
   final String url;
   final VoidCallback? onLoaded;
+
+  /// Optional sink for named failure states (phase 4A). WebView2 load
+  /// errors that are not cancellations are reported here with their
+  /// [PreviewFailureKind]; the existing fallback chain is unchanged.
+  final ValueChanged<PreviewFailure>? onFailure;
   final bool showToolbar;
   final WebviewController Function()? controllerFactory;
 
@@ -31,6 +37,7 @@ class InlineWindowsWebViewWidget extends StatefulWidget {
     super.key,
     required this.url,
     this.onLoaded,
+    this.onFailure,
     this.showToolbar = true,
     this.controllerFactory,
   });
@@ -51,14 +58,33 @@ class _InlineWindowsWebViewWidgetState
   bool _canGoForward = false;
   LoadingState _loadingState = LoadingState.loading;
   String _currentUrl = '';
-  WebErrorStatus? _loadError;
+  PreviewFailure? _loadFailure;
 
   @override
   void initState() {
     super.initState();
     _currentUrl = widget.url;
     _controller = (widget.controllerFactory ?? WebviewController.new)();
+    // Item 5: an invalid stored URL is a named failure, not a silent
+    // blank WebView. Lifecycle-synchronous, so the report is deferred
+    // post-frame (guarded by mounted) like the other frames.
+    _reportInvalidUrlIfNeeded();
     unawaited(_initWebView());
+  }
+
+  void _reportInvalidUrlIfNeeded() {
+    if (_safeUrl != null) return;
+    final rawUrl = widget.url;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onFailure?.call(
+        PreviewFailure(
+          kind: PreviewFailureKind.invalidUrl,
+          message: 'Invalid embed URL',
+          url: redactedPreviewUrl(rawUrl),
+        ),
+      );
+    });
   }
 
   /// Normalized initial URL, or null for stored values that must not load.
@@ -69,7 +95,10 @@ class _InlineWindowsWebViewWidgetState
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
       _currentUrl = widget.url;
-      _loadError = null;
+      _loadFailure = null;
+      // Item 5: report the invalid-URL transition post-frame; stale
+      // WebView content is replaced by the placeholder in build.
+      _reportInvalidUrlIfNeeded();
       final safeUrl = _safeUrl;
       if (_initialized && !_fallbackToReader && safeUrl != null) {
         setState(() => _loadingState = LoadingState.loading);
@@ -152,7 +181,7 @@ class _InlineWindowsWebViewWidgetState
           setState(() {
             _loadingState = state;
             if (state == LoadingState.loading) {
-              _loadError = null;
+              _loadFailure = null;
             }
           });
           if (state == LoadingState.navigationCompleted) {
@@ -167,8 +196,12 @@ class _InlineWindowsWebViewWidgetState
           });
         }),
         _controller.onLoadError.listen((status) {
-          if (!mounted || status == WebErrorStatus.operationCanceled) return;
-          setState(() => _loadError = status);
+          // operationCanceled is filtered by the mapper (returns null):
+          // a superseded navigation is not a failure to show.
+          final failure = previewFailureFromWebErrorStatus(status);
+          if (!mounted || failure == null) return;
+          setState(() => _loadFailure = failure);
+          widget.onFailure?.call(failure);
         }),
       ]);
 
@@ -192,20 +225,37 @@ class _InlineWindowsWebViewWidgetState
         setState(() => _initialized = true);
       }
     } on MissingPluginException {
+      _reportInitFailure();
       if (mounted) {
         setState(() => _fallbackToReader = true);
       }
     } on PlatformException catch (error) {
       debugPrint('[InlineWindowsWebViewWidget] WebView2 init failed: $error');
+      _reportInitFailure();
       if (mounted) {
         setState(() => _fallbackToReader = true);
       }
     } catch (error) {
       debugPrint('[InlineWindowsWebViewWidget] WebView2 init failed: $error');
+      _reportInitFailure();
       if (mounted) {
         setState(() => _fallbackToReader = true);
       }
     }
+  }
+
+  /// Item 5: name the init failure instead of falling back silently.
+  /// Runs in the async catch, so (unlike lifecycle reports) it fires
+  /// immediately; guarded by mounted so a disposed widget stays quiet.
+  void _reportInitFailure() {
+    if (!mounted) return;
+    widget.onFailure?.call(
+      PreviewFailure(
+        kind: PreviewFailureKind.webViewUnavailable,
+        message: 'WebView2 is unavailable on this device.',
+        url: redactedPreviewUrl(widget.url),
+      ),
+    );
   }
 
   WebviewPermissionDecision _onPermissionRequested(
@@ -231,11 +281,17 @@ class _InlineWindowsWebViewWidgetState
 
   @override
   Widget build(BuildContext context) {
+    // Item 5: an invalid stored URL never shows stale WebView
+    // content — the same fallback text as the other frames replaces
+    // it until a valid URL arrives.
+    if (_safeUrl == null) {
+      return const Center(child: Text('Invalid embed URL'));
+    }
     final parsedUri = Uri.tryParse(_currentUrl) ?? Uri.tryParse(widget.url);
     final youtubeVideoId = parsedUri == null
         ? null
         : extractYouTubeVideoId(parsedUri);
-    if ((_fallbackToReader || _loadError != null) && youtubeVideoId != null) {
+    if ((_fallbackToReader || _loadFailure != null) && youtubeVideoId != null) {
       return InlineYouTubeDesktopPlayer(
         videoId: youtubeVideoId,
         originalUrl: widget.url,
@@ -245,6 +301,7 @@ class _InlineWindowsWebViewWidgetState
       return InlineWebsitePreviewWidget(
         url: widget.url,
         onLoaded: widget.onLoaded,
+        onFailure: widget.onFailure,
       );
     }
 
@@ -358,10 +415,10 @@ class _InlineWindowsWebViewWidgetState
                         top: 0,
                         child: UiLinearProgressIndicator(),
                       ),
-                    if (_loadError != null && !_initialized)
+                    if (_loadFailure != null && !_initialized)
                       Center(
                         child: Text(
-                          'Unable to load website (${_loadError!.name})',
+                          _loadFailure!.message,
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: tokens.textMuted),
                         ),

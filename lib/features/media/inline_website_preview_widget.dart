@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/link_card/domain/link_url_policy.dart';
+import 'package:varian/features/media/preview_failure.dart';
 import 'package:varian/features/media/webpage_content_parser.dart';
 
 /// Scrollable in-card mini-browser preview for websites on platforms without
@@ -19,11 +20,17 @@ class InlineWebsitePreviewWidget extends StatefulWidget {
   final http.Client? client;
   final VoidCallback? onLoaded;
 
+  /// Optional sink for named failure states (phase 4A). The visible error
+  /// text, Retry, and Open External behaviour are unchanged; this only
+  /// lets hosts/tests observe *which* failure occurred.
+  final ValueChanged<PreviewFailure>? onFailure;
+
   const InlineWebsitePreviewWidget({
     super.key,
     required this.url,
     this.client,
     this.onLoaded,
+    this.onFailure,
   });
 
   @override
@@ -38,7 +45,7 @@ class _InlineWebsitePreviewWidgetState
   final List<String> _history = [];
   int _historyIndex = -1;
   bool _loading = true;
-  String? _error;
+  PreviewFailure? _failure;
   ParsedWebpageContent? _content;
   int _loadGeneration = 0;
 
@@ -47,7 +54,7 @@ class _InlineWebsitePreviewWidgetState
     super.initState();
     _ownsClient = widget.client == null;
     _client = widget.client ?? http.Client();
-    unawaited(_navigateTo(widget.url, pushHistory: true));
+    unawaited(_navigateTo(widget.url, pushHistory: true, fromLifecycle: true));
   }
 
   @override
@@ -56,7 +63,9 @@ class _InlineWebsitePreviewWidgetState
     if (oldWidget.url != widget.url) {
       _history.clear();
       _historyIndex = -1;
-      unawaited(_navigateTo(widget.url, pushHistory: true));
+      unawaited(
+        _navigateTo(widget.url, pushHistory: true, fromLifecycle: true),
+      );
     }
   }
 
@@ -71,17 +80,38 @@ class _InlineWebsitePreviewWidgetState
       ? _history[_historyIndex]
       : widget.url;
 
-  Future<void> _navigateTo(String rawUrl, {required bool pushHistory}) async {
+  Future<void> _navigateTo(
+    String rawUrl, {
+    required bool pushHistory,
+    bool fromLifecycle = false,
+  }) async {
     final generation = ++_loadGeneration;
     Uri uri;
     try {
       uri = normalizeLinkUrl(rawUrl);
     } catch (error) {
       if (!mounted) return;
+      final failure = PreviewFailure(
+        kind: PreviewFailureKind.invalidUrl,
+        message: error.toString(),
+        url: redactedPreviewUrl(rawUrl),
+      );
       setState(() {
         _loading = false;
-        _error = error.toString();
+        _failure = failure;
       });
+      if (fromLifecycle) {
+        // Item 4: initState/didUpdateWidget drove this navigation, so
+        // the host report is deferred post-frame (guarded by mounted).
+        // Async-event navigations keep the immediate report below.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && generation == _loadGeneration) {
+            widget.onFailure?.call(failure);
+          }
+        });
+      } else {
+        widget.onFailure?.call(failure);
+      }
       return;
     }
 
@@ -96,7 +126,7 @@ class _InlineWebsitePreviewWidgetState
     if (mounted) {
       setState(() {
         _loading = true;
-        _error = null;
+        _failure = null;
       });
     }
 
@@ -131,11 +161,17 @@ class _InlineWebsitePreviewWidgetState
             ? null
             : tryNormalizeLinkUrl(current.resolve(location).toString());
         if (next == null || hop == 3) {
+          final failure = PreviewFailure(
+            kind: PreviewFailureKind.blockedRedirect,
+            message:
+                'Redirect to an unsupported address while loading ${current.host}',
+            url: redactedPreviewUrl(current.toString()),
+          );
           setState(() {
             _loading = false;
-            _error =
-                'Redirect to an unsupported address while loading ${current.host}';
+            _failure = failure;
           });
+          widget.onFailure?.call(failure);
           return;
         }
         current = next;
@@ -145,19 +181,32 @@ class _InlineWebsitePreviewWidgetState
       if (response == null) return;
       if (!mounted || generation != _loadGeneration) return;
       if (response.statusCode < 200 || response.statusCode >= 400) {
+        final failure = PreviewFailure(
+          kind: PreviewFailureKind.httpStatus,
+          message: 'HTTP ${response.statusCode} while loading ${current.host}',
+          httpStatus: response.statusCode,
+          url: redactedPreviewUrl(current.toString()),
+        );
         setState(() {
           _loading = false;
-          _error = 'HTTP ${response.statusCode} while loading ${current.host}';
+          _failure = failure;
         });
+        widget.onFailure?.call(failure);
         return;
       }
       final bytes = await _readCapped(response);
       if (bytes == null) {
         if (!mounted || generation != _loadGeneration) return;
+        final failure = PreviewFailure(
+          kind: PreviewFailureKind.tooLarge,
+          message: 'Webpage preview is too large for ${current.host}.',
+          url: redactedPreviewUrl(current.toString()),
+        );
         setState(() {
           _loading = false;
-          _error = 'Webpage preview is too large for ${current.host}.';
+          _failure = failure;
         });
+        widget.onFailure?.call(failure);
         return;
       }
       final body = utf8.decode(bytes, allowMalformed: true);
@@ -169,10 +218,16 @@ class _InlineWebsitePreviewWidgetState
       widget.onLoaded?.call();
     } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
+      final failure = PreviewFailure(
+        kind: PreviewFailureKind.fetchFailed,
+        message: 'Unable to fetch webpage preview for ${uri.host}.',
+        url: redactedPreviewUrl(uri.toString()),
+      );
       setState(() {
         _loading = false;
-        _error = 'Unable to fetch webpage preview for ${uri.host}.';
+        _failure = failure;
       });
+      widget.onFailure?.call(failure);
     }
   }
 
@@ -259,7 +314,8 @@ class _InlineWebsitePreviewWidgetState
       );
     }
 
-    if (_error != null && _content == null) {
+    final failure = _failure;
+    if (failure != null && _content == null) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.md),
@@ -269,7 +325,7 @@ class _InlineWebsitePreviewWidgetState
               Icon(LucideIcons.globe, size: 24, color: tokens.warning),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                _error!,
+                failure.message,
                 textAlign: TextAlign.center,
                 style: Theme.of(
                   context,
@@ -279,13 +335,22 @@ class _InlineWebsitePreviewWidgetState
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  UiButton(
-                    size: UiButtonSize.sm,
-                    variant: UiButtonVariant.outline,
-                    onPressed: () =>
-                        unawaited(_navigateTo(_currentUrl, pushHistory: false)),
-                    child: const Text('Retry'),
-                  ),
+                  // Retry is shown for retryable kinds and for
+                  // blockedRedirect (parity with the pre-4A UI, where the
+                  // button was always present). A plain invalid URL has
+                  // no meaningful retry — the same input fails again —
+                  // so it is hidden there; Open External stays.
+                  if (failure.kind != PreviewFailureKind.invalidUrl) ...[
+                    UiButton(
+                      size: UiButtonSize.sm,
+                      variant: UiButtonVariant.outline,
+                      onPressed: () => unawaited(
+                        _navigateTo(_currentUrl, pushHistory: false),
+                      ),
+                      child: const Text('Retry'),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                  ],
                   const SizedBox(width: AppSpacing.xs),
                   UiButton(
                     size: UiButtonSize.sm,
