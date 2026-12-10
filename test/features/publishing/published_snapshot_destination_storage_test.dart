@@ -115,11 +115,7 @@ void main() {
       ),
     );
     await storage.savePublishedSnapshot(
-      _snapshot(
-        'proj-d',
-        'qa-1',
-        destinationId: PublishingDestinationId('qa'),
-      ),
+      _snapshot('proj-d', 'qa-1', destinationId: PublishingDestinationId('qa')),
     );
 
     await storage.clearPublishedSnapshot(
@@ -144,28 +140,31 @@ void main() {
     );
   });
 
-  test('clearPublishedSnapshot without destination clears production only', () async {
-    final storage = LocalStorageService();
-    await storage.savePublishedSnapshot(_snapshot('proj-e', 'prod-1'));
-    await storage.savePublishedSnapshot(
-      _snapshot(
-        'proj-e',
-        'staging-1',
-        destinationId: PublishingDestinationId('staging'),
-      ),
-    );
+  test(
+    'clearPublishedSnapshot without destination clears production only',
+    () async {
+      final storage = LocalStorageService();
+      await storage.savePublishedSnapshot(_snapshot('proj-e', 'prod-1'));
+      await storage.savePublishedSnapshot(
+        _snapshot(
+          'proj-e',
+          'staging-1',
+          destinationId: PublishingDestinationId('staging'),
+        ),
+      );
 
-    await storage.clearPublishedSnapshot('proj-e');
+      await storage.clearPublishedSnapshot('proj-e');
 
-    expect(await storage.loadPublishedSnapshot('proj-e'), isNull);
-    expect(
-      await storage.loadPublishedSnapshot(
-        'proj-e',
-        destinationId: PublishingDestinationId('staging'),
-      ),
-      isNotNull,
-    );
-  });
+      expect(await storage.loadPublishedSnapshot('proj-e'), isNull);
+      expect(
+        await storage.loadPublishedSnapshot(
+          'proj-e',
+          destinationId: PublishingDestinationId('staging'),
+        ),
+        isNotNull,
+      );
+    },
+  );
 
   test('purgeProject removes every destination slot of the project', () async {
     final storage = LocalStorageService();

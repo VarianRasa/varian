@@ -166,9 +166,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(newDestinationItem.last);
     await tester.pumpAndSettle();
-    final nameField = find.byKey(
-      const ValueKey('published-new-destination'),
-    );
+    final nameField = find.byKey(const ValueKey('published-new-destination'));
     expect(nameField, findsOneWidget);
     await tester.enterText(nameField, 'one-too-many');
     await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));

@@ -78,7 +78,10 @@ void main() {
   });
 
   test('existing RLS and grants on snapshots are preserved, not widened', () {
-    expect(migration, isNot(contains('alter table public.published_snapshots disable')));
+    expect(
+      migration,
+      isNot(contains('alter table public.published_snapshots disable')),
+    );
     expect(
       migration,
       isNot(contains('grant insert')),
