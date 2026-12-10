@@ -63,16 +63,38 @@ abstract final class SettingsMutationRedaction {
   }
 
   /// A path is redacted when the caller listed it explicitly in
-  /// `redactedPaths` (matched per-segment, case-insensitively, or as a
-  /// suffix path) or when [isSensitivePath] matches it. Matching is
-  /// segment-wise so `Profile.ENDPOINT` redacts `profile.endpoint`, and a
-  /// bare-segment explicit path redacts that key at any depth.
+  /// `redactedPaths` or when [isSensitivePath] matches it. Explicit
+  /// segments are normalized with [_normalizedSegment] so `apiKey` matches
+  /// the path variants `api_key`, `api.key`, and `x-api-key`. Prefix
+  /// (ancestor-or-equal) matching redacts descendants — explicit
+  /// `credentials` redacts `credentials.password` — while the earlier
+  /// suffix and bare-segment rules are kept for compatibility.
   static bool shouldRedact(String path, Set<String> explicitPaths) {
     if (isSensitivePath(path)) return true;
     final segments = _pathSegments(path);
+    final normalizedSegments = [
+      for (final segment in segments) _normalizedSegment(segment),
+    ];
     for (final explicit in explicitPaths) {
       final explicitSegments = _pathSegments(explicit);
       if (explicitSegments.isEmpty) continue;
+      final normalizedExplicitSegments = [
+        for (final segment in explicitSegments) _normalizedSegment(segment),
+      ];
+      // Ancestor-or-equal (prefix) on normalized segments: explicit
+      // `credentials` redacts `credentials.password` and deeper; explicit
+      // `apiKey` matches the `api_key`/`api.key`/`x-api-key` variants.
+      if (_isPathPrefix(normalizedSegments, normalizedExplicitSegments)) {
+        return true;
+      }
+      // Normalized bare-segment variant of the bare rule below: explicit
+      // `apiKey` matches a path segment `api_key` at any depth. A plain
+      // token segment such as `endpoint` has no separators, so this is
+      // exactly the bare rule in that case.
+      if (normalizedExplicitSegments.length == 1 &&
+          normalizedSegments.contains(normalizedExplicitSegments.single)) {
+        return true;
+      }
       if (_isPathSuffix(segments, explicitSegments)) return true;
       if (explicitSegments.length == 1 &&
           segments.contains(explicitSegments.single)) {
@@ -82,15 +104,29 @@ abstract final class SettingsMutationRedaction {
     return false;
   }
 
+  static bool _isPathPrefix(List<String> segments, List<String> prefix) {
+    if (prefix.isEmpty || prefix.length > segments.length) return false;
+    for (var index = 0; index < prefix.length; index++) {
+      if (segments[index] != prefix[index]) return false;
+    }
+    return true;
+  }
+
   /// Whether an entry's own values carry a sensitive key anywhere inside
   /// them. List values have no key of their own, and a map-to-scalar
   /// replacement hides the map's keys from the entry path, so path checks
   /// alone leak those values; this recursive scan over both sides closes
   /// that bypass. Explicit `redactedPaths` also apply to descendant paths.
+  /// A scalar string side is checked by shape too: a JWT-shaped string
+  /// under a neutral key (`note`) otherwise escapes every key-based check.
   static bool containsSensitiveValue(
     MutationDiffEntry entry,
     Set<String> explicitPaths,
   ) {
+    if (_valueLooksSensitive(entry.before) ||
+        _valueLooksSensitive(entry.after)) {
+      return true;
+    }
     if (entry.before is Map || entry.before is List) {
       if (_containsSensitiveKey(entry.before, entry.path, explicitPaths)) {
         return true;
@@ -137,24 +173,79 @@ abstract final class SettingsMutationRedaction {
 
   /// A bare string item carries no key, so the only signal left is the
   /// value itself: when it reads like a credential (`x-api-key-123`, a
-  /// bearer token, a JWT), the whole entry redacts. Display names and
-  /// ordinary strings do not match these shapes.
+  /// bearer token, a JWT, an HTTP Basic header, a credentialed URL, or a
+  /// long high-entropy token), the whole entry redacts. Display names and
+  /// ordinary strings do not match these shapes. Over-redaction here is
+  /// fail-safe: a rare false positive hides one display value, while a
+  /// false negative leaks credential material onto a review surface.
   static bool _valueLooksSensitive(Object? value) {
     if (value is! String) return false;
     final normalized = _normalizedSegment(value);
     return _isSensitiveSegment(value) ||
         normalized.contains('apikey') ||
         normalized.contains('bearertoken') ||
-        _looksLikeJwt(value);
+        _looksLikeJwt(value) ||
+        _looksLikeBasicAuth(value) ||
+        _looksLikeCredentialedUrl(value) ||
+        _looksLikeTokenString(value);
   }
 
+  /// Three dot-separated base64url segments. The header need not start
+  /// with `eyJ` and segments may carry `=` padding, so padded or
+  /// non-standard-header JWTs still redact.
   static bool _looksLikeJwt(String value) {
     final trimmed = value.trim();
-    if (!trimmed.startsWith('eyJ')) return false;
     final parts = trimmed.split('.');
     if (parts.length != 3) return false;
-    final segmentPattern = RegExp(r'^[A-Za-z0-9_-]+$');
+    final segmentPattern = RegExp(r'^[A-Za-z0-9_-]+={0,2}$');
     return parts.every(segmentPattern.hasMatch);
+  }
+
+  /// `Basic <base64>` credentials (scheme case-insensitive, per HTTP
+  /// auth-scheme rules). The token must look like base64 so prose that
+  /// merely starts with the word "basic" does not redact.
+  static bool _looksLikeBasicAuth(String value) {
+    final match = RegExp(
+      r'^Basic\s+([A-Za-z0-9+/=_-]+)$',
+      caseSensitive: false,
+    ).firstMatch(value.trim());
+    final token = match?.group(1);
+    if (token == null || token.length < 8) return false;
+    return RegExp(r'^[A-Za-z0-9+/=_-]+$').hasMatch(token);
+  }
+
+  /// A URL with a password in its userinfo (`scheme://user:password@host`).
+  /// A bare `user@host` authority has no colon before the `@` and is left
+  /// alone.
+  static bool _looksLikeCredentialedUrl(String value) {
+    final trimmed = value.trim();
+    final schemeEnd = trimmed.indexOf('://');
+    if (schemeEnd <= 0) return false;
+    final authorityStart = schemeEnd + 3;
+    final authorityEnd = trimmed.indexOf('/', authorityStart);
+    final authority = authorityEnd < 0
+        ? trimmed.substring(authorityStart)
+        : trimmed.substring(authorityStart, authorityEnd);
+    final atIndex = authority.lastIndexOf('@');
+    if (atIndex <= 0) return false;
+    final userinfo = authority.substring(0, atIndex);
+    return userinfo.contains(':');
+  }
+
+  /// A plain high-entropy token: at least 32 characters from
+  /// `[A-Za-z0-9_-]`, no whitespace, at least three character classes
+  /// (lowercase, uppercase, digit). A UUID carries only two classes
+  /// (lowercase + digit, no uppercase) and stays visible.
+  static bool _looksLikeTokenString(String value) {
+    final trimmed = value.trim();
+    if (trimmed.length < 32) return false;
+    if (RegExp(r'\s').hasMatch(trimmed)) return false;
+    if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(trimmed)) return false;
+    var classes = 0;
+    if (RegExp(r'[a-z]').hasMatch(trimmed)) classes++;
+    if (RegExp(r'[A-Z]').hasMatch(trimmed)) classes++;
+    if (RegExp(r'[0-9]').hasMatch(trimmed)) classes++;
+    return classes >= 3;
   }
 
   static List<String> _pathSegments(String path) {
