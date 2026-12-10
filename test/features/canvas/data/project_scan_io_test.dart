@@ -84,5 +84,58 @@ void main() {
 
       expect(await pathsOf(), await pathsOf());
     });
+
+    test(
+      'symlink/junction to outside root is a leaf, never followed (item 7)',
+      () async {
+        // Target lives OUTSIDE the scan root; following the link would
+        // leak its contents into the scan (information disclosure).
+        final outside = await Directory.systemTemp.createTemp(
+          'varian_scan_outside_',
+        );
+        addTearDown(() async {
+          if (await outside.exists()) await outside.delete(recursive: true);
+        });
+        await File(
+          p.join(outside.path, 'secret.txt'),
+        ).writeAsString('outside-the-root');
+
+        // Link.create auto-detects file vs directory on most platforms
+        // (and creates a junction-equivalent for directories on
+        // Windows). Some hosts deny link creation (privilege/developer
+        // mode); then this test skips instead of failing spuriously.
+        var linkCreated = false;
+        try {
+          await Link(p.join(root.path, 'escape')).create(outside.path);
+          linkCreated = true;
+        } on FileSystemException {
+          // Fall through to the skip below.
+        }
+        if (!linkCreated) {
+          markTestSkipped(
+            'Cannot create a directory symlink/junction on this host.',
+          );
+          return;
+        }
+
+        final scanner = ProjectScanner(createProjectScanSource());
+        final events = await scanner.scan(root.path).toList();
+        final paths = [
+          for (final e in events.whereType<ProjectScanSlice>())
+            ...e.entries.map((x) => x.path),
+        ];
+
+        // The link itself is listed as a leaf entry...
+        expect(paths, contains('escape'));
+        // ...but nothing from the outside target appears as scan
+        // content under it.
+        expect(
+          paths.where((path) => path.startsWith('escape/')),
+          isEmpty,
+          reason: 'symlink target contents leaked into the scan: $paths',
+        );
+        expect(paths, isNot(contains('escape/secret.txt')));
+      },
+    );
   });
 }

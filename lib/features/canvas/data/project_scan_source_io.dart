@@ -5,22 +5,46 @@ import 'package:path/path.dart' as p;
 import 'package:varian/features/canvas/domain/project_scan.dart';
 
 /// Real-filesystem [ProjectScanSource] for desktop platforms (phase 4B
-/// task 5). Selected by the conditional export in
-/// `project_scan_source.dart` — never imported unconditionally, so the
-/// web build never sees `dart:io`.
+/// task 5, hardened in phase 4 item 7). Selected by the conditional
+/// export in `project_scan_source.dart` — never imported
+/// unconditionally, so the web build never sees `dart:io`.
 ///
-/// Per-entry failures (vanished files, permission errors, broken links)
-/// are yielded as [ProjectScanFailureItem] data; the walk always
-/// continues with the remaining siblings. Directory listing is
-/// depth-first with siblings visited in sorted order, but the scanner
-/// re-sorts anyway, so output order does not depend on the OS.
+/// Symlink/junction escape (item 7): every child is dispatched by
+/// [FileSystemEntity.typeSync] with `followLinks: false`, NEVER by
+/// `entity is Directory/File` (which follows links):
+/// * `directory` → yielded, then recursed into ONLY after its
+///   [Directory.resolveSymbolicLinks] result is asserted inside the
+///   resolved scan root (`isWithin`);
+/// * `file` → stat'ed (`length`) and yielded;
+/// * `link` (and anything else: sockets, fifos, ...) → yielded as a
+///   leaf entry and NEVER recursed into or stat'ed, so a link to
+///   outside the root (or a link cycle) cannot leak outside content
+///   into the scan.
+///
+/// Per-entry failures (vanished files, permission errors, broken
+/// links) are yielded as [ProjectScanFailureItem] data; the walk
+/// always continues with the remaining siblings. Directory listing is
+/// depth-first with siblings visited in sorted order; the scanner owns
+/// final ordering and budgets.
 class IoProjectScanSource implements ProjectScanSource {
   const IoProjectScanSource();
 
   @override
   Stream<ProjectScanEntryOrFailure> listEntries(String rootPath) async* {
-    final root = Directory(rootPath);
-    if (!await root.exists()) {
+    String resolvedRoot;
+    try {
+      resolvedRoot = await Directory(rootPath).resolveSymbolicLinks();
+    } on FileSystemException catch (error) {
+      yield ProjectScanFailureItem(
+        ProjectScanEntryException(
+          kind: ProjectScanWarningKind.unreadableEntry,
+          path: rootPath,
+          message: error.message,
+        ),
+      );
+      return;
+    }
+    if (!await Directory(resolvedRoot).exists()) {
       yield ProjectScanFailureItem(
         ProjectScanEntryException(
           kind: ProjectScanWarningKind.unreadableEntry,
@@ -30,12 +54,13 @@ class IoProjectScanSource implements ProjectScanSource {
       );
       return;
     }
-    yield* _walk(root, rootPath);
+    yield* _walk(Directory(resolvedRoot), rootPath, resolvedRoot);
   }
 
   Stream<ProjectScanEntryOrFailure> _walk(
     Directory dir,
     String rootPath,
+    String resolvedRoot,
   ) async* {
     List<FileSystemEntity> children;
     try {
@@ -56,15 +81,24 @@ class IoProjectScanSource implements ProjectScanSource {
       final relative = _relative(entity.path, rootPath).replaceAll(r'\', '/');
       if (relative.isEmpty) continue;
       try {
-        if (entity is Directory) {
+        // Dispatch by type WITHOUT following links (item 7). `entity
+        // is Directory` would happily follow a junction/symlink out
+        // of the root; typeSync(followLinks: false) cannot.
+        final type = FileSystemEntity.typeSync(entity.path, followLinks: false);
+        if (type == FileSystemEntityType.directory) {
           yield ProjectScanEntryItem(
             ProjectScanEntry(path: relative, isDirectory: true, sizeBytes: 0),
           );
-          yield* _walk(entity, rootPath);
-        } else if (entity is File) {
+          // Defense in depth: recurse only inside the resolved root.
+          final resolved = await entity.resolveSymbolicLinks();
+          if (!p.isWithin(resolvedRoot, resolved) && resolved != resolvedRoot) {
+            continue;
+          }
+          yield* _walk(Directory(resolved), rootPath, resolvedRoot);
+        } else if (type == FileSystemEntityType.file) {
           int size = 0;
           try {
-            size = await entity.length();
+            size = await File(entity.path).length();
           } on FileSystemException catch (error) {
             yield ProjectScanFailureItem(
               ProjectScanEntryException(
@@ -83,8 +117,8 @@ class IoProjectScanSource implements ProjectScanSource {
             ),
           );
         } else {
-          // Links and special files: listed but never followed, so a
-          // symlink cycle cannot loop the walk.
+          // Link or special file: listed as a leaf, never followed,
+          // never stat'ed — so outside content and cycles stay out.
           yield ProjectScanEntryItem(
             ProjectScanEntry(path: relative, isDirectory: false, sizeBytes: 0),
           );

@@ -304,6 +304,62 @@ void main() {
       final completed = events.last as ProjectScanCompleted;
       expect(completed.totalEntries, ProjectScanLimits.maxEntries);
     });
+
+    test('unbounded source is cancelled at ingestion budget, '
+        'without collecting the whole tree (item 6)', () async {
+      final source = _CountingUnboundedSource();
+
+      final events = await _collect(ProjectScanner(source).scan('/proj'));
+      final completed = events.last as ProjectScanCompleted;
+      final warnings = events.whereType<ProjectScanWarningEvent>().toList();
+
+      // Budget enforced during ingestion: the source was cancelled,
+      // not drained. A collect-then-check implementation would have
+      // consumed the entire (here: 1e9-entry) stream before stopping.
+      expect(completed.totalEntries, ProjectScanLimits.maxEntries);
+      expect(
+        warnings.map((w) => w.warning.kind),
+        contains(ProjectScanWarningKind.tooManyEntries),
+      );
+      expect(
+        source.yielded,
+        // +2: the budget-tripping item itself, plus the one extra item
+        // the flag-based loop exit consumes before cancelling (the
+        // structural minimum for an async* source — cf. the bounded
+        // buffer of maxEntries+1 in the scanner docs, plus this
+        // loop-exit item). A draining implementation would report
+        // ~1e9 here instead.
+        lessThanOrEqualTo(ProjectScanLimits.maxEntries + 2),
+        reason: 'source kept enumerating past the ingestion budget',
+      );
+      expect(
+        source.consumedFully,
+        isFalse,
+        reason: 'source must be cancelled, not fully collected',
+      );
+    });
+
+    test('stored warnings are capped during ingestion (item 6)', () async {
+      final source = _ManyFailuresSource(
+        count: ProjectScanLimits.maxEntries * 3,
+      );
+
+      final events = await _collect(ProjectScanner(source).scan('/proj'));
+      final warningEvents = events
+          .whereType<ProjectScanWarningEvent>()
+          .toList();
+      final completed = events.last as ProjectScanCompleted;
+
+      expect(
+        warningEvents.length,
+        lessThanOrEqualTo(ProjectScanLimits.maxEntries),
+        reason: 'warning buffer must stay bounded',
+      );
+      // warningCount counts every warning seen during ingestion; only
+      // the stored/emitted list is capped.
+      expect(completed.warningCount, ProjectScanLimits.maxEntries * 3);
+      expect(completed.totalEntries, 0);
+    });
   });
 
   group('unsupported platform (web stub contract)', () {
@@ -342,6 +398,50 @@ class _GatedScanSource implements ProjectScanSource {
     for (final entry in entries) {
       await gate;
       yield ProjectScanEntryItem(entry);
+    }
+  }
+}
+
+/// Source that would yield an effectively unbounded stream. Records how
+/// many items it actually produced and whether the consumer drained it
+/// to the end, so the ingestion-budget test can prove cancellation.
+class _CountingUnboundedSource implements ProjectScanSource {
+  int yielded = 0;
+  bool consumedFully = false;
+
+  @override
+  Stream<ProjectScanEntryOrFailure> listEntries(String rootPath) async* {
+    for (var i = 0; i < 1000000000; i++) {
+      yielded++;
+      yield ProjectScanEntryItem(
+        ProjectScanEntry(
+          path: 'f${i.toString().padLeft(10, '0')}.txt',
+          isDirectory: false,
+          sizeBytes: 1,
+        ),
+      );
+    }
+    consumedFully = true;
+  }
+}
+
+/// Source that yields only per-entry failures, to prove the stored
+/// warning list stays bounded during ingestion.
+class _ManyFailuresSource implements ProjectScanSource {
+  final int count;
+
+  const _ManyFailuresSource({required this.count});
+
+  @override
+  Stream<ProjectScanEntryOrFailure> listEntries(String rootPath) async* {
+    for (var i = 0; i < count; i++) {
+      yield ProjectScanFailureItem(
+        ProjectScanEntryException(
+          kind: ProjectScanWarningKind.unreadableEntry,
+          path: 'f$i.txt',
+          message: 'Entry f$i.txt could not be read.',
+        ),
+      );
     }
   }
 }

@@ -357,14 +357,34 @@ extension ProjectScanSourceMemoryFactory on ProjectScanSource {
   );
 }
 
-/// Yielding project scanner (phase 4B domain contract).
+/// Yielding project scanner (phase 4B domain contract, item 6).
 ///
 /// Consumes a [ProjectScanSource] incrementally, converts per-entry
 /// failures into [ProjectScanWarningEvent] data, applies the named
-/// [ProjectScanLimits], and re-emits entries in deterministic (sorted)
-/// slices. Cancelling the returned stream stops source enumeration
-/// promptly (the `await for` is cancelled) and no further events are
-/// emitted — partial slices already delivered remain valid data.
+/// [ProjectScanLimits] **during ingestion**, and re-emits entries in
+/// deterministic (sorted) slices. Cancelling the returned stream stops
+/// source enumeration promptly and no further events are emitted —
+/// partial slices already delivered remain valid data.
+///
+/// Resource bounds at ingestion (item 6): every item is counted as it
+/// arrives. `tooDeep`/`tooLarge` entries are skipped immediately,
+/// stored failures/warnings are capped at [ProjectScanLimits.maxEntries],
+/// and on the `(maxEntries + 1)`-th admissible entry the scanner stops
+/// consuming and breaks out of the `await for` — cancelling the source —
+/// after recording a single `tooManyEntries` warning. Memory therefore
+/// stays bounded by `maxEntries + 1` buffered entries no matter how
+/// large the tree is. (The stop uses a flag checked at the top of the
+/// loop, because a `break` inside the ingestion `switch` would only
+/// leave the switch, not the loop.)
+///
+/// Ordering trade-off (explicit): ingestion order is source order, and
+/// the budget cut therefore keeps the first `maxEntries` admissible
+/// entries in *source* order; the retained entries are then sorted for
+/// output. For the IO source (depth-first, siblings sorted) that is
+/// deterministic, but which entries survive a truncated scan depends on
+/// traversal order — a fully sorted-then-truncated result would require
+/// buffering (and paying for) the entire tree first, which is exactly
+/// what this bound refuses to do.
 class ProjectScanner {
   final ProjectScanSource source;
 
@@ -378,80 +398,102 @@ class ProjectScanner {
   Stream<ProjectScanEvent> scan(String rootPath) async* {
     final buffer = <ProjectScanEntry>[];
     final failures = <ProjectScanWarning>[];
+    var warnings = 0;
+    var budgetExhausted = false;
 
-    // Collect-then-sort keeps output deterministic even when the source
-    // enumerates in filesystem order. Per-entry failures are collected
-    // as warnings and never abort the walk.
+    void recordWarning(ProjectScanWarning warning) {
+      warnings++;
+      // Stored warnings stay bounded (cap = maxEntries); once full,
+      // later warnings still count in warningCount but are not kept.
+      if (failures.length < ProjectScanLimits.maxEntries) {
+        failures.add(warning);
+      }
+    }
+
+    // Ingestion with budgets enforced as items arrive (item 6). Depth
+    // and size rejects are skipped here — never buffered — and the
+    // entry budget stops the loop below, cancelling the source instead
+    // of draining the whole tree into memory before checking limits.
+    // NOTE: `break` inside the switch would only leave the switch, so
+    // the budget path sets a flag and the loop breaks outside it.
     await for (final item in source.listEntries(rootPath)) {
+      if (budgetExhausted) break;
       switch (item) {
-        case ProjectScanEntryItem(entry: var entry):
-          buffer.add(entry);
         case ProjectScanFailureItem(failure: var failure):
-          failures.add(
+          recordWarning(
             ProjectScanWarning(
               kind: failure.kind,
               path: failure.path,
               message: failure.message,
             ),
           );
+        case ProjectScanEntryItem(entry: var entry):
+          if (entry.depth > ProjectScanLimits.maxDepth) {
+            recordWarning(
+              ProjectScanWarning(
+                kind: ProjectScanWarningKind.tooDeep,
+                path: entry.path,
+                message:
+                    'Entry exceeds the maximum scan depth '
+                    '(${ProjectScanLimits.maxDepth}).',
+              ),
+            );
+            continue;
+          }
+          if (!entry.isDirectory &&
+              entry.sizeBytes > ProjectScanLimits.maxFileBytes) {
+            recordWarning(
+              ProjectScanWarning(
+                kind: ProjectScanWarningKind.tooLarge,
+                path: entry.path,
+                message:
+                    'File exceeds the scan size budget '
+                    '(${ProjectScanLimits.maxFileBytes} bytes).',
+              ),
+            );
+            continue;
+          }
+          if (buffer.length >= ProjectScanLimits.maxEntries) {
+            budgetExhausted = true;
+            recordWarning(
+              const ProjectScanWarning(
+                kind: ProjectScanWarningKind.tooManyEntries,
+                message:
+                    'Scan stopped at the maximum entry budget; '
+                    'remaining entries were not visited.',
+              ),
+            );
+          } else {
+            buffer.add(entry);
+          }
       }
     }
 
+    // Retained entries are sorted for deterministic output (see the
+    // ordering trade-off above); at most maxEntries of them exist.
     buffer.sort((a, b) => a.path.compareTo(b.path));
 
     var total = 0;
-    var warnings = 0;
     var slice = <ProjectScanEntry>[];
-    var tooManyWarned = false;
 
     for (final failure in failures) {
-      warnings++;
       yield ProjectScanWarningEvent(failure);
+    }
+    if (budgetExhausted &&
+        !failures.any((w) => w.kind == ProjectScanWarningKind.tooManyEntries)) {
+      // The tooManyEntries warning was counted but fell past the
+      // stored-warning cap; still surface it as data.
+      yield ProjectScanWarningEvent(
+        const ProjectScanWarning(
+          kind: ProjectScanWarningKind.tooManyEntries,
+          message:
+              'Scan stopped at the maximum entry budget; '
+              'remaining entries were not visited.',
+        ),
+      );
     }
 
     for (final entry in buffer) {
-      if (entry.depth > ProjectScanLimits.maxDepth) {
-        warnings++;
-        yield ProjectScanWarningEvent(
-          ProjectScanWarning(
-            kind: ProjectScanWarningKind.tooDeep,
-            path: entry.path,
-            message:
-                'Entry exceeds the maximum scan depth '
-                '(${ProjectScanLimits.maxDepth}).',
-          ),
-        );
-        continue;
-      }
-      if (!entry.isDirectory &&
-          entry.sizeBytes > ProjectScanLimits.maxFileBytes) {
-        warnings++;
-        yield ProjectScanWarningEvent(
-          ProjectScanWarning(
-            kind: ProjectScanWarningKind.tooLarge,
-            path: entry.path,
-            message:
-                'File exceeds the scan size budget '
-                '(${ProjectScanLimits.maxFileBytes} bytes).',
-          ),
-        );
-        continue;
-      }
-      if (total + slice.length >= ProjectScanLimits.maxEntries) {
-        if (!tooManyWarned) {
-          tooManyWarned = true;
-          warnings++;
-          yield ProjectScanWarningEvent(
-            const ProjectScanWarning(
-              kind: ProjectScanWarningKind.tooManyEntries,
-              message:
-                  'Scan stopped at the maximum entry budget; '
-                  'remaining entries were not visited.',
-            ),
-          );
-        }
-        break;
-      }
       slice.add(entry);
       if (slice.length >= ProjectScanLimits.sliceSize) {
         yield ProjectScanSlice(slice);
