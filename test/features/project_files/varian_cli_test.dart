@@ -53,7 +53,8 @@ void main() {
     );
     final result = await runner.run(['diff', '--file', path, '--name', 'Baru']);
     expect(result.code, pendingChangesExitCode);
-    expect(result.output, contains('name: Demo -> Baru'));
+    // Item 34: human values are JSON-encoded.
+    expect(result.output, contains('name: "Demo" -> "Baru"'));
   });
 
   test('apply without write flags never touches disk', () async {
@@ -103,16 +104,29 @@ void main() {
     expect(applied.code, successExitCode);
     expect(jsonDecode((await store.read(path))!)['value']['name'], 'Baru');
 
-    final undone = await runner.run(['undo', '--file', path]);
+    final undone = await runner.run([
+      'undo',
+      '--file',
+      path,
+      '--apply',
+      '--yes',
+    ]);
     expect(undone.code, successExitCode);
     expect(jsonDecode((await store.read(path))!)['value']['name'], 'Demo');
   });
 
-  test('stale file between diff and apply exits 3', () async {
+  test('stale file between diff and apply exits 3 with basis flags', () async {
     final store = MemoryProjectFileStore({path: jsonEncode(projectDoc())});
     final runner = runnerFor(store);
-    await runner.run(['diff', '--file', path, '--name', 'Baru']);
+    final diff = await runner.run(['diff', '--file', path, '--name', 'Baru']);
+    expect(diff.code, pendingChangesExitCode);
+    // Item 32: diff binds the reviewed basis; a stale apply is exit 3.
+    expect(diff.output, contains('expected-revision: 1'));
+    expect(diff.output, contains('basis-fingerprint:'));
     await store.write(path, jsonEncode(projectDoc(revision: 5, name: 'Orang')));
+    final fp = RegExp(
+      r'basis-fingerprint: ([0-9a-f]{64})',
+    ).firstMatch(diff.output)!.group(1)!;
     final result = await runner.run([
       'apply',
       '--file',
@@ -121,14 +135,13 @@ void main() {
       'Baru',
       '--apply',
       '--yes',
+      '--expected-revision',
+      '1',
+      '--basis-fingerprint',
+      fp,
     ]);
-    // The second apply builds a fresh plan against revision 5 and
-    // succeeds — the guard lives inside one invocation. The named
-    // conflict path is proven in project_file_service_test; here we
-    // assert the CLI never reports success without writing... it does
-    // write a fresh plan. So expect applied-to-Baru instead.
-    expect(result.code, successExitCode);
-    expect(jsonDecode((await store.read(path))!)['value']['name'], 'Baru');
+    expect(result.code, conflictExitCode);
+    expect(jsonDecode((await store.read(path))!)['value']['name'], 'Orang');
   });
 
   test('unknown command exits 1', () async {

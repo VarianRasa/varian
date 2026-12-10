@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:varian/features/project_files/data/project_file_store.dart';
 import 'package:varian/features/project_files/domain/canonical_json.dart';
 import 'package:varian/features/project_files/domain/project_file_models.dart';
@@ -12,6 +15,21 @@ import 'package:varian/features/settings/domain/settings_models.dart';
 /// this runner is always non-interactive, so `--apply` alone is
 /// refused by name. Exit codes follow the frozen table in
 /// `project_file_service.dart` (0/1/2/3/4/5).
+///
+/// Security hardening (Fase 3 audit items 27-36):
+/// - `--file` is validated in the runner before any store call
+///   (item 28): only a direct `.varian/<kind>.json` child is admitted.
+/// - `undo` requires the same dual `--apply --yes` gate as apply
+///   (item 27); without both it is a pending-changes dry-run (5).
+/// - `apply` branches on the build reason (item 31): invalid input
+///   exits 2 without ever calling apply with a null plan.
+/// - `diff` emits the expected revision + basis fingerprint and
+///   `apply` accepts `--expected-revision`/`--basis-fingerprint`,
+///   refusing stale bases with conflict exit 3 (item 32).
+/// - Renames preserve stored settings (item 33).
+/// - Human-rendered values are JSON-escaped (item 34); expected
+///   failures are mapped to the frozen exit table, never thrown
+///   (item 36).
 class VarianCliExit {
   final int code;
   final String output;
@@ -28,24 +46,57 @@ final class VarianCliRunner {
       _service = ProjectFileService(store: store, now: now);
 
   /// Runs [args] (without program name) and returns the exit code +
-  /// printable output. Never throws for expected failures.
+  /// printable output. Never throws for expected failures (item 36):
+  /// store failures, filesystem errors and malformed-input exceptions
+  /// are mapped to the frozen exit table with a sanitized message.
   Future<VarianCliExit> run(List<String> args) async {
+    try {
+      return await _run(args);
+    } on ProjectFileStoreFailure catch (failure) {
+      return VarianCliExit(
+        generalFailureExitCode,
+        'error: ${failure.kind.name}',
+      );
+    } on FileSystemException {
+      return const VarianCliExit(
+        generalFailureExitCode,
+        'error: filesystem failure',
+      );
+    } on FormatException {
+      return const VarianCliExit(
+        generalFailureExitCode,
+        'error: malformed input',
+      );
+    }
+  }
+
+  Future<VarianCliExit> _run(List<String> args) async {
     if (args.isEmpty) {
       return const VarianCliExit(
         generalFailureExitCode,
         'usage: varian_cli <validate|show|diff|apply|undo> '
-        '--file <path> [--apply] [--yes] [--name <value>]',
+        '--file <path> [--apply] [--yes] [--name <value>] '
+        '[--expected-revision <n>] [--basis-fingerprint <hex>]',
       );
     }
     final command = args.first;
     final options = _parseOptions(args.skip(1));
     final path = options['file'] ?? '.varian/project.json';
+    // Item 28: validate --file in the runner (defense in depth — the
+    // service and IO store enforce the same confinement).
+    if (!ProjectFileService.isValidTrackedPath(path)) {
+      return const VarianCliExit(
+        invalidInputExitCode,
+        'error: --file must be a tracked .varian/project.json or '
+        '.varian/roles.json path',
+      );
+    }
 
     return switch (command) {
       'validate' || 'show' => _show(path),
       'diff' => _diff(path, options),
       'apply' => _apply(path, options),
-      'undo' => _undo(path),
+      'undo' => _undo(path, options),
       _ => VarianCliExit(generalFailureExitCode, 'Unknown command: $command'),
     };
   }
@@ -59,9 +110,11 @@ final class VarianCliRunner {
       );
     }
     if (outcome.rejection != null) {
+      // Item 34: rejection detail is already sanitized at construction;
+      // JSON-encode defensively before rendering.
       buffer.write(
         '\nrejection: ${outcome.rejection!.kind.name} '
-        '(${outcome.rejection!.detail ?? ''})',
+        '(${jsonEncode(outcome.rejection!.detail ?? '')})',
       );
     }
     return VarianCliExit(outcome.exitCode, buffer.toString());
@@ -75,7 +128,14 @@ final class VarianCliRunner {
         'diff requires --name <new name>.',
       );
     }
-    final built = await _service.buildPlan(path, ProjectFileValue(name: name));
+    final next = await _renamedValue(path, name);
+    if (next == null) {
+      return const VarianCliExit(
+        invalidInputExitCode,
+        'error: stored file is missing or invalid',
+      );
+    }
+    final built = await _service.buildPlan(path, next);
     if (built.planOrNull == null) {
       return VarianCliExit(
         built.reasonOrNull?.name == 'noChanges'
@@ -85,10 +145,23 @@ final class VarianCliRunner {
       );
     }
     final plan = built.planOrNull!;
-    final lines = plan.entries
-        .map((e) => '${e.path}: ${e.before} -> ${e.after}')
-        .join('\n');
-    return VarianCliExit(pendingChangesExitCode, lines);
+    final binding = plan.bindings.single;
+    final lines = StringBuffer(
+      plan.entries
+          .map(
+            (e) =>
+                '${e.path}: ${_renderValue(e.before)} -> '
+                '${_renderValue(e.after)}',
+          )
+          .join('\n'),
+    );
+    // Item 32: bind the reviewed diff to its basis so a later apply
+    // can prove it is applying exactly what was reviewed.
+    lines.write(
+      '\nexpected-revision: ${binding.before.revision}\n'
+      'basis-fingerprint: ${binding.basisFingerprint}',
+    );
+    return VarianCliExit(pendingChangesExitCode, lines.toString());
   }
 
   Future<VarianCliExit> _apply(String path, Map<String, String> options) async {
@@ -102,15 +175,45 @@ final class VarianCliRunner {
       );
     }
     if (name != null) {
-      final built = await _service.buildPlan(
-        path,
-        ProjectFileValue(name: name),
-      );
+      final next = await _renamedValue(path, name);
+      if (next == null) {
+        return const VarianCliExit(
+          invalidInputExitCode,
+          'error: stored file is missing or invalid',
+        );
+      }
+      final built = await _service.buildPlan(path, next);
+      // Item 31: branch on the build reason BEFORE apply. A rejected
+      // plan (invalidPlanInput) exits 2 — apply(plan: null) reporting
+      // success 0 was the fail-open bug.
+      final plan = built.planOrNull;
+      if (plan == null) {
+        return VarianCliExit(
+          built.reasonOrNull?.name == 'noChanges'
+              ? successExitCode
+              : invalidInputExitCode,
+          'No plan: ${built.reasonOrNull?.name}.',
+        );
+      }
+      // Item 32: when the caller supplies the diff basis, it must
+      // match the freshly built plan or the apply is a stale conflict.
+      final expectedRevision = options['expected-revision'];
+      final basisFingerprint = options['basis-fingerprint'];
+      if (expectedRevision != null || basisFingerprint != null) {
+        final binding = plan.bindings.single;
+        final suppliedRevision = int.tryParse(expectedRevision ?? '');
+        if ((expectedRevision != null &&
+                suppliedRevision != binding.before.revision) ||
+            (basisFingerprint != null &&
+                basisFingerprint != binding.basisFingerprint)) {
+          return const VarianCliExit(
+            conflictExitCode,
+            'error: stale basis — file changed since diff; re-run diff',
+          );
+        }
+      }
       final confirmed = hasApply && hasYes;
-      final outcome = await _service.apply(
-        plan: built.planOrNull,
-        confirmed: confirmed,
-      );
+      final outcome = await _service.apply(plan: plan, confirmed: confirmed);
       return VarianCliExit(outcome.exitCode, outcome.message);
     }
     // No --name: apply the stored value as-is is a no-op dry-run that
@@ -122,10 +225,35 @@ final class VarianCliRunner {
     return VarianCliExit(outcome.exitCode, outcome.message);
   }
 
-  Future<VarianCliExit> _undo(String path) async {
+  Future<VarianCliExit> _undo(String path, Map<String, String> options) async {
+    // Item 27: undo carries the same dual-flag gate as apply.
+    final confirmed =
+        options.containsKey('apply') && options.containsKey('yes');
+    if (!confirmed) {
+      return const VarianCliExit(
+        pendingChangesExitCode,
+        'undo pending: pass --apply --yes to restore the last apply.',
+      );
+    }
     final outcome = await _service.undo(path);
     return VarianCliExit(outcome.exitCode, outcome.message);
   }
+
+  /// Rename transform (item 33): keep the stored settings, change only
+  /// the name. Null when the stored file cannot be shown.
+  Future<ProjectFileValue?> _renamedValue(String path, String name) async {
+    final shown = await _service.show(path);
+    final envelope = shown.envelope;
+    if (envelope == null) return null;
+    return ProjectFileValue(
+      name: name,
+      settings: Map<String, dynamic>.from(envelope.value.settings),
+    );
+  }
+
+  /// Item 34: human-rendered diff values are JSON-encoded so control
+  /// characters (LF/CR/ESC/C0/C1) can never inject terminal/log lines.
+  static String _renderValue(Object? value) => jsonEncode(value);
 
   Map<String, dynamic> _envelopeJson(
     SettingsEnvelope<ProjectFileValue> envelope,
