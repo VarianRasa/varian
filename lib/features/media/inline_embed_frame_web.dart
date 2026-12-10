@@ -2,13 +2,24 @@ import 'dart:ui_web' as ui_web;
 
 import 'package:flutter/material.dart';
 import 'package:varian/features/link_card/domain/link_url_policy.dart';
+import 'package:varian/features/media/preview_failure.dart';
 import 'package:web/web.dart' as web;
 
 class InlineEmbedFrame extends StatefulWidget {
   final String url;
   final VoidCallback? onLoaded;
 
-  const InlineEmbedFrame({super.key, required this.url, this.onLoaded});
+  /// Optional sink for named failure states (phase 4A). Iframe load
+  /// errors are reported here instead of failing silently; the sandbox
+  /// attributes are unchanged.
+  final ValueChanged<PreviewFailure>? onFailure;
+
+  const InlineEmbedFrame({
+    super.key,
+    required this.url,
+    this.onLoaded,
+    this.onFailure,
+  });
 
   static bool get isSupportedOnCurrentPlatform => true;
 
@@ -56,6 +67,22 @@ class _InlineEmbedFrameState extends State<InlineEmbedFrame> {
         'allow-scripts allow-presentation allow-popups allow-popups-to-escape-sandbox',
       );
       iframe.onLoad.listen((_) => widget.onLoaded?.call());
+      // Phase 4A: an iframe that cannot load used to fail silently.
+      // Report it as a named failure (the empty-src case is an invalid
+      // URL, already rejected by the URL policy before registration).
+      iframe.onError.listen((_) {
+        widget.onFailure?.call(
+          PreviewFailure(
+            kind: targetUrl.isEmpty
+                ? PreviewFailureKind.invalidUrl
+                : PreviewFailureKind.fetchFailed,
+            message: targetUrl.isEmpty
+                ? 'Invalid embed URL'
+                : 'Unable to load embedded website.',
+            url: targetUrl.isEmpty ? widget.url : targetUrl,
+          ),
+        );
+      });
       return iframe;
     });
   }
