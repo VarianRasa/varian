@@ -407,10 +407,16 @@ final class MutationApplyApplied<T, C> extends MutationApplyResult<T, C> {
   MutationPlanRejectionReason? get reasonOrNull => null;
 }
 
+/// Rejection of applying a plan. Carries an optional diagnostic [detail]
+/// for the caller/log; never rendered raw to users when it may contain
+/// subject data. The settings adapter uses it to surface the underlying
+/// write failure alongside the named `applyFailed` reason.
 final class MutationApplyRejected<T, C> extends MutationApplyResult<T, C> {
   final MutationPlanRejectionReason reason;
 
-  const MutationApplyRejected(this.reason);
+  final String? detail;
+
+  const MutationApplyRejected(this.reason, {this.detail});
 
   @override
   C? get commandOrNull => null;
