@@ -254,16 +254,28 @@ void main() {
     });
   });
 
-  group(
-    'safe spawn helper hardcodes includeParentEnvironment false (item 17)',
-    () {
-      test(
-        'fake starter receives flag false and only sanitized entries',
-        () async {
-          String? seenExecutable;
-          bool? seenIncludeParent;
-          Map<String, String>? seenEnvironment;
-          final process = await startTerminalProcess(
+  group('safe spawn helper hardcodes includeParentEnvironment false '
+      '(item 17 + tambahan 3)', () {
+    test(
+      'internal test hook receives flag false and sanitized entries only',
+      () async {
+        String? seenExecutable;
+        bool? seenIncludeParent;
+        Map<String, String>? seenEnvironment;
+        final process = await withTerminalProcessStarterForTest<Object?>(
+          (
+            executable,
+            arguments,
+            environment,
+            includeParentEnvironment,
+            workingDirectory,
+          ) async {
+            seenExecutable = executable;
+            seenIncludeParent = includeParentEnvironment;
+            seenEnvironment = environment;
+            return _FakeProcess();
+          },
+          () => startTerminalProcess<Object?>(
             executable: 'shell',
             arguments: const ['-l'],
             environment: TerminalEnvironmentAllowlist.sanitize(const {
@@ -271,29 +283,84 @@ void main() {
               'HOST_SECRET_SENTINEL_XYZ': 'nope',
             }).environment,
             workingDirectory: '/tmp',
-            starter:
-                (
-                  executable,
-                  arguments,
-                  environment,
-                  includeParentEnvironment,
-                  workingDirectory,
-                ) async {
-                  seenExecutable = executable;
-                  seenIncludeParent = includeParentEnvironment;
-                  seenEnvironment = environment;
-                  return _FakeProcess();
-                },
+          ),
+        );
+        expect(process, isA<_FakeProcess>());
+        expect(seenExecutable, 'shell');
+        expect(seenIncludeParent, isFalse);
+        expect(seenEnvironment, {'TEMP': '/tmp'});
+        expect(seenEnvironment, isNot(contains('HOST_SECRET_SENTINEL_XYZ')));
+        // Hook restored after the body: no leakage into later tests.
+        expect(terminalProcessStarterForTest, isNull);
+      },
+    );
+  });
+
+  group('full Cf/bidi class + rune-safe truncation (tambahan 4)', () {
+    test('extended Cf/bidi names never reach toControlPlane raw', () {
+      for (final hostile in [
+        'TE​MP',
+        'TE⁠MP',
+        'TE⁪MP',
+        'TE؜MP',
+        'TE᠎MP',
+        'TE­MP',
+        'TE￹MP',
+        'TE‎MP',
+        'TE\u202EMP',
+        'TE\u2066MP',
+      ]) {
+        final report = TerminalEnvironmentAllowlist.sanitize({hostile: 'x'});
+        expect(report.environment.asMap(), isEmpty);
+        final line = report.toControlPlane();
+        for (final cp in [
+          0x200b,
+          0x2060,
+          0x206a,
+          0x061c,
+          0x180e,
+          0x00ad,
+          0xfff9,
+          0x200e,
+          0x202e,
+          0x2066,
+        ]) {
+          expect(
+            line,
+            isNot(contains(String.fromCharCode(cp))),
+            reason: 'U+${cp.toRadixString(16)} must be stripped',
           );
-          expect(process, isA<_FakeProcess>());
-          expect(seenExecutable, 'shell');
-          expect(seenIncludeParent, isFalse);
-          expect(seenEnvironment, {'TEMP': '/tmp'});
-          expect(seenEnvironment, isNot(contains('HOST_SECRET_SENTINEL_XYZ')));
-        },
-      );
-    },
-  );
+        }
+        expect(TerminalEnvironmentAllowlist.isAllowed(hostile), isFalse);
+      }
+    });
+
+    test('truncation is per code point: no lone surrogate at the cut', () {
+      final hostile = '${'A' * 159}\u{1F600}${'B' * 10}';
+      final report = TerminalEnvironmentAllowlist.sanitize({hostile: 'x'});
+      final recorded = report.rejectedNames.single;
+      final units = recorded.codeUnits;
+      for (var i = 0; i < units.length; i++) {
+        final u = units[i];
+        if (u >= 0xD800 && u <= 0xDBFF) {
+          expect(
+            i + 1 < units.length &&
+                units[i + 1] >= 0xDC00 &&
+                units[i + 1] <= 0xDFFF,
+            isTrue,
+            reason: 'lone high surrogate',
+          );
+        } else if (u >= 0xDC00 && u <= 0xDFFF) {
+          expect(
+            i > 0 && units[i - 1] >= 0xD800 && units[i - 1] <= 0xDBFF,
+            isTrue,
+            reason: 'lone low surrogate',
+          );
+        }
+      }
+      expect(recorded.runes.length, lessThanOrEqualTo(160));
+    });
+  });
 
   group('TerminalException string safety (item 5)', () {
     test('toString never embeds the raw cause', () {

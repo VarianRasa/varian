@@ -291,29 +291,41 @@ abstract final class TerminalEnvironmentAllowlist {
 
   /// ONE Unicode-aware separator/control class shared by the
   /// whitespace/control gate and the log-stripping sanitizer (Fase 5
-  /// items 18+19), so a name can never pass one check while smuggling
-  /// characters past the other:
+  /// items 18+19, extended by the wave-2 review addendum), so a name
+  /// can never pass one check while smuggling characters past the
+  /// other:
   ///
   /// * `\s` — ASCII whitespace plus Unicode White_Space separators
   ///   Dart's `\s` covers (U+00A0, U+1680, U+2000–U+200A, U+202F,
-  ///   U+205F, U+3000, and the line-bearing U+2028/U+2029 are in the
-  ///   explicit ranges below);
-  /// * U+0085 (NEL), U+2028 (LINE SEPARATOR), U+2029 (PARAGRAPH
-  ///   SEPARATOR) — White_Space members Dart's `\s` does NOT cover;
-  /// * `\x00-\x1f` Cc/C0, `\x7f-\x9f` DEL + C1 controls (incl. U+009B);
-  /// * U+200E/U+200F (LRM/RLM), U+202A–U+202E (bidi embeddings/overrides,
-  ///   incl. U+202E), U+2066–U+2069 (bidi isolates), U+FEFF (BOM/ZWNBSP)
-  ///   — Cf format characters that can spoof log lines.
+  ///   U+205F, U+3000);
+  /// * U+0085 (NEL), U+2028 (LINE SEPARATOR, Zl), U+2029 (PARAGRAPH
+  ///   SEPARATOR, Zp) — White_Space/line-break members Dart's `\s`
+  ///   does NOT cover;
+  /// * `\x00-\x1f` Cc/C0, `\x7f-\x9f` DEL + C1 (incl. U+009B);
+  /// * the Cf format set: U+00AD SOFT HYPHEN, U+061C ARABIC LETTER
+  ///   MARK, U+180E MONGOLIAN VOWEL SEPARATOR, U+200B–U+200F
+  ///   (ZWSP/ZWNJ/ZWJ/LRM/RLM), U+202A–U+202E (bidi embeddings and
+  ///   overrides, incl. U+202E), U+2060 WORD JOINER, U+2066–U+2069
+  ///   (bidi isolates), U+206A–U+206F (deprecated format controls),
+  ///   U+FEFF BOM/ZWNBSP, U+FFF0–U+FFFB (specials/interlinear
+  ///   anchors), plus the supplementary-plane Cf ranges
+  ///   (U+1BCA0–U+1BCA3, U+1D173–U+1D17A, U+E0001, U+E0020–U+E007F).
   static final RegExp _whitespaceOrControl = RegExp(
-    r'[\s\x00-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f'
-    r'\u202a-\u202e\u2066-\u2069\ufeff]',
+    r'[\s\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f'
+    r'\u2028\u2029\u202a-\u202e\u2060\u2066-\u206f\ufeff'
+    r'\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}'
+    r'\u{e0001}\u{e0020}-\u{e007f}]',
+    unicode: true,
   );
 
   /// The same class plus the control-plane structural delimiters
   /// `,`/`;` — what the log-safe sanitizer strips.
   static final RegExp _logUnsafe = RegExp(
-    r'[\s\x00-\x1f\x7f-\x9f\u2028\u2029\u200e\u200f'
-    r'\u202a-\u202e\u2066-\u2069\ufeff,;]',
+    r'[\s\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f'
+    r'\u2028\u2029\u202a-\u202e\u2060\u2066-\u206f\ufeff'
+    r'\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}'
+    r'\u{e0001}\u{e0020}-\u{e007f},;]',
+    unicode: true,
   );
 
   static String _canonical(String name) => name.trim().toUpperCase();
@@ -327,7 +339,12 @@ abstract final class TerminalEnvironmentAllowlist {
   static String _reportableName(String rawName) {
     final stripped = rawName.replaceAll(_logUnsafe, '');
     final trimmed = stripped.trim();
-    return trimmed.length <= 160 ? trimmed : trimmed.substring(0, 160);
+    // Truncate per CODE POINT (rune), never per UTF-16 unit: a
+    // substring cut can slice a surrogate pair in half and emit a
+    // lone surrogate into logs.
+    final runes = trimmed.runes;
+    if (runes.length <= 160) return trimmed;
+    return String.fromCharCodes(runes.take(160));
   }
 
   static bool isAllowed(String name) {
