@@ -33,6 +33,7 @@ Future<ProviderContainer> _pumpStudio(
   ValueChanged<DrawingPaperPayload>? onSave,
   Size size = const Size(1200, 900),
   ThemeData? theme,
+  bool embeddedInWorkspace = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -44,6 +45,7 @@ Future<ProviderContainer> _pumpStudio(
         DrawingStudioScreen(
           initialPayload: payload,
           onSaveAndExit: onSave ?? (_) {},
+          embeddedInWorkspace: embeddedInWorkspace,
         ),
         data: theme,
       ),
@@ -249,6 +251,24 @@ void main() {
       container.read(drawingStudioProviderFamily(payload)).activeTool,
       StudioTool.brush,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hides the Stacki tab from the workspace switcher', (
+    tester,
+  ) async {
+    await _pumpStudio(tester, _payload(), embeddedInWorkspace: true);
+
+    expect(
+      find.byKey(const ValueKey('workspace-studio-tab-stacki')),
+      findsNothing,
+    );
+    for (final tabId in ['canvas', 'drawing', 'motion', 'dev', 'decks']) {
+      expect(
+        find.byKey(ValueKey('workspace-studio-tab-$tabId')),
+        findsOneWidget,
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 

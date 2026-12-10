@@ -1950,6 +1950,13 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                     vertical: AppSpacing.xxs,
                   ),
                   child: WorkspaceStudioSwitcher(
+                    modes: const [
+                      WorkspaceStudioMode.canvas,
+                      WorkspaceStudioMode.drawing,
+                      WorkspaceStudioMode.motion,
+                      WorkspaceStudioMode.dev,
+                      WorkspaceStudioMode.decks,
+                    ],
                     selectedMode: WorkspaceStudioMode.drawing,
                     compact:
                         MediaQuery.sizeOf(context).width <
