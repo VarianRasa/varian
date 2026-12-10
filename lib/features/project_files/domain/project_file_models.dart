@@ -85,6 +85,23 @@ class ProjectFileValue {
   };
 }
 
+/// Parsed `value` of `.varian/roles.json` (spec §6.4, task 9):
+/// built-in role references + feature grants per role. Membership is
+/// never part of this value.
+class RolesFileValue {
+  /// role name -> feature keys (built-in roles only, parser-enforced).
+  final Map<String, List<String>> grantsByRole;
+
+  const RolesFileValue({required this.grantsByRole});
+
+  Map<String, dynamic> toJson() => {
+    'roles': {
+      for (final entry in grantsByRole.entries)
+        entry.key: {'features': List<String>.from(entry.value)},
+    },
+  };
+}
+
 /// An upcaster transforms a parsed-but-older schema document into the
 /// current schema before strict validation of `value`. The chain is
 /// deliberately empty for v1 and exists so a future v2 does not need a

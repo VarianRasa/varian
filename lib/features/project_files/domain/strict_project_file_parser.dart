@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../settings/domain/settings_models.dart';
+import 'feature_registry.dart';
 import 'project_file_models.dart';
 
 /// Hard limits for strict parsing (spec §3.2). Named constants, not
@@ -143,19 +144,177 @@ abstract final class StrictProjectFileParser {
     }
 
     return StrictParseResult.valid(
-      SettingsEnvelope<ProjectFileValue>(
-        schemaVersion: doc['schemaVersion'] as int,
-        scope: SettingsScope.projectView,
-        subjectId: doc['subjectId'] as String,
-        revision: doc['revision'] as int,
-        updatedAt: DateTime.parse(doc['updatedAt'] as String),
-        value: ProjectFileValue(name: name, settings: settings),
-        extensions: (doc['extensions'] as Map).map(
-          (key, value) => MapEntry(key.toString(), value),
-        ),
+      _buildEnvelope<ProjectFileValue>(
+        doc,
+        ProjectFileValue(name: name, settings: settings),
       ),
     );
   }
+
+  /// Parses [source] as a `roles.json` document (spec §6.4, task 9).
+  ///
+  /// `value` may contain only `roles`: a map from built-in role names
+  /// (`WorkspaceRole` names — custom free-form roles are a non-goal of
+  /// Fase 3) to `{features: [feature keys]}`. Membership-shaped fields
+  /// (`members`, emails) are rejected like any unknown key.
+  static StrictParseResult<RolesFileValue> parseRoles(String source) {
+    final sizeCheck = _sizeRejection(source);
+    if (sizeCheck != null) return StrictParseResult.rejected(sizeCheck);
+
+    Object? decoded;
+    try {
+      decoded = jsonDecode(source);
+    } on FormatException {
+      return StrictParseResult.rejected(
+        const ProjectFileRejection(ProjectFileRejectionKind.malformedJson),
+      );
+    }
+    if (decoded is! Map) {
+      return StrictParseResult.rejected(
+        const ProjectFileRejection(ProjectFileRejectionKind.notAnObject),
+      );
+    }
+    final doc = decoded.map((key, value) => MapEntry(key.toString(), value));
+
+    final envelopeRejection = _checkEnvelope(doc);
+    if (envelopeRejection != null) {
+      return StrictParseResult.rejected(envelopeRejection);
+    }
+
+    final scope = doc['scope'];
+    if (scope != 'project' && scope != 'projectView') {
+      return StrictParseResult.rejected(
+        ProjectFileRejection(
+          ProjectFileRejectionKind.scopeMismatch,
+          detail: 'scope=$scope, expected project',
+        ),
+      );
+    }
+
+    final rawValue = doc['value'];
+    if (rawValue is! Map) {
+      return StrictParseResult.rejected(
+        const ProjectFileRejection(
+          ProjectFileRejectionKind.wrongType,
+          detail: 'value',
+        ),
+      );
+    }
+    final valueMap = rawValue.map(
+      (key, value) => MapEntry(key.toString(), value),
+    );
+    for (final key in valueMap.keys) {
+      if (projectFileKeyHasSecretMotif(key)) {
+        return StrictParseResult.rejected(
+          ProjectFileRejection(
+            ProjectFileRejectionKind.secretMotif,
+            detail: 'value.$key',
+          ),
+        );
+      }
+      if (key != 'roles') {
+        return StrictParseResult.rejected(
+          ProjectFileRejection(
+            ProjectFileRejectionKind.unknownValueKey,
+            detail: key,
+          ),
+        );
+      }
+    }
+
+    final rawRoles = valueMap['roles'];
+    if (rawRoles is! Map) {
+      return StrictParseResult.rejected(
+        ProjectFileRejection(
+          ProjectFileRejectionKind.wrongType,
+          detail: 'value.roles',
+        ),
+      );
+    }
+
+    const builtinRoles = {
+      'owner',
+      'admin',
+      'editor',
+      'commenter',
+      'viewer',
+      'guest',
+    };
+    final grants = <String, List<String>>{};
+    for (final entry in rawRoles.entries) {
+      final roleName = entry.key.toString();
+      if (!builtinRoles.contains(roleName)) {
+        return StrictParseResult.rejected(
+          ProjectFileRejection(
+            ProjectFileRejectionKind.unknownValueKey,
+            detail: 'value.roles.$roleName',
+          ),
+        );
+      }
+      final roleValue = entry.value;
+      if (roleValue is! Map) {
+        return StrictParseResult.rejected(
+          ProjectFileRejection(
+            ProjectFileRejectionKind.wrongType,
+            detail: 'value.roles.$roleName',
+          ),
+        );
+      }
+      for (final nestedKey in roleValue.keys) {
+        if (nestedKey.toString() != 'features') {
+          return StrictParseResult.rejected(
+            ProjectFileRejection(
+              ProjectFileRejectionKind.unknownValueKey,
+              detail: 'value.roles.$roleName.$nestedKey',
+            ),
+          );
+        }
+      }
+      final rawFeatures = roleValue['features'];
+      if (rawFeatures is! List) {
+        return StrictParseResult.rejected(
+          ProjectFileRejection(
+            ProjectFileRejectionKind.wrongType,
+            detail: 'value.roles.$roleName.features',
+          ),
+        );
+      }
+      final features = <String>[];
+      for (final feature in rawFeatures) {
+        if (feature is! String || !FeatureKey.isRegistered(feature)) {
+          return StrictParseResult.rejected(
+            ProjectFileRejection(
+              ProjectFileRejectionKind.unknownValueKey,
+              detail: 'value.roles.$roleName.features contains $feature',
+            ),
+          );
+        }
+        features.add(feature);
+      }
+      grants[roleName] = features;
+    }
+
+    return StrictParseResult.valid(
+      _buildEnvelope<RolesFileValue>(doc, RolesFileValue(grantsByRole: grants)),
+    );
+  }
+
+  static SettingsEnvelope<T> _buildEnvelope<T>(
+    Map<String, dynamic> doc,
+    T value,
+  ) => SettingsEnvelope<T>(
+    schemaVersion: doc['schemaVersion'] as int,
+    scope: SettingsScope.projectView,
+    subjectId: doc['subjectId'] as String,
+    revision: doc['revision'] as int,
+    updatedAt: DateTime.parse(doc['updatedAt'] as String),
+    value: value,
+    extensions: (doc['extensions'] as Map?) == null
+        ? const {}
+        : (doc['extensions'] as Map).map(
+            (key, value) => MapEntry(key.toString(), value),
+          ),
+  );
 
   static ProjectFileRejection? _sizeRejection(String source) {
     // Source length in UTF-16 code units is an upper bound check on the
