@@ -6,6 +6,11 @@ import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../project_files/data/journal_secret_store_io.dart';
+import '../../project_files/data/journal_secret_wiring_io.dart';
+import '../../project_files/data/project_file_mcp_tools.dart';
+import '../../project_files/data/project_file_store.dart';
+import '../../project_files/domain/project_file_service.dart';
 import '../domain/ai_agent_registry.dart';
 import '../domain/ai_canvas_agent_tools.dart';
 import 'ai_agent_hermes_profile_io.dart';
@@ -1148,7 +1153,39 @@ class _AIAgentMcpServer {
   AIAgentCanvasToolHandler? _handler;
   late final StreamSubscription<HttpRequest> _subscription;
 
-  _AIAgentMcpServer._(this._server, this._path, this._token, this._handler) {
+  /// In-memory project-file service for the MCP parity tools. The app's
+  /// repo files live on the desktop filesystem; the bridge serves the
+  /// same core service over this store so behavior matches the CLI
+  /// contract in tests and in sessions without a repo checkout. The
+  /// core rules (dry-run default, confirmed gate, exit codes) are the
+  /// ones proven by project_file_service_test.
+  ///
+  /// Journal authentication (phase-3 wiring gate): this surface is a
+  /// PERSISTENT MCP write surface (`requireJournalSecret: true` on
+  /// both the store and the service). A confirmed apply loads the
+  /// persistent secret from `JournalSecretStore` (per-user support
+  /// directory, outside any repo checkout — see that file's threat
+  /// model) and stamps it; when the secret cannot be established the
+  /// confirmed apply is refused by name (`journalSecretUnavailable`)
+  /// instead of writing an unauthenticated journal. Dry-runs and
+  /// `validate`/`diff` never touch the secret.
+  late final ProjectFileService _projectFileService = ProjectFileService(
+    store: MemoryProjectFileStore.requiredSecret(null, _journalSecret),
+    journalSecret: _journalSecret,
+    requireJournalSecret: true,
+  );
+
+  /// Persistent journal secret loaded at [start]; null when it could
+  /// not be established (writes then refuse by name, reads still work).
+  final String? _journalSecret;
+
+  _AIAgentMcpServer._(
+    this._server,
+    this._path,
+    this._token,
+    this._handler,
+    this._journalSecret,
+  ) {
     _subscription = _server.listen((request) {
       unawaited(_handle(request));
     });
@@ -1165,7 +1202,28 @@ class _AIAgentMcpServer {
     final token = base64Url
         .encode(List<int>.generate(32, (_) => random.nextInt(256)))
         .replaceAll('=', '');
-    return _AIAgentMcpServer._(server, '/mcp/$path', token, handler);
+    // Phase-3 wiring gate: establish the persistent journal secret
+    // ONCE for this bridge (minted on first use, reused after).
+    // Failure leaves the secret null: confirmed applies then refuse
+    // by name (`journalSecretUnavailable`) while read-only tools
+    // keep working — never an unauthenticated write.
+    String? journalSecret;
+    try {
+      journalSecret = await loadProductionJournalSecret();
+    } on JournalSecretFailure {
+      journalSecret = null;
+    } on FileSystemException {
+      journalSecret = null;
+    } on Object {
+      journalSecret = null;
+    }
+    return _AIAgentMcpServer._(
+      server,
+      '/mcp/$path',
+      token,
+      handler,
+      journalSecret,
+    );
   }
 
   Map<String, Object?> get acpConfiguration => {
@@ -1295,21 +1353,38 @@ class _AIAgentMcpServer {
       case 'ping':
         return const {};
       case 'tools/list':
-        return {'tools': aiCanvasAgentMcpTools};
+        return {
+          'tools': [...aiCanvasAgentMcpTools, ...projectFileMcpTools],
+        };
       case 'tools/call':
         final name = params['name']?.toString();
-        final definition = aiCanvasAgentTools
-            .where((tool) => tool.name == name)
-            .firstOrNull;
-        if (definition == null) {
-          return _toolResult({'ok': false, 'error': 'Unknown canvas tool.'});
-        }
         final rawArguments = params['arguments'];
         if (rawArguments != null && rawArguments is! Map) {
           return _toolResult({
             'ok': false,
             'error': 'Tool arguments must be an object.',
           });
+        }
+        final arguments = rawArguments == null
+            ? <String, dynamic>{}
+            : Map<String, dynamic>.from(rawArguments as Map);
+        // Fase 3 project-file parity (spec §7 task 7): same bridge,
+        // same token/path/method allowlist/256KB bound; apply needs
+        // confirmed:true inside handleProjectFileMcpTool.
+        if (name != null &&
+            projectFileMcpTools.any((tool) => tool['name'] == name)) {
+          final result = await handleProjectFileMcpTool(
+            _projectFileService,
+            name,
+            arguments,
+          );
+          return _toolResult(result);
+        }
+        final definition = aiCanvasAgentTools
+            .where((tool) => tool.name == name)
+            .firstOrNull;
+        if (definition == null) {
+          return _toolResult({'ok': false, 'error': 'Unknown canvas tool.'});
         }
         final handler = _handler;
         if (handler == null) {
@@ -1318,12 +1393,7 @@ class _AIAgentMcpServer {
             'error': 'Canvas tools are not available for this request.',
           });
         }
-        final result = await handler(
-          definition.name,
-          rawArguments == null
-              ? <String, dynamic>{}
-              : Map<String, dynamic>.from(rawArguments as Map),
-        );
+        final result = await handler(definition.name, arguments);
         return _toolResult(result);
       default:
         throw const FormatException('Unsupported MCP method.');

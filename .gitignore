@@ -124,3 +124,6 @@ android/key.properties
 
 /tool/mermaid_native_probe.dart
 /tool/mermaid_theme_probe.dart
+
+# Stacki Fase 3 undo journal: local machine state, never review artifacts
+.varian/.undo/
