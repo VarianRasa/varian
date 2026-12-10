@@ -34,12 +34,12 @@ final class IoProjectFileStore implements ProjectFileStore {
 
   final String rootDirectory;
 
-  /// Store-local journal HMAC secret (wave-final E4, option (a)), or
-  /// null for the legacy unauthenticated behavior. Production
-  /// callers pass a secret persisted OUTSIDE the repo-cloned content
-  /// (e.g. an app-data directory that is not git-tracked); tests pass
-  /// an explicit fixture secret. `writeUndo` stamps the tag and
-  /// `latestUndo` never surfaces an unverifiable record.
+  /// Store-local journal HMAC secret (wave-final E4, option (a)).
+  /// `writeUndo` stamps the tag and `latestUndo` never surfaces an
+  /// unverifiable record. Production entrypoints load it from
+  /// `JournalSecretStore` (per-user support directory, outside the
+  /// repo) and pass it here explicitly; tests pass a fixture secret.
+  @override
   final String? journalSecret;
 
   /// Serializes store-level file mutations so fingerprints re-verified
@@ -47,6 +47,26 @@ final class IoProjectFileStore implements ProjectFileStore {
   Future<void> _writeTail = Future<void>.value();
 
   IoProjectFileStore(this.rootDirectory, {this.journalSecret});
+
+  @override
+  bool get isPersistentStore => true;
+
+  /// Phase-3 wiring gate: the disk store is ALWAYS a persistent write
+  /// surface over journal bytes that outlive the process, so every
+  /// mutation (`write`, `writeUndo`, `deleteUndo`) refuses with a
+  /// named `journalSecretMissing` failure while [journalSecret] is
+  /// null. There is no unauthenticated disk write path: a caller that
+  /// cannot establish the secret (I/O failure, unsupported platform)
+  /// gets a refused write by name, never a silent downgrade to the
+  /// legacy unauthenticated behavior. Read paths stay available.
+  void _requireSecretForWrite(String path) {
+    if (journalSecret == null) {
+      throw ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.journalSecretMissing,
+        path: path,
+      );
+    }
+  }
 
   /// Canonical (realpath) root; falls back to the lexical absolute form
   /// when the root does not exist yet (write paths create it).
@@ -230,7 +250,11 @@ final class IoProjectFileStore implements ProjectFileStore {
   @override
   Future<void> write(String path, String contents) {
     return _serializedWrite(() async {
+      // Path validation runs FIRST (a traversal attempt is refused
+      // as invalidPath even on a secret-less store); the secret gate
+      // then guards the actual mutation (fail-closed naming).
       final resolved = await _resolveTracked(path);
+      _requireSecretForWrite(path);
       final file = File(resolved);
       await _atomicWrite(file, contents);
     });
@@ -305,6 +329,9 @@ final class IoProjectFileStore implements ProjectFileStore {
 
   @override
   Future<void> writeUndo(ProjectFileUndoRecord record) {
+    // Phase-3 wiring gate: never mint an unauthenticated journal on
+    // disk (see `_requireSecretForWrite`).
+    _requireSecretForWrite(record.path);
     // Item 19: a journal record without fingerprintBefore can never
     // be a genuine service-written journal — refuse it at the store
     // boundary too, so no caller can plant an unverifiable journal.
@@ -399,6 +426,7 @@ final class IoProjectFileStore implements ProjectFileStore {
 
   @override
   Future<void> deleteUndo(String journalId) async {
+    _requireSecretForWrite(journalId);
     final file = File(await _resolveJournal(journalId));
     if (await file.exists()) await file.delete();
   }

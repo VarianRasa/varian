@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../project_files/data/journal_secret_store_io.dart';
+import '../../project_files/data/journal_secret_wiring_io.dart';
 import '../../project_files/data/project_file_mcp_tools.dart';
 import '../../project_files/data/project_file_store.dart';
 import '../../project_files/domain/project_file_service.dart';
@@ -1157,11 +1159,33 @@ class _AIAgentMcpServer {
   /// contract in tests and in sessions without a repo checkout. The
   /// core rules (dry-run default, confirmed gate, exit codes) are the
   /// ones proven by project_file_service_test.
+  ///
+  /// Journal authentication (phase-3 wiring gate): this surface is a
+  /// PERSISTENT MCP write surface (`requireJournalSecret: true` on
+  /// both the store and the service). A confirmed apply loads the
+  /// persistent secret from `JournalSecretStore` (per-user support
+  /// directory, outside any repo checkout — see that file's threat
+  /// model) and stamps it; when the secret cannot be established the
+  /// confirmed apply is refused by name (`journalSecretUnavailable`)
+  /// instead of writing an unauthenticated journal. Dry-runs and
+  /// `validate`/`diff` never touch the secret.
   late final ProjectFileService _projectFileService = ProjectFileService(
-    store: MemoryProjectFileStore(),
+    store: MemoryProjectFileStore.requiredSecret(null, _journalSecret),
+    journalSecret: _journalSecret,
+    requireJournalSecret: true,
   );
 
-  _AIAgentMcpServer._(this._server, this._path, this._token, this._handler) {
+  /// Persistent journal secret loaded at [start]; null when it could
+  /// not be established (writes then refuse by name, reads still work).
+  final String? _journalSecret;
+
+  _AIAgentMcpServer._(
+    this._server,
+    this._path,
+    this._token,
+    this._handler,
+    this._journalSecret,
+  ) {
     _subscription = _server.listen((request) {
       unawaited(_handle(request));
     });
@@ -1178,7 +1202,28 @@ class _AIAgentMcpServer {
     final token = base64Url
         .encode(List<int>.generate(32, (_) => random.nextInt(256)))
         .replaceAll('=', '');
-    return _AIAgentMcpServer._(server, '/mcp/$path', token, handler);
+    // Phase-3 wiring gate: establish the persistent journal secret
+    // ONCE for this bridge (minted on first use, reused after).
+    // Failure leaves the secret null: confirmed applies then refuse
+    // by name (`journalSecretUnavailable`) while read-only tools
+    // keep working — never an unauthenticated write.
+    String? journalSecret;
+    try {
+      journalSecret = await loadProductionJournalSecret();
+    } on JournalSecretFailure {
+      journalSecret = null;
+    } on FileSystemException {
+      journalSecret = null;
+    } on Object {
+      journalSecret = null;
+    }
+    return _AIAgentMcpServer._(
+      server,
+      '/mcp/$path',
+      token,
+      handler,
+      journalSecret,
+    );
   }
 
   Map<String, Object?> get acpConfiguration => {

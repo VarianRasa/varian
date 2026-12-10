@@ -112,6 +112,18 @@ final class ProjectFileService {
   /// written into `.varian/` journal files.
   final String? journalSecret;
 
+  /// True when this service fronts a PERSISTENT write surface (its
+  /// store can restore journal bytes that outlive the process —
+  /// every disk store, and any memory store the entrypoint opts in).
+  /// A confirmed `apply`, and any `undo` that finds a journal to
+  /// restore, then REQUIRE [journalSecret] and refuse by name
+  /// (`journalSecretMissing`, exit 1) when it is absent (phase-3
+  /// wiring gate). Ephemeral in-memory/test services leave this
+  /// false: by construction they hold no disk journal they could
+  /// restore, and undo still refuses every untagged record
+  /// fail-closed via the MAC gate below.
+  final bool requireJournalSecret;
+
   /// Tail of the async mutex serializing mutating sections (item 21).
   Future<void> _lockTail = Future<void>.value();
 
@@ -123,8 +135,49 @@ final class ProjectFileService {
     DateTime Function()? now,
     int journalCounterStart = 0,
     this.journalSecret,
+    this.requireJournalSecret = false,
   }) : _now = now ?? DateTime.now,
        _journalCounter = journalCounterStart;
+
+  /// True when this service's store is the disk store — the
+  /// persistent surface whose journals outlive the process. Kept
+  /// here (domain) via the store's own self-classification so the
+  /// domain layer never imports the IO adapter.
+  bool get _storeIsPersistent => _store.isPersistentStore;
+
+  /// Phase-3 wiring gate for writes: a persistent surface
+  /// (require-flag set, or a disk store by construction) must carry
+  /// the journal secret before a confirmed apply writes anything.
+  bool get _secretRequiredForWrite =>
+      requireJournalSecret || _storeIsPersistent;
+
+  /// Effective journal secret: the service's explicit secret when
+  /// set, otherwise the secret the store itself carries. The disk
+  /// store stamps/filters journals with its own secret, so pairing
+  /// it with a secret-less service must still verify tags under the
+  /// STORE's secret — an explicit service secret always wins when
+  /// both are present (production wires the same value to both).
+  String? get _effectiveJournalSecret => journalSecret ?? _store.journalSecret;
+
+  /// Named refusal for a write attempted without the journal secret
+  /// on a secret-required surface (CLI exit 1, MCP error result).
+  ProjectFileApplyOutcome _secretMissingApplyOutcome() =>
+      const ProjectFileApplyOutcome(
+        status: ProjectFileApplyStatus.rejected,
+        exitCode: generalFailureExitCode,
+        message:
+            'Journal authentication is not available '
+            '(journalSecretMissing); refusing to write.',
+      );
+
+  ProjectFileUndoOutcome _secretMissingUndoOutcome() =>
+      const ProjectFileUndoOutcome(
+        status: ProjectFileUndoStatus.failure,
+        exitCode: generalFailureExitCode,
+        message:
+            'Journal authentication is not available '
+            '(journalSecretMissing); refusing to restore.',
+      );
 
   /// Builds a plan for replacing the project value at [path].
   ///
@@ -287,6 +340,17 @@ final class ProjectFileService {
             '${plan.entries.length} change(s) pending. Pass --apply '
             '(CLI) or confirmed:true (MCP) to write.',
       );
+    }
+
+    // Phase-3 wiring gate (fail-closed): a confirmed write on a
+    // persistent surface REQUIRES the journal-authentication secret.
+    // A caller that wired the service over a disk store without a
+    // secret (secret unavailable at the entrypoint) is refused by
+    // name BEFORE any journal or file write — never allowed to mint
+    // an unauthenticated journal. Dry-runs above write nothing and
+    // stay secret-free.
+    if (_secretRequiredForWrite && _effectiveJournalSecret == null) {
+      return _secretMissingApplyOutcome();
     }
 
     final current = await _readParsed(binding.path, raw: true);
@@ -471,11 +535,29 @@ final class ProjectFileService {
     }
     final record = await _store.latestUndo(path);
     if (record == null) {
+      // Phase-3 wiring gate: on a secret-required surface an empty
+      // scan is only trustworthy when unauthenticated records were
+      // actually filtered by a secret-bearing store. A secret-less
+      // disk store's null could mean "the genuine journal was
+      // filtered/forged away" — report the named refusal instead of
+      // a silent success that implies nothing was there.
+      if (_secretRequiredForWrite && _effectiveJournalSecret == null) {
+        return _secretMissingUndoOutcome();
+      }
       return const ProjectFileUndoOutcome(
         status: ProjectFileUndoStatus.none,
         exitCode: successExitCode,
         message: 'No undo journal entry for this file.',
       );
+    }
+    // Phase-3 wiring gate (fail-closed, evaluated before any content
+    // check): restoring a PERSISTENT journal without the secret is
+    // refused by name. Ephemeral surfaces (no flag, non-persistent
+    // store) never restore disk journals by construction and fall
+    // through to the verification gates below, which still refuse
+    // every untagged/mismatched record.
+    if (_secretRequiredForWrite && _effectiveJournalSecret == null) {
+      return _secretMissingUndoOutcome();
     }
     if (!isValidJournalId(record.journalId) || record.path != path) {
       return const ProjectFileUndoOutcome(
@@ -546,7 +628,7 @@ final class ProjectFileService {
     // ALSO write the target file, or who can read/replace the secret
     // location, is outside this model — with target-file write they
     // need no journal at all.
-    final secret = journalSecret;
+    final secret = _effectiveJournalSecret;
     if (secret != null && !verifyJournalMac(record, secret)) {
       return const ProjectFileUndoOutcome(
         status: ProjectFileUndoStatus.failure,

@@ -87,6 +87,12 @@ class MutatingStore implements ProjectFileStore {
 
   @override
   Future<void> deleteUndo(String journalId) => inner.deleteUndo(journalId);
+
+  @override
+  bool get isPersistentStore => false;
+
+  @override
+  String? get journalSecret => inner.journalSecret;
 }
 
 Map<String, dynamic> rolesDoc({

@@ -37,20 +37,59 @@ class VarianCliExit {
   const VarianCliExit(this.code, this.output);
 }
 
+/// Named refusal when the runner is asked to write over a persistent
+/// (disk) store without the journal-authentication secret wired in
+/// (phase-3 wiring gate). The runner fails closed: exit 1 with this
+/// named token, never an unauthenticated write. Read-only commands
+/// (`validate`/`show`/`diff`) are unaffected.
+const String journalSecretMissingOutput =
+    'error: journalSecretMissing — journal authentication is not '
+    'available; refusing to write.';
+
 final class VarianCliRunner {
   final ProjectFileService _service;
   final ProjectFileStore _store;
+
+  /// True when this runner fronts a persistent (disk) store: every
+  /// confirmed write then requires a wired [journalSecret] (phase-3
+  /// wiring gate), and a secret-less runner refuses writes by name
+  /// with exit 1 instead of minting unauthenticated journals.
+  final bool _requiresSecretForWrite;
 
   VarianCliRunner({
     required ProjectFileStore store,
     DateTime Function()? now,
     String? journalSecret,
+    bool requireJournalSecret = false,
   }) : _store = store,
+       // A disk store is persistent by construction, so a confirmed
+       // write over it always requires the secret at the service
+       // gate too (see `ProjectFileService._secretRequiredForWrite`).
+       _requiresSecretForWrite =
+           requireJournalSecret || store.isPersistentStore,
        _service = ProjectFileService(
          store: store,
          now: now,
          journalSecret: journalSecret,
+         requireJournalSecret: requireJournalSecret,
        );
+
+  /// Named gate for confirmed writes (phase-3 wiring gate): returns
+  /// the refusal when a secret-required runner has no secret wired,
+  /// else null. `validate`/`show`/`diff` never consult it.
+  VarianCliExit? _secretGateForWrite() {
+    // Effective secret mirrors the service: explicit runner secret,
+    // else the store's own (a secret-bearing disk store must not be
+    // refused for a secret the runner parameter simply omitted).
+    final effectiveSecret = _service.journalSecret ?? _store.journalSecret;
+    if (_requiresSecretForWrite && effectiveSecret == null) {
+      return const VarianCliExit(
+        generalFailureExitCode,
+        journalSecretMissingOutput,
+      );
+    }
+    return null;
+  }
 
   /// Runs [args] (without program name) and returns the exit code +
   /// printable output. Never throws for expected failures (item 36):
@@ -276,6 +315,10 @@ final class VarianCliRunner {
         }
       }
       final confirmed = hasApply && hasYes;
+      if (confirmed) {
+        final gate = _secretGateForWrite();
+        if (gate != null) return gate;
+      }
       final outcome = await _service.apply(plan: plan, confirmed: confirmed);
       return VarianCliExit(outcome.exitCode, outcome.message);
     }
@@ -298,6 +341,11 @@ final class VarianCliRunner {
         'undo pending: pass --apply --yes to restore the last apply.',
       );
     }
+    // Phase-3 wiring gate: a confirmed undo over a persistent store
+    // requires the journal secret (service enforces the same rule;
+    // this runner-level gate names it even when no journal exists).
+    final gate = _secretGateForWrite();
+    if (gate != null) return gate;
     final outcome = await _service.undo(path);
     return VarianCliExit(outcome.exitCode, outcome.message);
   }

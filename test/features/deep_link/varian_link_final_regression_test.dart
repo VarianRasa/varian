@@ -55,6 +55,45 @@ void main() {
     );
   });
 
+  group('wave-final differential: case-decorated authority is malformed', () {
+    test('varian://OPEN is malformed on parseRaw + dispatcherRawString', () {
+      expect(
+        VarianLinkParser.parseRaw('varian://OPEN?v=1&project=p1').kind,
+        VarianLinkKind.malformed,
+      );
+      final decision = varianLinkDispatcherRawString(
+        'varian://OPEN?v=1&project=p1',
+      );
+      expect(decision.isVarianLink, isTrue);
+      expect(decision.result?.kind, VarianLinkKind.malformed);
+    });
+
+    test('varian://Open is malformed on parseRaw + dispatcherRawString', () {
+      expect(
+        VarianLinkParser.parseRaw('varian://Open?v=1&project=p1').kind,
+        VarianLinkKind.malformed,
+      );
+      final decision = varianLinkDispatcherRawString(
+        'varian://Open?v=1&project=p1',
+      );
+      expect(decision.isVarianLink, isTrue);
+      expect(decision.result?.kind, VarianLinkKind.malformed);
+    });
+
+    test('control: varian://settings stays unsupportedHost', () {
+      expect(
+        VarianLinkParser.parseRaw('varian://settings?v=1&project=p1').kind,
+        VarianLinkKind.unsupportedHost,
+      );
+      expect(
+        varianLinkDispatcherRawString(
+          'varian://settings?v=1&project=p1',
+        ).result?.kind,
+        VarianLinkKind.unsupportedHost,
+      );
+    });
+  });
+
   group('I control: honest links still open on every surface', () {
     const honest = 'varian://open?v=1&project=p1';
 

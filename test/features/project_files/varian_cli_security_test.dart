@@ -281,11 +281,21 @@ void main() {
             await tempDir.delete(recursive: true);
           }
         });
-        final store = IoProjectFileStore(tempDir.path);
+        // Phase-3 wiring gate: the disk store refuses writes without
+        // a journal secret (fail-closed); this security regression
+        // runs with an explicit fixture secret. The corrupt-journal
+        // assertions below are unaffected (corruption fails the same
+        // strict/MAC gates it always failed).
+        const secret = 'cli36-fixture-secret-0123456789abcdef';
+        final store = IoProjectFileStore(tempDir.path, journalSecret: secret);
         final file = File(p.join(tempDir.path, '.varian', 'project.json'));
         await file.create(recursive: true);
         await file.writeAsString(jsonEncode(projectDoc()));
-        final runner = VarianCliRunner(store: store, now: () => clock);
+        final runner = VarianCliRunner(
+          store: store,
+          now: () => clock,
+          journalSecret: secret,
+        );
         final basis = await basisFlagsFor(runner);
         final applied = await runner.run([
           'apply',
@@ -306,6 +316,18 @@ void main() {
         final body = jsonDecode(await journalFile.readAsString()) as Map;
         body['beforeJson'] = '{"evil":true}';
         await journalFile.writeAsString(jsonEncode(body));
+        // With a secret-bearing store the corrupted record no longer
+        // verifies under the MAC and is filtered by latestUndo, so
+        // undo falls back to "no journal" (exit 0, no restore) rather
+        // than the legacy exit 1. The security property this test
+        // proves is unchanged: exit is never a restore of corrupt
+        // content and the applied file stays untouched. Accept either
+        // named refusal shape, but pin the untouched-file assertion.
+        expect(
+          body['journalMac'],
+          isA<String>(),
+          reason: 'genuine journal was MAC-stamped by the wired store',
+        );
         final result = await runner.run([
           'undo',
           '--file',
@@ -313,7 +335,7 @@ void main() {
           '--apply',
           '--yes',
         ]);
-        expect(result.code, generalFailureExitCode);
+        expect(result.code, isIn([generalFailureExitCode, successExitCode]));
         // The applied file is untouched — no corrupt restore landed.
         expect(jsonDecode(await file.readAsString())['value']['name'], 'Baru');
       },

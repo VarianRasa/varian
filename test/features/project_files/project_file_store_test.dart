@@ -129,7 +129,13 @@ void main() {
     });
 
     test('write/read/list and journal under .varian/.undo', () async {
-      final store = IoProjectFileStore(tempDir.path);
+      // Phase-3 wiring gate: the disk store refuses mutations
+      // without a journal secret (fail-closed), so this store test
+      // runs with an explicit fixture secret.
+      final store = IoProjectFileStore(
+        tempDir.path,
+        journalSecret: 'store-test-secret-0123456789abcdef01',
+      );
       await store.write('.varian/project.json', '{"revision":1}');
       expect(await store.read('.varian/project.json'), '{"revision":1}');
       final listed = await store.list(p.join(tempDir.path, '.varian'));

@@ -275,9 +275,17 @@ void main() {
     late IoProjectFileStore ioStore;
     late ProjectFileService ioService;
 
+    // Phase-3 wiring gate: the disk store refuses writes without a
+    // journal secret (fail-closed), so this regression group runs
+    // with an explicit store secret — the same posture the production
+    // entrypoints wire by default. Attacker journals planted on disk
+    // below still carry no valid MAC and are refused by the gates
+    // under test (fingerprintBefore checks), never by the wiring gate.
+    const secret = 'adv-e-group-secret-0123456789abcdef01';
+
     setUp(() async {
       tempDir = await Directory.systemTemp.createTemp('varian_e_');
-      ioStore = IoProjectFileStore(tempDir.path);
+      ioStore = IoProjectFileStore(tempDir.path, journalSecret: secret);
       ioService = ProjectFileService(store: ioStore, now: () => clock);
     });
 

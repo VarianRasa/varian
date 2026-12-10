@@ -267,10 +267,20 @@ abstract final class VarianLinkParser {
     // decorated authority as a clean foreign host.
     final rawAuthority = _rawAuthority(raw);
     if (rawAuthority != 'open') {
+      // Clean-foreign test (wave-final differential fix): Uri
+      // LOWERCASES the host, so a case-decorated authority such as
+      // `OPEN`/`Open` normalizes to host `open` while its raw form
+      // differs. Those are DECORATED authorities aiming at `open`,
+      // not clean foreign hosts: they must be malformed here, never
+      // waved through to the unsupportedHost branch below. A truly
+      // clean foreign host (`settings`) has raw == host exactly and
+      // keeps its named unsupportedHost kind; the `@`/null checks
+      // below stay as defense in depth for structural decorations-value
+      // that normalization could hide the same way.
       final isCleanForeignAuthority =
           rawAuthority != null &&
           RegExp(r'^[A-Za-z0-9-]+$').hasMatch(rawAuthority) &&
-          rawAuthority != uri.host;
+          rawAuthority == uri.host;
       if (!isCleanForeignAuthority && uri.host == 'open') {
         return const VarianLinkResult(kind: VarianLinkKind.malformed);
       }

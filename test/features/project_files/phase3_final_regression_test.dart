@@ -68,6 +68,12 @@ class CountingStore implements ProjectFileStore {
 
   @override
   Future<void> deleteUndo(String journalId) => inner.deleteUndo(journalId);
+
+  @override
+  bool get isPersistentStore => false;
+
+  @override
+  String? get journalSecret => inner.journalSecret;
 }
 
 /// Store whose reads throw a named Error (CLI boundary proof).
@@ -101,6 +107,12 @@ class ThrowingReadStore implements ProjectFileStore {
 
   @override
   Future<void> deleteUndo(String journalId) => inner.deleteUndo(journalId);
+
+  @override
+  bool get isPersistentStore => false;
+
+  @override
+  String? get journalSecret => inner.journalSecret;
 }
 
 MutationPlan<ProjectFilePlanBinding> rebuildPlan(

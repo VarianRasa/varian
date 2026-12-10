@@ -24,6 +24,12 @@ enum ProjectFileStoreFailureKind {
   /// A journal record is malformed (item 10): never a raw
   /// FormatException/TypeError crossing the store boundary.
   malformedJournal,
+
+  /// Journal authentication is not configured (phase-3 wiring gate):
+  /// a write surface over a persistent store was asked to write,
+  /// journal, or restore WITHOUT the HMAC secret that lives outside
+  /// the repo. Fail-closed by name — never an unauthenticated write.
+  journalSecretMissing,
 }
 
 class ProjectFileStoreFailure implements Exception {
@@ -187,6 +193,23 @@ abstract interface class ProjectFileStore {
 
   /// Removes a journal record after a successful undo.
   Future<void> deleteUndo(String journalId);
+
+  /// True when this store persists journal bytes beyond the process
+  /// (the disk adapter). The service uses it to classify a write
+  /// surface as secret-required (phase-3 wiring gate) without
+  /// importing the IO adapter into the domain layer. In-memory and
+  /// test stores answer false by construction: they hold no journal
+  /// bytes that could outlive the process.
+  bool get isPersistentStore;
+
+  /// The store's own journal HMAC secret, when it carries one. The
+  /// IO adapter always answers (it stamps/filters journals itself);
+  /// the in-memory adapter answers its configured secret; other
+  /// stores answer null. The service uses this as the fallback
+  /// effective secret when it has no explicit one of its own, so a
+  /// secret-bearing disk store can never be paired with a
+  /// secret-less service silently (phase-3 wiring gate).
+  String? get journalSecret;
 }
 
 /// Computes the journal authentication tag (wave-final E4, option
@@ -238,16 +261,58 @@ bool verifyJournalMac(ProjectFileUndoRecord record, String secret) {
 /// without the secret is invisible to undo. Without a secret the
 /// store behaves as before (service-level undo refuses untagged
 /// records fail-closed unless the service carries the secret).
+///
+/// Phase-3 wiring gate: an instance constructed with
+/// `requireJournalSecret: true` is a PERSISTENT surface (it can
+/// restore journal bytes that outlive the process) and refuses
+/// `write`, `writeUndo`, and `deleteUndo` with a named
+/// `journalSecretMissing` failure while the secret is absent — the
+/// write surface fails closed instead of minting unauthenticated
+/// journals. Plain-read paths (`read`, `list`, `exists`) stay
+/// available so validation surfaces keep working.
 final class MemoryProjectFileStore implements ProjectFileStore {
   final Map<String, String> _files;
   final Map<String, ProjectFileUndoRecord> _undo = {};
 
   /// Store-local journal HMAC secret, or null for the legacy
   /// unauthenticated behavior (see class doc).
+  @override
   final String? journalSecret;
 
+  /// True when this instance backs a persistent write surface and
+  /// must refuse mutations without [journalSecret] (see class doc).
+  final bool requireJournalSecret;
+
   MemoryProjectFileStore([Map<String, String>? initial, this.journalSecret])
-    : _files = Map.of(initial ?? const {});
+    : _files = Map.of(initial ?? const {}),
+      requireJournalSecret = false;
+
+  /// Persistent-surface variant (phase-3 wiring gate): builds a
+  /// store whose mutations require [journalSecret] (see class doc).
+  /// Kept as a named constructor because Dart forbids mixing optional
+  /// positional and named parameters on one constructor.
+  MemoryProjectFileStore.requiredSecret(
+    Map<String, String>? initial,
+    this.journalSecret,
+  ) : _files = Map.of(initial ?? const {}),
+      requireJournalSecret = true;
+
+  @override
+  bool get isPersistentStore => false;
+
+  /// Named refusal used by every mutating method when
+  /// [requireJournalSecret] is set and [journalSecret] is absent.
+  ProjectFileStoreFailure _secretMissingFailure(String path) =>
+      ProjectFileStoreFailure(
+        ProjectFileStoreFailureKind.journalSecretMissing,
+        path: path,
+      );
+
+  void _requireSecretForWrite(String path) {
+    if (requireJournalSecret && journalSecret == null) {
+      throw _secretMissingFailure(path);
+    }
+  }
 
   /// Inspection seam for tests: current contents of [path].
   String? peek(String path) => _files[path];
@@ -263,6 +328,7 @@ final class MemoryProjectFileStore implements ProjectFileStore {
   @override
   Future<void> write(String path, String contents) async {
     _requireTracked(path);
+    _requireSecretForWrite(path);
     _files[path] = contents;
   }
 
@@ -286,6 +352,10 @@ final class MemoryProjectFileStore implements ProjectFileStore {
 
   @override
   Future<void> writeUndo(ProjectFileUndoRecord record) async {
+    // Phase-3 wiring gate: a secret-required (persistent) memory
+    // surface refuses to mint or accept journals without the HMAC
+    // secret (see class doc).
+    _requireSecretForWrite(record.path);
     // Item 19: same store-boundary gate as the IO store — a record
     // without fingerprintBefore is never a genuine journal.
     if (record.fingerprintBefore.isEmpty) {
@@ -339,6 +409,10 @@ final class MemoryProjectFileStore implements ProjectFileStore {
 
   @override
   Future<void> deleteUndo(String journalId) async {
+    // Phase-3 wiring gate: mutations on a secret-required surface
+    // refuse without the secret, delete included (an unauthenticated
+    // delete surface could erase the evidence of a genuine apply).
+    _requireSecretForWrite(journalId);
     if (!isValidJournalId(journalId)) {
       throw ProjectFileStoreFailure(
         ProjectFileStoreFailureKind.invalidPath,

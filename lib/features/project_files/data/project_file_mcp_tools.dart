@@ -1,6 +1,7 @@
 import '../../mutation_review/domain/mutation_plan.dart';
 import '../domain/project_file_models.dart';
 import '../domain/project_file_service.dart';
+import 'project_file_store.dart';
 
 /// MCP tool definitions for the in-app project-file surface (spec §7
 /// task 7). These join the existing `_AIAgentMcpServer` tool table;
@@ -69,7 +70,28 @@ Future<Map<String, dynamic>> handleProjectFileMcpTool(
   Map<String, dynamic> arguments,
 ) async {
   final path = arguments['path']?.toString() ?? '.varian/project.json';
+  try {
+    return await _handleProjectFileMcpTool(service, toolName, arguments, path);
+  } on ProjectFileStoreFailure catch (failure) {
+    // Phase-3 wiring gate at the MCP boundary: a refused store write
+    // (e.g. `journalSecretMissing` on a secret-required surface) is a
+    // named error result, never a raw throw and never a fake success.
+    return {
+      'ok': false,
+      'exitCode': generalFailureExitCode,
+      'status': 'failure',
+      'error': failure.kind.name,
+      'message': 'Store failure: ${failure.kind.name}.',
+    };
+  }
+}
 
+Future<Map<String, dynamic>> _handleProjectFileMcpTool(
+  ProjectFileService service,
+  String toolName,
+  Map<String, dynamic> arguments,
+  String path,
+) async {
   switch (toolName) {
     case 'varian_project_validate':
       final outcome = await service.show(path);

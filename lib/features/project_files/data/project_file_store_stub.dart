@@ -5,6 +5,12 @@ import 'project_file_store.dart';
 final class UnsupportedProjectFileStore implements ProjectFileStore {
   const UnsupportedProjectFileStore();
 
+  @override
+  bool get isPersistentStore => false;
+
+  @override
+  String? get journalSecret => null;
+
   ProjectFileStoreFailure _failure(String path) => ProjectFileStoreFailure(
     ProjectFileStoreFailureKind.unsupportedPlatform,
     path: path,
