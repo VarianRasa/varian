@@ -13,6 +13,10 @@ enum ProjectFileRejectionKind {
   /// The document is not valid JSON at all.
   malformedJson,
 
+  /// A JSON object repeated a key (items 7/15): decoding would collapse
+  /// it last-wins, so the strict path rejects it by name instead.
+  duplicateKey,
+
   /// A top-level key outside the seven envelope fields was present.
   unknownTopLevelKey,
 
@@ -39,14 +43,27 @@ enum ProjectFileRejectionKind {
   tooLarge,
 }
 
+/// Sanitizes a rejection [detail] at construction (item 6): strips
+/// control characters (C0/C1/DEL), collapses whitespace runs, and caps
+/// the result at 64 characters so a hostile key/scope can never inject
+/// log or terminal control sequences through a rendered detail.
+String sanitizeRejectionDetail(String detail) {
+  final stripped = detail.replaceAll(RegExp(r'[\x00-\x1F\x7F-\x9F]'), ' ');
+  final collapsed = stripped.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (collapsed.length <= 64) return collapsed;
+  return collapsed.substring(0, 64);
+}
+
 /// One named rejection of a strict parse.
 class ProjectFileRejection {
   final ProjectFileRejectionKind kind;
 
-  /// The offending key or field name, when applicable.
+  /// The offending key or field name, when applicable. Always sanitized
+  /// at construction (item 6): control characters stripped, length capped.
   final String? detail;
 
-  const ProjectFileRejection(this.kind, {this.detail});
+  ProjectFileRejection(this.kind, {String? detail})
+    : detail = detail == null ? null : sanitizeRejectionDetail(detail);
 
   @override
   String toString() =>
@@ -65,6 +82,15 @@ class StrictParseResult<T> {
 
   factory StrictParseResult.rejected(ProjectFileRejection rejection) =>
       StrictParseResult<T>._(rejection: rejection);
+
+  /// Converts a result over one value type to another with the same
+  /// verdict — used by the path-routed parser entry point so the
+  /// service works over `dynamic` envelopes without unsafe casts.
+  factory StrictParseResult.fromOther(StrictParseResult<dynamic> other) =>
+      StrictParseResult<T>._(
+        envelope: other.envelope as SettingsEnvelope<T>?,
+        rejection: other.rejection,
+      );
 
   bool get isValid => envelope != null;
 }

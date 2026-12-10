@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../settings/domain/settings_models.dart';
+import 'canonical_json.dart';
 import 'feature_registry.dart';
 import 'project_file_models.dart';
 
@@ -8,19 +9,128 @@ import 'project_file_models.dart';
 /// magic numbers scattered per call site.
 abstract final class StrictProjectFileLimits {
   /// 1 MiB per file, aligned with the repo pre-commit new-file limit.
+  /// Enforced on the UTF-8 *byte* length of the source (item 4), never
+  /// the UTF-16 code-unit length.
   static const int maxFileBytes = 1024 * 1024;
 
   /// The only schema version this build can parse.
   static const int supportedSchemaVersion = 1;
+
+  /// Maximum `value.name` length in characters (item 5/34).
+  static const int maxNameLength = 200;
 }
+
+/// Expected JSON type for a registered settings key (item 1).
+enum ProjectSettingValueType { boolean, integer, number, string, stringList }
+
+/// Registry of project-scope settings keys the strict parser accepts
+/// (item 1, spec §6.2: `value.settings` holds *only* registered
+/// project-scope key/value pairs). A key absent from this registry is
+/// rejected as [ProjectFileRejectionKind.unknownValueKey]; a present
+/// key with the wrong JSON type is rejected as
+/// [ProjectFileRejectionKind.wrongType]. Until a key is registered
+/// here it cannot appear in a tracked file — rejection is the safe
+/// default, never silent copying.
+///
+/// `canvasGridVisible` is the one project-scope boolean this build
+/// declares; feature tasks register their keys here with their
+/// expected type when they ship.
+const Map<String, ProjectSettingValueType> projectScopeSettingsRegistry =
+    <String, ProjectSettingValueType>{
+      'canvasGridVisible': ProjectSettingValueType.boolean,
+    };
+
+/// Whether [value] has the JSON type [expected] declares (item 1).
+bool _matchesExpectedType(Object? value, ProjectSettingValueType expected) =>
+    switch (expected) {
+      ProjectSettingValueType.boolean => value is bool,
+      ProjectSettingValueType.integer => value is int,
+      ProjectSettingValueType.number => value is num,
+      ProjectSettingValueType.string => value is String,
+      ProjectSettingValueType.stringList =>
+        value is List && value.every((item) => item is String),
+    };
 
 /// Secret-motif key detection (defense-in-depth, spec §3.2): a key whose
 /// normalized form contains one of these substrings is rejected before
 /// the unknown-key check so the reason is the more specific one.
+/// Motifs (items 2): the original five plus privatekey, passwd,
+/// passphrase, accesskey, signingkey, servicekey, bearertoken,
+/// seed, mnemonic.
 bool projectFileKeyHasSecretMotif(String key) {
   final normalized = key.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-  const motifs = ['token', 'secret', 'password', 'apikey', 'credential'];
+  const motifs = [
+    'token',
+    'secret',
+    'password',
+    'passwd',
+    'passphrase',
+    'apikey',
+    'credential',
+    'privatekey',
+    'accesskey',
+    'signingkey',
+    'servicekey',
+    'bearertoken',
+    'seed',
+    'mnemonic',
+  ];
   return motifs.any(normalized.contains);
+}
+
+/// Identifier shape every envelope `subjectId` must match (item 5) —
+/// the same allowlist the deep-link parser applies to project ids.
+final RegExp _subjectIdPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$');
+
+bool _isValidSubjectId(String value) => _subjectIdPattern.hasMatch(value);
+
+/// `value.name` may not carry control characters (items 5/34): LF, CR,
+/// ESC and every other C0/C1 control makes a rendered diff/show line
+/// injectable, so the parser refuses the file instead.
+bool _nameHasForbiddenChars(String name) =>
+    name.contains(RegExp(r'[\x00-\x1F\x7F-\x9F]'));
+
+/// Recursive secret-motif scan (item 2): walks [value] at every depth;
+/// any map key matching [projectFileKeyHasSecretMotif] is a rejection.
+/// Bounded by the canonical depth cap so hostile nesting cannot
+/// overflow the stack here either (item 13's guard re-applied).
+ProjectFileRejection? _secretMotifRejectionIn(
+  Object? value,
+  String path, {
+  int depth = 0,
+}) {
+  if (depth > canonicalMaxDepth) {
+    return ProjectFileRejection(ProjectFileRejectionKind.malformedJson);
+  }
+  if (value is Map) {
+    for (final entry in value.entries) {
+      final key = entry.key.toString();
+      if (projectFileKeyHasSecretMotif(key)) {
+        return ProjectFileRejection(
+          ProjectFileRejectionKind.secretMotif,
+          detail: '$path.$key',
+        );
+      }
+      final nested = _secretMotifRejectionIn(
+        entry.value,
+        '$path.$key',
+        depth: depth + 1,
+      );
+      if (nested != null) return nested;
+    }
+    return null;
+  }
+  if (value is List) {
+    for (var i = 0; i < value.length; i++) {
+      final nested = _secretMotifRejectionIn(
+        value[i],
+        '$path[$i]',
+        depth: depth + 1,
+      );
+      if (nested != null) return nested;
+    }
+  }
+  return null;
 }
 
 /// Strict parser for tracked `.varian/*.json` files (spec §3.2).
@@ -42,6 +152,18 @@ abstract final class StrictProjectFileParser {
 
   static const _valueKeys = <String>{'name', 'settings'};
 
+  /// Parses [source] with the parser for the file kind [path] names:
+  /// `.varian/roles.json` routes to the roles parser, everything else
+  /// (including `.varian/project.json`) to the project parser. Used by
+  /// the service undo/apply gates so a journal image is always checked
+  /// against the kind of the file it would restore.
+  static StrictParseResult<dynamic> parseForPath(String path, String source) {
+    final result = path.endsWith('roles.json')
+        ? parseRoles(source)
+        : parseProject(source);
+    return StrictParseResult<dynamic>.fromOther(result);
+  }
+
   /// Parses [source] as a `project.json` document.
   ///
   /// Required scope for this kind is `project` (spec §6.2 illustration).
@@ -49,17 +171,21 @@ abstract final class StrictProjectFileParser {
     final sizeCheck = _sizeRejection(source);
     if (sizeCheck != null) return StrictParseResult.rejected(sizeCheck);
 
-    Object? decoded;
+    final Object? decoded;
     try {
-      decoded = jsonDecode(source);
-    } on FormatException {
-      return StrictParseResult.rejected(
-        const ProjectFileRejection(ProjectFileRejectionKind.malformedJson),
-      );
+      decoded = canonicalJsonDecode(source);
+    } on FormatException catch (error) {
+      // Item 7/15: the duplicate-key-aware scanner reports repeats as
+      // a named FormatException; map them to duplicateKey so callers
+      // (and exit-code rendering) see the specific kind.
+      final kind = error.message.contains('duplicate')
+          ? ProjectFileRejectionKind.duplicateKey
+          : ProjectFileRejectionKind.malformedJson;
+      return StrictParseResult.rejected(ProjectFileRejection(kind));
     }
     if (decoded is! Map) {
       return StrictParseResult.rejected(
-        const ProjectFileRejection(ProjectFileRejectionKind.notAnObject),
+        ProjectFileRejection(ProjectFileRejectionKind.notAnObject),
       );
     }
     final doc = decoded.map((key, value) => MapEntry(key.toString(), value));
@@ -77,7 +203,7 @@ abstract final class StrictProjectFileParser {
       return StrictParseResult.rejected(
         ProjectFileRejection(
           ProjectFileRejectionKind.scopeMismatch,
-          detail: 'scope=$scope, expected project',
+          detail: 'scope mismatch',
         ),
       );
     }
@@ -85,7 +211,7 @@ abstract final class StrictProjectFileParser {
     final rawValue = doc['value'];
     if (rawValue is! Map) {
       return StrictParseResult.rejected(
-        const ProjectFileRejection(
+        ProjectFileRejection(
           ProjectFileRejectionKind.wrongType,
           detail: 'value',
         ),
@@ -117,6 +243,17 @@ abstract final class StrictProjectFileParser {
         ),
       );
     }
+    // Item 5/34: control characters (LF/CR/ESC/C0/C1) in the name make
+    // diff/show output injectable; over-length names are refused too.
+    if (_nameHasForbiddenChars(name) ||
+        name.length > StrictProjectFileLimits.maxNameLength) {
+      return StrictParseResult.rejected(
+        ProjectFileRejection(
+          ProjectFileRejectionKind.wrongType,
+          detail: 'value.name',
+        ),
+      );
+    }
 
     final rawSettings = valueMap['settings'];
     final settings = <String, dynamic>{};
@@ -129,18 +266,46 @@ abstract final class StrictProjectFileParser {
           ),
         );
       }
+      // Item 2: the recursive motif scan runs over every settings value
+      // at every depth *before* the allowlist check, so a nested
+      // secret-shaped key is named secretMotif, never merely unknown.
+      final motif = _secretMotifRejectionIn(rawSettings, 'value.settings');
+      if (motif != null) {
+        return StrictParseResult.rejected(motif);
+      }
       for (final entry in rawSettings.entries) {
         final key = entry.key.toString();
-        if (projectFileKeyHasSecretMotif(key)) {
+        // Item 1: only registered project-scope keys may appear;
+        // anything else is an unknownValueKey rejection, never copied.
+        final expected = projectScopeSettingsRegistry[key];
+        if (expected == null) {
           return StrictParseResult.rejected(
             ProjectFileRejection(
-              ProjectFileRejectionKind.secretMotif,
+              ProjectFileRejectionKind.unknownValueKey,
+              detail: 'value.settings.$key',
+            ),
+          );
+        }
+        if (!_matchesExpectedType(entry.value, expected)) {
+          return StrictParseResult.rejected(
+            ProjectFileRejection(
+              ProjectFileRejectionKind.wrongType,
               detail: 'value.settings.$key',
             ),
           );
         }
         settings[key] = entry.value;
       }
+    }
+
+    // Item 2: extensions keys/values are scanned with the same motif
+    // gate at every depth before the envelope is built.
+    final extensionsMotif = _secretMotifRejectionIn(
+      doc['extensions'],
+      'extensions',
+    );
+    if (extensionsMotif != null) {
+      return StrictParseResult.rejected(extensionsMotif);
     }
 
     return StrictParseResult.valid(
@@ -161,17 +326,18 @@ abstract final class StrictProjectFileParser {
     final sizeCheck = _sizeRejection(source);
     if (sizeCheck != null) return StrictParseResult.rejected(sizeCheck);
 
-    Object? decoded;
+    final Object? decoded;
     try {
-      decoded = jsonDecode(source);
-    } on FormatException {
-      return StrictParseResult.rejected(
-        const ProjectFileRejection(ProjectFileRejectionKind.malformedJson),
-      );
+      decoded = canonicalJsonDecode(source);
+    } on FormatException catch (error) {
+      final kind = error.message.contains('duplicate')
+          ? ProjectFileRejectionKind.duplicateKey
+          : ProjectFileRejectionKind.malformedJson;
+      return StrictParseResult.rejected(ProjectFileRejection(kind));
     }
     if (decoded is! Map) {
       return StrictParseResult.rejected(
-        const ProjectFileRejection(ProjectFileRejectionKind.notAnObject),
+        ProjectFileRejection(ProjectFileRejectionKind.notAnObject),
       );
     }
     final doc = decoded.map((key, value) => MapEntry(key.toString(), value));
@@ -186,7 +352,7 @@ abstract final class StrictProjectFileParser {
       return StrictParseResult.rejected(
         ProjectFileRejection(
           ProjectFileRejectionKind.scopeMismatch,
-          detail: 'scope=$scope, expected project',
+          detail: 'scope mismatch',
         ),
       );
     }
@@ -194,7 +360,7 @@ abstract final class StrictProjectFileParser {
     final rawValue = doc['value'];
     if (rawValue is! Map) {
       return StrictParseResult.rejected(
-        const ProjectFileRejection(
+        ProjectFileRejection(
           ProjectFileRejectionKind.wrongType,
           detail: 'value',
         ),
@@ -220,6 +386,15 @@ abstract final class StrictProjectFileParser {
           ),
         );
       }
+    }
+
+    // Item 2: extensions scanned recursively before building.
+    final extensionsMotif = _secretMotifRejectionIn(
+      doc['extensions'],
+      'extensions',
+    );
+    if (extensionsMotif != null) {
+      return StrictParseResult.rejected(extensionsMotif);
     }
 
     final rawRoles = valueMap['roles'];
@@ -285,7 +460,7 @@ abstract final class StrictProjectFileParser {
           return StrictParseResult.rejected(
             ProjectFileRejection(
               ProjectFileRejectionKind.unknownValueKey,
-              detail: 'value.roles.$roleName.features contains $feature',
+              detail: 'value.roles.$roleName.features',
             ),
           );
         }
@@ -305,10 +480,12 @@ abstract final class StrictProjectFileParser {
   ) => SettingsEnvelope<T>(
     schemaVersion: doc['schemaVersion'] as int,
     scope: SettingsScope.projectView,
-    subjectId: doc['subjectId'] as String,
+    subjectId: (doc['subjectId'] as String).trim(),
     revision: doc['revision'] as int,
     updatedAt: DateTime.parse(doc['updatedAt'] as String),
     value: value,
+    // Item 3: absent/null extensions normalize to {} (mirrors the
+    // lenient envelope) instead of throwing on the cast.
     extensions: (doc['extensions'] as Map?) == null
         ? const {}
         : (doc['extensions'] as Map).map(
@@ -317,14 +494,12 @@ abstract final class StrictProjectFileParser {
   );
 
   static ProjectFileRejection? _sizeRejection(String source) {
-    // Source length in UTF-16 code units is an upper bound check on the
-    // byte size for ASCII JSON; the limit is a guard rail, and counting
-    // code units keeps the pure-Dart parser free of dart:io/utf8 encode
-    // of potentially huge input. Non-ASCII content only makes the check
-    // stricter (fewer multi-byte chars fit), never looser beyond chars
-    // that are >1 byte each — still bounded by code-unit length.
-    if (source.length > StrictProjectFileLimits.maxFileBytes) {
-      return const ProjectFileRejection(ProjectFileRejectionKind.tooLarge);
+    // Item 4: the cap is on UTF-8 *bytes*. Multi-byte characters cost
+    // more than one UTF-16 code unit, so counting code units would
+    // under-count (an attacker could pad with € chars); encode and
+    // compare the real byte length.
+    if (utf8.encode(source).length > StrictProjectFileLimits.maxFileBytes) {
+      return ProjectFileRejection(ProjectFileRejectionKind.tooLarge);
     }
     return null;
   }
@@ -343,7 +518,7 @@ abstract final class StrictProjectFileParser {
 
     final version = doc['schemaVersion'];
     if (version is! int) {
-      return const ProjectFileRejection(
+      return ProjectFileRejection(
         ProjectFileRejectionKind.wrongType,
         detail: 'schemaVersion',
       );
@@ -357,16 +532,18 @@ abstract final class StrictProjectFileParser {
     }
 
     final subjectId = doc['subjectId'];
-    if (subjectId is! String || subjectId.trim().isEmpty) {
-      return const ProjectFileRejection(
+    // Item 5: subjectId must match the identifier allowlist; the value
+    // stored on the envelope is the normalized (trimmed) form.
+    if (subjectId is! String || !_isValidSubjectId(subjectId.trim())) {
+      return ProjectFileRejection(
         ProjectFileRejectionKind.missingField,
         detail: 'subjectId',
       );
     }
 
     final revision = doc['revision'];
-    if (revision is! int) {
-      return const ProjectFileRejection(
+    if (revision is! int || revision < 0) {
+      return ProjectFileRejection(
         ProjectFileRejectionKind.wrongType,
         detail: 'revision',
       );
@@ -374,7 +551,7 @@ abstract final class StrictProjectFileParser {
 
     final updatedAt = doc['updatedAt'];
     if (updatedAt is! String || DateTime.tryParse(updatedAt) == null) {
-      return const ProjectFileRejection(
+      return ProjectFileRejection(
         ProjectFileRejectionKind.wrongType,
         detail: 'updatedAt',
       );
@@ -382,7 +559,7 @@ abstract final class StrictProjectFileParser {
 
     final extensions = doc['extensions'];
     if (extensions != null && extensions is! Map) {
-      return const ProjectFileRejection(
+      return ProjectFileRejection(
         ProjectFileRejectionKind.wrongType,
         detail: 'extensions',
       );
@@ -395,7 +572,7 @@ abstract final class StrictProjectFileParser {
     if (!knownScope) {
       return ProjectFileRejection(
         ProjectFileRejectionKind.scopeMismatch,
-        detail: 'scope=$scope',
+        detail: 'scope mismatch',
       );
     }
 
@@ -418,5 +595,37 @@ abstract final class StrictProjectFileParser {
       }
     }
     return null;
+  }
+}
+
+/// Validates a caller-built [ProjectFileValue] through the strict
+/// parser's rules (item 17) without a file round-trip: name shape,
+/// settings allowlist + recursive motif scan, finite JSON values.
+/// Returns the named rejection, or null when the value is writable.
+///
+/// The probe envelope reuses the parser itself as the single authority
+/// so plan-time and on-disk validation can never diverge.
+abstract final class StrictProjectFileValidation {
+  static ProjectFileRejection? validateValue(ProjectFileValue value) {
+    // Non-finite doubles and lone surrogates cannot survive canonical
+    // encoding; refuse them by name before the probe is built.
+    try {
+      canonicalizeJsonValue(value.toJson());
+    } on FormatException {
+      return ProjectFileRejection(ProjectFileRejectionKind.wrongType);
+    } on ArgumentError {
+      return ProjectFileRejection(ProjectFileRejectionKind.wrongType);
+    }
+    final probe = jsonEncode({
+      'schemaVersion': 1,
+      'scope': 'project',
+      'subjectId': 'probe-1',
+      'revision': 1,
+      'updatedAt': '2026-12-10T00:00:00.000Z',
+      'value': value.toJson(),
+      'extensions': <String, dynamic>{},
+    });
+    final parsed = StrictProjectFileParser.parseProject(probe);
+    return parsed.isValid ? null : parsed.rejection;
   }
 }
