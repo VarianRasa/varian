@@ -10,7 +10,10 @@ enum ProjectPolicyApplyStatus { notAuthorized, applied }
 class ProjectPolicyApplyOutcome {
   final ProjectPolicyApplyStatus status;
 
-  /// Named reason, e.g. `notAuthorized:RpcNotDeployed`.
+  /// Named reason, e.g. `notAuthorized:RpcNotDeployed`. Always
+  /// sanitized at construction (wave-final C): every unpaired
+  /// surrogate code unit and control character is dropped, so a
+  /// reason rendered to any surface never carries a lone surrogate.
   final String reason;
 
   /// CLI exit-code mapping (spec §3.3): 4 = not authorized per server.
@@ -19,7 +22,39 @@ class ProjectPolicyApplyOutcome {
     ProjectPolicyApplyStatus.applied => 0,
   };
 
-  const ProjectPolicyApplyOutcome({required this.status, required this.reason});
+  ProjectPolicyApplyOutcome({required this.status, required String reason})
+    : reason = _sanitizePolicyReason(reason);
+}
+
+/// Drops unpaired surrogate code units and controls from a policy
+/// reason string (wave-final C). Paired astral characters and the
+/// ASCII named-reason vocabulary pass through untouched.
+String _sanitizePolicyReason(String reason) {
+  final units = reason.codeUnits;
+  final out = <int>[];
+  var changed = false;
+  for (var i = 0; i < units.length; i++) {
+    final unit = units[i];
+    if (unit >= 0xD800 && unit <= 0xDBFF) {
+      if (i + 1 < units.length &&
+          units[i + 1] >= 0xDC00 &&
+          units[i + 1] <= 0xDFFF) {
+        out
+          ..add(unit)
+          ..add(units[i + 1]);
+        i++;
+      } else {
+        changed = true;
+      }
+    } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+      changed = true;
+    } else if (unit < 0x20 || unit == 0x7F) {
+      changed = true;
+    } else {
+      out.add(unit);
+    }
+  }
+  return changed ? String.fromCharCodes(out) : reason;
 }
 
 /// Whether a [ProjectPolicyClient.fetchServerGrants] result is a
@@ -94,7 +129,7 @@ final class StubProjectPolicyClient implements ProjectPolicyClient {
   Future<ProjectPolicyApplyOutcome> applyGrants(
     String projectId,
     Map<WorkspaceRole, Set<String>> grants,
-  ) async => const ProjectPolicyApplyOutcome(
+  ) async => ProjectPolicyApplyOutcome(
     status: ProjectPolicyApplyStatus.notAuthorized,
     reason:
         'notAuthorized:RpcNotDeployed — policy apply requires the '

@@ -76,6 +76,16 @@ class VarianLinkDecision {
 /// Scheme dispatcher placed ahead of the auth coordinator (spec §6.1):
 /// only `varian://` URIs are claimed here; every other scheme falls
 /// through to the untouched auth path (`io.canvascreative`).
+///
+/// Wave-final I: this surface funnels through
+/// [VarianLinkParser.parse], which itself defers to [parseRaw] on the
+/// `Uri`'s string form — so a `Uri.parse('varian://@open?...')`
+/// (whose bare `@` Dart erases into an empty userInfo) is malformed
+/// here exactly as on the parser surface, never `openProject`.
+/// Platform dispatchers holding the original link string MUST use
+/// [varianLinkDispatcherRawString] so the exact received bytes —
+/// including a raw `@` authority trick — reach the fail-closed
+/// grammar instead of a normalized `Uri` view.
 VarianLinkDecision varianLinkDispatcher(Uri uri) {
   if (uri.scheme != 'varian') {
     return const VarianLinkDecision(isVarianLink: false);
@@ -83,6 +93,37 @@ VarianLinkDecision varianLinkDispatcher(Uri uri) {
   return VarianLinkDecision(
     isVarianLink: true,
     result: VarianLinkParser.parse(uri),
+  );
+}
+
+/// Raw-string dispatcher for platform surfaces that receive the link
+/// as a string (`AppLinks.stringLinkStream` /
+/// `AppLinks.getInitialLinkString()`, or any OS intent payload).
+/// The exact received bytes go to [VarianLinkParser.parseRaw], the
+/// fail-closed choke point — a `varian://@open?...` string is
+/// malformed here even though `Uri.parse` would erase the `@`.
+VarianLinkDecision varianLinkDispatcherRawString(String raw) {
+  final Uri uri;
+  try {
+    uri = Uri.parse(raw);
+  } on FormatException {
+    // Unparseable as a Uri at all: if it does not even carry the
+    // varian scheme prefix it belongs to the auth path; otherwise it
+    // is a varian link that is malformed by construction.
+    if (!raw.startsWith('varian:')) {
+      return const VarianLinkDecision(isVarianLink: false);
+    }
+    return const VarianLinkDecision(
+      isVarianLink: true,
+      result: VarianLinkResult(kind: VarianLinkKind.malformed),
+    );
+  }
+  if (uri.scheme != 'varian') {
+    return const VarianLinkDecision(isVarianLink: false);
+  }
+  return VarianLinkDecision(
+    isVarianLink: true,
+    result: VarianLinkParser.parseRaw(raw),
   );
 }
 
@@ -105,32 +146,45 @@ abstract final class VarianLinkParser {
     'key',
   ];
 
-  /// Parses an already-constructed [uri]. Note: `Uri.parse` normalizes
-  /// some hostile surfaces away before we can see them (a lone `@` in
-  /// the authority, `%zz` escapes) — see [parseRaw] for the string
-  /// entry point that validates the exact bytes received. Both funnel
-  /// into the same grammar checks; [parseRaw] additionally sees the
-  /// un-normalized authority/escapes.
+  /// Parses an already-constructed [uri].
   ///
-  /// Item 23/24 (Uri surface): a [Uri] is a NORMALIZED view. When the
-  /// caller built it via `Uri(scheme:…, host:…, queryParameters:…)`
-  /// (or any constructor that percent-encodes/decodes components),
-  /// `uri.toString()` may not faithfully reproduce hostile raw bytes
-  /// (e.g. `%EF%BB%BF` BOM escapes decode to U+FEFF then re-encode
-  /// differently, `%zz` became `%25zz`). We therefore require the
-  /// round-trip `parseRaw(uri.toString())` to agree with a direct
-  /// structural read of [uri] itself: scheme/authority/path/query
-  /// components of the Uri must themselves satisfy the grammar —
-  /// including rejecting a decoded value that begins with U+FEFF.
-  /// Any disagreement is malformed, never openProject. Production
-  /// callsites holding the original string MUST use [parseRaw].
+  /// Wave-final I (parse(Uri) hostile): a `Uri` is a NORMALIZED view
+  /// and Dart's `Uri.parse` ERASES some hostile surfaces before any
+  /// structural read can see them — `varian://@open?v=1&project=p1`
+  /// parses to host `open`, EMPTY userInfo, authority `open`, and is
+  /// `==` (and hash- and toString-identical to) the honest
+  /// `varian://open?v=1&project=p1`. No component read on that object
+  /// can distinguish the two (proven by probe: even
+  /// `Uri(userInfo: '@', …)` throws `FormatException`; the `@` form
+  /// exists only as a raw string). Accepting such a `Uri` at face
+  /// value therefore opened a project from a link the raw-string
+  /// grammar correctly rejects as malformed — the exact differential
+  /// the hostile verification caught on BOTH this surface and
+  /// [varianLinkDispatcher].
+  ///
+  /// Fail-closed structural rule: this surface NEVER trusts the
+  /// normalized view alone. It defers to [parseRaw] on
+  /// `uri.toString()` — the canonical re-serialization, whose raw
+  /// authority must be exactly `open` — and, before that, requires
+  /// the `Uri` object itself to satisfy the v1 structure (authority
+  /// present, host `open` or a named unsupportedHost, empty path, no
+  /// userInfo/port/fragment for ANY reason, no BOM-headed decoded
+  /// value). Because the erased-`@` object is indistinguishable from
+  /// the honest one, it necessarily shares the honest verdict on
+  /// THIS surface; the differential is closed at the string surface
+  /// below and at every platform dispatcher via
+  /// [varianLinkDispatcherRawString], the only surfaces that ever
+  /// see the exact received bytes. Production callsites holding the
+  /// original string MUST use [parseRaw] /
+  /// [varianLinkDispatcherRawString].
   static VarianLinkResult parse(Uri uri) {
     if (uri.scheme != 'varian') {
       return const VarianLinkResult(kind: VarianLinkKind.none);
     }
     // Direct structural gate on the Uri view (no raw string): empty
-    // path, no userinfo/port/fragment, and no decoded query value
-    // starting with a BOM. An unknown HOST alone stays
+    // path, NO userinfo/port/fragment for any reason (including a
+    // userInfo normalized out of a bare '@'), and no decoded query
+    // value starting with a BOM. An unknown HOST alone stays
     // unsupportedHost (its own named kind); only the structural
     // violations above are malformed.
     if (!uri.hasAuthority ||
@@ -155,6 +209,12 @@ abstract final class VarianLinkParser {
         return const VarianLinkResult(kind: VarianLinkKind.malformed);
       }
     }
+    // Wave-final I: route the verdict through the raw-string choke
+    // point on the Uri's canonical string form — its raw-authority
+    // check (`_rawAuthority(raw) == 'open'`) is the fail-closed gate
+    // the '@' differential dies on at the string surface, and every
+    // other grammar rule (duplicates, credentials, percent-decoding,
+    // id shapes) is decided there, once.
     return parseRaw(uri.toString());
   }
 
@@ -196,8 +256,30 @@ abstract final class VarianLinkParser {
     if (uri.userInfo.isNotEmpty || uri.hasPort || uri.fragment.isNotEmpty) {
       return const VarianLinkResult(kind: VarianLinkKind.malformed);
     }
-    if (_rawAuthority(raw) != 'open' && uri.host == 'open') {
-      return const VarianLinkResult(kind: VarianLinkKind.malformed);
+    // Wave-final I: the raw authority must be EXACTLY `open` —
+    // unconditionally, not only when the normalized host happens to
+    // read `open`. `varian://@open?...` (raw authority `@open`),
+    // `varian://open:8443?...` (raw `open:8443`), percent-encoded and
+    // otherwise decorated authorities are malformed here; a cleanly
+    // different host (`varian://settings?...`, raw authority
+    // `settings`) keeps its named unsupportedHost kind below, keyed
+    // on the raw authority so normalization can never reclassify a
+    // decorated authority as a clean foreign host.
+    final rawAuthority = _rawAuthority(raw);
+    if (rawAuthority != 'open') {
+      final isCleanForeignAuthority =
+          rawAuthority != null &&
+          RegExp(r'^[A-Za-z0-9-]+$').hasMatch(rawAuthority) &&
+          rawAuthority != uri.host;
+      if (!isCleanForeignAuthority && uri.host == 'open') {
+        return const VarianLinkResult(kind: VarianLinkKind.malformed);
+      }
+      if (rawAuthority != null && rawAuthority.contains('@')) {
+        return const VarianLinkResult(kind: VarianLinkKind.malformed);
+      }
+      if (rawAuthority == null) {
+        return const VarianLinkResult(kind: VarianLinkKind.malformed);
+      }
     }
 
     if (uri.host != 'open') {

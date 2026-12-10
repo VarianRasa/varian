@@ -658,47 +658,123 @@ abstract final class StrictProjectFileParser {
 ///
 /// The probe envelope reuses the parser itself as the single authority
 /// so plan-time and on-disk validation can never diverge.
+///
+/// Encodability contract (wave final, A6/A20/B9): ANY non-encodable
+/// leaf (`Object()`, `DateTime`, `Set`, a cyclic map/list, a
+/// non-String map key, a non-finite double, an unpaired surrogate)
+/// is a named [ProjectFileRejectionKind.wrongType] — never a thrown
+/// `JsonUnsupportedObjectError`/`ArgumentError`/`FormatException`
+/// escaping `buildPlan`/`apply`. The explicit DAG walk below checks
+/// encodability + finiteness BEFORE any `jsonEncode` probe runs, and
+/// the probe itself is wrapped so no `Error` can cross this boundary.
 abstract final class StrictProjectFileValidation {
   static ProjectFileRejection? validateValue(ProjectFileValue value) {
-    // Items 11/12/17: non-finite doubles (Infinity/NaN) make
-    // `jsonEncode` throw JsonUnsupportedObjectError, and lone
-    // surrogates cannot survive canonical encoding. Refuse both BY
-    // NAME before the probe is built — catching only
-    // FormatException/ArgumentError let the UnsupportedError escape
-    // buildPlan/apply as an uncaught Error instead of the named
-    // invalidPlanInput rejection.
-    if (hasNonFiniteNumber(value.toJson())) {
+    // Items 11/12/17 + wave-final A6/A20/B9: refuse every value that
+    // has no canonical JSON encoding BY NAME before any probe encode.
+    // A bare `jsonEncode` probe throws JsonUnsupportedObjectError (an
+    // Error, not an Exception) on Object()/DateTime/Set leaves, and
+    // canonicalizeJsonValue throws ArgumentError on non-JSON leaves
+    // and FormatException on unpaired surrogates — all three must
+    // become this named rejection, never escape buildPlan/apply.
+    final Object? valueJson;
+    try {
+      valueJson = value.toJson();
+    } on Object {
+      return ProjectFileRejection(
+        ProjectFileRejectionKind.wrongType,
+        detail: 'value',
+      );
+    }
+    if (!_isEncodableJsonDag(valueJson)) {
       return ProjectFileRejection(
         ProjectFileRejectionKind.wrongType,
         detail: 'value.settings',
       );
     }
-    if (hasUnpairedSurrogate(value.name) ||
-        _containsUnpairedSurrogate(value.toJson())) {
+    if (hasUnpairedSurrogate(value.name)) {
       return ProjectFileRejection(
         ProjectFileRejectionKind.wrongType,
         detail: 'value.name',
       );
     }
     try {
-      canonicalizeJsonValue(value.toJson());
+      // Belt-and-braces: canonicalize re-checks keys/surrogates/depth.
+      canonicalizeJsonValue(valueJson);
     } on FormatException {
       return ProjectFileRejection(ProjectFileRejectionKind.wrongType);
     } on ArgumentError {
       return ProjectFileRejection(ProjectFileRejectionKind.wrongType);
     } on UnsupportedError {
       return ProjectFileRejection(ProjectFileRejectionKind.wrongType);
+    } on Object {
+      return ProjectFileRejection(ProjectFileRejectionKind.wrongType);
     }
-    final probe = jsonEncode({
-      'schemaVersion': 1,
-      'scope': 'project',
-      'subjectId': 'probe-1',
-      'revision': 1,
-      'updatedAt': '2026-12-10T00:00:00.000Z',
-      'value': value.toJson(),
-      'extensions': <String, dynamic>{},
-    });
+    final String probe;
+    try {
+      probe = jsonEncode({
+        'schemaVersion': 1,
+        'scope': 'project',
+        'subjectId': 'probe-1',
+        'revision': 1,
+        'updatedAt': '2026-12-10T00:00:00.000Z',
+        'value': valueJson,
+        'extensions': <String, dynamic>{},
+      });
+    } on Object {
+      // JsonUnsupportedObjectError (an Error) and friends: the probe
+      // must never be the throw site for hostile in-memory values.
+      return ProjectFileRejection(
+        ProjectFileRejectionKind.wrongType,
+        detail: 'value.settings',
+      );
+    }
     final parsed = StrictProjectFileParser.parseProject(probe);
     return parsed.isValid ? null : parsed.rejection;
+  }
+
+  /// Explicit JSON-encodability walk (wave-final A6/A20/B9): only
+  /// `null`/bool/int/finite-double/String/List/`Map<String, …>`
+  /// leaves are encodable. Cycles, shared sub-DAG revisits, nesting past
+  /// [canonicalMaxDepth], non-String keys, non-finite doubles, and
+  /// unpaired surrogates are all refused here — before `jsonEncode`
+  /// or the canonical encoder can throw on them.
+  static bool _isEncodableJsonDag(Object? value) {
+    final seen = <int>{};
+    bool walk(Object? node, int depth) {
+      if (node == null || node is bool || node is int) return true;
+      if (node is double) return node.isFinite;
+      if (node is String) return !hasUnpairedSurrogate(node);
+      if (depth > canonicalMaxDepth) return false;
+      if (node is Map) {
+        final id = identityHashCode(node);
+        if (!seen.add(id)) return false;
+        try {
+          for (final entry in node.entries) {
+            if (entry.key is! String) return false;
+            if (hasUnpairedSurrogate(entry.key as String)) return false;
+            if (!walk(entry.value, depth + 1)) return false;
+          }
+          return true;
+        } finally {
+          seen.remove(id);
+        }
+      }
+      if (node is List) {
+        final id = identityHashCode(node);
+        if (!seen.add(id)) return false;
+        try {
+          for (final item in node) {
+            if (!walk(item, depth + 1)) return false;
+          }
+          return true;
+        } finally {
+          seen.remove(id);
+        }
+      }
+      // Object(), DateTime, Set, and every other non-JSON leaf type.
+      return false;
+    }
+
+    return walk(value, 0);
   }
 }

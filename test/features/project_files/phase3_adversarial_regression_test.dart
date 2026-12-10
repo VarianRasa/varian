@@ -517,6 +517,36 @@ void main() {
       expect(r.kind, isNot(VarianLinkKind.openProject));
     });
 
+    // Wave-final I: `varian://@open?...` through Uri.parse — Dart
+    // erases the bare '@' (empty userInfo, host open, == honest), so
+    // no Uri-object surface can distinguish it. The differential is
+    // closed at the string surfaces (parseRaw +
+    // varianLinkDispatcherRawString reject it as malformed); the Uri
+    // surfaces defer to parseRaw on the canonical string, so parser,
+    // dispatcher and parseRaw agree on the erased object, and honest
+    // links still open everywhere. See varian_link_final_regression.
+    test('varian://@open via Uri.parse: string surface malformed', () {
+      expect(
+        VarianLinkParser.parseRaw('varian://@open?v=1&project=p1').kind,
+        VarianLinkKind.malformed,
+      );
+      expect(
+        varianLinkDispatcherRawString(
+          'varian://@open?v=1&project=p1',
+        ).result?.kind,
+        VarianLinkKind.malformed,
+      );
+    });
+
+    test('varian://@open Uri surfaces agree with parseRaw', () {
+      final uri = Uri.parse('varian://@open?v=1&project=p1');
+      final viaParse = VarianLinkParser.parse(uri);
+      final viaDispatcher = varianLinkDispatcher(uri).result;
+      final viaRaw = VarianLinkParser.parseRaw(uri.toString());
+      expect(viaParse.kind, viaRaw.kind);
+      expect(viaDispatcher?.kind, viaRaw.kind);
+    });
+
     test('hostile percent surface never opens project', () {
       for (final raw in [
         'varian://open?v=1&project=%zz',

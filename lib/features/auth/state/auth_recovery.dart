@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../deep_link/domain/varian_link_parser.dart';
 import 'auth_url_cleanup.dart';
 
 /// The callback categories that can be safely presented to the user.
@@ -646,7 +647,11 @@ class _AuthReturnPathValue {
 class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
   final SupabaseClient? Function() _clientProvider;
   final Future<void> Function()? _ensureReady;
-  StreamSubscription<Uri>? _linkSubscription;
+  // Raw-string link subscription (wave-final I): the platform
+  // string stream preserves the exact received bytes so the varian
+  // dispatcher can fail-close on '@' authority tricks that
+  // Uri.parse would erase. Values are routed by handleRaw.
+  StreamSubscription<String>? _linkSubscription;
   final Set<String> _handledCallbackKeys = <String>{};
   bool _started = false;
   bool _processing = false;
@@ -671,15 +676,43 @@ class AuthCallbackCoordinator extends StateNotifier<AuthCallbackSnapshot> {
     }
 
     final appLinks = AppLinks();
-    _linkSubscription = appLinks.uriLinkStream.listen((uri) {
-      unawaited(handle(uri));
+    // Wave-final I: consume links as STRINGS. `varian://@open?...`
+    // survived Uri normalization on the old uriLinkStream path
+    // (Dart erases the bare '@'); the raw-string dispatcher sees the
+    // exact received bytes and rejects it as malformed. Auth links
+    // (io.canvascreative://) are not varian links and fall through to
+    // handle(Uri) with behavior unchanged.
+    _linkSubscription = appLinks.stringLinkStream.listen((raw) {
+      unawaited(handleRaw(raw));
     });
     try {
-      final initialUri = await appLinks.getInitialLink();
-      if (initialUri != null) await handle(initialUri);
+      final initialRaw = await appLinks.getInitialLinkString();
+      if (initialRaw != null) await handleRaw(initialRaw);
     } catch (_) {
       // A platform without an initial URI remains usable for local work.
     }
+  }
+
+  /// Raw-string entry ahead of the auth path (wave-final I): a
+  /// `varian://` link is claimed — and strictly classified — by the
+  /// varian dispatcher on its exact bytes, never normalized into an
+  /// `openProject` by `Uri.parse`. Every other link is handed to the
+  /// untouched auth handler as the `Uri` it always was.
+  Future<void> handleRaw(String raw) async {
+    final decision = varianLinkDispatcherRawString(raw);
+    if (decision.isVarianLink) {
+      // Classified by the varian grammar. openProject navigation is
+      // owned by the router layer (task 12); here we only guarantee
+      // the hostile differential never reaches it as a Uri.
+      return;
+    }
+    final Uri uri;
+    try {
+      uri = Uri.parse(raw);
+    } on FormatException {
+      return;
+    }
+    await handle(uri);
   }
 
   Future<void> handle(Uri uri) async {

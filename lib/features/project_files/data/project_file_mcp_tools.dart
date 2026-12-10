@@ -115,9 +115,36 @@ Future<Map<String, dynamic>> handleProjectFileMcpTool(
       };
     case 'varian_project_apply':
       final name = arguments['name']?.toString() ?? '';
+      // Wave-final J (MCP expectedRevision pecahan): the boundary
+      // rejects every non-`int` revision — fractions (1.5/1.9),
+      // negatives, strings, bools — BY NAME before any plan is built
+      // or the service is called. Previously `num.toInt()` truncated
+      // 1.5→1 and the apply sailed through with a correct
+      // fingerprint. Same rule as the TOCTOU basis gate (int >= 0).
+      // Absent (null) stays absent: the confirmed gate below refuses
+      // a confirmed apply without a basis as a named conflict.
+      final rawRevision = arguments['expectedRevision'];
+      if (rawRevision != null && rawRevision is! int) {
+        return {
+          'ok': false,
+          'exitCode': invalidInputExitCode,
+          'status': ProjectFileApplyStatus.rejected.name,
+          'message':
+              'expectedRevision must be a non-negative integer '
+              '(fractions and other types are refused).',
+        };
+      }
+      if (rawRevision is int && rawRevision < 0) {
+        return {
+          'ok': false,
+          'exitCode': invalidInputExitCode,
+          'status': ProjectFileApplyStatus.rejected.name,
+          'message': 'expectedRevision must be >= 0.',
+        };
+      }
       // Item 32 parity: when the caller supplies a basis, it must match
       // the freshly built plan or the apply is a named conflict (3).
-      final expectedRevision = arguments['expectedRevision'];
+      final expectedRevision = rawRevision;
       final basisFingerprint = arguments['basisFingerprint']?.toString();
       final next = await _renamedValue(service, path, name);
       if (next == null) {

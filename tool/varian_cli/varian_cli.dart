@@ -28,6 +28,21 @@ Future<void> main(List<String> args) async {
   } on FormatException {
     stdout.writeln('error: malformed input');
     exit(1);
+  } on UnsupportedError {
+    stdout.writeln('error: unsupported value');
+    exit(1);
+  } on ArgumentError {
+    stdout.writeln('error: invalid argument');
+    exit(1);
+  } on TypeError {
+    stdout.writeln('error: invalid value type');
+    exit(1);
+  } on Object {
+    // Wave-final A6/A20/B9: JsonUnsupportedObjectError and any other
+    // Error escaping the service is a named exit-1 at the process
+    // boundary too — the frozen exit table holds end to end.
+    stdout.writeln('error: unsupported value');
+    exit(1);
   }
   stdout.writeln(result.output);
   exit(result.code);

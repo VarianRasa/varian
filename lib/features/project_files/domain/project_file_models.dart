@@ -47,8 +47,18 @@ enum ProjectFileRejectionKind {
 /// control characters (C0/C1/DEL), collapses whitespace runs, and caps
 /// the result at 64 characters so a hostile key/scope can never inject
 /// log or terminal control sequences through a rendered detail.
+///
+/// Wave-final C: EVERY unpaired surrogate code unit in the whole
+/// string is dropped — not only a high surrogate at cut position 63.
+/// A lone low surrogate at the cut, a lone surrogate mid-string, and
+/// a lone surrogate in a short (<=64) detail all previously survived
+/// verbatim. The scan walks UTF-16 code units once: valid pairs pass
+/// through untouched, every unpaired high/low unit is removed, then
+/// the existing control-strip / collapse / 64-cap applies, and the
+/// cut itself re-checks for a split pair at the boundary.
 String sanitizeRejectionDetail(String detail) {
-  final stripped = detail.replaceAll(RegExp(r'[\x00-\x1F\x7F-\x9F]'), ' ');
+  final wellFormed = _dropUnpairedSurrogates(detail);
+  final stripped = wellFormed.replaceAll(RegExp(r'[\x00-\x1F\x7F-\x9F]'), ' ');
   final collapsed = stripped.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (collapsed.length <= 64) return collapsed;
   // Item 6 detail: cut on a CODE-POINT boundary, never mid-pair. A
@@ -62,6 +72,37 @@ String sanitizeRejectionDetail(String detail) {
     end -= 1;
   }
   return collapsed.substring(0, end);
+}
+
+/// Removes every unpaired surrogate code unit from [value]
+/// (wave-final C): a high surrogate not followed by a low surrogate
+/// and a low surrogate not preceded by one are both dropped; valid
+/// pairs (astral characters) pass through byte-identical.
+String _dropUnpairedSurrogates(String value) {
+  final units = value.codeUnits;
+  final out = <int>[];
+  var removedAny = false;
+  for (var i = 0; i < units.length; i++) {
+    final unit = units[i];
+    if (unit >= 0xD800 && unit <= 0xDBFF) {
+      if (i + 1 < units.length &&
+          units[i + 1] >= 0xDC00 &&
+          units[i + 1] <= 0xDFFF) {
+        out
+          ..add(unit)
+          ..add(units[i + 1]);
+        i++;
+      } else {
+        removedAny = true;
+      }
+    } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+      removedAny = true;
+    } else {
+      out.add(unit);
+    }
+  }
+  if (!removedAny) return value;
+  return String.fromCharCodes(out);
 }
 
 /// One named rejection of a strict parse.

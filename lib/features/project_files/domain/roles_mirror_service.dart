@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../../governance/domain/team_administration.dart';
 import '../../settings/domain/settings_models.dart';
 import '../data/project_file_store.dart';
@@ -22,11 +24,51 @@ const int unverifiedProjectionExitCode = 1;
 /// ever produces.
 final RegExp _basisFingerprintPattern = RegExp(r'^[0-9a-f]{64}$');
 
+/// Drops every unpaired surrogate code unit and control character
+/// from a mirror-rendered detail (wave-final C): no string reaching
+/// a log/UI surface through the mirror ever carries a lone
+/// surrogate, whatever the underlying rejection key contained.
+String _sanitizeMirrorDetail(String detail) {
+  final units = detail.codeUnits;
+  final out = <int>[];
+  for (var i = 0; i < units.length; i++) {
+    final unit = units[i];
+    if (unit >= 0xD800 && unit <= 0xDBFF) {
+      if (i + 1 < units.length &&
+          units[i + 1] >= 0xDC00 &&
+          units[i + 1] <= 0xDFFF) {
+        out
+          ..add(unit)
+          ..add(units[i + 1]);
+        i++;
+      }
+      // Unpaired high surrogate: dropped.
+    } else if (unit < 0xDC00 || unit > 0xDFFF) {
+      // Not a surrogate at all (paired lows were consumed above).
+      if (unit >= 0x20 && unit != 0x7F) out.add(unit);
+    }
+    // Unpaired low surrogate: dropped with the high branch.
+  }
+  return String.fromCharCodes(out);
+}
+
+/// JSON-escapes a mirror detail fragment for interpolation into a
+/// rendered line (wave-final C, item 34 parity with the CLI): the
+/// result never contains a raw quote, backslash, control character
+/// or lone surrogate.
+String _escapeMirrorDetail(String detail) => jsonEncode(detail);
+
 enum RolesMirrorStatus { inSync, drifted, invalid, failure, unverified }
 
 class RolesMirrorComparison {
   final RolesMirrorStatus status;
   final int exitCode;
+
+  /// Human-rendered comparison detail. Always sanitized at
+  /// construction (wave-final C): every unpaired surrogate code unit
+  /// is dropped and controls are stripped, so no caller can render a
+  /// lone surrogate through this surface — detail construction sites
+  /// additionally JSON-escape rejection details (item 34 parity).
   final String detail;
 
   /// Canonical fingerprint of the parsed roles file at compare time —
@@ -36,13 +78,13 @@ class RolesMirrorComparison {
   /// Envelope revision at compare time (item 26 basis binding).
   final int basisRevision;
 
-  const RolesMirrorComparison({
+  RolesMirrorComparison({
     required this.status,
     required this.exitCode,
-    required this.detail,
+    required String detail,
     this.basisFingerprint = '',
     this.basisRevision = -1,
-  });
+  }) : detail = _sanitizeMirrorDetail(detail);
 }
 
 /// Read-only mirror service (task 9): strict-parse `roles.json`,
@@ -67,7 +109,7 @@ final class RolesMirrorService {
   Future<RolesMirrorComparison> compare(String path) async {
     if (!ProjectFileService.isValidTrackedPath(path) ||
         !path.endsWith('roles.json')) {
-      return const RolesMirrorComparison(
+      return RolesMirrorComparison(
         status: RolesMirrorStatus.failure,
         exitCode: 1,
         detail: 'Path is not a tracked roles file.',
@@ -83,12 +125,17 @@ final class RolesMirrorService {
     }
     final parsed = StrictProjectFileParser.parseRoles(source);
     if (!parsed.isValid) {
+      // Wave-final C: the detail is JSON-escaped here exactly as the
+      // CLI renders it (item 34) — never interpolated raw. Quote,
+      // backslash, control and lone-surrogate bytes in a hostile key
+      // (e.g. '\uD800key') become \uXXXX escapes, so the rendered
+      // line carries no lone surrogate and no injection surface.
       return RolesMirrorComparison(
         status: RolesMirrorStatus.invalid,
         exitCode: 2,
         detail:
             'Rejected: ${parsed.rejection?.kind.name} '
-            '(${parsed.rejection?.detail ?? ''}).',
+            '(${jsonEncode(parsed.rejection?.detail ?? '')}).',
       );
     }
     final envelope = parsed.envelope!;
@@ -98,7 +145,7 @@ final class RolesMirrorService {
     // failure — NEVER inSync/0. The mirror cannot claim agreement
     // with a server it has never actually read.
     if (!fetched.attestation.isVerified) {
-      return const RolesMirrorComparison(
+      return RolesMirrorComparison(
         status: RolesMirrorStatus.unverified,
         exitCode: unverifiedProjectionExitCode,
         detail:
@@ -177,14 +224,14 @@ final class RolesMirrorService {
   }) async {
     if (!ProjectFileService.isValidTrackedPath(path) ||
         !path.endsWith('roles.json')) {
-      return const ProjectPolicyApplyOutcome(
+      return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason: 'notAuthorized:path is not a tracked roles file',
       );
     }
     final source = await _store.read(path);
     if (source == null) {
-      return const ProjectPolicyApplyOutcome(
+      return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason: 'notAuthorized:roles file missing',
       );
@@ -211,7 +258,7 @@ final class RolesMirrorService {
             basisRevision < 0 ||
             basisFingerprint == null ||
             !_basisFingerprintPattern.hasMatch(basisFingerprint))) {
-      return const ProjectPolicyApplyOutcome(
+      return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason:
             'notAuthorized:missing/invalid reviewed basis — a confirmed '
@@ -228,21 +275,26 @@ final class RolesMirrorService {
     if (comparison.status == RolesMirrorStatus.unverified ||
         comparison.status == RolesMirrorStatus.failure ||
         comparison.status == RolesMirrorStatus.invalid) {
+      // Wave-final C: comparison.detail is already sanitized at
+      // construction; escape again at this render point so the
+      // policy reason never carries raw interpolated detail bytes.
       return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
-        reason: 'notAuthorized:${comparison.detail}',
+        reason: 'notAuthorized:${_escapeMirrorDetail(comparison.detail)}',
       );
     }
     if (!confirmed) {
       // Dry-run surface (CLI/MCP parity): surface the compare() diff
       // detail AND the reviewed basis the caller must hand back when
       // confirming, so what is confirmed is exactly what was shown.
+      // The detail is JSON-escaped (wave-final C); the basis literals
+      // stay plain so callers can parse the reviewed basis verbatim.
       return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason:
             'notAuthorized:confirmation required — policy apply needs '
             'confirmed:true (CLI --apply / MCP confirmed). '
-            'Pending diff: ${comparison.detail} '
+            'Pending diff: ${_escapeMirrorDetail(comparison.detail)} '
             'basisRevision=${comparison.basisRevision} '
             'basisFingerprint=${comparison.basisFingerprint}',
       );
@@ -253,14 +305,14 @@ final class RolesMirrorService {
     // no RPC call (item 26 TOCTOU gate).
     final currentSource = await _store.read(path);
     if (currentSource == null) {
-      return const ProjectPolicyApplyOutcome(
+      return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason: 'notAuthorized:roles file missing',
       );
     }
     final currentParsed = StrictProjectFileParser.parseRoles(currentSource);
     if (!currentParsed.isValid) {
-      const ProjectPolicyApplyOutcome(
+      ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason: 'notAuthorized:roles file became invalid',
       );
@@ -280,13 +332,13 @@ final class RolesMirrorService {
     final expectedFingerprint = basisFingerprint!;
     if (currentEnvelope.revision != expectedRevision ||
         currentFingerprint != expectedFingerprint) {
-      return const ProjectPolicyApplyOutcome(
+      return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason: 'notAuthorized:stale basis — roles file changed since compare',
       );
     }
     if (currentEnvelope.subjectId != envelope.subjectId) {
-      return const ProjectPolicyApplyOutcome(
+      return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason: 'notAuthorized:subject changed since compare',
       );
@@ -305,7 +357,7 @@ final class RolesMirrorService {
     };
     final desired = currentEnvelope.value.grantsByRole;
     if (!desired.keys.toSet().containsAll(builtinRoles)) {
-      return const ProjectPolicyApplyOutcome(
+      return ProjectPolicyApplyOutcome(
         status: ProjectPolicyApplyStatus.notAuthorized,
         reason: 'notAuthorized:partial role map — all built-in roles required',
       );

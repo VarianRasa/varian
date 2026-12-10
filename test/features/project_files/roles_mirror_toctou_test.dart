@@ -38,7 +38,7 @@ class CountingPolicyClient implements ProjectPolicyClient {
     Map<WorkspaceRole, Set<String>> grants,
   ) async {
     applyCalls++;
-    return const ProjectPolicyApplyOutcome(
+    return ProjectPolicyApplyOutcome(
       status: ProjectPolicyApplyStatus.applied,
       reason: 'applied',
     );

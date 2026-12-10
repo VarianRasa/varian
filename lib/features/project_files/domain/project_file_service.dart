@@ -101,6 +101,17 @@ final class ProjectFileService {
   final DateTime Function() _now;
   int _journalCounter;
 
+  /// Store-local journal HMAC secret (wave-final E4, option (a)), or
+  /// null when the store carries no secret. When set, `undo`
+  /// verifies the record's `journalMac` under it and refuses any
+  /// record without a valid tag — a self-consistent attacker record
+  /// (canonical beforeJson + matching fingerprintBefore + stolen
+  /// fingerprintAfter + newest journalId) can no longer authenticate
+  /// itself from its own contents. The secret must live OUTSIDE the
+  /// repo-cloned content (app-data dir, not git-tracked); it is never
+  /// written into `.varian/` journal files.
+  final String? journalSecret;
+
   /// Tail of the async mutex serializing mutating sections (item 21).
   Future<void> _lockTail = Future<void>.value();
 
@@ -111,6 +122,7 @@ final class ProjectFileService {
     required this._store,
     DateTime Function()? now,
     int journalCounterStart = 0,
+    this.journalSecret,
   }) : _now = now ?? DateTime.now,
        _journalCounter = journalCounterStart;
 
@@ -326,6 +338,14 @@ final class ProjectFileService {
 
   /// Item 18 integrity check. Returns a static refusal message, or
   /// null when the binding faithfully carries the reviewed plan.
+  ///
+  /// Wave-final A6/A20/B9: the after-value payload gate runs FIRST —
+  /// before any `canonicalFingerprint`/`canonicalJsonEncode` touches
+  /// forged bytes — and every remaining canonical step is wrapped so
+  /// a forged binding carrying `Object()`/lone-surrogate leaves is a
+  /// named `invalidPlanInput` rejection, never a thrown
+  /// `ArgumentError`/`FormatException`/`JsonUnsupportedObjectError`
+  /// escaping `apply`.
   String? _verifyPlanIntegrity(
     MutationPlan<ProjectFilePlanBinding> plan,
     ProjectFilePlanBinding binding,
@@ -334,61 +354,79 @@ final class ProjectFileService {
     if (expectedRevision < 0) {
       return 'Plan basis guard is not a settings revision.';
     }
-    if (binding.before.revision != expectedRevision ||
-        binding.basisFingerprint !=
-            canonicalFingerprint(_envelopeJson(binding.before))) {
-      return 'Plan binding basis does not match its guard.';
-    }
-    if (binding.after.revision != expectedRevision + 1) {
-      return 'Plan after-revision must be expected revision + 1.';
-    }
-    if (binding.after.subjectId != binding.before.subjectId ||
-        binding.after.scope != binding.before.scope ||
-        binding.after.schemaVersion != binding.before.schemaVersion) {
-      return 'Plan after-envelope changed identity fields.';
-    }
-    if (plan.subjectIds.length != 1 ||
-        plan.subjectIds.single != binding.before.subjectId) {
-      return 'Plan subject does not match its binding.';
-    }
-    final reDerived = MutationDiff.derive(
-      binding.before.value.toJson(),
-      binding.after.value.toJson(),
-    );
-    if (!_entriesEqual(reDerived, plan.entries)) {
-      return 'Plan entries do not match the re-derived diff.';
-    }
-    // Item 18 (extensions/updatedAt binding): the reviewed plan is
-    // built by copyWith(revision+1, updatedAt: plan.createdAt, value)
-    // over the before-envelope — extensions are carried over
-    // untouched. A forged binding that changes ONLY extensions or
-    // ONLY updatedAt changed nothing the diff check above can see,
-    // yet apply would write it. Re-derive the exact expected
-    // after-envelope from before + reviewed value + plan.createdAt
-    // and require deep equality of the WHOLE envelope JSON; the
-    // explicit updatedAt-vs-createdAt check names the failure.
-    if (binding.after.updatedAt != plan.createdAt) {
-      return 'Plan after-envelope updatedAt does not match the review time.';
-    }
-    final expectedAfterJson = _envelopeJson(
-      binding.before.copyWith(
-        revision: expectedRevision + 1,
-        updatedAt: plan.createdAt,
-        value: binding.after.value,
-      ),
-    );
-    final actualAfterJson = _envelopeJson(binding.after);
-    if (canonicalJsonEncode(expectedAfterJson) !=
-        canonicalJsonEncode(actualAfterJson)) {
-      return 'Plan after-envelope does not match the reviewed derivation.';
-    }
-    // The after-value itself must pass buildPlan's payload gate
-    // (item 17) — a hand-forged binding cannot smuggle secret-motif or
-    // unregistered settings past apply.
+    // Wave-final A6/A20/B9 (ordering): validate the after-value
+    // BEFORE any fingerprint/encode of the binding. Previously the
+    // fingerprint (line below) and the derivation compares ran on
+    // forged bytes first, so a lone-surrogate/Object() after-value
+    // threw out of canonicalJsonEncode instead of being rejected.
+    // validateProjectValue is itself total (see
+    // StrictProjectFileValidation) — it returns a named rejection
+    // for every non-encodable leaf instead of throwing.
     if (validateProjectValue(binding.after.value) != null) {
       return 'Plan after-value fails strict validation.';
     }
-    return null;
+    try {
+      if (binding.before.revision != expectedRevision ||
+          binding.basisFingerprint !=
+              canonicalFingerprint(_envelopeJson(binding.before))) {
+        return 'Plan binding basis does not match its guard.';
+      }
+      if (binding.after.revision != expectedRevision + 1) {
+        return 'Plan after-revision must be expected revision + 1.';
+      }
+      if (binding.after.subjectId != binding.before.subjectId ||
+          binding.after.scope != binding.before.scope ||
+          binding.after.schemaVersion != binding.before.schemaVersion) {
+        return 'Plan after-envelope changed identity fields.';
+      }
+      if (plan.subjectIds.length != 1 ||
+          plan.subjectIds.single != binding.before.subjectId) {
+        return 'Plan subject does not match its binding.';
+      }
+      final reDerived = MutationDiff.derive(
+        binding.before.value.toJson(),
+        binding.after.value.toJson(),
+      );
+      if (!_entriesEqual(reDerived, plan.entries)) {
+        return 'Plan entries do not match the re-derived diff.';
+      }
+      // Item 18 (extensions/updatedAt binding): the reviewed plan is
+      // built by copyWith(revision+1, updatedAt: plan.createdAt, value)
+      // over the before-envelope — extensions are carried over
+      // untouched. A forged binding that changes ONLY extensions or
+      // ONLY updatedAt changed nothing the diff check above can see,
+      // yet apply would write it. Re-derive the exact expected
+      // after-envelope from before + reviewed value + plan.createdAt
+      // and require deep equality of the WHOLE envelope JSON; the
+      // explicit updatedAt-vs-createdAt check names the failure.
+      if (binding.after.updatedAt != plan.createdAt) {
+        return 'Plan after-envelope updatedAt does not match the review time.';
+      }
+      final expectedAfterJson = _envelopeJson(
+        binding.before.copyWith(
+          revision: expectedRevision + 1,
+          updatedAt: plan.createdAt,
+          value: binding.after.value,
+        ),
+      );
+      final actualAfterJson = _envelopeJson(binding.after);
+      if (canonicalJsonEncode(expectedAfterJson) !=
+          canonicalJsonEncode(actualAfterJson)) {
+        return 'Plan after-envelope does not match the reviewed derivation.';
+      }
+      return null;
+    } on FormatException {
+      return 'Plan binding fails canonical validation.';
+    } on ArgumentError {
+      return 'Plan binding fails canonical validation.';
+    } on UnsupportedError {
+      return 'Plan binding fails canonical validation.';
+    } on Object {
+      // JsonUnsupportedObjectError and any other Error from the
+      // canonical path: a forged binding is a named rejection,
+      // never an uncaught throw out of apply (wave-final A6/B9).
+      return 'Plan binding fails canonical validation.';
+    }
   }
 
   static bool _entriesEqual(
@@ -414,6 +452,12 @@ final class ProjectFileService {
   /// before-image to match `beforeJson` verbatim, and requires the
   /// stored `fingerprintBefore` to be present and match it (empty is
   /// refused — item 19 fail-closed).
+  ///
+  /// Wave-final E4: self-consistency is NOT authentication. When the
+  /// service/store carries a `journalSecret`, undo additionally
+  /// requires the record's HMAC `journalMac` to verify under it —
+  /// records without valid authentication are refused fail-closed
+  /// (see the gate in `_undo` and `computeJournalMac`).
   Future<ProjectFileUndoOutcome> undo(String path) =>
       _serialized(() => _undo(path));
 
@@ -485,6 +529,29 @@ final class ProjectFileService {
         status: ProjectFileUndoStatus.failure,
         exitCode: generalFailureExitCode,
         message: 'Undo journal fingerprint does not match its content.',
+      );
+    }
+    // Wave-final E4 (option (a) — journal authentication): the checks
+    // above prove only SELF-consistency, which an attacker who can
+    // write the journal directory can always fabricate (canonical
+    // beforeJson of their choosing + matching fingerprintBefore +
+    // stolen fingerprintAfter + newest journalId). Authentication
+    // therefore comes from keys held OUTSIDE the journal content:
+    // when this service carries a `journalSecret`, the record's
+    // HMAC tag MUST verify under it — a missing/empty/malformed tag
+    // or a tag computed under a different secret is refused here,
+    // before the target file is even read. Secret-bearing stores
+    // additionally filter unverifiable records in `latestUndo`.
+    // Residual threat model (stated honestly): an attacker who can
+    // ALSO write the target file, or who can read/replace the secret
+    // location, is outside this model — with target-file write they
+    // need no journal at all.
+    final secret = journalSecret;
+    if (secret != null && !verifyJournalMac(record, secret)) {
+      return const ProjectFileUndoOutcome(
+        status: ProjectFileUndoStatus.failure,
+        exitCode: generalFailureExitCode,
+        message: 'Undo journal entry is not trusted.',
       );
     }
     final current = await _readParsed(path, raw: true);

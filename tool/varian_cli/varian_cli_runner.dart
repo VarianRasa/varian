@@ -41,14 +41,30 @@ final class VarianCliRunner {
   final ProjectFileService _service;
   final ProjectFileStore _store;
 
-  VarianCliRunner({required ProjectFileStore store, DateTime Function()? now})
-    : _store = store,
-      _service = ProjectFileService(store: store, now: now);
+  VarianCliRunner({
+    required ProjectFileStore store,
+    DateTime Function()? now,
+    String? journalSecret,
+  }) : _store = store,
+       _service = ProjectFileService(
+         store: store,
+         now: now,
+         journalSecret: journalSecret,
+       );
 
   /// Runs [args] (without program name) and returns the exit code +
   /// printable output. Never throws for expected failures (item 36):
   /// store failures, filesystem errors and malformed-input exceptions
   /// are mapped to the frozen exit table with a sanitized message.
+  ///
+  /// Wave-final A6/A20/B9: `JsonUnsupportedObjectError`,
+  /// `UnsupportedError`, `ArgumentError` and `TypeError` raised by
+  /// the service on hostile in-memory values are Errors, not
+  /// Exceptions — they previously escaped this runner (and the
+  /// process `main`) entirely, breaking the frozen exit-1 contract.
+  /// They are now named exit-1 results with a static message; the
+  /// service itself rejects those values by name first, so this is
+  /// the defense-in-depth boundary, never the primary gate.
   Future<VarianCliExit> run(List<String> args) async {
     try {
       return await _run(args);
@@ -66,6 +82,28 @@ final class VarianCliRunner {
       return const VarianCliExit(
         generalFailureExitCode,
         'error: malformed input',
+      );
+    } on UnsupportedError {
+      return const VarianCliExit(
+        generalFailureExitCode,
+        'error: unsupported value',
+      );
+    } on ArgumentError {
+      return const VarianCliExit(
+        generalFailureExitCode,
+        'error: invalid argument',
+      );
+    } on TypeError {
+      return const VarianCliExit(
+        generalFailureExitCode,
+        'error: invalid value type',
+      );
+    } on Object {
+      // Any remaining Error (JsonUnsupportedObjectError included) is
+      // a named exit-1, never a stack escaping the CLI contract.
+      return const VarianCliExit(
+        generalFailureExitCode,
+        'error: unsupported value',
       );
     }
   }

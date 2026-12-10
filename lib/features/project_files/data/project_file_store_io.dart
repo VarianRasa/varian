@@ -34,11 +34,19 @@ final class IoProjectFileStore implements ProjectFileStore {
 
   final String rootDirectory;
 
+  /// Store-local journal HMAC secret (wave-final E4, option (a)), or
+  /// null for the legacy unauthenticated behavior. Production
+  /// callers pass a secret persisted OUTSIDE the repo-cloned content
+  /// (e.g. an app-data directory that is not git-tracked); tests pass
+  /// an explicit fixture secret. `writeUndo` stamps the tag and
+  /// `latestUndo` never surfaces an unverifiable record.
+  final String? journalSecret;
+
   /// Serializes store-level file mutations so fingerprints re-verified
   /// by the service cannot race another store write on this instance.
   Future<void> _writeTail = Future<void>.value();
 
-  IoProjectFileStore(this.rootDirectory);
+  IoProjectFileStore(this.rootDirectory, {this.journalSecret});
 
   /// Canonical (realpath) root; falls back to the lexical absolute form
   /// when the root does not exist yet (write paths create it).
@@ -306,10 +314,26 @@ final class IoProjectFileStore implements ProjectFileStore {
         path: record.path,
       );
     }
+    // Wave-final E4: a secret-bearing store stamps the HMAC tag over
+    // the canonical record itself — a caller-supplied tag computed
+    // under a different secret is always overwritten here.
+    final secret = journalSecret;
+    final stamped = secret == null
+        ? record
+        : ProjectFileUndoRecord(
+            journalId: record.journalId,
+            path: record.path,
+            beforeJson: record.beforeJson,
+            revisionBefore: record.revisionBefore,
+            revisionAfter: record.revisionAfter,
+            fingerprintAfter: record.fingerprintAfter,
+            fingerprintBefore: record.fingerprintBefore,
+            journalMac: computeJournalMac(record, secret),
+          );
     return _serializedWrite(() async {
-      final filePath = await _resolveJournal(record.journalId);
+      final filePath = await _resolveJournal(stamped.journalId);
       final file = File(filePath);
-      await _atomicWrite(file, encodeUndoRecord(record));
+      await _atomicWrite(file, encodeUndoRecord(stamped));
     });
   }
 
@@ -338,7 +362,11 @@ final class IoProjectFileStore implements ProjectFileStore {
         if (source == null) continue;
         final decoded = decodeUndoRecord(source);
         if (decoded.path != path) continue;
-        // Item 30: filename id wins over any body claim.
+        // Wave-final E4: a secret-bearing store never surfaces a
+        // record whose tag does not verify under its secret — the
+        // filename id is substituted BEFORE verification so a body
+        // id swap cannot borrow a genuine record's tag.
+        final secret = journalSecret;
         final normalized = ProjectFileUndoRecord(
           journalId: idFromName,
           path: decoded.path,
@@ -347,7 +375,11 @@ final class IoProjectFileStore implements ProjectFileStore {
           revisionAfter: decoded.revisionAfter,
           fingerprintAfter: decoded.fingerprintAfter,
           fingerprintBefore: decoded.fingerprintBefore,
+          journalMac: decoded.journalMac,
         );
+        if (secret != null && !verifyJournalMac(normalized, secret)) {
+          continue;
+        }
         if (latest == null || idFromName.compareTo(latestName!) > 0) {
           latest = normalized;
           latestName = idFromName;

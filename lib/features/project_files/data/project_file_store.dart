@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import '../domain/canonical_json.dart';
 import '../domain/strict_project_file_parser.dart';
 
@@ -66,6 +70,13 @@ class ProjectFileUndoRecord {
   /// records always carry it and undo refuses a mismatch.
   final String fingerprintBefore;
 
+  /// HMAC-SHA256 authentication tag over the canonical record
+  /// (wave-final E4, option (a)): see [computeJournalMac]. Empty for
+  /// legacy/unauthenticated records; undo refuses an empty or
+  /// mismatched tag — a self-consistent attacker record can no
+  /// longer authenticate itself from its own contents.
+  final String journalMac;
+
   const ProjectFileUndoRecord({
     required this.journalId,
     required this.path,
@@ -74,6 +85,7 @@ class ProjectFileUndoRecord {
     required this.revisionAfter,
     required this.fingerprintAfter,
     this.fingerprintBefore = '',
+    this.journalMac = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -84,6 +96,7 @@ class ProjectFileUndoRecord {
     'revisionAfter': revisionAfter,
     'fingerprintAfter': fingerprintAfter,
     'fingerprintBefore': fingerprintBefore,
+    'journalMac': journalMac,
   };
 
   /// Defensive decode (item 10): every field is type-checked; a record
@@ -104,6 +117,7 @@ class ProjectFileUndoRecord {
     final revisionAfter = json['revisionAfter'];
     final fingerprintAfter = json['fingerprintAfter'];
     final fingerprintBefore = json['fingerprintBefore'];
+    final journalMac = json['journalMac'];
     // Item 10: revisions must be finite, integral, non-negative
     // integers (same rule as the envelope `_checkEnvelope` int>=0).
     // `1e999` decodes to Infinity as a double and `.toInt()` on it
@@ -111,11 +125,22 @@ class ProjectFileUndoRecord {
     // Exception the callers catch — and 1.9 would silently truncate
     // while -5 was accepted. All three are named malformedJournal.
     bool validRevision(Object? v) => v is int && v >= 0;
+    // Wave-final E4: when present, journalMac must be exactly a
+    // lowercase SHA-256 hex tag; anything else is malformed at this
+    // boundary (undo additionally refuses a missing/empty tag
+    // fail-closed — the decode stays total for legacy readers).
+    final bool validMac =
+        journalMac == null ||
+        journalMac == '' ||
+        (journalMac is String &&
+            RegExp(r'^[0-9a-f]{64}$').hasMatch(journalMac));
     if (journalId is! String ||
         path is! String ||
         beforeJson is! String ||
         fingerprintAfter is! String ||
         (fingerprintBefore != null && fingerprintBefore is! String) ||
+        (journalMac != null && journalMac is! String) ||
+        !validMac ||
         !validRevision(revisionBefore) ||
         !validRevision(revisionAfter)) {
       throw ProjectFileStoreFailure(
@@ -131,6 +156,7 @@ class ProjectFileUndoRecord {
       revisionAfter: revisionAfter as int,
       fingerprintAfter: fingerprintAfter,
       fingerprintBefore: (fingerprintBefore as String?) ?? '',
+      journalMac: (journalMac as String?) ?? '',
     );
   }
 }
@@ -163,6 +189,40 @@ abstract interface class ProjectFileStore {
   Future<void> deleteUndo(String journalId);
 }
 
+/// Computes the journal authentication tag (wave-final E4, option
+/// (a)): HMAC-SHA256 over the canonical encoding of every record
+/// field EXCEPT `journalMac` itself, keyed by the store-local
+/// [secret] that never lives inside `.varian/` journal files.
+///
+/// **Threat model (honest residual):** an attacker who can write the
+/// journal directory but NOT the target file and NOT the store's
+/// secret location can no longer plant a self-consistent record —
+/// undo refuses any record whose tag is missing, malformed, or
+/// computed under a different secret. An attacker who can also
+/// write the target file (or read/replace the secret file) is
+/// outside this model: with file write they need no journal at all.
+String computeJournalMac(ProjectFileUndoRecord record, String secret) {
+  final payload = <String, dynamic>{
+    'journalId': record.journalId,
+    'path': record.path,
+    'beforeJson': record.beforeJson,
+    'revisionBefore': record.revisionBefore,
+    'revisionAfter': record.revisionAfter,
+    'fingerprintAfter': record.fingerprintAfter,
+    'fingerprintBefore': record.fingerprintBefore,
+  };
+  final mac = Hmac(sha256, utf8.encode(secret));
+  return mac.convert(utf8.encode(canonicalJsonEncode(payload))).toString();
+}
+
+/// Constant-shape verification of [record]'s tag under [secret]:
+/// false for empty/malformed tags and for any payload mismatch.
+bool verifyJournalMac(ProjectFileUndoRecord record, String secret) {
+  final tag = record.journalMac;
+  if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(tag)) return false;
+  return computeJournalMac(record, secret) == tag;
+}
+
 /// In-memory store for tests and the in-app MCP surface: same contract,
 /// no filesystem. Memory is per-instance; nothing survives the process.
 ///
@@ -171,11 +231,22 @@ abstract interface class ProjectFileStore {
 /// exercise the real gates without a filesystem: paths must be
 /// tracked `.varian/<kind>.json`, and journal ids must match the
 /// generated format.
+///
+/// Journal authentication (wave-final E4): when [journalSecret] is
+/// supplied, `writeUndo` stamps the HMAC tag and `latestUndo` only
+/// returns records whose tag verifies under it — a record planted
+/// without the secret is invisible to undo. Without a secret the
+/// store behaves as before (service-level undo refuses untagged
+/// records fail-closed unless the service carries the secret).
 final class MemoryProjectFileStore implements ProjectFileStore {
   final Map<String, String> _files;
   final Map<String, ProjectFileUndoRecord> _undo = {};
 
-  MemoryProjectFileStore([Map<String, String>? initial])
+  /// Store-local journal HMAC secret, or null for the legacy
+  /// unauthenticated behavior (see class doc).
+  final String? journalSecret;
+
+  MemoryProjectFileStore([Map<String, String>? initial, this.journalSecret])
     : _files = Map.of(initial ?? const {});
 
   /// Inspection seam for tests: current contents of [path].
@@ -231,7 +302,22 @@ final class MemoryProjectFileStore implements ProjectFileStore {
       );
     }
     _requireTracked(record.path);
-    _undo[journalId] = record;
+    // Wave-final E4: a secret-bearing store stamps the tag itself, so
+    // callers can never store an unauthenticated record through it (a
+    // caller-supplied tag under a different secret is overwritten).
+    final secret = journalSecret;
+    _undo[journalId] = secret == null
+        ? record
+        : ProjectFileUndoRecord(
+            journalId: record.journalId,
+            path: record.path,
+            beforeJson: record.beforeJson,
+            revisionBefore: record.revisionBefore,
+            revisionAfter: record.revisionAfter,
+            fingerprintAfter: record.fingerprintAfter,
+            fingerprintBefore: record.fingerprintBefore,
+            journalMac: computeJournalMac(record, secret),
+          );
   }
 
   @override
@@ -240,6 +326,10 @@ final class MemoryProjectFileStore implements ProjectFileStore {
     for (final record in _undo.values) {
       if (record.path != path) continue;
       if (!isValidJournalId(record.journalId)) continue;
+      // Wave-final E4: a secret-bearing store never surfaces a record
+      // whose tag does not verify under its secret.
+      final secret = journalSecret;
+      if (secret != null && !verifyJournalMac(record, secret)) continue;
       if (latest == null || record.journalId.compareTo(latest.journalId) > 0) {
         latest = record;
       }
