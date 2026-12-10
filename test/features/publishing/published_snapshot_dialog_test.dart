@@ -134,8 +134,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
     await tester.pumpAndSettle();
 
-    final error = find.textContaining('Publish failed:');
+    // Safe error text (Fase 5 wave-2 additional finding): the dialog
+    // shows the static generic line, never the raw exception text.
+    final error = find.textContaining('Publishing failed unexpectedly');
     expect(error, findsOneWidget);
+    expect(find.textContaining('remote unavailable'), findsNothing);
     expect(tester.getSemantics(error).flagsCollection.isLiveRegion, isTrue);
   });
 }

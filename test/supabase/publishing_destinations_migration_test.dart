@@ -143,17 +143,17 @@ void main() {
     expect(migration, contains("if v_destination_id = 'production' then"));
     final gate = migration.indexOf("if v_destination_id = 'production' then");
     final revoke = migration.indexOf("if p_access = 'private' then", gate);
-    final isShared = migration.indexOf("set is_shared = p_access <> 'private'", gate);
+    final isShared = migration.indexOf(
+      "set is_shared = p_access <> 'private'",
+      gate,
+    );
     expect(gate, greaterThanOrEqualTo(0));
     expect(revoke, greaterThan(gate));
     expect(isShared, greaterThan(revoke));
     expect(migration, contains("set is_shared ="));
     // The outer production gate must close before the RPC returns the
     // destination result — non-production skips every side effect.
-    expect(
-      migration,
-      contains("'destination_id', v_destination_id"),
-    );
+    expect(migration, contains("'destination_id', v_destination_id"));
   });
 
   test('function privileges target the exact new signature only', () {
