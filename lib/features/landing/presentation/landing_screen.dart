@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,7 +26,11 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_servic
 /// Persuasion surface for the public landing host (`plus.*`) and its
 /// `/plus` path alias on the apex host.
 ///
-/// It introduces Varian, then lets visitors try the actual canvas before
+/// The landing is staged as a kinetic blueprint theatre: a perspective
+/// field carries the colossal outlined VARIAN wordmark, the real live
+/// canvas slab tilts in 3D and unfolds flat on scroll, and the same
+/// spatial grammar carries the feature stories, the live theme dock,
+/// and the manifest footer. Visitors try the actual canvas before
 /// opening the full workspace at the apex root.
 class LandingScreen extends ConsumerStatefulWidget {
   const LandingScreen({super.key});
@@ -33,16 +39,50 @@ class LandingScreen extends ConsumerStatefulWidget {
   ConsumerState<LandingScreen> createState() => _LandingScreenState();
 }
 
-class _LandingScreenState extends ConsumerState<LandingScreen> {
+class _LandingScreenState extends ConsumerState<LandingScreen>
+    with TickerProviderStateMixin {
   final _scrollController = ScrollController();
+  final _topBarKey = GlobalKey();
   final _canvasDemoKey = GlobalKey();
   final _featureSectionKey = GlobalKey();
   bool _configureOpen = true;
 
+  // Pointer-driven tilt for the hero slab (hover-tracking perspective).
+  double _pointerTiltX = 0;
+  double _pointerTiltY = 0;
+
+  // Entrance choreography: exponential ease-out from a visible default,
+  // each beat staggered so the stage assembles instead of fading in flat.
+  late final AnimationController _entrance = AnimationController(
+    vsync: this,
+    duration: AppMotion.settle,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _entrance.forward();
+    });
+  }
+
   @override
   void dispose() {
+    _entrance.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  bool get _reducedMotion => MediaQuery.disableAnimationsOf(context);
+
+  double _scrollProgress() {
+    if (!_scrollController.hasClients) return 0;
+    // Before the first layout the position has no extents yet; reading
+    // maxScrollExtent there throws, so rest at the top until ready.
+    if (!_scrollController.position.hasContentDimensions) return 0;
+    final maxExtent = _scrollController.position.maxScrollExtent;
+    if (maxExtent <= 0) return 0;
+    return (_scrollController.offset / maxExtent).clamp(0.0, 1.0).toDouble();
   }
 
   @override
@@ -52,20 +92,85 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 960;
 
+    final topBar = _buildTopBar(context, compact: compact, signedIn: signedIn);
+    // The pinned bar occupies flow space so the first viewport starts
+    // below it, while the overlay copy stays fixed during scrolling. The
+    // compact bar wraps to two rows, so reserve its measured height and
+    // let the spacer attach to it rather than hard-coding a guess.
+    final topBarHeight = compact ? 124.0 : 68.0;
+
     return Scaffold(
       key: const ValueKey('landing-surface'),
       backgroundColor: context.appTokens.canvas,
-      body: SingleChildScrollView(
-        controller: _scrollController,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildTopBar(context, compact: compact, signedIn: signedIn),
-            _buildHero(context, compact: compact),
-            _buildFeatureStories(context, compact: compact),
-            _buildFooter(context),
-          ],
-        ),
+      body: Stack(
+        children: [
+          // Blueprint field: the world's own material as the ground.
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _BlueprintFieldPainter(context.appTokens),
+              ),
+            ),
+          ),
+          SingleChildScrollView(
+            controller: _scrollController,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(key: _topBarKey, height: topBarHeight),
+                _buildHero(context, compact: compact),
+                _buildFeatureTheatre(context, compact: compact),
+                _buildManifestFooter(context),
+              ],
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: context.appTokens.canvas.withValues(alpha: 0.88),
+                border: Border(
+                  bottom: BorderSide(color: context.appTokens.panelBorder),
+                ),
+              ),
+              child: topBar,
+            ),
+          ),
+          // Fold cue: visible on arrival, fades once the visitor starts
+          // scrolling. It lives in the viewport stack (not the scroll
+          // column) so it truly sits at the fold and can receive taps.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: AppSpacing.xl,
+            child: _buildScrollCue(context),
+          ),
+          // Scroll progress hairline on the leading edge.
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: 2,
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _scrollController,
+                builder: (context, _) {
+                  final tokens = context.appTokens;
+                  return Align(
+                    alignment: Alignment.topCenter,
+                    child: Container(
+                      width: 2,
+                      height: 120 * _scrollProgress() + 24,
+                      color: tokens.selection.withValues(alpha: 0.9),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -73,13 +178,111 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
   void _scrollTo(BuildContext context, GlobalKey targetKey) {
     final target = targetKey.currentContext;
     if (target == null) return;
+    // Land the target just below the pinned top bar instead of beneath
+    // its overlay. Fall back to a small leading margin before layout.
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final barBottom =
+        _topBarKey.currentContext?.findRenderObject() as RenderBox?;
+    final topInset =
+        barBottom != null && barBottom.hasSize && viewportHeight > 0
+        ? (barBottom.localToGlobal(Offset.zero).dy + barBottom.size.height) /
+              viewportHeight
+        : 0.08;
     Scrollable.ensureVisible(
       target,
       duration: AppMotion.durationFor(context, AppMotion.hover),
       curve: AppMotion.smoothCurve,
-      alignment: 0.08,
+      alignment: topInset.clamp(0.0, 0.85).toDouble(),
     );
   }
+
+  /// Viewport-pinned scroll cue. Fades out over the first 120px of
+  /// scrolling and ignores pointers once gone; under reduced motion it
+  /// simply rests at the fold without the entrance beat.
+  Widget _buildScrollCue(BuildContext context) {
+    final tokens = context.appTokens;
+    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
+    final cue = _entranceLayer(
+      beat: 5,
+      rise: 10,
+      child: AnimatedBuilder(
+        animation: _scrollController,
+        child: Center(
+          child: UiButton(
+            key: const ValueKey('landing-scroll-cue'),
+            variant: UiButtonVariant.ghost,
+            size: UiButtonSize.sm,
+            semanticsLabel: isIndonesian
+                ? 'Gulir ke fitur'
+                : 'Scroll to features',
+            onPressed: () => _scrollTo(context, _featureSectionKey),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  isIndonesian ? 'Gulir' : 'Scroll',
+                  style: AppTypography.overline(
+                    context,
+                    color: tokens.textMuted,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Icon(
+                  shadcn.LucideIcons.arrowDown,
+                  size: AppIconSize.compact,
+                  color: tokens.textMuted,
+                ),
+              ],
+            ),
+          ),
+        ),
+        builder: (context, child) {
+          if (_reducedMotion) return child!;
+          final offset = _scrollController.hasClients
+              ? _scrollController.offset
+              : 0.0;
+          final opacity = (1 - (offset / 120)).clamp(0.0, 1.0).toDouble();
+          return IgnorePointer(
+            ignoring: opacity <= 0.05,
+            child: Opacity(opacity: opacity, child: child),
+          );
+        },
+      ),
+    );
+    return cue;
+  }
+
+  Curve _beat(int index) => Interval(
+    (index * 0.12).clamp(0.0, 0.8),
+    ((index * 0.12) + 0.45).clamp(0.0, 1.0),
+    curve: AppMotion.settleCurve,
+  );
+
+  Widget _entranceLayer({
+    required int beat,
+    required double rise,
+    required Widget child,
+  }) {
+    if (_reducedMotion) return child;
+    return AnimatedBuilder(
+      animation: _entrance,
+      child: child,
+      builder: (context, child) {
+        final t = _beat(beat).transform(_entrance.value);
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, (1 - t) * rise),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Top bar — set into the blueprint field, always visible.
+  // ---------------------------------------------------------------------------
 
   Widget _buildTopBar(
     BuildContext context, {
@@ -154,116 +357,115 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
 
     return SafeArea(
       bottom: false,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1280),
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              compact ? AppSpacing.lg : AppSpacing.xl * 2,
-              AppSpacing.md,
-              compact ? AppSpacing.lg : AppSpacing.xl * 2,
-              AppSpacing.md,
-            ),
-            child: compact
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: AppSpacing.xs,
-                        runSpacing: AppSpacing.xs,
-                        children: [
-                          brand,
-                          if (!signedIn) signInButton,
-                          startButton,
-                        ],
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-                      Wrap(
-                        spacing: AppSpacing.xs,
-                        runSpacing: AppSpacing.xs,
-                        children: [featureLink, canvasLink, appearanceButton],
-                      ),
-                    ],
-                  )
-                : Row(
-                    children: [
-                      brand,
-                      const SizedBox(width: AppSpacing.xl * 2),
-                      featureLink,
-                      canvasLink,
-                      const Spacer(),
-                      appearanceButton,
-                      if (signedIn)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.xs,
-                          ),
-                          child: _buildReturnBar(context),
+      child: _entranceLayer(
+        beat: 0,
+        rise: 14,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1280),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                compact ? AppSpacing.lg : AppSpacing.xl * 2,
+                AppSpacing.md,
+                compact ? AppSpacing.lg : AppSpacing.xl * 2,
+                AppSpacing.md,
+              ),
+              child: compact
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [
+                            brand,
+                            if (!signedIn) signInButton,
+                            startButton,
+                          ],
                         ),
-                      if (!signedIn) signInButton,
-                      const SizedBox(width: AppSpacing.xs),
-                      startButton,
-                    ],
-                  ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [featureLink, canvasLink, appearanceButton],
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        brand,
+                        const SizedBox(width: AppSpacing.xl * 2),
+                        featureLink,
+                        canvasLink,
+                        const Spacer(),
+                        appearanceButton,
+                        if (signedIn)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.xs,
+                            ),
+                            child: _buildReturnBar(context),
+                          ),
+                        if (!signedIn) signInButton,
+                        const SizedBox(width: AppSpacing.xs),
+                        startButton,
+                      ],
+                    ),
+            ),
           ),
         ),
       ),
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Hero — colossal outlined wordmark + perspective canvas slab.
+  // ---------------------------------------------------------------------------
+
   Widget _buildHero(BuildContext context, {required bool compact}) {
     final tokens = context.appTokens;
+    // The wordmark gets a real leading band on both widths so its stroke
+    // never crosses the copy; the live slab still begins inside the
+    // first viewport instead of below it.
+    final heroHeight = compact ? 104.0 : 168.0;
+
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        if (!compact) ...[
-          Positioned(
-            top: AppSpacing.xl,
-            right: AppSpacing.xl * 5,
-            child: _parallaxLayer(
-              context,
-              factor: 0.12,
-              child: Transform.rotate(
-                angle: -0.035,
-                child: Container(
-                  width: 220,
-                  height: 168,
-                  decoration: BoxDecoration(
-                    color: tokens.panelElevated.withValues(alpha: 0.56),
-                    borderRadius: BorderRadius.circular(tokens.panelRadius),
-                    border: Border.all(color: tokens.panelBorder),
-                  ),
-                ),
+        // Colossal outlined wordmark behind the slab, on every width.
+        Positioned(
+          top: compact ? 0 : 8,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: _entranceLayer(
+              beat: 1,
+              rise: 24,
+              child: AnimatedBuilder(
+                animation: _scrollController,
+                child: _ColossalWordmark(tokens: tokens),
+                builder: (context, child) {
+                  final drift = _reducedMotion
+                      ? 0.0
+                      : (_scrollProgress() * -40).clamp(-40.0, 0.0);
+                  return Transform.translate(
+                    offset: Offset(0, drift),
+                    child: child,
+                  );
+                },
               ),
             ),
           ),
-          Positioned(
-            top: AppSpacing.xl * 3,
-            right: AppSpacing.xl * 2,
-            child: _parallaxLayer(
-              context,
-              factor: 0.2,
-              child: Container(
-                width: 108,
-                height: 84,
-                decoration: BoxDecoration(
-                  color: tokens.accentSoft.withValues(alpha: 0.62),
-                  borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  border: Border.all(color: tokens.panelBorder),
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
         Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1280),
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 compact ? AppSpacing.lg : AppSpacing.xl * 2,
-                AppSpacing.xl * 2,
+                compact ? AppSpacing.md : AppSpacing.sm,
                 compact ? AppSpacing.lg : AppSpacing.xl * 2,
                 AppSpacing.xl * 4,
               ),
@@ -271,31 +473,45 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _buildHeroCopy(context),
+                        SizedBox(height: heroHeight),
+                        _entranceLayer(
+                          beat: 2,
+                          rise: 28,
+                          child: _buildHeroCopy(context, compact: true),
+                        ),
                         const SizedBox(height: AppSpacing.xl * 2),
-                        _buildCanvasDemo(context, compact: true),
+                        _entranceLayer(
+                          beat: 3,
+                          rise: 36,
+                          child: _buildCanvasDemo(context, compact: true),
+                        ),
                         const SizedBox(height: AppSpacing.xl * 2),
-                        _buildConfigurePanel(context),
+                        _entranceLayer(
+                          beat: 4,
+                          rise: 24,
+                          child: _buildConfigurePanel(context),
+                        ),
                       ],
                     )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          flex: 5,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildHeroCopy(context),
-                              const SizedBox(height: AppSpacing.xl * 2),
-                              _buildConfigurePanel(context),
-                            ],
-                          ),
+                        SizedBox(height: heroHeight),
+                        _entranceLayer(
+                          beat: 2,
+                          rise: 28,
+                          child: _buildHeroCopy(context, compact: false),
                         ),
-                        const SizedBox(width: AppSpacing.xl * 3),
-                        Expanded(
-                          flex: 7,
+                        const SizedBox(height: AppSpacing.xl * 2),
+                        _entranceLayer(
+                          beat: 3,
+                          rise: 36,
                           child: _buildCanvasDemo(context, compact: false),
+                        ),
+                        const SizedBox(height: AppSpacing.xl),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: _buildConfigurePanel(context),
                         ),
                       ],
                     ),
@@ -306,122 +522,119 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
     );
   }
 
-  Widget _buildHeroCopy(BuildContext context) {
+  Widget _buildHeroCopy(BuildContext context, {required bool compact}) {
     final tokens = context.appTokens;
     final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          isIndonesian
-              ? 'Ruang bersama untuk ide visual.'
-              : 'A shared canvas for visual ideas.',
-          style: Theme.of(context).textTheme.displaySmall!.copyWith(
-            color: tokens.text,
-            fontSize: 44,
-            fontWeight: FontWeight.w700,
-            height: 1.04,
-            letterSpacing: AppTypography.landingHeroTracking,
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xl),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 540),
-          child: Text(
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 720),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
             isIndonesian
-                ? 'Kumpulkan catatan, bentuk, dan alur dalam satu ruang yang bisa langsung kamu coba.'
-                : 'Bring notes, shapes, and connected ideas into one workspace you can try right now.',
-            style: Theme.of(context).textTheme.bodyLarge!.copyWith(
-              color: tokens.textMuted,
-              height: 1.5,
+                ? 'Ruang bersama untuk ide visual.'
+                : 'A shared canvas for visual ideas.',
+            style: Theme.of(context).textTheme.displaySmall!.copyWith(
+              color: tokens.text,
+              fontSize: compact ? 36 : 48,
+              fontWeight: FontWeight.w700,
+              height: 1.02,
+              letterSpacing: AppTypography.landingHeroTracking,
             ),
           ),
-        ),
-        const SizedBox(height: AppSpacing.xl * 2),
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.sm,
-          children: [
-            UiButton(
-              key: const ValueKey('landing-hero-start-creating'),
-              size: UiButtonSize.md,
-              prefix: Icon(
-                shadcn.LucideIcons.arrowRight,
-                size: AppIconSize.compact,
+          const SizedBox(height: AppSpacing.xl),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Text(
+              isIndonesian
+                  ? 'Kumpulkan catatan, bentuk, dan alur dalam satu ruang yang bisa langsung kamu coba — kanvas di bawah ini asli dan bisa diedit.'
+                  : 'Bring notes, shapes, and connected ideas into one workspace you can try right now — the canvas below is real and editable.',
+              style: Theme.of(context).textTheme.bodyLarge!.copyWith(
+                color: tokens.textMuted,
+                height: 1.5,
               ),
-              onPressed: () => openWorkspaceCanvas(context),
-              child: Text(isIndonesian ? 'Mulai membuat' : 'Start creating'),
             ),
-            UiButton(
-              variant: UiButtonVariant.outline,
-              size: UiButtonSize.md,
-              onPressed: () => _scrollTo(context, _featureSectionKey),
-              child: Text(isIndonesian ? 'Jelajahi fitur' : 'Explore features'),
-            ),
-          ],
-        ),
-      ],
+          ),
+          const SizedBox(height: AppSpacing.xl * 2),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              UiButton(
+                key: const ValueKey('landing-hero-start-creating'),
+                size: UiButtonSize.md,
+                prefix: Icon(
+                  shadcn.LucideIcons.arrowRight,
+                  size: AppIconSize.compact,
+                ),
+                semanticsLabel: isIndonesian
+                    ? 'Mulai membuat di workspace'
+                    : 'Start creating in the workspace',
+                onPressed: () => openWorkspaceCanvas(context),
+                child: Text(isIndonesian ? 'Mulai membuat' : 'Start creating'),
+              ),
+              UiButton(
+                variant: UiButtonVariant.outline,
+                size: UiButtonSize.md,
+                onPressed: () => _scrollTo(context, _featureSectionKey),
+                child: Text(
+                  isIndonesian ? 'Jelajahi fitur' : 'Explore features',
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
+  /// Perspective slab carrying the live canvas. Tilts toward the pointer
+  /// and unfolds flat as the visitor scrolls into the demo; under
+  /// reduced-motion it rests flat and plainly.
   Widget _buildCanvasDemo(BuildContext context, {required bool compact}) {
     final tokens = context.appTokens;
     final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-    final previewHeight = compact ? 380.0 : 500.0;
+    final previewHeight = compact ? 380.0 : 540.0;
+    final reduced = _reducedMotion;
 
-    return Column(
-      key: _canvasDemoKey,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(
-            left: AppSpacing.xs,
-            right: AppSpacing.xs,
-            bottom: AppSpacing.sm,
-          ),
-          child: compact
-              ? Wrap(
-                  spacing: AppSpacing.lg,
-                  runSpacing: AppSpacing.xs,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: tokens.success,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        Flexible(
-                          child: Text(
-                            isIndonesian ? 'Kanvas langsung' : 'Live canvas',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.labelLarge!
-                                .copyWith(
-                                  color: tokens.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      isIndonesian ? 'Bisa dicoba' : 'Ready to explore',
-                      style: AppTypography.bodySmall(
-                        context,
-                        color: tokens.textMuted,
-                      ),
-                    ),
-                  ],
-                )
-              : Row(
+    return MouseRegion(
+      onExit: (_) => setState(() {
+        _pointerTiltX = 0;
+        _pointerTiltY = 0;
+      }),
+      onHover: reduced
+          ? null
+          : (event) {
+              final box = context.findRenderObject() as RenderBox?;
+              if (box == null || !box.hasSize) return;
+              final local = box.globalToLocal(event.position);
+              final nx = ((local.dx / box.size.width) - 0.5).clamp(-0.5, 0.5);
+              final ny = ((local.dy / box.size.height) - 0.5).clamp(-0.5, 0.5);
+              setState(() {
+                _pointerTiltX = nx * 0.10;
+                _pointerTiltY = ny * -0.08;
+              });
+            },
+      child: Column(
+        key: _canvasDemoKey,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(
+              left: AppSpacing.xs,
+              right: AppSpacing.xs,
+              bottom: AppSpacing.sm,
+            ),
+            // Wrap (not a bare Row) so the heading pair survives 2x text
+            // scaling on compact widths without overflowing.
+            child: Wrap(
+              spacing: AppSpacing.lg,
+              runSpacing: AppSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
                       width: 8,
@@ -432,58 +645,89 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                       ),
                     ),
                     const SizedBox(width: AppSpacing.sm),
-                    Text(
-                      isIndonesian ? 'Kanvas langsung' : 'Live canvas',
-                      style: Theme.of(context).textTheme.labelLarge!.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      isIndonesian ? 'Bisa dicoba' : 'Ready to explore',
-                      style: AppTypography.bodySmall(
-                        context,
-                        color: tokens.textMuted,
+                    Flexible(
+                      child: Text(
+                        isIndonesian ? 'Kanvas langsung' : 'Live canvas',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelLarge!.copyWith(
+                          color: tokens.text,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
                 ),
-        ),
-        Container(
-          height: previewHeight,
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: tokens.canvas,
-            borderRadius: BorderRadius.circular(tokens.panelRadius),
-            border: Border.all(color: tokens.panelBorder),
-          ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final previewSize = Size(
-                constraints.maxWidth,
-                constraints.maxHeight,
-              );
-              return MediaQuery(
-                data: MediaQuery.of(context).copyWith(size: previewSize),
-                child: CanvasScreen(
-                  key: const ValueKey('landing-live-canvas'),
-                  projectId: 'landing-live-canvas',
-                  projectName: 'Untitled Project',
-                  initialDocument: _landingDocument(context, previewSize),
-                  services: CanvasEditorServices.root.copyWith(
-                    enableCloudSync: false,
-                    enableCollaboration: false,
-                    stackPanelsOnCompact: true,
+                Text(
+                  isIndonesian ? 'Bisa dicoba' : 'Ready to explore',
+                  style: AppTypography.bodySmall(
+                    context,
+                    color: tokens.textMuted,
                   ),
                 ),
+              ],
+            ),
+          ),
+          AnimatedBuilder(
+            animation: _scrollController,
+            child: Container(
+              height: previewHeight,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: tokens.canvas,
+                borderRadius: BorderRadius.circular(tokens.panelRadius),
+                border: Border.all(color: tokens.panelBorder),
+                boxShadow: AppShadows.popover(
+                  tokens,
+                  dark: Theme.of(context).brightness == Brightness.dark,
+                ),
+              ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final previewSize = Size(
+                    constraints.maxWidth,
+                    constraints.maxHeight,
+                  );
+                  return MediaQuery(
+                    data: MediaQuery.of(context).copyWith(size: previewSize),
+                    child: CanvasScreen(
+                      key: const ValueKey('landing-live-canvas'),
+                      projectId: 'landing-live-canvas',
+                      projectName: 'Untitled Project',
+                      initialDocument: _landingDocument(context, previewSize),
+                      services: CanvasEditorServices.root.copyWith(
+                        enableCloudSync: false,
+                        enableCollaboration: false,
+                        stackPanelsOnCompact: true,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            builder: (context, child) {
+              if (reduced) return child!;
+              // Unfold: ~16° rest tilt eases to flat over the first
+              // quarter of the page scroll; pointer tilt layers on top.
+              final unfold = (_scrollProgress() / 0.25).clamp(0.0, 1.0);
+              final restX = (1 - unfold) * 0.28;
+              final restY = (1 - unfold) * -0.06;
+              final eased = Curves.easeOutCubic.transform(unfold);
+              final matrix = Matrix4.identity()
+                ..setEntry(3, 2, 0.0012)
+                ..rotateX(restX * (1 - eased) + _pointerTiltX)
+                ..rotateY(restY * (1 - eased) + _pointerTiltY);
+              return Transform(
+                transform: matrix,
+                alignment: Alignment.center,
+                child: child,
               );
             },
           ),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        _buildHintBar(context),
-      ],
+          const SizedBox(height: AppSpacing.sm),
+          _buildHintBar(context),
+        ],
+      ),
     );
   }
 
@@ -510,13 +754,17 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
     );
   }
 
-  Widget _buildFeatureStories(BuildContext context, {required bool compact}) {
+  // ---------------------------------------------------------------------------
+  // Feature theatre — two anchored stories over the blueprint field.
+  // ---------------------------------------------------------------------------
+
+  Widget _buildFeatureTheatre(BuildContext context, {required bool compact}) {
     final tokens = context.appTokens;
     final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
 
     return Container(
       key: _featureSectionKey,
-      color: tokens.panel,
+      color: tokens.panel.withValues(alpha: 0.55),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1280),
@@ -576,7 +824,10 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                               .copyWith(
                                 color: tokens.text,
                                 fontWeight: FontWeight.w700,
-                                height: 1.12,
+                                fontSize: 34,
+                                height: 1.08,
+                                letterSpacing:
+                                    AppTypography.landingHeroTracking,
                               ),
                         ),
                       ),
@@ -662,83 +913,105 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
     );
   }
 
+  /// Tilted stage preview: a token panel in perspective with floating
+  /// idea tiles, so the feature section speaks the same 3D grammar as
+  /// the hero slab instead of flat mock cards.
   Widget _buildIdeaPreview(BuildContext context) {
     final tokens = context.appTokens;
     final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-    return SizedBox(
-      height: 300,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(tokens.panelRadius),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: tokens.canvas,
-            border: Border.all(color: tokens.panelBorder),
-            borderRadius: BorderRadius.circular(tokens.panelRadius),
-          ),
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: CustomPaint(
-                  painter: _LandingConnectorPainter(tokens.selection),
-                ),
-              ),
-              Positioned(
-                left: 28,
-                top: 54,
-                child: Container(
-                  width: 150,
-                  height: 104,
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  decoration: BoxDecoration(
-                    color: tokens.warning.withValues(alpha: 0.78),
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    border: Border.all(color: tokens.panelBorder),
+    final reduced = _reducedMotion;
+
+    Widget stage() {
+      return SizedBox(
+        height: 300,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(tokens.panelRadius),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: tokens.canvas,
+              border: Border.all(color: tokens.panelBorder),
+              borderRadius: BorderRadius.circular(tokens.panelRadius),
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: _LandingConnectorPainter(tokens.selection),
                   ),
-                  child: Text(
-                    isIndonesian ? 'Catatan ide' : 'Idea note',
-                    style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                      color: tokens.text,
-                      fontWeight: FontWeight.w600,
+                ),
+                Positioned(
+                  left: 28,
+                  top: 54,
+                  child: Container(
+                    width: 150,
+                    height: 104,
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: tokens.warning.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                      border: Border.all(color: tokens.panelBorder),
+                    ),
+                    child: Text(
+                      isIndonesian ? 'Catatan ide' : 'Idea note',
+                      style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                right: 34,
-                top: 92,
-                child: Container(
-                  width: 126,
-                  height: 90,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: tokens.panelElevated,
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    border: Border.all(color: tokens.panelBorder),
+                Positioned(
+                  right: 34,
+                  top: 92,
+                  child: Container(
+                    width: 126,
+                    height: 90,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: tokens.panelElevated,
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                      border: Border.all(color: tokens.panelBorder),
+                    ),
+                    child: Text(
+                      isIndonesian ? 'Bentuk' : 'Shape',
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall!.copyWith(color: tokens.text),
+                    ),
                   ),
+                ),
+                Positioned(
+                  left: 96,
+                  bottom: 44,
                   child: Text(
-                    isIndonesian ? 'Bentuk' : 'Shape',
-                    style: Theme.of(
+                    isIndonesian
+                        ? 'Hubungkan ide yang saling terkait'
+                        : 'Connect related ideas',
+                    style: AppTypography.bodySmall(
                       context,
-                    ).textTheme.bodySmall!.copyWith(color: tokens.text),
+                      color: tokens.textMuted,
+                    ),
                   ),
                 ),
-              ),
-              Positioned(
-                left: 96,
-                bottom: 44,
-                child: Text(
-                  isIndonesian
-                      ? 'Hubungkan ide yang saling terkait'
-                      : 'Connect related ideas',
-                  style: AppTypography.bodySmall(
-                    context,
-                    color: tokens.textMuted,
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
+      );
+    }
+
+    if (reduced) return stage();
+    final matrix = Matrix4.identity()
+      ..setEntry(3, 2, 0.0012)
+      ..rotateX(0.22)
+      ..rotateY(-0.08);
+    return _parallaxLayer(
+      context,
+      factor: 0.10,
+      child: Transform(
+        transform: matrix,
+        alignment: Alignment.center,
+        child: stage(),
       ),
     );
   }
@@ -749,6 +1022,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
     final itemLabels = isIndonesian
         ? ['Frame utama', 'Catatan', 'Bentuk']
         : ['Main frame', 'Sticky note', 'Shape'];
+    final reduced = _reducedMotion;
 
     Widget layerItem(int index, {bool compact = false}) {
       return Container(
@@ -819,90 +1093,115 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
       ),
     );
 
-    return SizedBox(
-      height: 300,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: tokens.canvas,
-          borderRadius: BorderRadius.circular(tokens.panelRadius),
-          border: Border.all(color: tokens.panelBorder),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.xl),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth < 480) {
-                return Column(
-                  children: [
-                    Expanded(child: Center(child: board(compact: true))),
-                    Text(
-                      isIndonesian ? 'Layer' : 'Layers',
-                      style: Theme.of(context).textTheme.titleSmall!.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w600,
+    Widget stage() {
+      return SizedBox(
+        height: 300,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: tokens.canvas,
+            borderRadius: BorderRadius.circular(tokens.panelRadius),
+            border: Border.all(color: tokens.panelBorder),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth < 480) {
+                  return Column(
+                    children: [
+                      Expanded(child: Center(child: board(compact: true))),
+                      Text(
+                        isIndonesian ? 'Layer' : 'Layers',
+                        style: Theme.of(context).textTheme.titleSmall!.copyWith(
+                          color: tokens.text,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Row(
-                      children: [
-                        for (var index = 0; index < itemLabels.length; index++)
-                          Expanded(
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                right: index < itemLabels.length - 1
-                                    ? AppSpacing.xs
-                                    : 0,
+                      const SizedBox(height: AppSpacing.xs),
+                      Row(
+                        children: [
+                          for (
+                            var index = 0;
+                            index < itemLabels.length;
+                            index++
+                          )
+                            Expanded(
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  right: index < itemLabels.length - 1
+                                      ? AppSpacing.xs
+                                      : 0,
+                                ),
+                                child: layerItem(index, compact: true),
                               ),
-                              child: layerItem(index, compact: true),
                             ),
+                        ],
+                      ),
+                    ],
+                  );
+                }
+
+                return Row(
+                  children: [
+                    Expanded(child: Center(child: board(compact: false))),
+                    const SizedBox(width: AppSpacing.lg),
+                    SizedBox(
+                      width: 188,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            isIndonesian ? 'Layer' : 'Layers',
+                            style: Theme.of(context).textTheme.titleSmall!
+                                .copyWith(
+                                  color: tokens.text,
+                                  fontWeight: FontWeight.w600,
+                                ),
                           ),
-                      ],
+                          const SizedBox(height: AppSpacing.sm),
+                          for (
+                            var index = 0;
+                            index < itemLabels.length;
+                            index++
+                          ) ...[
+                            layerItem(index),
+                            if (index < itemLabels.length - 1)
+                              const SizedBox(height: AppSpacing.xs),
+                          ],
+                        ],
+                      ),
                     ),
                   ],
                 );
-              }
-
-              return Row(
-                children: [
-                  Expanded(child: Center(child: board(compact: false))),
-                  const SizedBox(width: AppSpacing.lg),
-                  SizedBox(
-                    width: 188,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          isIndonesian ? 'Layer' : 'Layers',
-                          style: Theme.of(context).textTheme.titleSmall!
-                              .copyWith(
-                                color: tokens.text,
-                                fontWeight: FontWeight.w600,
-                              ),
-                        ),
-                        const SizedBox(height: AppSpacing.sm),
-                        for (
-                          var index = 0;
-                          index < itemLabels.length;
-                          index++
-                        ) ...[
-                          layerItem(index),
-                          if (index < itemLabels.length - 1)
-                            const SizedBox(height: AppSpacing.xs),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            },
+              },
+            ),
           ),
         ),
+      );
+    }
+
+    if (reduced) return stage();
+    final matrix = Matrix4.identity()
+      ..setEntry(3, 2, 0.0012)
+      ..rotateX(0.22)
+      ..rotateY(0.08);
+    return _parallaxLayer(
+      context,
+      factor: 0.10,
+      child: Transform(
+        transform: matrix,
+        alignment: Alignment.center,
+        child: stage(),
       ),
     );
   }
 
-  Widget _buildFooter(BuildContext context) {
+  // ---------------------------------------------------------------------------
+  // Manifest footer — the close, set as one token panel.
+  // ---------------------------------------------------------------------------
+
+  Widget _buildManifestFooter(BuildContext context) {
     final tokens = context.appTokens;
     final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
     final compact = MediaQuery.sizeOf(context).width < 640;
@@ -910,38 +1209,56 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
       key: const ValueKey('landing-footer-start-creating'),
       size: UiButtonSize.md,
       prefix: Icon(shadcn.LucideIcons.arrowRight, size: AppIconSize.compact),
+      semanticsLabel: isIndonesian
+          ? 'Mulai membuat di workspace'
+          : 'Start creating in the workspace',
       onPressed: () => openWorkspaceCanvas(context),
       child: Text(isIndonesian ? 'Mulai membuat' : 'Start creating'),
     );
+
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1280),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             compact ? AppSpacing.lg : AppSpacing.xl * 2,
-            AppSpacing.xl * 4,
+            AppSpacing.xl * 3,
             compact ? AppSpacing.lg : AppSpacing.xl * 2,
             AppSpacing.xl * 4,
           ),
-          child: compact
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildFooterCopy(context, tokens, isIndonesian),
-                    const SizedBox(height: AppSpacing.xl),
-                    startButton,
-                  ],
-                )
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: _buildFooterCopy(context, tokens, isIndonesian),
-                    ),
-                    const SizedBox(width: AppSpacing.xl),
-                    startButton,
-                  ],
-                ),
+          child: Container(
+            padding: EdgeInsets.all(
+              compact ? AppSpacing.xl : AppSpacing.xl * 2,
+            ),
+            decoration: BoxDecoration(
+              color: tokens.panelElevated,
+              borderRadius: BorderRadius.circular(tokens.panelRadius),
+              border: Border.all(color: tokens.panelBorder),
+              boxShadow: AppShadows.popover(
+                tokens,
+                dark: Theme.of(context).brightness == Brightness.dark,
+              ),
+            ),
+            child: compact
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildFooterCopy(context, tokens, isIndonesian),
+                      const SizedBox(height: AppSpacing.xl),
+                      startButton,
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: _buildFooterCopy(context, tokens, isIndonesian),
+                      ),
+                      const SizedBox(width: AppSpacing.xl),
+                      startButton,
+                    ],
+                  ),
+          ),
         ),
       ),
     );
@@ -962,6 +1279,9 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
           style: Theme.of(context).textTheme.headlineSmall!.copyWith(
             color: tokens.text,
             fontWeight: FontWeight.w700,
+            fontSize: 26,
+            height: 1.12,
+            letterSpacing: AppTypography.landingHeroTracking,
           ),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -976,6 +1296,10 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
       ],
     );
   }
+
+  // ---------------------------------------------------------------------------
+  // Live theme configuration dock (same providers Settings uses).
+  // ---------------------------------------------------------------------------
 
   Widget _buildConfigurePanel(BuildContext context) {
     final copy = CreativeStudioLocalizations.of(context);
@@ -1255,6 +1579,125 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
       ],
     );
   }
+}
+
+/// Colossal outlined VARIAN wordmark — the stage's graphic thesis.
+/// Stroke-only type over the blueprint field; value comes from the
+/// token border color, never a hardcoded hue.
+class _ColossalWordmark extends StatelessWidget {
+  final AppTokens tokens;
+
+  const _ColossalWordmark({required this.tokens});
+
+  @override
+  Widget build(BuildContext context) {
+    final strokeColor = tokens.selection.withValues(alpha: 0.55);
+    // Size by measured text width so VARIAN always fits one line at any
+    // viewport (no clipped overflow), capped at a colossal display size.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        var fontSize = 420.0;
+        TextStyle styleFor(double size) => TextStyle(
+          fontFamily: AppTypography.primaryFamily,
+          fontFamilyFallback: AppTypography.primaryFallback,
+          fontSize: size,
+          fontWeight: FontWeight.w800,
+          height: 0.9,
+          letterSpacing: -fontSize * 0.02,
+        );
+        final painter = TextPainter(
+          text: TextSpan(text: 'VARIAN', style: styleFor(fontSize)),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout();
+        if (painter.width > maxWidth && painter.width > 0) {
+          fontSize = (fontSize * maxWidth / painter.width).clamp(48.0, 420.0);
+        }
+        painter.dispose();
+        // Purely theatrical type: keep it out of the accessibility tree so
+        // screen-reader users only hear the real brand text in the top bar.
+        return ExcludeSemantics(
+          child: SizedBox(
+            width: double.infinity,
+            child: Text(
+              'VARIAN',
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.visible,
+              style: styleFor(fontSize).copyWith(
+                foreground: Paint()
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = math.max(1.2, fontSize * 0.006)
+                  ..color = strokeColor,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Blueprint drafting field painted behind the whole landing: a fine
+/// token grid with a soft accent wash near the horizon. All colors
+/// come from [AppTokens], so palette changes re-draft the field live.
+class _BlueprintFieldPainter extends CustomPainter {
+  final AppTokens tokens;
+
+  const _BlueprintFieldPainter(this.tokens);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final fill = Paint()..color = tokens.canvas;
+    canvas.drawRect(Offset.zero & size, fill);
+
+    // Full-strength token grid at drafting-board density: perceptible as
+    // material at shipping sizes without inventing a non-token hue.
+    final gridPaint = Paint()
+      ..color = tokens.canvasGrid
+      ..strokeWidth = 1;
+    const step = 40.0;
+    final path = Path();
+    for (double x = 0; x <= size.width; x += step) {
+      path.moveTo(x, 0);
+      path.lineTo(x, size.height);
+    }
+    for (double y = 0; y <= size.height; y += step) {
+      path.moveTo(0, y);
+      path.lineTo(size.width, y);
+    }
+    canvas.drawPath(path, gridPaint);
+
+    // Accent wash pooled along the lower third — the stage floor.
+    final washTop = size.height * 0.62;
+    final washPaint = Paint()
+      ..shader =
+          LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              tokens.selection.withValues(alpha: 0),
+              tokens.selection.withValues(alpha: 0.10),
+              tokens.selection.withValues(alpha: 0.16),
+            ],
+            stops: const [0, 0.55, 1],
+          ).createShader(
+            Rect.fromLTWH(0, washTop, size.width, size.height - washTop),
+          );
+    canvas.drawRect(
+      Rect.fromLTWH(0, washTop, size.width, size.height - washTop),
+      washPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _BlueprintFieldPainter oldDelegate) =>
+      oldDelegate.tokens != tokens;
 }
 
 class _LandingConnectorPainter extends CustomPainter {

@@ -95,6 +95,18 @@ void main() {
     expect(find.text('Corner radius'), findsOneWidget);
     expect(find.text('Interface scaling'), findsOneWidget);
 
+    // The dock lives below the hero fold in the 3D theatre layout, so
+    // scroll it into view before tapping its close control. The pinned
+    // top bar overlays the viewport's top edge and ensureVisible aligns
+    // to that edge, so drag the content back down into clear space.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('landing-configure-close')),
+    );
+    await tester.drag(
+      find.byType(SingleChildScrollView).first,
+      const Offset(0, 160),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('landing-configure-close')));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -103,6 +115,14 @@ void main() {
       findsOneWidget,
     );
 
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('landing-configure-open')),
+    );
+    await tester.drag(
+      find.byType(SingleChildScrollView).first,
+      const Offset(0, 160),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('landing-configure-open')));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -120,7 +140,13 @@ void main() {
     final before = container.read(appColorThemeProvider);
     expect(before, AppColorTheme.slate);
 
+    // Drag the content back down past ensureVisible's top alignment so
+    // the chip clears the pinned top bar overlay.
     await tester.ensureVisible(find.text('Violet'));
+    await tester.drag(
+      find.byType(SingleChildScrollView).first,
+      const Offset(0, 160),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Violet'));
     await tester.pumpAndSettle();
@@ -164,6 +190,39 @@ void main() {
     expect(find.byType(LandingScreen), findsNothing);
     expect(find.byType(CanvasScreen), findsOneWidget);
     expect(router.routeInformationProvider.value.uri.path, '/');
+  });
+
+  testWidgets('scroll cue is tappable at the fold and fades on scroll', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+
+    final cue = find.byKey(const ValueKey('landing-scroll-cue'));
+    expect(tester.takeException(), isNull);
+    expect(cue, findsOneWidget);
+
+    final scrollable = find
+        .descendant(
+          of: find.byType(LandingScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final position = tester.state<ScrollableState>(scrollable).position;
+    expect(position.pixels, 0);
+
+    await tester.tap(cue);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(position.pixels, greaterThan(120));
+
+    // Past the first 120px the cue fades out and stops taking taps. The
+    // nearest Opacity above the button is the scroll fade; the entrance
+    // layer's Opacity sits further out and stays at 1 once settled.
+    final cueOpacity = tester.widget<Opacity>(
+      find.ancestor(of: cue, matching: find.byType(Opacity)).first,
+    );
+    expect(cueOpacity.opacity, 0);
   });
 
   testWidgets('landing fits a narrow viewport without overflow', (
