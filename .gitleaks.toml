@@ -1,0 +1,14 @@
+# Gitleaks configuration for Varian.
+# Keep the full default rule set and add only the path allowlist below.
+# (Without [extend] useDefault, a custom .gitleaks.toml replaces ALL
+# default rules and the scan would silently match nothing.)
+title = "Varian gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Agent-harness state under .omc/ (gitignored; commit ad1c0354 left session-end-jobs JSON holding run nonces/IDs in history)"
+paths = [
+    '''(^|/)\.omc/''',
+]

@@ -1,3 +1,6 @@
 # Test fixtures in the original snapshot: a fixed UUID and a fake worker secret.
 63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20
 63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62
+# Same fixtures carried into ad1c0354 (identical file contents, new commit).
+ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20
+ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62
