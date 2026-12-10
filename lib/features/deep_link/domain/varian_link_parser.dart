@@ -16,6 +16,29 @@ enum VarianLinkKind {
   credentialParam,
 }
 
+/// Static, per-kind user-facing messages (item 22), mirroring
+/// `AuthCallback.messageForKind`: only fixed copy ever reaches a log or
+/// UI surface — never attacker-controlled host/param/version content.
+abstract final class VarianLinkMessage {
+  static String forKind(VarianLinkKind kind) => switch (kind) {
+    VarianLinkKind.openProject => '',
+    VarianLinkKind.none => '',
+    VarianLinkKind.malformed =>
+      'This varian link is invalid. Check the link and try again.',
+    VarianLinkKind.unsupportedVersion =>
+      'This varian link uses a newer format. Update the app and try again.',
+    VarianLinkKind.unsupportedHost =>
+      'This varian link targets an unsupported destination.',
+    VarianLinkKind.unknownParam =>
+      'This varian link contains an unrecognized parameter.',
+    VarianLinkKind.duplicateParam => 'This varian link repeats a parameter.',
+    VarianLinkKind.tooLong => 'This varian link is too long.',
+    VarianLinkKind.tooManyParams => 'This varian link has too many parameters.',
+    VarianLinkKind.credentialParam =>
+      'This varian link contains a parameter that is not allowed.',
+  };
+}
+
 /// Typed parse result. Ids are only present on [VarianLinkKind.openProject]
 /// and only after pattern validation — raw strings are never forwarded.
 class VarianLinkResult {
@@ -24,6 +47,9 @@ class VarianLinkResult {
   final String? nodeId;
 
   /// Offending parameter name (or host/version detail) when relevant.
+  /// Always sanitized at construction (item 22): control characters
+  /// stripped, printable-ASCII only for hosts, capped at 64 chars; the
+  /// version detail carries no raw value.
   final String? detail;
 
   const VarianLinkResult({
@@ -34,6 +60,10 @@ class VarianLinkResult {
   });
 
   bool get isOpenProject => kind == VarianLinkKind.openProject;
+
+  /// Static message for this result's kind (item 22) — the only text
+  /// callers should render; [detail] is diagnostic identifier context.
+  String get message => VarianLinkMessage.forKind(kind);
 }
 
 class VarianLinkDecision {
@@ -75,31 +105,85 @@ abstract final class VarianLinkParser {
     'key',
   ];
 
+  /// Parses an already-constructed [uri]. Note: `Uri.parse` normalizes
+  /// some hostile surfaces away before we can see them (a lone `@` in
+  /// the authority, `%zz` escapes) — see [parseRaw] for the string
+  /// entry point that validates the exact bytes received. Both funnel
+  /// into the same grammar checks; [parseRaw] additionally sees the
+  /// un-normalized authority/escapes.
   static VarianLinkResult parse(Uri uri) {
     if (uri.scheme != 'varian') {
       return const VarianLinkResult(kind: VarianLinkKind.none);
     }
+    return parseRaw(uri.toString());
+  }
 
-    final raw = uri.toString();
+  /// Parses [raw] (the exact link string) under the v1 grammar.
+  /// This is the choke point: platform dispatchers should pass the
+  /// original string here when available, because `Uri` normalization
+  /// can hide the `@`/bad-escape differentials items 23/24 close.
+  static VarianLinkResult parseRaw(String raw) {
+    final Uri uri;
+    try {
+      uri = Uri.parse(raw);
+    } on FormatException {
+      return const VarianLinkResult(kind: VarianLinkKind.malformed);
+    }
+    if (uri.scheme != 'varian') {
+      return const VarianLinkResult(kind: VarianLinkKind.none);
+    }
+
     if (raw.length > maxUriLength) {
       return const VarianLinkResult(kind: VarianLinkKind.tooLong);
     }
 
-    // No userinfo, port, or fragment in v1.
+    // Item 23: authority/path discipline. v1 grammar is exactly
+    // `varian://open?<query>` — hasAuthority with host `open`, EMPTY
+    // path, no userinfo, no port, no fragment. Any path segment,
+    // dot-segment, `@`-trick or scheme-relative form is malformed:
+    // `varian://open/x`, `varian://open/`, `varian://open/../`,
+    // `varian://@open?...`, `varian:/open?...` all die here by name.
+    //
+    // The raw authority is checked from the original string (not only
+    // Uri's normalized view): `varian://@open?...` parses with an
+    // empty userInfo in Dart (`@` splits to a nameless userinfo), so a
+    // normalized-view-only check would wave the `@` differential
+    // through as host `open`. Requiring the raw authority to be
+    // exactly `open` closes it.
+    if (!uri.hasAuthority || uri.path.isNotEmpty) {
+      return const VarianLinkResult(kind: VarianLinkKind.malformed);
+    }
     if (uri.userInfo.isNotEmpty || uri.hasPort || uri.fragment.isNotEmpty) {
+      return const VarianLinkResult(kind: VarianLinkKind.malformed);
+    }
+    if (_rawAuthority(raw) != 'open' && uri.host == 'open') {
       return const VarianLinkResult(kind: VarianLinkKind.malformed);
     }
 
     if (uri.host != 'open') {
       return VarianLinkResult(
         kind: VarianLinkKind.unsupportedHost,
-        detail: uri.host,
+        detail: _sanitizeHostDetail(uri.host),
       );
+    }
+
+    // Item 24: percent-decoding is fail-closed. Every `%` in the raw
+    // query must be followed by two hex digits (mirroring
+    // `AuthCallbackParser._hasMalformedEncoding`), and a decoded value
+    // carrying U+FFFD (invalid UTF-8 such as %FF) is malformed too.
+    // Checked against BOTH the normalized query and the raw URI string
+    // (Dart's Uri can re-encode a malformed escape before we see it).
+    if (_hasMalformedEncoding(uri.query) ||
+        _hasMalformedEncoding(raw.substring(raw.indexOf('?') + 1))) {
+      return const VarianLinkResult(kind: VarianLinkKind.malformed);
     }
 
     // Raw query parsing so duplicates are visible (Uri.queryParameters
     // would silently collapse them).
     final pairs = _queryPairs(uri.query);
+    if (pairs == null) {
+      return const VarianLinkResult(kind: VarianLinkKind.malformed);
+    }
     if (pairs.length > maxParams) {
       return const VarianLinkResult(kind: VarianLinkKind.tooManyParams);
     }
@@ -111,28 +195,30 @@ abstract final class VarianLinkParser {
       if (!seen.add(name)) {
         return VarianLinkResult(
           kind: VarianLinkKind.duplicateParam,
-          detail: name,
+          detail: _sanitizeParamDetail(name),
         );
       }
       if (_isCredentialMotif(name)) {
         return VarianLinkResult(
           kind: VarianLinkKind.credentialParam,
-          detail: name,
+          detail: _sanitizeParamDetail(name),
         );
       }
       if (!_allowedParams.contains(name)) {
         return VarianLinkResult(
           kind: VarianLinkKind.unknownParam,
-          detail: name,
+          detail: _sanitizeParamDetail(name),
         );
       }
       values[name] = pair.$2;
     }
 
     if (values['v'] != '1') {
-      return VarianLinkResult(
+      // Item 22: the version detail carries NO raw attacker value —
+      // a static marker only.
+      return const VarianLinkResult(
         kind: VarianLinkKind.unsupportedVersion,
-        detail: 'v=${values['v']}',
+        detail: 'v=unsupported',
       );
     }
 
@@ -152,7 +238,11 @@ abstract final class VarianLinkParser {
     );
   }
 
-  static List<(String, String)> _queryPairs(String query) {
+  /// Raw query split + decode. Returns null on any decode failure
+  /// (item 24 fail-closed): a malformed escape or a replacement-char
+  /// result rejects the whole link as malformed instead of forwarding
+  /// the raw string.
+  static List<(String, String)>? _queryPairs(String query) {
     if (query.isEmpty) return const [];
     final pairs = <(String, String)>[];
     for (final part in query.split('&')) {
@@ -160,17 +250,83 @@ abstract final class VarianLinkParser {
       final eq = part.indexOf('=');
       final rawName = eq < 0 ? part : part.substring(0, eq);
       final rawValue = eq < 0 ? '' : part.substring(eq + 1);
-      pairs.add((_safeDecode(rawName), _safeDecode(rawValue)));
+      final name = _strictDecode(rawName);
+      final value = _strictDecode(rawValue);
+      if (name == null || value == null) return null;
+      pairs.add((name, value));
     }
     return pairs;
   }
 
-  static String _safeDecode(String value) {
-    try {
-      return Uri.decodeQueryComponent(value);
-    } on FormatException {
-      return value;
+  /// Extracts the raw authority (between `://` and the next `/`, `?`,
+  /// or `#`) from [raw]; null when the URI has no `://` authority.
+  static String? _rawAuthority(String raw) {
+    final schemeEnd = raw.indexOf('://');
+    if (schemeEnd < 0) return null;
+    var end = raw.length;
+    for (var i = schemeEnd + 3; i < raw.length; i++) {
+      final unit = raw.codeUnitAt(i);
+      if (unit == 0x2F || unit == 0x3F || unit == 0x23) {
+        end = i;
+        break;
+      }
     }
+    return raw.substring(schemeEnd + 3, end);
+  }
+
+  /// Fail-closed percent-decode (item 24): FormatException (malformed
+  /// escape, invalid UTF-8) → null. A decoded U+FFFD also fails closed
+  /// (recipes like %FF or a literal replacement char mean the bytes
+  /// were not valid UTF-8 text).
+  static String? _strictDecode(String value) {
+    final String decoded;
+    try {
+      decoded = Uri.decodeQueryComponent(value);
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      return null;
+    }
+    if (decoded.contains('�')) return null;
+    return decoded;
+  }
+
+  /// Mirrors `AuthCallbackParser._hasMalformedEncoding`: every `%`
+  /// must be followed by exactly two hex digits.
+  static bool _hasMalformedEncoding(String value) {
+    for (var index = 0; index < value.length; index++) {
+      if (value.codeUnitAt(index) != 0x25) continue;
+      if (index + 2 >= value.length ||
+          !_isHexDigit(value.codeUnitAt(index + 1)) ||
+          !_isHexDigit(value.codeUnitAt(index + 2))) {
+        return true;
+      }
+      index += 2;
+    }
+    return false;
+  }
+
+  static bool _isHexDigit(int codeUnit) =>
+      (codeUnit >= 0x30 && codeUnit <= 0x39) ||
+      (codeUnit >= 0x41 && codeUnit <= 0x46) ||
+      (codeUnit >= 0x61 && codeUnit <= 0x66);
+
+  /// Sanitizes a parameter-name detail (item 22): controls stripped,
+  /// printable-only, capped at 64 chars. Only identifier-shaped
+  /// printable names survive; anything stranger collapses to a marker.
+  static String _sanitizeParamDetail(String name) {
+    final stripped = name.replaceAll(RegExp(r'[\x00-\x1F\x7F-\x9F]'), '');
+    final printable = stripped.replaceAll(RegExp(r'[^\x20-\x7E]'), '');
+    if (printable.isEmpty) return 'param';
+    return printable.length <= 64 ? printable : printable.substring(0, 64);
+  }
+
+  /// Sanitizes a host detail (item 22): printable-ASCII only, controls
+  /// stripped, capped at 64 chars. An empty result carries no detail.
+  static String? _sanitizeHostDetail(String host) {
+    final printable = host.replaceAll(RegExp(r'[^\x21-\x7E]'), '');
+    if (printable.isEmpty) return null;
+    return printable.length <= 64 ? printable : printable.substring(0, 64);
   }
 
   static bool _isCredentialMotif(String name) {
