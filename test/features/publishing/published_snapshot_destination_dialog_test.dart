@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/document.dart';
+import 'package:varian/features/publishing/domain/publish_failure.dart';
 import 'package:varian/features/publishing/domain/published_snapshot.dart';
 import 'package:varian/features/publishing/domain/publishing_destination.dart';
 import 'package:varian/features/publishing/presentation/published_snapshot_dialog.dart';
@@ -184,65 +186,62 @@ void main() {
     );
   });
 
-  testWidgets(
-    'map-key mismatch: snapshot under production key but destination '
-    'staging seeds neither settings nor version (item 9)',
-    (tester) async {
-      PublishedSnapshot? published;
-      await tester.pumpWidget(
-        testApp(
-          PublishedSnapshotDialog(
-            document: _doc(),
-            publishedBy: 'owner',
-            existingSnapshots: {
-              // Map key claims production, but the snapshot itself belongs
-              // to staging (password access, v9). The dialog must trust
-              // snapshot.destinationId, never the map key.
-              PublishingDestinationId.production: _existing(
-                'staging-9',
-                _dest('staging'),
-                version: 9,
-                access: PublishedAccess.password,
-                embedEnabled: false,
-              ),
-            },
-            onPublish: (snapshot) async {
-              published = snapshot;
-              return null;
-            },
-          ),
+  testWidgets('map-key mismatch: snapshot under production key but destination '
+      'staging seeds neither settings nor version (item 9)', (tester) async {
+    PublishedSnapshot? published;
+    await tester.pumpWidget(
+      testApp(
+        PublishedSnapshotDialog(
+          document: _doc(),
+          publishedBy: 'owner',
+          existingSnapshots: {
+            // Map key claims production, but the snapshot itself belongs
+            // to staging (password access, v9). The dialog must trust
+            // snapshot.destinationId, never the map key.
+            PublishingDestinationId.production: _existing(
+              'staging-9',
+              _dest('staging'),
+              version: 9,
+              access: PublishedAccess.password,
+              embedEnabled: false,
+            ),
+          },
+          onPublish: (snapshot) async {
+            published = snapshot;
+            return null;
+          },
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      // The mismatched pair is quarantined: the form seeds from defaults
-      // (link access, no password field) even though the snapshot
-      // declares password access.
-      expect(find.byKey(const ValueKey('published-password')), findsNothing);
+    // The mismatched pair is quarantined: the form seeds from defaults
+    // (link access, no password field) even though the snapshot
+    // declares password access.
+    expect(find.byKey(const ValueKey('published-password')), findsNothing);
 
-      await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
-      await tester.pumpAndSettle();
-      expect(published?.destinationId, _dest('staging'));
-      expect(published?.access, PublishedAccess.link);
-      // Version starts at 1: the quarantined v9 must not inflate any
-      // destination's counter.
-      expect(published?.version, 1);
+    await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
+    await tester.pumpAndSettle();
+    expect(published?.destinationId, _dest('staging'));
+    expect(published?.access, PublishedAccess.link);
+    // Version starts at 1: the quarantined v9 must not inflate any
+    // destination's counter.
+    expect(published?.version, 1);
 
-      // Switching to production must not inherit staging's password seed
-      // nor its version counter: production starts from defaults at v1.
-      await tester.tap(find.byKey(const ValueKey('published-destination')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Production (default)').last);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('published-password')), findsNothing);
+    // Switching to production must not inherit staging's password seed
+    // nor its version counter: production starts from defaults at v1.
+    await tester.tap(find.byKey(const ValueKey('published-destination')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Production (default)').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('published-password')), findsNothing);
 
-      await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
-      await tester.pumpAndSettle();
-      expect(published?.destinationId, PublishingDestinationId.production);
-      expect(published?.access, PublishedAccess.link);
-      expect(published?.version, 1);
-    },
-  );
+    await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
+    await tester.pumpAndSettle();
+    expect(published?.destinationId, PublishingDestinationId.production);
+    expect(published?.access, PublishedAccess.link);
+    expect(published?.version, 1);
+  });
 
   testWidgets(
     'settings seed only from the selected destination snapshot (no bleed)',
@@ -323,11 +322,79 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
       await tester.pumpAndSettle();
 
+      // Raw exception text must never reach the UI: only the static
+      // generic message is shown, and it is NOT a local-only success.
       expect(
         find.textContaining('named-publish-failure-sentinel'),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Publishing failed unexpectedly'),
         findsOneWidget,
       );
       expect(find.textContaining('Snapshot saved locally'), findsNothing);
+      expect(find.textContaining('Published v'), findsNothing);
     },
   );
+
+  testWidgets('PublishFailure shows its kind message, never raw exception text '
+      '(item tambahan: safe error text)', (tester) async {
+    await tester.pumpWidget(
+      testApp(
+        PublishedSnapshotDialog(
+          document: _doc(),
+          publishedBy: 'owner',
+          onPublish: (snapshot) async {
+            throw PublishFailure(
+              PublishFailureKind.unsupportedDestination,
+              cause: StateError('raw-internal-detail-secret'),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(
+        'Publishing to a non-production destination is not available yet',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('raw-internal-detail-secret'), findsNothing);
+    expect(find.textContaining('PublishFailure.'), findsNothing);
+    expect(find.textContaining('Snapshot saved locally'), findsNothing);
+  });
+
+  testWidgets('SyncException shows the static generic message, never its text '
+      '(item tambahan: safe error text)', (tester) async {
+    await tester.pumpWidget(
+      testApp(
+        PublishedSnapshotDialog(
+          document: _doc(),
+          publishedBy: 'owner',
+          onPublish: (snapshot) async {
+            throw SyncException(
+              'Failed to publish canvas snapshot https://internal.example/x?token=ABC',
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('publish-snapshot-button')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Publishing failed unexpectedly'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('internal.example'), findsNothing);
+    expect(find.textContaining('token=ABC'), findsNothing);
+    expect(find.textContaining('SyncException'), findsNothing);
+  });
 }

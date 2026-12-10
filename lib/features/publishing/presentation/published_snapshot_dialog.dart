@@ -6,6 +6,7 @@ import '../../../app/responsive.dart';
 import '../../../app/theme.dart';
 import '../../../app/widgets/ui_primitives.dart';
 import '../../../domain/models/document.dart';
+import '../domain/publish_failure.dart';
 import '../domain/published_snapshot.dart';
 import '../domain/publishing_destination.dart';
 
@@ -306,9 +307,20 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
       });
     } catch (error) {
       if (!mounted) return;
+      // Raw exception text must NEVER reach the UI: server/transport
+      // errors can embed internal URLs, tokens, or provider detail.
+      // Named failures show their stable kind message; everything else
+      // shows a static generic line. The raw error goes to debug log
+      // only, where it cannot be rendered to the user.
+      debugPrint('[PublishedSnapshotDialog] publish failed: $error');
       setState(() {
         _busy = false;
-        _error = 'Publish failed: $error';
+        _error = switch (error) {
+          PublishFailure failure => failure.message,
+          _ =>
+            'Publishing failed unexpectedly. Nothing was published '
+                'to the server; check your connection and try again.',
+        };
       });
     }
   }

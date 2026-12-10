@@ -2,76 +2,98 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'boot_snapshot_support.dart';
+
 /// Contract tests for the Fase 5 Jalur C boot snapshot: a generic static
 /// shell shown immediately on web while Flutter boots, hidden on the
 /// first frame. It must stay generic (no private/user data), small
 /// (≤ 8 KB inline), light/dark aware, and motion-safe.
+///
+/// Wave 2 (security queue items 12–16): the snapshot element is located
+/// by real parsing (exactly one `#varian-boot-snapshot`, comments and
+/// raw-text stripped first, subtree extracted to its MATCHING close).
+/// Checks run on the PARSED subtree with an allowlist (only div/p, only
+/// id/class/aria-hidden), plus restored whole-file guards: secret
+/// denylist anywhere in index.html and only known same-origin assets.
 void main() {
-  final index = File('web/index.html').readAsStringSync();
+  final index = readIndexHtml();
   final shellJs = File('web/app_shell.js').readAsStringSync();
+  final snapshot = extractBootSnapshot(index);
 
-  // Region-scoped extraction (Fase 5 terminal item 6): assertions target
-  // the snapshot element itself — from its opening tag to its closing
-  // tag — not substrings anywhere in the file, so innocent markup
-  // elsewhere cannot mask a hostile snapshot and vice versa.
-  String regionOf(String html) {
-    final start = html.indexOf('id="varian-boot-snapshot"');
-    if (start < 0) throw StateError('snapshot div must exist');
-    final tagStart = html.lastIndexOf('<', start);
-    final end = html.indexOf('</div>', start);
-    if (end <= tagStart) throw StateError('snapshot region is not closed');
-    return html.substring(tagStart, end + '</div>'.length);
-  }
-
-  test('index.html carries the generic boot snapshot element', () {
-    final region = regionOf(index);
-    // aria-hidden and the title text must be on the snapshot div itself,
-    // not merely present somewhere else in the file.
-    expect(region, contains('aria-hidden="true"'));
-    expect(region, contains('Varian'));
+  test('index.html carries exactly one generic boot snapshot element', () {
+    // aria-hidden must be an attribute of the snapshot element ITSELF...
+    expect(snapshot.root.attributes['aria-hidden'], 'true');
+    // ...and the title text lives inside it.
+    expect(snapshot.text, contains('Varian'));
+    expect(snapshotAllowlistViolations(snapshot), isEmpty);
   });
 
-  test('boot snapshot is generic: no user data, no secrets, no scripts', () {
-    final lowerRegion = regionOf(index).toLowerCase();
-    // Expanded denylist, case-insensitive, scoped to the region.
-    for (final token in const [
-      'supabase',
-      'apikey',
-      'api-key',
-      'api_key',
-      'secret',
-      'authorization',
-      'bearer',
-      'access_token',
-      'passwd',
-      'pwd',
-      'password',
-      'token=',
-    ]) {
-      expect(
-        lowerRegion,
-        isNot(contains(token)),
-        reason: 'boot snapshot region must not contain "$token"',
-      );
-    }
-    // No executable/embedding elements, handler attributes, javascript:
-    // URIs, or remote src/href inside the snapshot region. Attribute
-    // patterns tolerate whitespace and quote variation.
-    for (final tag in const ['<script', '<iframe', '<embed', '<object']) {
-      expect(
-        lowerRegion,
-        isNot(contains(tag)),
-        reason: 'boot snapshot region must not contain $tag',
-      );
-    }
-    expect(RegExp(r'\son[a-z]+\s*=').hasMatch(regionOf(index)), isFalse);
-    expect(lowerRegion, isNot(contains('javascript:')));
+  test('boot snapshot is generic: no secrets anywhere in index.html', () {
+    // Whole-file (item 13) AND parsed-snapshot (item 14/16) scans over
+    // entity-decoded text, so encoding tricks cannot dodge them.
+    final decodedWhole = decodeHtmlEntities(index);
     expect(
-      RegExp(
-        r'''\b(?:src|href)\s*=\s*['"]?\s*(?:https?:)?//''',
-        caseSensitive: false,
-      ).hasMatch(regionOf(index)),
+      containsSecretPattern(decodedWhole),
       isFalse,
+      reason: 'index.html must not contain secret-shaped text',
+    );
+    final decodedSnapshot = decodeHtmlEntities(
+      '${snapshot.markup} ${snapshot.text}',
+    );
+    expect(containsSecretPattern(decodedSnapshot), isFalse);
+    // Allowlist, not denylist: any extra tag/attribute fails.
+    expect(snapshotAllowlistViolations(snapshot), isEmpty);
+    for (final tag in snapshot.descendants) {
+      for (final attr in tag.attributes.keys) {
+        expect(
+          urlBearingAttributes.contains(attr),
+          isFalse,
+          reason: 'URL-bearing attribute "$attr" in snapshot subtree',
+        );
+      }
+    }
+  });
+
+  test('index.html references only known same-origin assets (item 13)', () {
+    assertOnlyKnownSameOriginRefs(index);
+  });
+
+  test('boot snapshot text is exactly the known static copy (item 14)', () {
+    // Strongest guard: the parsed text must equal the expected static
+    // copy — any added text (secret or otherwise) fails.
+    final normalized = snapshot.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    expect(normalized, 'Varian Memuat kanvas…');
+  });
+
+  test('decoys, nested closes, and entity tricks cannot fool extraction', () {
+    // Duplicate id (one real, one in a comment) + nested divs + an
+    // uppercase close: extraction must find the single real element and
+    // its full subtree, and the allowlist must stay clean only for the
+    // known-good shape.
+    const fixture = '''
+<div id="varian-boot-snapshot" aria-hidden="true"><!-- <div id="varian-boot-snapshot"> decoy -->
+<div class="boot-panel"><p class="boot-title">Varian</p><div><div></div></DIV></div>
+</div>''';
+    final parsed = extractBootSnapshot(fixture);
+    expect(parsed.root.attributes['aria-hidden'], 'true');
+    expect(parsed.text, contains('Varian'));
+    expect(snapshotAllowlistViolations(parsed), isEmpty);
+
+    // A second REAL element with the id must fail loudly (item 15).
+    expect(
+      () => extractBootSnapshot(
+        '$fixture<div id="varian-boot-snapshot" aria-hidden="true"></div>',
+      ),
+      throwsStateError,
+    );
+
+    // Entity-encoded secret key names are caught after decoding (item 14).
+    expect(containsSecretPattern(decodeHtmlEntities('api&#95;key')), isTrue);
+    expect(
+      containsSecretPattern(
+        'k: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart',
+      ),
+      isTrue,
     );
   });
 
