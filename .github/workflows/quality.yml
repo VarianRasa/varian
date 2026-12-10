@@ -164,15 +164,20 @@ jobs:
       #     Deploy quality gate) -> full-history scan (never a tip-only scan;
       #     the .omc/ harness allowlist in .gitleaks.toml keeps it clean)
       # Scanner config + ignore list are taken from the base ref (or, with
-      # no event base, from origin/main) and passed explicitly
-      # (--config / --gitleaks-ignore-path), so scanned code cannot weaken
-      # its own scan with a crafted .gitleaks.toml or .gitleaksignore (both
-      # bypasses verified locally). The no-base branch never auto-loads
-      # config from the checkout. First-import exception: if the trusted
-      # ref predates .gitleaks.toml, a trusted inline config/ignore (below)
-      # is used; remove it once this PR has merged and the base always
-      # carries the file. The .omc/ allowlist is commit-scoped to the legacy
-      # harness commit, so new .omc/ commits are scanned normally.
+      # no event base, from the repository default branch resolved from
+      # repo metadata) and passed explicitly (--config /
+      # --gitleaks-ignore-path), so scanned code cannot weaken its own scan
+      # with a crafted .gitleaks.toml or .gitleaksignore (both bypasses
+      # verified locally). The trust ref must exist or the job fails
+      # closed, and fetched config/ignore are validated (default rules
+      # required, only the known narrow allowlist path, well-formed
+      # fingerprint entries) before use. The no-base branch never
+      # auto-loads config from the checkout. First-import exception: if the
+      # trusted ref predates .gitleaks.toml, a trusted inline config/ignore
+      # (below) is used; remove it once this PR has merged and the base
+      # always carries the file. The .omc/ allowlist is commit-scoped to
+      # the legacy harness commit, so new .omc/ commits are scanned
+      # normally. Scanner gate files are also CODEOWNERS-guarded.
       - name: Install Gitleaks 8.24.3
         run: |
           set -euo pipefail
@@ -190,6 +195,7 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_SHA: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -203,17 +209,44 @@ jobs:
             base="$PR_BASE_SHA"
             head="$PR_HEAD_SHA"
           fi
+          validate_trusted_files() {
+            # Fail closed unless the fetched scanner gate files still carry
+            # the default rules and only the known narrow exemptions.
+            local toml_file="$1" ignore_file="$2"
+            if ! grep -Eq '^[[:space:]]*useDefault[[:space:]]*=[[:space:]]*true' "$toml_file"; then
+              echo "::error::Trusted .gitleaks.toml does not require the default rules (useDefault); refusing to scan."
+              exit 1
+            fi
+            if grep -Eq '^[[:space:]]*\[\[rules\]\]' "$toml_file"; then
+              echo "::error::Trusted .gitleaks.toml defines custom rules; refusing to scan."
+              exit 1
+            fi
+            # Every allowlist path must be exactly the one known legacy
+            # root-level harness path (no blanket/nested exemptions).
+            while IFS= read -r p; do
+              [ -n "$p" ] || continue
+              if [ "$p" != "'''^\.omc/'''" ]; then
+                echo "::error::Trusted .gitleaks.toml allowlist path is not the known narrow exemption: $p; refusing to scan."
+                exit 1
+              fi
+            done < <(grep -oE "'''[^']*'''" "$toml_file" || true)
+            # .gitleaksignore entries must be fingerprint-shaped lines only.
+            if grep -Evq '^[[:space:]]*(#.*|[0-9a-f]{40}:.+:[a-z0-9-]+:[0-9]+)?[[:space:]]*$' "$ignore_file"; then
+              echo "::error::Trusted .gitleaksignore contains a malformed entry; refusing to scan."
+              exit 1
+            fi
+          }
           if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
             # Pin scanner config + ignore list to the base ref so scanned
             # code cannot weaken its own scan.
             if git show "$base:.gitleaks.toml" > "$RUNNER_TEMP/.gitleaks.toml" 2>/dev/null; then
-              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml")
               if git show "$base:.gitleaksignore" > "$RUNNER_TEMP/.gitleaksignore" 2>/dev/null; then
-                config_args+=(--gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
+                :
               else
                 : > "$RUNNER_TEMP/.gitleaksignore"
-                config_args+=(--gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
               fi
+              validate_trusted_files "$RUNNER_TEMP/.gitleaks.toml" "$RUNNER_TEMP/.gitleaksignore"
+              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
             else
               # First-import bootstrap, scoped to the single known
               # pre-import base SHA (2b248ec9, PR #28 base). Any other base
@@ -257,24 +290,30 @@ jobs:
               --log-opts="--no-merges $range"
           else
             # No trustworthy event base (workflow_call/dispatch): pin config
-            # to origin/main so the checkout cannot weaken its own scan.
+            # to the repository default branch (from repo metadata) so the
+            # checkout cannot weaken its own scan. Fail closed if absent.
             echo "Scanning full history (no trustworthy event base)"
-            if git show "origin/main:.gitleaks.toml" > "$RUNNER_TEMP/.gitleaks.toml" 2>/dev/null; then
-              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml")
-              if git show "origin/main:.gitleaksignore" > "$RUNNER_TEMP/.gitleaksignore" 2>/dev/null; then
-                config_args+=(--gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
+            trust_ref="origin/$DEFAULT_BRANCH"
+            if ! git rev-parse -q --verify "$trust_ref" >/dev/null 2>&1; then
+              echo "::error::Trust ref $trust_ref (default branch $DEFAULT_BRANCH) does not exist; refusing to scan."
+              exit 1
+            fi
+            if git show "$trust_ref:.gitleaks.toml" > "$RUNNER_TEMP/.gitleaks.toml" 2>/dev/null; then
+              if git show "$trust_ref:.gitleaksignore" > "$RUNNER_TEMP/.gitleaksignore" 2>/dev/null; then
+                :
               else
                 : > "$RUNNER_TEMP/.gitleaksignore"
-                config_args+=(--gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
               fi
+              validate_trusted_files "$RUNNER_TEMP/.gitleaks.toml" "$RUNNER_TEMP/.gitleaksignore"
+              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml" --gitleaks-ignore-path "$RUNNER_TEMP/.gitleaksignore")
             else
-              # Same scoped bootstrap: only origin/main still pointing at
-              # the known pre-import SHA may use the inline config.
-              if [ "$(git rev-parse origin/main)" != "2b248ec9a0d1d5b1a245466b322bec7c5ef60d34" ]; then
-                echo "::error::origin/main has no .gitleaks.toml and is not the known first-import base; refusing to scan."
+              # Same scoped bootstrap: only the default branch still
+              # pointing at the known pre-import SHA may use inline config.
+              if [ "$(git rev-parse "$trust_ref")" != "2b248ec9a0d1d5b1a245466b322bec7c5ef60d34" ]; then
+                echo "::error::$trust_ref has no .gitleaks.toml and is not the known first-import base; refusing to scan."
                 exit 1
               fi
-              echo "::warning::origin/main has no .gitleaks.toml (first-import); using scoped inline config (PR #28 bootstrap)."
+              echo "::warning::$trust_ref has no .gitleaks.toml (first-import); using scoped inline config (PR #28 bootstrap)."
               cat > "$RUNNER_TEMP/.gitleaks.toml" <<'TRUSTED_TOML2'
           [extend]
           useDefault = true
