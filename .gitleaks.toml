@@ -10,5 +10,5 @@ useDefault = true
 [allowlist]
 description = "Agent-harness state under .omc/ (gitignored; commit ad1c0354 left session-end-jobs JSON holding run nonces/IDs in history)"
 paths = [
-    '''(^|/)\.omc/''',
+    '''^\.omc/''',
 ]

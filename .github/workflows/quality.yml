@@ -156,12 +156,17 @@ jobs:
       # builds "--log-opts=... <first-commit>^..<last-commit>", which crashes
       # (exit 1, scans 0 bytes) whenever the first commit is a root commit
       # with no parent (PR #17: f4918fbe^ and 1cacc27c^). The range below is
-      # computed root-safely: "<base>^..<head>" only when base has a parent,
-      # otherwise "<base>..<head>". With no event base (workflow_call/dispatch,
-      # e.g. the manual Deploy quality gate) only the head commit is scanned,
-      # matching the action's own baseRef==headRef behavior; a full-history
-      # scan would permanently fail on untracked-then harness state (.omc/)
-      # left in old history by ad1c0354.
+      # computed root-safely and fail-closed:
+      #   - "<empty-tree>..<head>" when base is a root commit (covers the root)
+      #   - "<base>^..<head>" otherwise; no --first-parent, so merged
+      #     side-branch commits are scanned too
+      #   - no trustworthy event base (workflow_call/dispatch, e.g. the manual
+      #     Deploy quality gate) -> full-history scan (never a tip-only scan;
+      #     the .omc/ harness allowlist in .gitleaks.toml keeps it clean)
+      # The scanner config is taken from the base ref and passed via
+      # --config, so a PR cannot weaken its own scan with a crafted
+      # .gitleaks.toml; with no base ref the checked-out config is used
+      # (workflow_call/dispatch already run on trusted refs).
       - name: Install Gitleaks 8.24.3
         run: |
           set -euo pipefail
@@ -181,8 +186,10 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
           base=""
           head="$HEAD_SHA"
+          config_args=()
           if [ "$EVENT_NAME" = "push" ]; then
             base="$EVENT_BEFORE"
             head="$EVENT_AFTER"
@@ -191,20 +198,29 @@ jobs:
             head="$PR_HEAD_SHA"
           fi
           if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            # Pin scanner config to the base ref so scanned code cannot
+            # weaken its own scan. Fail closed if the base has no config.
+            if git show "$base:.gitleaks.toml" > "$RUNNER_TEMP/.gitleaks.toml" 2>/dev/null; then
+              config_args=(--config "$RUNNER_TEMP/.gitleaks.toml")
+            else
+              echo "::error::Base ref has no .gitleaks.toml; refusing to scan with an untrusted or missing config."
+              exit 1
+            fi
             if git rev-parse -q --verify "$base^" >/dev/null 2>&1; then
               range="$base^..$head"
             else
-              range="$base..$head"
+              range="$EMPTY_TREE..$head"
             fi
             echo "Scanning range: $range"
             gitleaks detect --no-banner --no-color --redact=100 --exit-code=2 \
+              "${config_args[@]}" \
               --report-format=sarif --report-path="$RUNNER_TEMP/results.sarif" \
-              --log-opts="--no-merges --first-parent $range"
+              --log-opts="--no-merges $range"
           else
-            echo "Scanning head commit only (no event base range)"
+            echo "Scanning full history (no trustworthy event base)"
             gitleaks detect --no-banner --no-color --redact=100 --exit-code=2 \
               --report-format=sarif --report-path="$RUNNER_TEMP/results.sarif" \
-              --log-opts="--no-merges -1"
+              --log-opts="--no-merges"
           fi
       - name: Upload Gitleaks results
         if: always()
