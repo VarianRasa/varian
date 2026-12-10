@@ -1,0 +1,14 @@
+{
+  "extensions": {},
+  "revision": 1,
+  "schemaVersion": 1,
+  "scope": "project",
+  "subjectId": "proj-fixture-1",
+  "updatedAt": "2026-12-10T00:00:00.000Z",
+  "value": {
+    "name": "Contoh Proyek Stacki",
+    "settings": {
+      "canvasGridVisible": true
+    }
+  }
+}
