@@ -49,9 +49,11 @@ void main() {
         'API_KEY': 'should-not-leak',
         'TEMP': '/tmp',
       });
-      expect(report.allowed, {
-        'TEMP': '/tmp',
-      }, reason: 'request PATH never passes through (host-only)');
+      expect(
+        report.environment.asMap(),
+        {'TEMP': '/tmp'},
+        reason: 'request PATH never passes through (host-only)',
+      );
       expect(report.rejectedNames, containsAll(['API_KEY', 'PATH']));
       expect(report.toControlPlane(), isNot(contains('should-not-leak')));
     });

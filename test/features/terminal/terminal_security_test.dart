@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/features/terminal/data/terminal_spawn.dart';
 import 'package:varian/features/terminal/domain/terminal_session.dart';
 
 /// Security regression tests for Fase 5 terminal items 1–5: trusted-only
@@ -17,14 +18,14 @@ void main() {
         'TEMP': r'C:\Windows\Temp',
       });
       expect(
-        report.allowed.containsKey('PATH'),
+        report.environment.asMap().containsKey('PATH'),
         isFalse,
         reason: 'request PATH must never pass through sanitization',
       );
-      expect(report.allowed.containsKey('PATHEXT'), isFalse);
-      expect(report.allowed.containsKey('COMSPEC'), isFalse);
-      expect(report.allowed.containsKey('SHELL'), isFalse);
-      expect(report.allowed['TEMP'], r'C:\Windows\Temp');
+      expect(report.environment.asMap().containsKey('PATHEXT'), isFalse);
+      expect(report.environment.asMap().containsKey('COMSPEC'), isFalse);
+      expect(report.environment.asMap().containsKey('SHELL'), isFalse);
+      expect(report.environment.asMap()['TEMP'], r'C:\Windows\Temp');
       expect(
         report.rejectedNames,
         containsAll(['PATH', 'PATHEXT', 'COMSPEC', 'SHELL']),
@@ -50,12 +51,15 @@ void main() {
         },
       );
       expect(
-        sanitized.allowed['PATH'],
+        sanitized.environment.asMap()['PATH'],
         r'C:\Windows\System32;C:\Windows',
         reason: 'host PATH wins; request PATH is ignored',
       );
-      expect(sanitized.allowed['COMSPEC'], r'C:\Windows\System32\cmd.exe');
-      expect(sanitized.allowed['TEMP'], r'C:\Windows\Temp');
+      expect(
+        sanitized.environment.asMap()['COMSPEC'],
+        r'C:\Windows\System32\cmd.exe',
+      );
+      expect(sanitized.environment.asMap()['TEMP'], r'C:\Windows\Temp');
       expect(sanitized.rejectedNames, contains('PATH'));
     });
   });
@@ -66,9 +70,12 @@ void main() {
         'temp': r'C:\Windows\Temp',
         'SystemRoot': r'C:\Windows',
       });
-      expect(report.allowed.keys, containsAll(['TEMP', 'SYSTEMROOT']));
-      expect(report.allowed.containsKey('temp'), isFalse);
-      expect(report.allowed.containsKey('SystemRoot'), isFalse);
+      expect(
+        report.environment.asMap().keys,
+        containsAll(['TEMP', 'SYSTEMROOT']),
+      );
+      expect(report.environment.asMap().containsKey('temp'), isFalse);
+      expect(report.environment.asMap().containsKey('SystemRoot'), isFalse);
     });
 
     test('case-duplicate canonical names: later entry is rejected', () {
@@ -76,7 +83,7 @@ void main() {
         'TEMP': '/first',
         'temp': '/second',
       });
-      expect(report.allowed, {'TEMP': '/first'});
+      expect(report.environment.asMap(), {'TEMP': '/first'});
       expect(report.rejectedNames, ['TEMP']);
     });
 
@@ -87,7 +94,7 @@ void main() {
         'TE\tMP': '/tmp',
         ' TEMP': '/tmp',
       });
-      expect(report.allowed, isEmpty);
+      expect(report.environment.asMap(), isEmpty);
       expect(report.rejectedNames.length, 4);
       expect(
         report.toControlPlane(),
@@ -158,6 +165,136 @@ void main() {
     });
   });
 
+  group(
+    'unicode separator / bidi names never reach control plane (item 19)',
+    () {
+      test(
+        'U+0085/U+2028/U+2029/U+009B/U+202E names are rejected + sanitized',
+        () {
+          for (final hostile in [
+            'TE\u0085MP',
+            'TE MP',
+            'TE MP',
+            'TE\u009BMP',
+            'TE\u202EMP',
+            '\u0085TEMP',
+          ]) {
+            final report = TerminalEnvironmentAllowlist.sanitize({
+              hostile: 'x',
+            });
+            expect(
+              report.environment.asMap(),
+              isEmpty,
+              reason: 'U-name must be rejected',
+            );
+            final line = report.toControlPlane();
+            for (final banned in ['\u0085', ' ', ' ', '\u009b', '\u202E']) {
+              expect(line, isNot(contains(banned)));
+            }
+            for (final recorded in report.rejectedNames) {
+              // No member of the shared separator/control class survives:
+              // C0/C1 controls, DEL, line/paragraph separators, and bidi
+              // format characters are all gone from the recorded name.
+              expect(
+                recorded.codeUnits.every(
+                  (c) =>
+                      !(c <= 0x1f || (c >= 0x7f && c <= 0x9f)) &&
+                      c != 0x2028 &&
+                      c != 0x2029 &&
+                      !(c >= 0x200e && c <= 0x200f) &&
+                      !(c >= 0x202a && c <= 0x202e) &&
+                      !(c >= 0x2066 && c <= 0x2069) &&
+                      c != 0xfeff,
+                ),
+                isTrue,
+                reason: 'recorded name must be stripped of the unicode set',
+              );
+            }
+            expect(TerminalEnvironmentAllowlist.isAllowed(hostile), isFalse);
+          }
+        },
+      );
+    },
+  );
+
+  group('toControlPlane always sanitizes every rejected branch (item 18)', () {
+    test('well-shaped canonical names with delimiters are stripped', () {
+      final report = TerminalEnvironmentAllowlist.sanitize({
+        'A,B;C': 'x',
+        ',;': 'y',
+        'EVIL,NAME;MORE': 'z',
+      });
+      expect(report.rejectedNames, hasLength(3));
+      final line = report.toControlPlane();
+      // No rejected name may contribute a separator: the only ';' left
+      // is the report's own structural one between allowed/rejected
+      // (the ',;' name strips to empty and adds nothing).
+      expect(';'.allMatches(line).length, 1);
+      expect(line, isNot(contains('A,B')));
+      expect(line, isNot(contains('EVIL,NAME')));
+      for (final recorded in report.rejectedNames) {
+        expect(recorded, isNot(contains(',')));
+        expect(recorded, isNot(contains(';')));
+      }
+    });
+
+    test('constructor sanitizes and defensively copies rejectedNames', () {
+      final source = <String>['BAD,NAME;X', 'OK'];
+      final report = TerminalEnvironmentReport(
+        environment: TerminalEnvironmentAllowlist.sanitize(const {
+          'TEMP': '/tmp',
+        }).environment,
+        rejectedNames: source,
+      );
+      source.add('LATE,INJECT;ED');
+      expect(report.rejectedNames, hasLength(2));
+      expect(report.rejectedNames.first, 'BADNAMEX');
+      expect(report.toControlPlane(), isNot(contains('LATE')));
+      expect(() => report.rejectedNames.add('x'), throwsUnsupportedError);
+    });
+  });
+
+  group(
+    'safe spawn helper hardcodes includeParentEnvironment false (item 17)',
+    () {
+      test(
+        'fake starter receives flag false and only sanitized entries',
+        () async {
+          String? seenExecutable;
+          bool? seenIncludeParent;
+          Map<String, String>? seenEnvironment;
+          final process = await startTerminalProcess(
+            executable: 'shell',
+            arguments: const ['-l'],
+            environment: TerminalEnvironmentAllowlist.sanitize(const {
+              'TEMP': '/tmp',
+              'HOST_SECRET_SENTINEL_XYZ': 'nope',
+            }).environment,
+            workingDirectory: '/tmp',
+            starter:
+                (
+                  executable,
+                  arguments,
+                  environment,
+                  includeParentEnvironment,
+                  workingDirectory,
+                ) async {
+                  seenExecutable = executable;
+                  seenIncludeParent = includeParentEnvironment;
+                  seenEnvironment = environment;
+                  return _FakeProcess();
+                },
+          );
+          expect(process, isA<_FakeProcess>());
+          expect(seenExecutable, 'shell');
+          expect(seenIncludeParent, isFalse);
+          expect(seenEnvironment, {'TEMP': '/tmp'});
+          expect(seenEnvironment, isNot(contains('HOST_SECRET_SENTINEL_XYZ')));
+        },
+      );
+    },
+  );
+
   group('TerminalException string safety (item 5)', () {
     test('toString never embeds the raw cause', () {
       const secret = 'host-secret-sentinel-value';
@@ -171,3 +308,8 @@ void main() {
     });
   });
 }
+
+/// Minimal process stand-in for the spawn-helper contract test. The
+/// helper is typed against [Object] via its starter callback so tests
+/// never need a real child process.
+class _FakeProcess {}
