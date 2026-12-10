@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -18,6 +19,15 @@ import '../../test_app.dart';
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+  });
+
+  test('stacki adalah anggota enum terakhir dengan metadata yang benar', () {
+    expect(WorkspaceStudioMode.values.last, WorkspaceStudioMode.stacki);
+    expect(WorkspaceStudioMode.stacki.id, 'stacki');
+    expect(WorkspaceStudioMode.stacki.title, 'Stacki');
+    expect(WorkspaceStudioMode.stacki.shortLabel, 'Stacki');
+    expect(WorkspaceStudioMode.stacki.icon, LucideIcons.component);
+    expect(WorkspaceStudioMode.fromId('stacki'), WorkspaceStudioMode.stacki);
   });
 
   group('NodeMorpher polymorphic card conversions', () {
