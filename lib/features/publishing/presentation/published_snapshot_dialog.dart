@@ -7,14 +7,28 @@ import '../../../app/theme.dart';
 import '../../../app/widgets/ui_primitives.dart';
 import '../../../domain/models/document.dart';
 import '../domain/published_snapshot.dart';
+import '../domain/publishing_destination.dart';
 
 typedef PublishedSnapshotCallback =
     Future<String?> Function(PublishedSnapshot snapshot);
 
+/// Sentinel picker value for "create a new destination".
+const String _newDestinationValue = '__new__';
+
 class PublishedSnapshotDialog extends StatefulWidget {
   final CanvasDocument document;
   final String publishedBy;
+
+  /// The most recent snapshot in the destination this dialog was opened
+  /// for, if any. Kept for backward-compatible callers; when
+  /// [existingSnapshots] is provided it takes precedence.
   final PublishedSnapshot? existingSnapshot;
+
+  /// Latest known snapshot per destination, used to seed the destination
+  /// picker and the per-destination version counter. Destinations the
+  /// caller knows about (e.g. from the server registry) can be offered
+  /// even before their first snapshot exists.
+  final Map<PublishingDestinationId, PublishedSnapshot?> existingSnapshots;
   final PublishedSnapshotCallback onPublish;
 
   const PublishedSnapshotDialog({
@@ -22,6 +36,7 @@ class PublishedSnapshotDialog extends StatefulWidget {
     required this.publishedBy,
     required this.onPublish,
     this.existingSnapshot,
+    this.existingSnapshots = const {},
     super.key,
   });
 
@@ -37,21 +52,82 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
   late bool _embedEnabled;
   late bool _watermarkEnabled;
   final _passwordController = TextEditingController();
+  final _newDestinationController = TextEditingController();
   bool _busy = false;
   String? _error;
   PublishedSnapshot? _published;
   String? _shareLink;
+  late String _destinationSelection;
+  late PublishingDestinationId _destination;
+
+  /// Destinations offered in the picker: production always, plus every
+  /// destination the caller knows about (existing snapshots and any
+  /// registry-known ids passed with a null snapshot).
+  late List<PublishingDestinationId> _destinations;
+
+  /// Latest snapshot per destination, for the version counter.
+  late Map<PublishingDestinationId, PublishedSnapshot> _latestByDestination;
+
+  PublishedSnapshot? get _seedSnapshot {
+    if (widget.existingSnapshots.isNotEmpty) {
+      for (final entry in widget.existingSnapshots.entries) {
+        final snapshot = entry.value;
+        if (snapshot != null) return snapshot;
+      }
+      return null;
+    }
+    return widget.existingSnapshot;
+  }
 
   @override
   void initState() {
     super.initState();
-    final existing = widget.existingSnapshot;
+    final existing = _seedSnapshot;
     _access = existing?.access ?? PublishedAccess.link;
     _downloadPolicy =
         existing?.downloadPolicy ?? PublishedDownloadPolicy.allowed;
     _expiry = _expiryValue(existing?.expiresAt);
     _embedEnabled = existing?.embedEnabled ?? false;
     _watermarkEnabled = existing?.watermarkEnabled ?? false;
+
+    final destinations = <PublishingDestinationId>{
+      PublishingDestinationId.production,
+    };
+    final latest = <PublishingDestinationId, PublishedSnapshot>{};
+    if (widget.existingSnapshots.isNotEmpty) {
+      for (final entry in widget.existingSnapshots.entries) {
+        destinations.add(entry.key);
+        final snapshot = entry.value;
+        if (snapshot != null) latest[entry.key] = snapshot;
+      }
+    } else if (widget.existingSnapshot != null) {
+      final snapshot = widget.existingSnapshot!;
+      destinations.add(snapshot.destinationId);
+      latest[snapshot.destinationId] = snapshot;
+    }
+    _destinations = destinations.toList();
+    _latestByDestination = latest;
+    _destination =
+        existing?.destinationId ?? PublishingDestinationId.production;
+    _destinationSelection = _destination.value;
+  }
+
+  bool get _creatingNewDestination =>
+      _destinationSelection == _newDestinationValue;
+
+  int get _nextVersion =>
+      (_latestByDestination[_destination]?.version ?? 0) + 1;
+
+  String _destinationLabel(PublishingDestinationId destination) {
+    if (destination.isProduction) return 'Production (default)';
+    final pretty = destination.value
+        .split(RegExp(r'[-_]'))
+        .where((part) => part.isNotEmpty)
+        .map((part) => '${part[0].toUpperCase()}${part.substring(1)}')
+        .join(' ');
+    return pretty.isEmpty
+        ? destination.value
+        : '$pretty (${destination.value})';
   }
 
   String? get _embedLink {
@@ -80,6 +156,7 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
   @override
   void dispose() {
     _passwordController.dispose();
+    _newDestinationController.dispose();
     super.dispose();
   }
 
@@ -117,6 +194,44 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
       return;
     }
 
+    // Resolve the destination before any publish attempt. A new custom
+    // destination is validated locally first; the server re-checks the
+    // ≤10 limit and the id format under its row lock.
+    PublishingDestinationId destination = _destination;
+    if (_creatingNewDestination) {
+      final parsed = PublishingDestinationId.tryParse(
+        _newDestinationController.text,
+      );
+      if (parsed is PublishingDestinationParseFailure) {
+        setState(
+          () => _error = switch (parsed.failure) {
+            PublishingDestinationFailure.empty =>
+              'Enter a name for the new destination.',
+            PublishingDestinationFailure.tooLong =>
+              'Destination names can be at most 64 characters.',
+            PublishingDestinationFailure.invalidCharacters =>
+              'Destination names use lowercase letters, digits, "-" and "_", and must not start with "-" or "_".',
+            PublishingDestinationFailure.duplicate =>
+              'That destination already exists.',
+            PublishingDestinationFailure.limitExceeded =>
+              'This project already has the maximum of 10 publishing destinations.',
+          },
+        );
+        return;
+      }
+      destination = (parsed as PublishingDestinationParseSuccess).id;
+      final offered = {..._destinations, destination};
+      final failure = PublishingDestinationLimits.validateOffered(offered);
+      if (failure != null) {
+        setState(
+          () => _error = failure == PublishingDestinationFailure.duplicate
+              ? 'That destination already exists.'
+              : 'This project already has the maximum of 10 publishing destinations.',
+        );
+        return;
+      }
+    }
+
     setState(() {
       _busy = true;
       _error = null;
@@ -125,13 +240,14 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
     final snapshot = PublishedSnapshot.publish(
       widget.document,
       publishedBy: widget.publishedBy,
-      version: (widget.existingSnapshot?.version ?? 0) + 1,
+      version: _nextVersion,
       expiresAt: _expiresAt(),
       access: _access,
       downloadPolicy: _downloadPolicy,
       embedEnabled: _embedEnabled,
       watermarkEnabled: _watermarkEnabled,
       password: password.isEmpty ? null : password,
+      destinationId: destination,
     );
 
     try {
@@ -202,6 +318,36 @@ class _PublishedSnapshotDialogState extends State<PublishedSnapshotDialog> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const SizedBox(height: AppSpacing.xs),
+                      UiSelect<String>(
+                        key: const ValueKey('published-destination'),
+                        label: 'Destination',
+                        items: {
+                          for (final destination in _destinations)
+                            _destinationLabel(destination): destination.value,
+                          'New destination…': _newDestinationValue,
+                        },
+                        value: _destinationSelection,
+                        enabled: !_busy,
+                        onChanged: (value) {
+                          if (value == null) return;
+                          setState(() {
+                            _destinationSelection = value;
+                            if (value != _newDestinationValue) {
+                              _destination = PublishingDestinationId(value);
+                            }
+                          });
+                        },
+                      ),
+                      if (_creatingNewDestination) ...[
+                        const SizedBox(height: AppSpacing.md),
+                        UiTextField(
+                          key: const ValueKey('published-new-destination'),
+                          controller: _newDestinationController,
+                          label: 'New destination name',
+                          enabled: !_busy,
+                        ),
+                      ],
+                      const SizedBox(height: AppSpacing.md),
                       UiSelect<PublishedAccess>(
                         key: const ValueKey('published-access'),
                         label: 'Access',
