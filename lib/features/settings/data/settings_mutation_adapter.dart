@@ -79,6 +79,14 @@ abstract final class SettingsMutationRedaction {
     )) {
       return true;
     }
+    // Credential-shaped path material: a JWT (or Basic/token-shaped key)
+    // used as a map key contains dots, so splitting the dot-joined path
+    // fragments it and per-segment name checks miss it (`a.b.<JWT>`, a
+    // bare non-`eyJ` JWT key). Scan the whole path and each RAW segment
+    // (un-lowercased, so character classes survive) with the same
+    // value-shape scanner values go through.
+    if (_valueLooksSensitive(path)) return true;
+    if (path.split('.').any(_valueLooksSensitive)) return true;
     final joined = _normalizedSegment(path);
     return sensitiveTokens.any(joined.contains);
   }
@@ -247,6 +255,16 @@ abstract final class SettingsMutationRedaction {
           runSegments.length >= 2 &&
           runSegments.take(2).every((seg) => seg.length >= 8);
       if (jwtShapedRun) continue;
+      // A run that is a dot-joined path segment sequence ending in a
+      // shaped segment (`a.b.<JWT>`, `a.b.<token32>`): the whole
+      // dot-joined run must not win over the per-segment scan below,
+      // which masks only the credential segment and keeps the neutral
+      // path prefix visible. The run still triggers masking when no
+      // dot-segment matches on its own (a pure token run fallback).
+      final hasDotShapedSegment = runSegments.any(
+        (seg) => seg.length >= 8 && _segmentLooksCredentialed(seg),
+      );
+      if (runSegments.length >= 2 && hasDotShapedSegment) continue;
       if (_looksLikeUuid(runText)) continue;
       consider(match);
     }
@@ -282,6 +300,25 @@ abstract final class SettingsMutationRedaction {
         }
       }
       searchIndex = authorityStart + 2;
+    }
+    // (A) A credential-shaped path segment that the span shapes above do
+    // not isolate (e.g. a non-`eyJ` JWT whose segments the JWT-span
+    // guard rejects as path labels, or a bare Basic/token key): scan
+    // each RAW dot-separated segment with the value-shape scanner only
+    // (JWT/Basic/URL/token shapes — never the sensitive-name check,
+    // which would mask every `token`/`password` label wherever it sits
+    // and break the reviewed-path contract for those entries) and mask
+    // the whole segment when a shape matches. Sensitive *names* stay
+    // visible for review context; credential-shaped segments never do.
+    // Deterministic re-derivation at apply time goes through this same
+    // helper.
+    final segments = value.split('.');
+    var offset = 0;
+    for (final segment in segments) {
+      if (segment.isNotEmpty && _segmentLooksCredentialed(segment)) {
+        considerSpan(offset, offset + segment.length);
+      }
+      offset += segment.length + 1;
     }
     return best;
   }
@@ -468,13 +505,51 @@ abstract final class SettingsMutationRedaction {
   static bool _valueLooksSensitive(Object? value) {
     if (value is! String) return false;
     final normalized = _normalizedSegment(value);
-    return _isSensitiveSegment(value) ||
+    if (_isSensitiveSegment(value) ||
         normalized.contains('apikey') ||
-        normalized.contains('bearertoken') ||
-        _looksLikeJwt(value) ||
+        normalized.contains('bearertoken')) {
+      return true;
+    }
+    if (_looksLikeJwt(value) ||
         _looksLikeBasicAuth(value) ||
         _looksLikeCredentialedUrl(value) ||
-        _looksLikeTokenString(value);
+        _looksLikeTokenString(value)) {
+      return true;
+    }
+    // Percent-encoded payloads: decode once (`%2E`, `%3A`, `%2F`, …)
+    // and re-run the shape checks, so an encoded JWT/Basic/URL cannot
+    // hide its separators. The raw spelling was already checked above;
+    // `_percentDecode` is a no-op without escapes.
+    final decoded = _percentDecode(value);
+    if (decoded == value) return false;
+    return _looksLikeJwt(decoded) ||
+        _looksLikeBasicAuth(decoded) ||
+        _looksLikeCredentialedUrl(decoded) ||
+        _looksLikeTokenString(decoded);
+  }
+
+  /// Shape-only credential check for a single raw path segment (before
+  /// the dot-join and lowercase of [_pathSegments]): the same
+  /// [_valueLooksSensitive] shapes, minus the sensitive-NAME checks
+  /// (`_isSensitiveSegment`, `apikey`/`bearertoken` containment) — a
+  /// segment named `token` is a label and stays visible, while a
+  /// segment that IS a JWT/Basic/token run is credential material and
+  /// must be masked out of the displayed path. Used by
+  /// [maskSensitivePath] only.
+  static bool _segmentLooksCredentialed(String segment) {
+    if (_looksLikeJwt(segment) ||
+        _looksLikeBasicAuth(segment) ||
+        _looksLikeCredentialedUrl(segment) ||
+        _looksLikeTokenString(segment)) {
+      return true;
+    }
+    // Same percent-decoded re-check as [_valueLooksSensitive].
+    final decoded = _percentDecode(segment);
+    if (decoded == segment) return false;
+    return _looksLikeJwt(decoded) ||
+        _looksLikeBasicAuth(decoded) ||
+        _looksLikeCredentialedUrl(decoded) ||
+        _looksLikeTokenString(decoded);
   }
 
   /// A JWT-shaped substring anywhere in the value: two or three
@@ -524,6 +599,14 @@ abstract final class SettingsMutationRedaction {
         }
       }
       if (pathLike) continue;
+      // Mid-run guard: a match whose start is glued to a preceding token
+      // character is a fragment of a longer run, not a JWT start — a
+      // genuine start sits at a run boundary (string start, whitespace/
+      // punctuation, or a `.`/`%2E` separator after a path prefix).
+      if (match.start > 0 &&
+          RegExp(r'[A-Za-z0-9+/=_-]').hasMatch(value[match.start - 1])) {
+        continue;
+      }
       // Two plain identifier segments (`credentials.password`,
       // `home.address`) satisfy the {8,} minimums textually but are path
       // labels, not a JWT: a genuine 2-segment match needs either a
@@ -546,21 +629,26 @@ abstract final class SettingsMutationRedaction {
   /// it (`Basic <b64>`, `Basic:<b64>`, `Basic=<b64>`, `Basic(<b64>)`,
   /// `Basic[<b64>]`), and a base64 payload of at least 8 characters.
   /// Whitespace *inside* the payload (a line-wrapped token) is normalized
-  /// away before the length/alphabet check. Prose that merely contains
-  /// the word "basic" without a separator+payload after it does not
-  /// redact.
+  /// away before the length/alphabet check. Every separator form
+  /// (space/tab/newline/`:`/`=`/bracket) shares the same ≥8 payload
+  /// threshold; the whitespace form additionally requires the FIRST
+  /// payload token to carry a base64-material class (digit or
+  /// `+`/`/`/`=`), which keeps ordinary prose (`basic configuration
+  /// untuk semua`) clean while wrapped multi-token and
+  /// followed-by-prose payloads still redact.
   static bool _looksLikeBasicAuth(String value) {
     // Separator-led forms (`Basic:<b64>`, `Basic=<b64>`, `Basic(<b64>)`,
-    // `Basic[<b64>]`) bind directly; the whitespace form (`Basic <b64>`,
-    // including a line-wrapped payload) requires the first payload token
-    // to be followed by end/`=`/punctuation or another tight token, so
-    // prose like `basic configuration untuk semua` never matches.
+    // `Basic[<b64>]`) bind directly. The whitespace form
+    // (`Basic <b64>`, including a line-wrapped payload) is checked
+    // below: no requirement on what follows the payload run — a payload
+    // meeting the length/alphabet/first-token-class criteria is itself
+    // the evidence, so a trailing prose word cannot smuggle it past.
     final separatorPattern = RegExp(
       r'basic\s*[:=(\[]\s*([A-Za-z0-9+/=_-]+(?:\s+[A-Za-z0-9+/=_-]+)*)',
       caseSensitive: false,
     );
     final whitespacePattern = RegExp(
-      r'basic\s+([A-Za-z0-9+/=_-]+(?:\s+[A-Za-z0-9+/=_-]+)?)',
+      r'basic\s+([A-Za-z0-9+/=_-]+(?:\s+[A-Za-z0-9+/=_-]+)*)',
       caseSensitive: false,
     );
     bool payloadOk(String? payload) {
@@ -576,25 +664,31 @@ abstract final class SettingsMutationRedaction {
     }
     for (final match in whitespacePattern.allMatches(value)) {
       final payloadText = match.group(1) ?? '';
-      final joined = payloadText.replaceAll(RegExp(r'\s+'), '');
       final tokens = payloadText.split(RegExp(r'\s+'));
-      final nextIsEndOrPunct =
-          match.end >= value.length ||
-          !RegExp(r'[A-Za-z0-9+/=_-]').hasMatch(value[match.end]);
-      // Whitespace form: a single long payload token, or a wrapped
-      // payload whose second token still looks like base64 material
-      // (contains a digit, `+`, `/`, or `=`) and which ends the string
-      // or hits punctuation. Prose word pairs (`basic configuration
-      // untuk semua`) stay clean.
-      final singleLong =
-          tokens.length == 1 && joined.length >= 16 && nextIsEndOrPunct;
-      final wrapped =
-          tokens.length == 2 &&
-          joined.length >= 16 &&
-          nextIsEndOrPunct &&
-          RegExp(r'[0-9+/=]').hasMatch(tokens[1]);
-      if (payloadOk(payloadText) && (singleLong || wrapped)) {
-        return true;
+      if (tokens.isEmpty) continue;
+      // A pure-letters first token reads as an ordinary prose word; a
+      // wrapped payload's continuation chunks may be letters-only, but
+      // the first chunk must look like base64 material: a digit/`+/=`
+      // character class, OR mixed letter case (a genuine base64 chunk
+      // of `user:pass` carries mixed case while an ordinary prose word
+      // is single-case). The joined length uses the same ≥8 threshold
+      // as the separator forms — a 12-char `user:pass` payload cannot
+      // hide behind a higher whitespace threshold. Only the first
+      // three tokens are scored: a payload is at most a short wrap, and
+      // a prose word after a valid first chunk must not be smuggled
+      // into the payload length (the `basic configuration ×-digit word`
+      // over-read).
+      if (!RegExp(r'[0-9+/=]').hasMatch(tokens.first) &&
+          !(RegExp(r'[a-z]').hasMatch(tokens.first) &&
+              RegExp(r'[A-Z]').hasMatch(tokens.first))) {
+        continue;
+      }
+      if (payloadOk(tokens.first)) return true;
+      var joinedPrefix = tokens.first;
+      final scoredTokens = tokens.length > 3 ? tokens.sublist(0, 3) : tokens;
+      for (var index = 1; index < scoredTokens.length; index++) {
+        joinedPrefix += scoredTokens[index];
+        if (payloadOk(joinedPrefix)) return true;
       }
     }
     return false;
@@ -738,13 +832,20 @@ abstract final class SettingsMutationRedaction {
   /// label punctuation, sentence ends) or the string ends. The same
   /// criteria apply per run — three-or-more character classes (lowercase,
   /// uppercase, digit; the symbol class `+/=` counts as a fourth for runs
-  /// of 32–47 chars) redact at 32+; a 1–2-class run redacts at 48+ chars,
-  /// far beyond an identifier. Pure hex redacts at 32 chars (a stripped
-  /// UUID is 36 chars *with* dashes, so dashless 32/64-char hex is a
-  /// secret, not an ID). Finally, a run that base64-decodes to text
-  /// containing `:` (the `user:password` shape) redacts even when its
-  /// surface classes are unremarkable. Long-ID false positives are
-  /// accepted: hiding one display value beats leaking a credential.
+  /// of 32–47 chars) redact at 32+; a 2-class alphanumeric (lower+digit,
+  /// upper+digit, ...) run redacts at 32+ as well — a 32-char run is far
+  /// beyond an ordinary identifier, and a token of that shape hiding
+  /// inside prose/label text (`backup: <token32>`) must not slip past
+  /// merely for lacking a third class; a 1-class run redacts only at
+  /// 48+ chars. Pure hex redacts at 32 chars (a stripped UUID is 36
+  /// chars *with* dashes, so dashless 32/64-char hex is a secret, not
+  /// an ID); additionally, a hex sub-run of ≥32 chars glued inside a
+  /// longer run (`z<hex32>`, `<hex32>g`) redacts — the outer run's
+  /// non-hex gluing char must not veto the secret inside it. Finally,
+  /// a run that base64-decodes to text containing `:` (the
+  /// `user:password` shape) redacts even when its surface classes are
+  /// unremarkable. Long-ID false positives are accepted: hiding one
+  /// display value beats leaking a credential.
   ///
   /// UUID exemption is whole-run: a hyphenated UUID is one 36-char run
   /// (the `-` is a token character), and it is exempted as a whole — its
@@ -754,10 +855,30 @@ abstract final class SettingsMutationRedaction {
   /// one run and left to [_looksLikeJwt].
   static bool _looksLikeTokenString(String value) {
     final runPattern = RegExp(r'[A-Za-z0-9+/=_%.~-]{32,}');
+    final hexSubRunPattern = RegExp(r'[0-9a-fA-F]{32,}');
     for (final match in runPattern.allMatches(value)) {
       final run = match.group(0)!;
       if (_looksLikeUuid(run)) continue;
       if (_runLooksLikeToken(run)) return true;
+      // (D) A hex secret glued to a non-hex letter/digit inside a longer
+      // run: the maximal-run hex check fails, but the hex sub-run of
+      // ≥32 chars is still the secret. Short hex-like words and UUID
+      // sub-runs (≤12 chars) never reach 32, so the control stays clean.
+      if (_hasHexSubRunBeyond(run, hexSubRunPattern)) return true;
+    }
+    return false;
+  }
+
+  /// Whether [run] (a token-alphabet run of ≥32 chars) contains a hex
+  /// sub-run of at least 32 characters that is not the whole run —
+  /// `z<hex32>` / `<hex32>g`. The full-run case is handled by the hex
+  /// branch of [_runLooksLikeToken]; this covers the glued case.
+  static bool _hasHexSubRunBeyond(String run, RegExp hexPattern) {
+    for (final match in hexPattern.allMatches(run)) {
+      if (match.end - match.start >= 32 &&
+          !(match.start == 0 && match.end == run.length)) {
+        return true;
+      }
     }
     return false;
   }
@@ -772,10 +893,9 @@ abstract final class SettingsMutationRedaction {
     if (RegExp(r'[a-z]').hasMatch(run)) classes++;
     if (RegExp(r'[A-Z]').hasMatch(run)) classes++;
     if (RegExp(r'[0-9]').hasMatch(run)) classes++;
-    // The base64 symbol class counts as a fourth class in the 32–47
-    // band, and is what keeps a short credential-shaped run (`...+/...`)
-    // from sliding under the generic-class threshold.
-    if (run.length < 48 && RegExp(r'[+/=]').hasMatch(run)) classes++;
+    // Two-class alphanumeric runs redact at 32 (undocumented-identifier
+    // length): row (C). A one-class run still needs 48+.
+    if (classes >= 2 && RegExp(r'^[A-Za-z0-9]+$').hasMatch(run)) return true;
     if (classes >= 3) return true;
     if (run.length >= 48) return true;
     return _base64DecodesToCredential(run);
@@ -848,8 +968,9 @@ abstract final class SettingsMutationRedaction {
   /// `homeaddress`). Whitespace inside an explicit path (`home address`)
   /// must not defeat the joined-form comparison.
   static String _normalizedSegment(String segment) {
+    final decoded = _percentDecode(segment);
     final buffer = StringBuffer();
-    final codes = segment.codeUnits;
+    final codes = decoded.codeUnits;
     for (var index = 0; index < codes.length; index++) {
       final code = codes[index];
       if (_isPathSeparator(code)) continue;
@@ -868,30 +989,55 @@ abstract final class SettingsMutationRedaction {
     return buffer.toString().replaceAll('_', '');
   }
 
-  /// Whether [code] is a separator stripped by [_normalizedSegment]:
-  /// `- _ .`, whitespace (space/tab/…), `/ : |`, the no-break space
-  /// (U+00A0) and other Unicode spaces, and invisible format characters
-  /// (zero-width space/joiner U+200B–200D, word joiner U+2060, BOM/feff,
-  /// soft hyphen U+00AD). JSON keys and explicit paths can carry any of
-  /// these (`home/address`, a key with an embedded NBSP/ZWSP); treating
-  /// them as separators keeps such spellings comparable while a bare
-  /// display name is unaffected (it never reaches this normalization as a
-  /// path segment for redaction unless it sits under a sensitive path).
+  /// Whether [code] is a separator stripped by [_normalizedSegment].
+  ///
+  /// This is a CLASS, not an allowlist: every character that is not a
+  /// letter or digit is a separator — punctuation and symbols (`- _ . /
+  /// : | \ # @ ~ + % = & ; ,` …), whitespace of every script (ASCII,
+  /// NBSP/ZWSP, line/paragraph separators, ideographic space),
+  /// invisible format characters (BOM, zero-width joiners, word joiner,
+  /// soft hyphen, bidi marks U+200E/200F, Mongolian vowel separator
+  /// U+180E), and connector punctuation (fullwidth `_`). Enumerating
+  /// separator codepoints one by one guaranteed a miss: a key spelled
+  /// `home\address` with a backslash (0x5C) defeated the explicit
+  /// `homeAddress` match end-to-end. Treating the whole non-alphanumeric
+  /// class as separators keeps every spelling of a key comparable;
+  /// letters and digits are never separators, so `homeAddress` still
+  /// normalizes to `homeaddress` and a bare display name is unaffected
+  /// unless it sits under a sensitive path.
+  ///
+  /// Percent-encoded separators (`%2F`, `%5F`, `%3A`, …) are decoded to
+  /// their characters BEFORE classification by [_percentDecode] in
+  /// [_normalizedSegment], so an encoded spelling compares equal to the
+  /// plain one.
   static bool _isPathSeparator(int code) {
-    if (code == 0x2D || // -
-        code == 0x5F || // _
-        code == 0x2E || // .
-        code == 0x2F || // /
-        code == 0x3A || // :
-        code == 0x7C || // |
-        code == 0x20 || // space
-        (code >= 0x09 && code <= 0x0D)) {
-      // tab, LF, VT, FF, CR
-      return true;
+    // Digits are never separators.
+    if (code >= 0x30 && code <= 0x39) return false;
+    // ASCII letters are never separators.
+    if ((code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A)) {
+      return false;
     }
-    // Unicode spaces beyond ASCII whitespace: NBSP, ogham space,
-    // en/em/.../figure spaces, line/paragraph separator, narrow NBSP,
-    // medium mathematical space, ideographic space.
+    // Non-ASCII letters (Latin-1 letters, CJK, Cyrillic, …) are not
+    // separators either: only the named separator/format ranges below
+    // count, so an accented key survives normalization intact.
+    if (code > 0x7F) {
+      return _isNonAsciiPathSeparator(code);
+    }
+    // Every remaining ASCII code is punctuation, symbol, whitespace, or
+    // control — all separators by class.
+    return true;
+  }
+
+  /// The non-ASCII separator/format ranges: Unicode spaces (U+00A0,
+  /// U+1680, U+2000–200A, U+2028/2029, U+202F, U+205F, U+3000), invisible
+  /// format characters (U+00AD soft hyphen, U+200B–200D zero-width,
+  /// U+2060 word joiner, U+FEFF BOM, U+200E/200F bidi marks, U+180E
+  /// Mongolian vowel separator), separator punctuation (U+00B7 middle
+  /// dot, U+00A6 broken bar, U+02CD modifier letter low macron, U+2044
+  /// fraction slash, U+2215 division slash, U+30FB katakana middle dot,
+  /// U+2010–2015 dashes, U+2063 invisible separator, fullwidth U+FF3F
+  /// `_`, U+FF0F `/`, U+FF3C `\`).
+  static bool _isNonAsciiPathSeparator(int code) {
     if ((code >= 0x2000 && code <= 0x200A) ||
         code == 0x00A0 ||
         code == 0x1680 ||
@@ -902,12 +1048,26 @@ abstract final class SettingsMutationRedaction {
         code == 0x3000) {
       return true;
     }
-    // Invisible format characters: zero-width space/joiner/non-joiner
-    // (200B–200D), word joiner (2060), BOM (FEFF), soft hyphen (00AD).
-    return (code >= 0x200B && code <= 0x200D) ||
+    if ((code >= 0x200B && code <= 0x200D) ||
         code == 0x2060 ||
         code == 0xFEFF ||
-        code == 0x00AD;
+        code == 0x00AD ||
+        code == 0x200E ||
+        code == 0x200F ||
+        code == 0x180E) {
+      return true;
+    }
+    return code == 0x00B7 || // middle dot
+        code == 0x00A6 || // broken bar
+        code == 0x02CD || // modifier letter low macron (underscore-like)
+        code == 0x2044 || // fraction slash
+        code == 0x2215 || // division slash
+        code == 0x30FB || // katakana middle dot
+        (code >= 0x2010 && code <= 0x2015) || // hyphens and dashes
+        code == 0x2063 || // invisible separator
+        code == 0xFF3F || // fullwidth low line
+        code == 0xFF0F || // fullwidth solidus
+        code == 0xFF3C; // fullwidth reverse solidus
   }
 }
 

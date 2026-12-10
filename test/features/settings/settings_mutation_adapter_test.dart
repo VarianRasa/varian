@@ -2263,6 +2263,389 @@ void main() {
       expect(entries['note']!.after, 'https://svc-backup@db.example.com/app');
       expect(entries['displayName']!.after, 'Grace');
     });
+    // Gelombang redaksi kelima (terakhir): blind credential-segment path
+    // masking, Basic whitespace forms, two-class 32-char tokens, glued
+    // hex32 sub-runs, and class-based separator normalization.
+    test(
+      'JWT segmen path di root dan di bawah parent netral dimask + teredaksi, paritas apply',
+      () async {
+        final repository = await _repository();
+        const eyJjwt =
+            'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.'
+            'eyJzdWIiOiIxMjM0NTY3ODkwIn0.'
+            'c2lnbmF0dXJlLXdpdGgtc2VjcmV0';
+        const plainJwt = 'abcDef123456.efGhIjK78901.mnOpQr34StUv';
+        await seedPrefs(repository, {
+          eyJjwt: 'lama-root',
+          'a': {
+            'b': {plainJwt: 'lama-netral', eyJjwt: 'lama-netral2'},
+          },
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          eyJjwt: 'baru-root',
+          'a': {
+            'b': {plainJwt: 'baru-netral', eyJjwt: 'baru-netral2'},
+          },
+          'displayName': 'Grace',
+        });
+
+        final planString = result.plan.entries.toString();
+        expect(planString, isNot(contains(eyJjwt)));
+        expect(planString, isNot(contains(plainJwt)));
+        expect(planString, isNot(contains('lama-root')));
+        expect(planString, isNot(contains('baru-root')));
+        expect(planString, isNot(contains('lama-netral')));
+        expect(planString, isNot(contains('baru-netral')));
+        final paths = result.plan.entries.map((entry) => entry.path).toList();
+        final credentialPaths = paths
+            .where(
+              (path) => path.contains(SettingsMutationRedaction.placeholder),
+            )
+            .toList();
+        expect(credentialPaths.length, 3);
+        // Ketiga entry JWT (root eyJ, plain dan eyJ di bawah a.b) termask
+        // menjadi path placeholder polos; ketiganya teredaksi nilai.
+        final maskedEntries = result.plan.entries
+            .where(
+              (entry) =>
+                  entry.path.contains(SettingsMutationRedaction.placeholder),
+            )
+            .toList();
+        expect(maskedEntries.length, 3);
+        for (final entry in maskedEntries) {
+          expect(entry.before, SettingsMutationRedaction.placeholder);
+          expect(entry.after, SettingsMutationRedaction.placeholder);
+        }
+        expect(maskedEntries.map((entry) => entry.path).toSet(), {
+          SettingsMutationRedaction.placeholder,
+          'a.b.${SettingsMutationRedaction.placeholder}',
+        });
+        expect(
+          result.plan.entries
+              .singleWhere((entry) => entry.path == 'displayName')
+              .after,
+          'Grace',
+        );
+        // Deklarasi unit: path berbentuk kredensial sensitif secara langsung.
+        expect(
+          SettingsMutationRedaction.isSensitivePath('a.b.$eyJjwt'),
+          isTrue,
+        );
+        expect(SettingsMutationRedaction.isSensitivePath(plainJwt), isTrue);
+        expect(
+          SettingsMutationRedaction.maskSensitivePath('a.b.$eyJjwt'),
+          'a.b.${SettingsMutationRedaction.placeholder}',
+        );
+        expect(
+          SettingsMutationRedaction.maskSensitivePath(plainJwt),
+          SettingsMutationRedaction.placeholder,
+        );
+
+        // Paritas: plan bermask apply sukses, payload typed asli tertulis.
+        final applier = SettingsMutationApplier(repository: repository);
+        final applied = await applier.apply(result.plan, codec: _mapCodec);
+        expect(applied.reason, isNull);
+        final stored = await repository.read<Map<String, dynamic>>(
+          scope: SettingsScope.device,
+          subjectId: 'device-a',
+          setting: 'prefs',
+          fallback: const {},
+          codec: _mapCodec,
+        );
+        expect(stored.value[eyJjwt], 'baru-root');
+        final nested = stored.value['a'] as Map<String, dynamic>;
+        final nestedB = nested['b'] as Map<String, dynamic>;
+        expect(nestedB[plainJwt], 'baru-netral');
+        expect(nestedB[eyJjwt], 'baru-netral2');
+      },
+    );
+
+    test(
+      'Basic payload pendek jalur spasi teredaksi; kontrol prosa basic bersih',
+      () async {
+        final repository = await _repository();
+        // `dXNlcjpwYXNz` = "user:pass" (12 char) — ambang jalur spasi lama
+        // (16) meloloskannya; ambang diseragamkan ke >=8 semua jalur.
+        await seedPrefs(repository, {
+          'short': 'header Basic dXNlcjpwYXNz (lama)',
+          'prosa': 'mode basic saja, ini prosa biasa',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          'short': 'header Basic dXNlcjpwYXNz (baru)',
+          'prosa': 'konfigurasi basic untuk semua pengguna',
+          'displayName': 'Grace',
+        });
+
+        final entries = byPath(result);
+        expect(entries['short']!.before, SettingsMutationRedaction.placeholder);
+        expect(entries['short']!.after, SettingsMutationRedaction.placeholder);
+        expect(entries['prosa']!.before, 'mode basic saja, ini prosa biasa');
+        expect(
+          entries['prosa']!.after,
+          'konfigurasi basic untuk semua pengguna',
+        );
+        expect(entries['displayName']!.after, 'Grace');
+        expect(result.plan.entries.toString(), isNot(contains('dXNlcjpwYXNz')));
+      },
+    );
+
+    test(
+      'Basic wrap dua token chunk huruf-murni dan wrap tiga token teredaksi',
+      () async {
+        final repository = await _repository();
+        await seedPrefs(repository, {
+          // Chunk kedua huruf-murni: syarat lama (digit/+/= di chunk-2)
+          // menolak; kini kelas token pertama cukup.
+          'twoWrap': 'Basic ZGVwbG95LXNlY3JldA== bGFtb29sZA==',
+          // Tiga token ter-wrap: regex lama maks 2 token.
+          'threeWrap': 'Basic bmV3c2VjcmV0 LXZhbHVl\nLWJhcnUtdG9rZW4=',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          'twoWrap': 'Basic ZGVwbG95LXNlY3JldA== bGFtYmFydQ==',
+          'threeWrap': 'Basic Y3JldGEgbXZhcnVz\nLXRva2VuLWJhcnU=',
+          'displayName': 'Grace',
+        });
+
+        final entries = byPath(result);
+        expect(
+          entries['twoWrap']!.before,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['twoWrap']!.after,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['threeWrap']!.before,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['threeWrap']!.after,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(entries['displayName']!.after, 'Grace');
+        expect(
+          result.plan.entries.toString(),
+          isNot(contains('ZGVwbG95LXNlY3JldA')),
+        );
+        expect(result.plan.entries.toString(), isNot(contains('bmV3c2VjcmV0')));
+        expect(result.plan.entries.toString(), isNot(contains('Y3JldGE')));
+      },
+    );
+
+    test('Basic diikuti kata prosa lain teredaksi end-to-end', () async {
+      final repository = await _repository();
+      const payload = 'dXNlcjpwYXNzd29yZAtdG9rZW4xMjM0NTY=';
+      await seedPrefs(repository, {
+        'note': 'nilai myBasic $payload akhir untuk pengguna',
+        'displayName': 'Ada',
+      });
+
+      final result = await buildPrefs(repository, {
+        'note': 'nilai myBasic ZGVwbG95OnNlY3JldC10b2tlbg== akhir',
+        'displayName': 'Grace',
+      });
+
+      final entries = byPath(result);
+      expect(entries['note']!.before, SettingsMutationRedaction.placeholder);
+      expect(entries['note']!.after, SettingsMutationRedaction.placeholder);
+      expect(entries['displayName']!.after, 'Grace');
+      expect(result.plan.entries.toString(), isNot(contains(payload)));
+      expect(
+        result.plan.entries.toString(),
+        isNot(contains('ZGVwbG95OnNlY3JldC10b2tlbg')),
+      );
+    });
+
+    test(
+      'token dua kelas 32 char sebagai nilai dan map-key teredaksi; UUID/versi bersih',
+      () async {
+        final repository = await _repository();
+        // lower+digit 32 char — dulu 2-kelas hanya teredaksi pada >=48.
+        const token32 = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6';
+        await seedPrefs(repository, {
+          'arsip': 'backup: $token32',
+          'metadata': {token32: 'lama', 'label': 'x'},
+          'id': '550e8400-e29b-41d4-a716-446655440000',
+          'versi': 'version-1.2.3',
+          'banyak': 'teks biasa yang cukup panjang untuk diuji',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          'arsip': 'backup: z9y8x7w6v5u4t3s2r1q0p9o8n7m6l5k4',
+          'metadata': {token32: 'baru', 'label': 'y'},
+          'id': '660f9501-e29b-41d4-a716-446655440001',
+          'versi': 'version-2.0.1',
+          'banyak': 'teks biasa lain yang cukup panjang untuk diuji',
+          'displayName': 'Grace',
+        });
+
+        final entries = byPath(result);
+        expect(entries['arsip']!.before, SettingsMutationRedaction.placeholder);
+        expect(entries['arsip']!.after, SettingsMutationRedaction.placeholder);
+        // Map-key 32 dua kelas: entri metadata teredaksi dan path-nya
+        // bermask (key mentah tidak tampil) — paritas lewat helper sama.
+        final metadataEntry = result.plan.entries.singleWhere(
+          (entry) =>
+              entry.path == 'metadata.${SettingsMutationRedaction.placeholder}',
+        );
+        expect(metadataEntry.before, SettingsMutationRedaction.placeholder);
+        expect(metadataEntry.after, SettingsMutationRedaction.placeholder);
+        expect(metadataEntry.path, isNot(contains(token32)));
+        expect(
+          SettingsMutationRedaction.isSensitivePath('metadata.$token32'),
+          isTrue,
+        );
+        expect(entries['id']!.after, '660f9501-e29b-41d4-a716-446655440001');
+        expect(entries['versi']!.after, 'version-2.0.1');
+        expect(
+          entries['banyak']!.after,
+          'teks biasa lain yang cukup panjang untuk diuji',
+        );
+        expect(entries['displayName']!.after, 'Grace');
+        expect(result.plan.entries.toString(), isNot(contains(token32)));
+        expect(
+          result.plan.entries.toString(),
+          isNot(contains('z9y8x7w6v5u4t3s2r1')),
+        );
+      },
+    );
+
+    test(
+      'hex32 nempel satu huruf non-hex teredaksi; kontrol pendek/UUID bersih',
+      () async {
+        final repository = await _repository();
+        const hex32 = '0123456789abcdef0123456789abcdef';
+        await seedPrefs(repository, {
+          'prefix': 'label z$hex32 sekarang',
+          'suffix': 'label ${hex32}g sekarang',
+          'pendek': 'label abcdef0123456789 sekarang',
+          'id': '550e8400-e29b-41d4-a716-446655440000',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(repository, {
+          'prefix': 'label zfedcba9876543210fedcba9876543210 sekarang',
+          'suffix': 'label fedcba9876543210fedcba9876543210g sekarang',
+          'pendek': 'label 0123456789abcdef sekarang',
+          'id': '660f9501-e29b-41d4-a716-446655440001',
+          'displayName': 'Grace',
+        });
+
+        final entries = byPath(result);
+        expect(
+          entries['prefix']!.before,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(entries['prefix']!.after, SettingsMutationRedaction.placeholder);
+        expect(
+          entries['suffix']!.before,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(entries['suffix']!.after, SettingsMutationRedaction.placeholder);
+        // Kontrol: kata hex-like pendek (16 char) dan UUID tetap bersih.
+        expect(entries['pendek']!.before, 'label abcdef0123456789 sekarang');
+        expect(entries['pendek']!.after, 'label 0123456789abcdef sekarang');
+        expect(entries['id']!.after, '660f9501-e29b-41d4-a716-446655440001');
+        expect(entries['displayName']!.after, 'Grace');
+        expect(
+          result.plan.entries.toString(),
+          isNot(contains('0123456789abcdef0123456789abcdef')),
+        );
+      },
+    );
+
+    test(
+      'explicit homeAddress cocok kunci backslash/NBSP/ZWSP; tak terkait bersih',
+      () async {
+        final repository = await _repository();
+        await seedPrefs(repository, {
+          'home\\address': 'Jl. Lama No. 1',
+          'home address': 'Jl. Lama No. 3',
+          'home​address': 'Jl. Lama No. 5',
+          'office\\address': 'Jl. Lama No. 7',
+          'displayName': 'Ada',
+        });
+
+        final result = await buildPrefs(
+          repository,
+          {
+            'home\\address': 'Jl. Baru No. 2',
+            'home address': 'Jl. Baru No. 4',
+            'home​address': 'Jl. Baru No. 6',
+            'office\\address': 'Jl. Baru No. 8',
+            'displayName': 'Grace',
+          },
+          redactedPaths: const {'homeAddress'},
+        );
+
+        final entries = byPath(result);
+        // Backslash (0x5C) kini pemisah kelas non-alphanumeric.
+        expect(
+          entries['home\\address']!.before,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['home\\address']!.after,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['home address']!.before,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['home address']!.after,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['home​address']!.before,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(
+          entries['home​address']!.after,
+          SettingsMutationRedaction.placeholder,
+        );
+        expect(entries['office\\address']!.before, 'Jl. Lama No. 7');
+        expect(entries['office\\address']!.after, 'Jl. Baru No. 8');
+        expect(entries['displayName']!.after, 'Grace');
+        expect(
+          result.plan.entries.toString(),
+          isNot(contains('Jl. Lama No. 1')),
+        );
+        expect(
+          result.plan.entries.toString(),
+          isNot(contains('Jl. Baru No. 2')),
+        );
+
+        // Unit: deklarasi langsung pemisah kelas + percent-decode.
+        expect(
+          SettingsMutationRedaction.shouldRedact('home\\address', const {
+            'homeAddress',
+          }),
+          isTrue,
+        );
+        expect(
+          SettingsMutationRedaction.shouldRedact('home%2Faddress', const {
+            'homeAddress',
+          }),
+          isTrue,
+        );
+        expect(
+          SettingsMutationRedaction.shouldRedact('home\\address', const {
+            'officeAddress',
+          }),
+          isFalse,
+        );
+      },
+    );
+
     test(
       'plan palsu entries kosong ditolak pada apply tanpa menaikkan revision',
       () async {
