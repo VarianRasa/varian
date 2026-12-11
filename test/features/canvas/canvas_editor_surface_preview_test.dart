@@ -783,7 +783,7 @@ void main() {
     addTearDown(container.dispose);
     container.read(documentNodesProvider.notifier).setNodes([frame, child]);
     container.read(workspaceStudioModeProvider.notifier).state =
-        WorkspaceStudioMode.stacki;
+        WorkspaceStudioMode.atelier;
     container.read(selectionProvider.notifier).select(child.id);
 
     await tester.pumpWidget(
@@ -868,6 +868,207 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Atelier dock: feature buttons open one panel at a time', (
+    tester,
+  ) async {
+    // Wide viewport so all 11 dock items (5 tools + 6 features) are
+    // visible in the scrolling tool viewport without scrolling.
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final frame = CanvasNode(
+      id: 'atelier-dock-frame',
+      type: NodeType.frame,
+      name: 'Hero',
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 800,
+      payload: FramePayload(name: 'Hero'),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.atelier;
+    container.read(selectionProvider.notifier).select(frame.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'atelier-dock-test',
+            services: CanvasEditorServices(
+              showProjectHeader: true,
+              showLayersByDefault: false,
+              enableAutosave: false,
+              enableCloudSync: false,
+              enableCollaboration: false,
+              enableAiStudio: false,
+              trackVideoObjectUrls: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // All six permanent Atelier feature buttons are in the dock.
+    for (final id in [
+      'atelier-dock-pages',
+      'atelier-dock-components',
+      'atelier-dock-selectors',
+      'atelier-dock-assets',
+      'atelier-dock-navigator',
+      'atelier-dock-variables',
+    ]) {
+      expect(find.byKey(ValueKey(id)), findsOneWidget, reason: id);
+    }
+    expect(container.read(atelierPanelProvider), isNull);
+
+    // Tapping Pages opens its follower panel above the toolbar.
+    await tester.tap(find.byKey(const ValueKey('atelier-dock-pages')));
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), AtelierPanel.pages);
+    expect(
+      find.byKey(const ValueKey('atelier-panel-flyout-pages')),
+      findsOneWidget,
+    );
+
+    // Tapping Components switches the single open panel (single-open).
+    await tester.tap(find.byKey(const ValueKey('atelier-dock-components')));
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), AtelierPanel.components);
+    expect(
+      find.byKey(const ValueKey('atelier-panel-flyout-pages')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('atelier-panel-flyout-components')),
+      findsOneWidget,
+    );
+
+    // Escape closes the panel (and consumes the key). The surface's own
+    // key handler dispatches it, same as the S/D shortcut test below.
+    expect(container.read(atelierPanelProvider), AtelierPanel.components);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), isNull);
+    expect(
+      find.byKey(const ValueKey('atelier-panel-flyout-components')),
+      findsNothing,
+    );
+
+    // Switching studio away clears any open panel.
+    container.read(atelierPanelProvider.notifier).state = AtelierPanel.pages;
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('workspace-studio-tab-canvas')));
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Atelier insert: + opens Insert panel, tile inserts at centre, '
+      'inspect gate vetoes', (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final frame = CanvasNode(
+      id: 'atelier-insert-frame',
+      type: NodeType.frame,
+      name: 'Hero',
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 800,
+      payload: FramePayload(name: 'Hero'),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.atelier;
+    // Interact ON so creation is allowed in Atelier mode.
+    container.read(stackiInteractModeProvider.notifier).state = true;
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'atelier-insert-test',
+            services: CanvasEditorServices(
+              showProjectHeader: true,
+              showLayersByDefault: false,
+              enableAutosave: false,
+              enableCloudSync: false,
+              enableCollaboration: false,
+              enableAiStudio: false,
+              trackVideoObjectUrls: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // '+' opens the Insert panel in Atelier mode (not the launcher).
+    await tester.tap(
+      find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), AtelierPanel.insert);
+    expect(
+      find.byKey(const ValueKey('atelier-insert-palette')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('canvas-toolbar-launcher-flyout')),
+      findsNothing,
+    );
+
+    // Footer shortcut switches the open panel.
+    expect(
+      find.byKey(const ValueKey('stacki-insert-footer-audit')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('stacki-insert-footer-audit')));
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), AtelierPanel.audit);
+    expect(
+      find.byKey(const ValueKey('atelier-panel-flyout-audit')),
+      findsOneWidget,
+    );
+
+    // Back to Insert, then tap the Rectangle tile: exactly one node
+    // is created (viewport-centre mediated insert) and the panel
+    // closes.
+    await tester.tap(
+      find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), AtelierPanel.insert);
+    final before = container.read(documentNodesProvider).length;
+    await tester.tap(find.text('Rectangle'));
+    await tester.pumpAndSettle();
+    expect(container.read(documentNodesProvider).length, before + 1);
+    expect(container.read(atelierPanelProvider), isNull);
+
+    // Inspect gate (interact OFF): a mediated request must NOT
+    // create a node even if published directly (consume-time veto).
+    container.read(stackiInteractModeProvider.notifier).state = false;
+    await tester.pumpAndSettle();
+    final seq = container.read(atelierInsertRequestProvider)?.seq ?? 0;
+    container.read(atelierInsertRequestProvider.notifier).state =
+        AtelierInsertRequest('addRectangle', seq + 1);
+    await tester.pumpAndSettle();
+    expect(container.read(documentNodesProvider).length, before + 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Stacki interact gate: creation blocked while inspecting', (
     tester,
   ) async {
@@ -889,7 +1090,7 @@ void main() {
     addTearDown(container.dispose);
     container.read(documentNodesProvider.notifier).setNodes([frame]);
     container.read(workspaceStudioModeProvider.notifier).state =
-        WorkspaceStudioMode.stacki;
+        WorkspaceStudioMode.atelier;
     container.read(activeToolProvider.notifier).setTool(CanvasTool.rectangle);
 
     await tester.pumpWidget(
@@ -965,7 +1166,7 @@ void main() {
     addTearDown(container.dispose);
     container.read(documentNodesProvider.notifier).setNodes([frame]);
     container.read(workspaceStudioModeProvider.notifier).state =
-        WorkspaceStudioMode.stacki;
+        WorkspaceStudioMode.atelier;
 
     await tester.pumpWidget(
       UncontrolledProviderScope(

@@ -17,6 +17,13 @@ import 'canvas_empty_context_menu.dart';
 /// Stacki inspect gate is active the palette refuses to open
 /// (mutations disabled) — the surface does not mount it, and this
 /// widget asserts nothing itself (defense stays in the handlers).
+///
+/// The body is embeddable (merge plan, batch 3): the toolbar hosts it
+/// directly in a dock follower via [onInsert] + [onFooterAction], so
+/// the same widget serves the positioned dialog ([showStackiInsertPalette]),
+/// the secondary-tap path, and the Atelier `+` dock panel. Width is
+/// driven by the host (`width` null = shrink to available constraints;
+/// the dialog wrapper passes the historical 340).
 class StackiInsertPalette extends StatefulWidget {
   /// Live inspect/read-only state: when true every entry is
   /// disabled (mirrors the context menu's `canEdit`).
@@ -26,10 +33,27 @@ class StackiInsertPalette extends StatefulWidget {
   /// context menu returns). Null while disabled.
   final ValueChanged<CanvasEmptyContextAction> onInsert;
 
+  /// Footer shortcut tapped (merge plan, batch 3): switches the dock
+  /// to a secondary panel (Interactions, Code & attributes, Project
+  /// settings, Audit, Help). Null hides the footer (dialog path).
+  final ValueChanged<String>? onFooterAction;
+
+  /// Host-driven width. Null = expand to the incoming constraints
+  /// (follower); the dialog path passes 340.
+  final double? width;
+
+  /// Whether the search field grabs focus on mount. The dialog path
+  /// autofocuses; the dock follower does not (it would fight the
+  /// canvas keyboard focus handling asserted by the Escape tests).
+  final bool autofocusSearch;
+
   const StackiInsertPalette({
     super.key,
     required this.mutationsDisabled,
     required this.onInsert,
+    this.onFooterAction,
+    this.width,
+    this.autofocusSearch = true,
   });
 
   @override
@@ -214,7 +238,7 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
     return CanvasMenuSurface(
       semanticsLabel: 'Insert element palette',
       child: SizedBox(
-        width: 340,
+        width: widget.width,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -260,7 +284,7 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
               child: TextField(
                 key: const ValueKey('stacki-insert-search'),
                 controller: _searchController,
-                autofocus: true,
+                autofocus: widget.autofocusSearch,
                 enabled: !widget.mutationsDisabled,
                 decoration: const InputDecoration(
                   isDense: true,
@@ -316,12 +340,101 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
                       ),
                     ),
             ),
+            if (widget.onFooterAction != null && _query.isEmpty) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs,
+                ),
+                child: Wrap(
+                  spacing: AppSpacing.xxs,
+                  runSpacing: AppSpacing.xxs,
+                  children: [
+                    for (final entry in _footerEntries)
+                      Semantics(
+                        button: true,
+                        label: 'Open ${entry.label}',
+                        child: InkWell(
+                          key: ValueKey('stacki-insert-footer-${entry.id}'),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                          onTap: () => widget.onFooterAction!(entry.id),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.sm,
+                              vertical: AppSpacing.xs,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  entry.icon,
+                                  size: AppIconSize.compact,
+                                  color: tokens.accent,
+                                ),
+                                const SizedBox(width: AppSpacing.xxs),
+                                Text(
+                                  entry.label,
+                                  style: TextStyle(
+                                    color: tokens.text,
+                                    fontSize: AppTypography.metadataSize,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 }
+
+/// Footer shortcuts shown at the bottom of the dock-hosted palette
+/// (merge plan, batch 3): cross-links to the secondary Atelier panels.
+/// `id` is the `AtelierPanel` enum name the host switches to.
+class _FooterEntry {
+  final String id;
+  final String label;
+  final IconData icon;
+
+  const _FooterEntry({
+    required this.id,
+    required this.label,
+    required this.icon,
+  });
+}
+
+const List<_FooterEntry> _footerEntries = [
+  _FooterEntry(
+    id: 'interactions',
+    label: 'Interactions',
+    icon: LucideIcons.zap,
+  ),
+  _FooterEntry(
+    id: 'codeAttributes',
+    label: 'Code & attributes',
+    icon: LucideIcons.code,
+  ),
+  _FooterEntry(
+    id: 'projectSettings',
+    label: 'Project settings',
+    icon: LucideIcons.settings,
+  ),
+  _FooterEntry(id: 'audit', label: 'Audit', icon: LucideIcons.shieldCheck),
+  _FooterEntry(
+    id: 'help',
+    label: 'Help & shortcuts',
+    icon: LucideIcons.circleHelp,
+  ),
+];
 
 class _PaletteRow extends StatelessWidget {
   final _PaletteEntry entry;
@@ -395,6 +508,7 @@ Future<CanvasEmptyContextAction?> showStackiInsertPalette({
           top: position.dy.clamp(8.0, double.infinity),
           child: StackiInsertPalette(
             mutationsDisabled: mutationsDisabled,
+            width: 340,
             onInsert: (action) => Navigator.of(context).pop(action),
           ),
         ),

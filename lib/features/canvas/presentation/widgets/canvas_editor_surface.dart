@@ -1811,7 +1811,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// drawing, and free-form drag never fire while inspecting.
   /// Select/hand pass through untouched (selection + pan still work).
   CanvasTool _stackiGatedTool(CanvasTool tool) {
-    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.stacki) {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.atelier) {
       return tool;
     }
     if (ref.read(stackiInteractModeProvider)) return tool;
@@ -1827,7 +1827,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// Dispatch already coerced the tool to hand, so the pan branch
   /// above lets through — this veto keeps the gesture inert instead.
   bool _stackiBlocksPanStart() {
-    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.stacki) {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.atelier) {
       return false;
     }
     if (ref.read(stackiInteractModeProvider)) return false;
@@ -1848,7 +1848,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// insert, comment replies) veto on this directly instead of
   /// borrowing an arbitrary tool as the predicate.
   bool get _stackiInspectBlocksMutation =>
-      ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki &&
+      ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier &&
       !ref.read(stackiInteractModeProvider);
 
   /// Stacki `Fit`: zoom the canvas to the framed node.
@@ -3985,6 +3985,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _openCanvasCommandPalette();
       return true;
     }
+    // Ctrl+E (merge plan, batch 2): second palette binding beside F2.
+    // Placed after the editable-focus early return and before plain-E
+    // eraser dispatch below, so plain E keeps its meaning.
+    if (primaryModifier && !alt && !shift && key == LogicalKeyboardKey.keyE) {
+      ref.read(atelierPanelProvider.notifier).state = null;
+      _openCanvasCommandPalette();
+      return true;
+    }
     if (!primaryModifier && !alt && !shift && key == LogicalKeyboardKey.slash) {
       _openSearchDialog();
       return true;
@@ -4022,7 +4030,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // text-field guard (editable focus already returned above), and
     // bare keys stay behind the single-character shortcut preference
     // in non-Stacki modes — here they are panel chrome, not tools.
-    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki) {
+    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier) {
       if (!primaryModifier && !alt && key == LogicalKeyboardKey.keyS) {
         ref.read(stackiPanelTabProvider.notifier).state = 0;
         return true;
@@ -4261,6 +4269,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (key == LogicalKeyboardKey.escape) {
       if (_activeDockedEditor != null) {
         unawaited(_dockController.maybeClose());
+        return true;
+      }
+      // Atelier dock panel (merge plan, batch 2): Escape closes the open
+      // panel before connector/pen/selection teardown, and consumes the
+      // key even with an empty selection so a single Escape never both
+      // closes the panel and clears the canvas selection.
+      if (ref.read(atelierPanelProvider) != null) {
+        ref.read(atelierPanelProvider.notifier).state = null;
         return true;
       }
       if (_connectorEditEdgeId != null) {
@@ -7491,6 +7507,68 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         _closeDockedEditorPanel();
       }
     });
+    // Atelier Insert panel (merge plan, batch 3): consume mediated
+    // insert requests here — the surface is the only mutation door.
+    // Re-veto at consume time (TOCTOU): the panel may have been opened
+    // before inspect flipped on, or the request may be stale.
+    ref.listen<AtelierInsertRequest?>(atelierInsertRequestProvider, (
+      previous,
+      next,
+    ) {
+      if (next == null || next == previous) return;
+      ref.read(atelierInsertRequestProvider.notifier).state = null;
+      if (!mounted) return;
+      if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+      CanvasEmptyContextAction? action;
+      for (final candidate in CanvasEmptyContextAction.values) {
+        if (candidate.name == next.actionName) {
+          action = candidate;
+          break;
+        }
+      }
+      if (action == null) return;
+      final viewportSize = MediaQuery.sizeOf(context);
+      final centerWorld = ref
+          .read(viewportProvider.notifier)
+          .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+      _dispatchEmptyContextAction(action, centerWorld);
+    });
+    // Atelier Components panel (merge plan, batch 4): consume master
+    // spawn requests with the same consume-time vetoes.
+    ref.listen<AtelierComponentSpawnRequest?>(
+      atelierComponentSpawnRequestProvider,
+      (previous, next) {
+        if (next == null || next == previous) return;
+        ref.read(atelierComponentSpawnRequestProvider.notifier).state = null;
+        if (!mounted) return;
+        if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+        final nodes = ref.read(documentNodesProvider);
+        CanvasNode? master;
+        for (final node in nodes) {
+          if (node.id == next.masterId &&
+              node.type == NodeType.component &&
+              node.payload is ComponentPayload &&
+              (node.payload as ComponentPayload).isMaster) {
+            master = node;
+            break;
+          }
+        }
+        if (master == null) return;
+        final viewportSize = MediaQuery.sizeOf(context);
+        final centerWorld = ref
+            .read(viewportProvider.notifier)
+            .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+        final instance = ComponentInstanceFactory.createInstance(
+          master,
+          origin: Offset(
+            centerWorld.dx - master.width / 2,
+            centerWorld.dy - master.height / 2,
+          ),
+        );
+        ref.read(documentNodesProvider.notifier).addNode(instance);
+        ref.read(selectionProvider.notifier).select(instance.id);
+      },
+    );
     ref.listen<List<CanvasNode>>(documentNodesProvider, (previous, next) {
       if (previous == null || previous.isEmpty) return;
       _replayTransitions(previous, next);
@@ -7699,7 +7777,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               // Narrow-screen Stacki sheet toggle (batch 9
               // completion): below 720px the style panel has no
               // rail, so the header offers the sheet instead.
-              if (studioMode == WorkspaceStudioMode.stacki &&
+              if (studioMode == WorkspaceStudioMode.atelier &&
                   !focusMode &&
                   MediaQuery.sizeOf(context).width < 720)
                 _stackiPanelSheetToggle(),
@@ -8398,7 +8476,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   !focusMode &&
                   editorConstraints.maxWidth >= 720;
               final showStackiRightRail =
-                  studioMode == WorkspaceStudioMode.stacki &&
+                  studioMode == WorkspaceStudioMode.atelier &&
                   !focusMode &&
                   editorConstraints.maxWidth >= 720;
               // Narrow-screen Stacki sheet (batch 9 completion):
@@ -8408,13 +8486,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               // `_stackiPanelSheetToggle`). Unmounted entirely in
               // focus mode / other studio modes.
               final stackiSheetMode =
-                  studioMode == WorkspaceStudioMode.stacki &&
+                  studioMode == WorkspaceStudioMode.atelier &&
                   !focusMode &&
                   editorConstraints.maxWidth < 720;
               final stackiSheetOpen =
                   stackiSheetMode && ref.watch(stackiPanelSheetOpenProvider);
               final stackiNavigatorVisible =
-                  studioMode == WorkspaceStudioMode.stacki &&
+                  studioMode == WorkspaceStudioMode.atelier &&
                   editorConstraints.maxWidth >= AppBreakpoints.compact &&
                   ref.watch(stackiNavigatorVisibleProvider);
               // Same single-selection read as InspectorPanel: the first id of
@@ -8587,6 +8665,102 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   onOpenDrawingStudioPressed: _collaborationReadOnly
                       ? null
                       : _openOrCreateDrawingPaperStudio,
+                  // Atelier Variables: same dialog as the existing
+                  // entry point (readOnly fix itself lands in batch 4).
+                  onAtelierVariablesPressed: _openDesignTokenManager,
+                  // Atelier Insert tile: publish a mediated request; the
+                  // surface listener above consumes it with vetoes.
+                  onAtelierInsertRequested: (actionName) {
+                    final current = ref.read(atelierInsertRequestProvider);
+                    ref
+                        .read(atelierInsertRequestProvider.notifier)
+                        .state = AtelierInsertRequest(
+                      actionName,
+                      (current?.seq ?? 0) + 1,
+                    );
+                  },
+                  // Atelier Pages panel (merge plan, batch 4):
+                  // documents switch via the tab controller; pages
+                  // switch via the existing navigation commit; frames
+                  // focus/pan. View actions only — never writes the
+                  // context width.
+                  onAtelierOpenDocument: (tab) {
+                    unawaited(
+                      ref.read(activeDocumentTabControllerProvider).select(tab),
+                    );
+                  },
+                  onAtelierSelectPage: _selectCanvasPage,
+                  onAtelierFocusFrame: (nodeId) {
+                    final nodes = ref.read(documentNodesProvider);
+                    CanvasNode? target;
+                    for (final node in nodes) {
+                      if (node.id == nodeId) {
+                        target = node;
+                        break;
+                      }
+                    }
+                    if (target == null) return;
+                    ref.read(selectionProvider.notifier).select(nodeId);
+                    final canvasSize = _canvasKey.currentContext?.size;
+                    if (canvasSize != null && !canvasSize.isEmpty) {
+                      ref
+                          .read(viewportProvider.notifier)
+                          .zoomToNode(target.bounds, canvasSize);
+                    }
+                  },
+                  // Atelier Components panel (merge plan, batch 4).
+                  onAtelierCreateComponent: () {
+                    final ids = ref.read(selectionProvider).toList();
+                    if (ids.isNotEmpty) _createComponentFromSelection(ids);
+                  },
+                  onAtelierEditComponent: (masterId) {
+                    final nodes = ref.read(documentNodesProvider);
+                    CanvasNode? master;
+                    for (final node in nodes) {
+                      if (node.id == masterId) {
+                        master = node;
+                        break;
+                      }
+                    }
+                    if (master == null) return;
+                    unawaited(
+                      ComponentEditorModal.show(
+                        context,
+                        node: master,
+                        availableComponents: nodes,
+                        onUpdate: (updated) => ref
+                            .read(documentNodesProvider.notifier)
+                            .updateNode(updated),
+                      ),
+                    );
+                  },
+                  onAtelierOpenComponentLibrary: () =>
+                      unawaited(_openComponentLibrary()),
+                  onAtelierInsertComponent: (masterId) {
+                    final current = ref.read(
+                      atelierComponentSpawnRequestProvider,
+                    );
+                    ref
+                        .read(atelierComponentSpawnRequestProvider.notifier)
+                        .state = AtelierComponentSpawnRequest(
+                      masterId,
+                      (current?.seq ?? 0) + 1,
+                    );
+                  },
+                  // Atelier Selectors panel (merge plan, batch 4):
+                  // click selects every carrier node.
+                  onAtelierSelectSelector: (selector) {
+                    final ids = <String>[
+                      for (final node in ref.read(documentNodesProvider))
+                        if (_nodeCarriesSelector(node, selector)) node.id,
+                    ];
+                    if (ids.isNotEmpty) {
+                      ref.read(selectionProvider.notifier).selectAll(ids);
+                    }
+                  },
+                  atelierPanelReadOnly:
+                      _collaborationReadOnly || _stackiInspectBlocksMutation,
+                  atelierNavigation: _navigationState,
                 ),
               );
               final Widget? compactPanelContent = aiInCompactPanel
@@ -8992,7 +9166,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             showAllFrameGuides:
                                                 studioMode ==
                                                     WorkspaceStudioMode
-                                                        .stacki &&
+                                                        .atelier &&
                                                 ref.watch(
                                                   stackiGuidesVisibleProvider,
                                                 ),
@@ -9003,7 +9177,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             // plus a hovered spacing node.
                                             stackiFramedNodeIds:
                                                 studioMode ==
-                                                    WorkspaceStudioMode.stacki
+                                                    WorkspaceStudioMode.atelier
                                                 ? _stackiFramedNodeIds(
                                                     displayNodes,
                                                     selectedIds,
@@ -9011,7 +9185,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                 : const {},
                                             hoveredNodeId:
                                                 studioMode ==
-                                                    WorkspaceStudioMode.stacki
+                                                    WorkspaceStudioMode.atelier
                                                 ? _hoveredNodeId
                                                 : null,
                                           );
@@ -9102,7 +9276,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   final nextStackiHover =
                                                       studioMode ==
                                                               WorkspaceStudioMode
-                                                                  .stacki &&
+                                                                  .atelier &&
                                                           _stackiGatedTool(
                                                                 activeTool,
                                                               ) ==
@@ -10620,7 +10794,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             _startDeckPresentation(nodes),
                                       ),
                                     )
-                                  : studioMode == WorkspaceStudioMode.stacki &&
+                                  : studioMode == WorkspaceStudioMode.atelier &&
                                         !focusMode
                                   ? Theme(
                                       data: blueprintChromeTheme,
@@ -13306,7 +13480,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // canvas opens the searchable insert palette instead of the
       // generic menu — Stacki's insert-first affordance. Other
       // modes keep the full context menu.
-      if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki) {
+      if (ref.read(workspaceStudioModeProvider) ==
+          WorkspaceStudioMode.atelier) {
         unawaited(_showStackiInsertPalette(details.globalPosition, worldPos));
       } else {
         _showEmptyCanvasContextMenu(details.globalPosition, worldPos);
@@ -13921,6 +14096,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// the same gates as menu inserts. Refuses to open while
   /// inspecting (mutations disabled) — the menu shows the disabled
   /// state; the palette simply never mounts.
+  /// True when [node] carries [selector] in its base style or any
+  /// context override (Atelier Selectors panel carrier lookup).
+  bool _nodeCarriesSelector(CanvasNode node, String selector) {
+    final style = node.payload.effectiveStackiStyle;
+    if (style.selectorCss?.trim() == selector) return true;
+    for (final override in style.contextOverrides.values) {
+      if (override.selectorCss?.trim() == selector) return true;
+    }
+    return false;
+  }
+
   Future<void> _showStackiInsertPalette(
     Offset screenPos,
     Offset worldPos,
@@ -17327,10 +17513,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _openDesignTokenManager() {
+    // Merge plan, batch 4: the dialog edits global project config
+    // (tokens + stackiProject stylesheet variables/keep-list/
+    // breakpoints). While inspecting, style edits are plan-gated, so
+    // the dialog must be read-only too — previously only the
+    // collaboration read-only flag was passed, letting inspect mode
+    // rewrite global variables ungated.
     showUiDialog(
       context: context,
-      builder: (_) =>
-          DesignTokenManagerDialog(readOnly: _collaborationReadOnly),
+      builder: (_) => DesignTokenManagerDialog(
+        readOnly: _collaborationReadOnly || _stackiInspectBlocksMutation,
+      ),
     );
   }
 
@@ -19546,7 +19739,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // Stacki mode only; other modes keep shift as-is (no panel
       // consumer), so the event is a plain selection there.
       final stackiShiftFocus =
-          ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki &&
+          ref.read(workspaceStudioModeProvider) ==
+              WorkspaceStudioMode.atelier &&
           _isShiftPressed;
       final hit = _hitTestForSelection(worldPos);
       if (stackiShiftFocus && hit != null) {
@@ -21824,7 +22018,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// Refuses locked frames and collaboration read-only (fail-closed,
   /// same predicate as every other resize entry point).
   bool _startStackiHandleDrag(Offset worldPos, double zoom) {
-    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.stacki) {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.atelier) {
       return false;
     }
     // Security review (batch 9, round 7): clip/grip drags write the

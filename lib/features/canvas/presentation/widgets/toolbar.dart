@@ -9,8 +9,13 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
+import 'package:varian/features/canvas/domain/canvas_navigation.dart';
+import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/presentation/widgets/color_picker_dialog.dart';
+import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
+import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
+import 'package:varian/features/canvas/presentation/widgets/stacki_insert_palette.dart';
 import 'package:varian/features/canvas/presentation/widgets/tool_launcher_popover.dart';
 import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
@@ -443,6 +448,36 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final ValueChanged<WorkspaceStudioMode>? onStudioModeChanged;
   final VoidCallback? onOpenDrawingStudioPressed;
 
+  /// Opens the design-token (Variables) dialog from the Atelier dock.
+  /// Wired by the canvas surface so the dialog inherits the surface's
+  /// read-only classification (inspect || collaboration).
+  final VoidCallback? onAtelierVariablesPressed;
+
+  /// Receives an Insert-palette tile choice (action enum name) from
+  /// the Atelier dock. The surface consumes it via
+  /// `atelierInsertRequestProvider` with consume-time vetoes; the
+  /// toolbar never dispatches directly.
+  final ValueChanged<String>? onAtelierInsertRequested;
+
+  /// Atelier Pages/Components/Selectors panel callbacks (merge plan,
+  /// batch 4). All surface-mediated: the toolbar only forwards
+  /// intents; the surface owns document state and vetoes.
+  final ValueChanged<OpenDocumentTab>? onAtelierOpenDocument;
+  final ValueChanged<String>? onAtelierSelectPage;
+  final ValueChanged<String>? onAtelierFocusFrame;
+  final VoidCallback? onAtelierCreateComponent;
+  final ValueChanged<String>? onAtelierEditComponent;
+  final VoidCallback? onAtelierOpenComponentLibrary;
+  final ValueChanged<String>? onAtelierInsertComponent;
+  final ValueChanged<String>? onAtelierSelectSelector;
+
+  /// Mutation gate for Atelier panels (inspect || collaboration).
+  /// Browse/list rows stay available; mutating controls disable.
+  final bool atelierPanelReadOnly;
+
+  /// Canvas navigation state for the Pages panel (pages + active).
+  final CanvasNavigationState? atelierNavigation;
+
   const CanvasToolbar({
     super.key,
     this.aiActive = false,
@@ -454,6 +489,18 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.onDrawingPaperPresetChanged,
     this.onStudioModeChanged,
     this.onOpenDrawingStudioPressed,
+    this.onAtelierVariablesPressed,
+    this.onAtelierInsertRequested,
+    this.onAtelierOpenDocument,
+    this.onAtelierSelectPage,
+    this.onAtelierFocusFrame,
+    this.onAtelierCreateComponent,
+    this.onAtelierEditComponent,
+    this.onAtelierOpenComponentLibrary,
+    this.onAtelierInsertComponent,
+    this.onAtelierSelectSelector,
+    this.atelierPanelReadOnly = false,
+    this.atelierNavigation,
   });
 
   @override
@@ -530,11 +577,12 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   @override
   void didUpdateWidget(covariant CanvasToolbar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.coveredByCompactPanel &&
-        !oldWidget.coveredByCompactPanel &&
-        (_expandedCategoryId != null || _toolLauncherOpen)) {
-      _expandedCategoryId = null;
-      _toolLauncherOpen = false;
+    if (widget.coveredByCompactPanel && !oldWidget.coveredByCompactPanel) {
+      if (_expandedCategoryId != null || _toolLauncherOpen) {
+        _expandedCategoryId = null;
+        _toolLauncherOpen = false;
+      }
+      _closeAtelierPanel();
     }
   }
 
@@ -543,16 +591,25 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       _expandedCategoryId = null;
       _toolLauncherOpen = false;
     });
+    _closeAtelierPanel();
     ref.read(workspaceStudioModeProvider.notifier).state = studioMode;
     widget.onStudioModeChanged?.call(studioMode);
   }
 
   void _toggleToolLauncher() {
+    // Merge plan, batch 3: in Atelier mode the fixed '+' opens the
+    // Insert panel (no duplicate plus button; generic tool search
+    // stays available via F2/Ctrl+E/'/').
+    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier) {
+      _toggleAtelierPanel(AtelierPanel.insert);
+      return;
+    }
     setState(() {
       _expandedCategoryId = null;
       _brushPickerOpen = false;
       _toolLauncherOpen = !_toolLauncherOpen;
     });
+    if (_toolLauncherOpen) _closeAtelierPanel();
   }
 
   void _handleLauncherToolSelected(CanvasTool tool) {
@@ -952,7 +1009,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         CanvasTool.chart,
         CanvasTool.fileCard,
       ],
-      WorkspaceStudioMode.stacki => <CanvasTool>[
+      WorkspaceStudioMode.atelier => <CanvasTool>[
         CanvasTool.frame,
         CanvasTool.component,
         CanvasTool.rectangle,
@@ -963,6 +1020,140 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     };
 
     return [for (final tool in studioTools) ?_findToolItem(tool)];
+  }
+
+  /// Permanent Atelier feature buttons (merge plan, batch 2): dock
+  /// actions that open follower panels above the toolbar (or toggle
+  /// existing surfaces). Six permanent slots + the five creation
+  /// tools above keep the viewport at 11 items (≤12 clamp); the
+  /// remaining panels (Interactions, Code & attributes, Project
+  /// settings, Audit, Help) are reached from the Insert footer.
+  static const List<({AtelierPanel panel, IconData icon, String tooltip})>
+  _atelierFeatureItems = [
+    (panel: AtelierPanel.pages, icon: LucideIcons.files, tooltip: 'Pages'),
+    (
+      panel: AtelierPanel.components,
+      icon: LucideIcons.component,
+      tooltip: 'Components',
+    ),
+    (
+      panel: AtelierPanel.selectors,
+      icon: LucideIcons.hash,
+      tooltip: 'Selectors',
+    ),
+    (panel: AtelierPanel.assets, icon: LucideIcons.image, tooltip: 'Assets'),
+  ];
+
+  /// Atelier dock actions that do not open followers: Navigator toggles
+  /// the existing navigator overlay provider; Variables opens the
+  /// existing token dialog. Both are permanent slots (counted in the
+  /// dock width math like every other item).
+  static const List<({String id, IconData icon, String tooltip})>
+  _atelierActionItems = [
+    (id: 'navigator', icon: LucideIcons.layers, tooltip: 'Navigator'),
+    (id: 'variables', icon: LucideIcons.palette, tooltip: 'Variables'),
+  ];
+
+  void _closeAtelierPanel() {
+    ref.read(atelierPanelProvider.notifier).state = null;
+  }
+
+  /// Reveals the Style panel's Base section (merge plan, batch 4):
+  /// the Selectors panel's "New selector" lands here because selector
+  /// creation goes through the inspector's plan->Apply path, never a
+  /// direct style write. Reuses the existing section-focus provider
+  /// (Shift+click surface) so the panel scrolls the Base section
+  /// into view and expands it.
+  void _revealAtelierStylePanel(BuildContext context) {
+    final current = ref.read(stackiSectionFocusProvider);
+    ref.read(stackiSectionFocusProvider.notifier).state = StackiSectionFocus(
+      'Base',
+      (current?.seq ?? 0) + 1,
+    );
+    // Ensure the panel is the active tab (0 = Style) for narrow
+    // sheet mode where the tab state lives in the provider.
+    ref.read(stackiPanelTabProvider.notifier).state = 0;
+  }
+
+  void _toggleAtelierPanel(AtelierPanel panel) {
+    setState(() {
+      _expandedCategoryId = null;
+      _brushPickerOpen = false;
+      _toolLauncherOpen = false;
+    });
+    final current = ref.read(atelierPanelProvider);
+    ref.read(atelierPanelProvider.notifier).state = current == panel
+        ? null
+        : panel;
+  }
+
+  void _toggleAtelierNavigator() {
+    setState(() {
+      _expandedCategoryId = null;
+      _brushPickerOpen = false;
+      _toolLauncherOpen = false;
+    });
+    _closeAtelierPanel();
+    final notifier = ref.read(stackiNavigatorVisibleProvider.notifier);
+    notifier.state = !notifier.state;
+  }
+
+  Widget _buildAtelierFeatureButton({
+    required String keyId,
+    required IconData icon,
+    required String tooltip,
+    required bool isActive,
+    required AppTokens tokens,
+    required VoidCallback onTap,
+  }) {
+    return UiFollowerSafeTooltip(
+      message: tooltip,
+      preferBelow: false,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        selected: isActive,
+        child: Material(
+          color: Colors.transparent,
+          child: UiPressable(
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            onTap: onTap,
+            child: SizedBox(
+              key: ValueKey(keyId),
+              width: AppControlSize.minimumHitTarget,
+              height: AppControlSize.minimumHitTarget,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: AppMotion.durationFor(context, AppMotion.hover),
+                  curve: AppMotion.snappyCurve,
+                  width: AppControlSize.regular,
+                  height: AppControlSize.regular,
+                  decoration: BoxDecoration(
+                    color: isActive ? tokens.accent : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: isActive
+                        ? Border.all(
+                            color: tokens.accentForeground.withValues(
+                              alpha: 0.16,
+                            ),
+                            width: AppBorder.thin,
+                          )
+                        : null,
+                  ),
+                  child: Icon(
+                    icon,
+                    size: AppIconSize.regular,
+                    color: isActive
+                        ? tokens.accentForeground
+                        : tokens.textMuted,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   List<ToolItem> _dockItemsForMode(
@@ -1009,6 +1200,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     setState(() {
       _toolLauncherOpen = false;
       if (group != null) _lastGroupTools[group.categoryId] = item.tool;
+      _closeAtelierPanel();
       if (fromFlyout) {
         if (item.tool != CanvasTool.diagramShape) {
           _expandedCategoryId = null;
@@ -1022,6 +1214,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       }
     });
 
+    _closeAtelierPanel();
     ref.read(activeToolProvider.notifier).setTool(item.tool);
     if (item.tool == CanvasTool.model3d) widget.onModel3dPressed?.call();
   }
@@ -1379,6 +1572,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     final activeTool = ref.watch(activeToolProvider);
     final studioMode = ref.watch(workspaceStudioModeProvider);
     final brushConfig = ref.watch(activeBrushConfigProvider);
+    final atelierPanel = ref.watch(atelierPanelProvider);
+    final navigatorVisible = ref.watch(stackiNavigatorVisibleProvider);
     final tokens = context.appTokens;
 
     return TooltipTheme(
@@ -1411,6 +1606,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                           _expandedCategoryId == 'activities'))
               ? null
               : _findFlyoutCategory(_expandedCategoryId);
+          final isAtelier = studioMode == WorkspaceStudioMode.atelier;
           final compactModeSelector =
               constraints.maxWidth < AppBreakpoints.medium;
           final showToolLockButton = !compactModeSelector;
@@ -1421,6 +1617,10 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           );
           final navigationWidth =
               navigationTools.length * AppControlSize.minimumHitTarget;
+          // Atelier feature buttons live INSIDE the scrolling tool
+          // viewport (after the creation tools), so the existing width
+          // math stays honest at every dock width: they are counted in
+          // totalToolCount below instead of in the fixed width.
           final fixedDockWidth =
               navigationWidth +
               (launcherTargetCount * AppControlSize.minimumHitTarget) +
@@ -1430,7 +1630,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final availableToolWidth = math
               .max(0.0, maxDockWidth - fixedDockWidth)
               .toDouble();
-          final totalToolCount = modeItems.length;
+          final totalToolCount =
+              modeItems.length +
+              (isAtelier
+                  ? _atelierFeatureItems.length + _atelierActionItems.length
+                  : 0);
           final totalToolsWidth =
               (totalToolCount * AppControlSize.minimumHitTarget).toDouble();
           final requestedToolWidth =
@@ -1484,6 +1688,10 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               expandedCategory != null && expandedCategory.items.length > 1;
           final flyoutCategory = hasFlyoutCategory ? expandedCategory : null;
           final showLauncherPanel = _toolLauncherOpen && !widget.aiActive;
+          // Atelier dock panel (merge plan, batch 2): one follower branch
+          // below launcher/flyout precedence, gated like the launcher.
+          final showAtelierPanel =
+              isAtelier && atelierPanel != null && !widget.aiActive;
           final isDrawTool =
               activeTool == CanvasTool.brush ||
               (studioMode == WorkspaceStudioMode.drawing &&
@@ -1492,11 +1700,13 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                       activeTool == CanvasTool.eraser));
           final showBrushPanel =
               !showLauncherPanel &&
+              !showAtelierPanel &&
               isDrawTool &&
               !widget.aiActive &&
               expandedCategory == null;
           final showDrawingPaperPanel =
               !showLauncherPanel &&
+              !showAtelierPanel &&
               activeTool == CanvasTool.drawingPaper &&
               !widget.aiActive &&
               expandedCategory == null;
@@ -1516,6 +1726,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               ? const ValueKey<String>('tool-launcher')
               : hasFlyoutCategory
               ? ValueKey<String>('category-${expandedCategory.id}')
+              : showAtelierPanel
+              ? ValueKey<String>('atelier-${atelierPanel.name}')
               : showDrawingPaperPanel
               ? const ValueKey<String>('drawing-paper-presets')
               : const ValueKey<String>('brush-settings');
@@ -1572,54 +1784,107 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                               clipper: const _HorizontalToolbarClipper(
                                 topOverflow: 28.0,
                               ),
-                              child:
-                                  NotificationListener<
-                                    ScrollMetricsNotification
-                                  >(
-                                    onNotification: (_) {
-                                      WidgetsBinding.instance
-                                          .addPostFrameCallback((_) {
-                                            _syncToolsScrollState();
-                                          });
-                                      return false;
-                                    },
-                                    child: ScrollConfiguration(
-                                      behavior: ScrollConfiguration.of(
-                                        context,
-                                      ).copyWith(scrollbars: false),
-                                      child: SingleChildScrollView(
-                                        key: const ValueKey(
-                                          'canvas-toolbar-tools-scroll',
-                                        ),
-                                        controller: _toolsScrollController,
-                                        scrollDirection: Axis.horizontal,
-                                        clipBehavior: Clip.none,
-                                        child: Row(
-                                          key: ValueKey(
-                                            'canvas-toolbar-tools-${mode.id}',
-                                          ),
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            for (final item in modeItems)
-                                              _buildToolButton(
-                                                context,
-                                                item: item,
-                                                isActive:
-                                                    activeTool == item.tool ||
-                                                    (item.tool ==
-                                                            CanvasTool
-                                                                .rectangle &&
-                                                        _legacyShapeTools
-                                                            .contains(
-                                                              activeTool,
-                                                            )),
-                                                tokens: tokens,
-                                              ),
-                                          ],
-                                        ),
+                              child: NotificationListener<ScrollMetricsNotification>(
+                                onNotification: (_) {
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    _syncToolsScrollState();
+                                  });
+                                  return false;
+                                },
+                                child: ScrollConfiguration(
+                                  behavior: ScrollConfiguration.of(
+                                    context,
+                                  ).copyWith(scrollbars: false),
+                                  child: SingleChildScrollView(
+                                    key: const ValueKey(
+                                      'canvas-toolbar-tools-scroll',
+                                    ),
+                                    controller: _toolsScrollController,
+                                    scrollDirection: Axis.horizontal,
+                                    clipBehavior: Clip.none,
+                                    child: Row(
+                                      key: ValueKey(
+                                        'canvas-toolbar-tools-${mode.id}',
                                       ),
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        for (final item in modeItems)
+                                          _buildToolButton(
+                                            context,
+                                            item: item,
+                                            isActive:
+                                                activeTool == item.tool ||
+                                                (item.tool ==
+                                                        CanvasTool.rectangle &&
+                                                    _legacyShapeTools.contains(
+                                                      activeTool,
+                                                    )),
+                                            tokens: tokens,
+                                          ),
+                                        if (isAtelier) ...[
+                                          _buildSeparator(tokens),
+                                          TapRegion(
+                                            groupId: _toolLauncherTapGroup,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                for (final feature
+                                                    in _atelierFeatureItems)
+                                                  _buildAtelierFeatureButton(
+                                                    keyId:
+                                                        'atelier-dock-${feature.panel.name}',
+                                                    icon: feature.icon,
+                                                    tooltip: feature.tooltip,
+                                                    isActive:
+                                                        atelierPanel ==
+                                                        feature.panel,
+                                                    tokens: tokens,
+                                                    onTap: () =>
+                                                        _toggleAtelierPanel(
+                                                          feature.panel,
+                                                        ),
+                                                  ),
+                                                _buildAtelierFeatureButton(
+                                                  keyId:
+                                                      'atelier-dock-navigator',
+                                                  icon: LucideIcons.layers,
+                                                  tooltip: 'Navigator',
+                                                  isActive: navigatorVisible,
+                                                  tokens: tokens,
+                                                  onTap:
+                                                      _toggleAtelierNavigator,
+                                                ),
+                                                _buildAtelierFeatureButton(
+                                                  keyId:
+                                                      'atelier-dock-variables',
+                                                  icon: LucideIcons.palette,
+                                                  tooltip: 'Variables',
+                                                  isActive: false,
+                                                  tokens: tokens,
+                                                  onTap: () {
+                                                    setState(() {
+                                                      _expandedCategoryId =
+                                                          null;
+                                                      _brushPickerOpen = false;
+                                                      _toolLauncherOpen = false;
+                                                    });
+                                                    _closeAtelierPanel();
+                                                    widget
+                                                        .onAtelierVariablesPressed
+                                                        ?.call();
+                                                  },
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                   ),
+                                ),
+                              ),
                             ),
                           ),
                           if (scrollControlsWidth > 0)
@@ -1804,6 +2069,205 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            // Atelier dock panel (merge plan, batch 2):
+                            // one follower branch; the feature buttons and
+                            // this panel share the launcher TapRegion group
+                            // so a single outside tap clears both states.
+                            if (showAtelierPanel)
+                              TapRegion(
+                                groupId: _toolLauncherTapGroup,
+                                onTapOutside: (_) {
+                                  if (mounted) _closeAtelierPanel();
+                                },
+                                child: AppFloatingBar(
+                                  key: ValueKey(
+                                    'atelier-panel-flyout-${atelierPanel.name}',
+                                  ),
+                                  elevated: true,
+                                  padding: const EdgeInsets.all(AppSpacing.sm),
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: launcherPanelWidth,
+                                      maxHeight: launcherPanelHeight,
+                                    ),
+                                    child: atelierPanel == AtelierPanel.pages
+                                        ? AtelierPagesPanel(
+                                            navigation:
+                                                widget.atelierNavigation ??
+                                                const CanvasNavigationState(),
+                                            onOpenDocument: (tab) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierOpenDocument
+                                                  ?.call(tab);
+                                            },
+                                            onSelectPage: (pageId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierSelectPage?.call(
+                                                pageId,
+                                              );
+                                            },
+                                            onFocusFrame: (nodeId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierFocusFrame?.call(
+                                                nodeId,
+                                              );
+                                            },
+                                          )
+                                        : atelierPanel ==
+                                              AtelierPanel.components
+                                        ? AtelierComponentsPanel(
+                                            readOnly:
+                                                widget.atelierPanelReadOnly,
+                                            onCreateFromSelection: () {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierCreateComponent
+                                                  ?.call();
+                                            },
+                                            onEditMaster: (masterId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierEditComponent
+                                                  ?.call(masterId);
+                                            },
+                                            onOpenLibrary: () {
+                                              _closeAtelierPanel();
+                                              widget
+                                                  .onAtelierOpenComponentLibrary
+                                                  ?.call();
+                                            },
+                                            onInsertMaster: (masterId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierInsertComponent
+                                                  ?.call(masterId);
+                                            },
+                                          )
+                                        : atelierPanel == AtelierPanel.selectors
+                                        ? AtelierSelectorsPanel(
+                                            readOnly:
+                                                widget.atelierPanelReadOnly,
+                                            onSelectSelector: (selector) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierSelectSelector
+                                                  ?.call(selector);
+                                            },
+                                            onNewSelector: () {
+                                              _closeAtelierPanel();
+                                              _revealAtelierStylePanel(context);
+                                            },
+                                          )
+                                        : atelierPanel == AtelierPanel.insert
+                                        ? StackiInsertPalette(
+                                            key: const ValueKey(
+                                              'atelier-insert-palette',
+                                            ),
+                                            mutationsDisabled: false,
+                                            autofocusSearch: false,
+                                            onInsert: (action) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierInsertRequested
+                                                  ?.call(action.name);
+                                            },
+                                            onFooterAction: (id) {
+                                              for (final panel
+                                                  in AtelierPanel.values) {
+                                                if (panel.name == id) {
+                                                  ref
+                                                          .read(
+                                                            atelierPanelProvider
+                                                                .notifier,
+                                                          )
+                                                          .state =
+                                                      panel;
+                                                  break;
+                                                }
+                                              }
+                                            },
+                                          )
+                                        : SingleChildScrollView(
+                                            child: SizedBox(
+                                              width: launcherPanelWidth,
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.stretch,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      Icon(
+                                                        LucideIcons.sparkles,
+                                                        size:
+                                                            AppIconSize.regular,
+                                                        color: tokens.accent,
+                                                      ),
+                                                      const SizedBox(
+                                                        width: AppSpacing.xs,
+                                                      ),
+                                                      Expanded(
+                                                        child: Text(
+                                                          atelierPanel.label,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: Theme.of(context)
+                                                              .textTheme
+                                                              .labelLarge
+                                                              ?.copyWith(
+                                                                color:
+                                                                    tokens.text,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                      UiFollowerSafeTooltip(
+                                                        message:
+                                                            'Close ${atelierPanel.label}',
+                                                        child: UiButton(
+                                                          onPressed:
+                                                              _closeAtelierPanel,
+                                                          variant:
+                                                              UiButtonVariant
+                                                                  .ghost,
+                                                          size: UiButtonSize.sm,
+                                                          semanticsLabel:
+                                                              'Close ${atelierPanel.label}',
+                                                          iconOnly: true,
+                                                          child: const Padding(
+                                                            padding:
+                                                                EdgeInsets.symmetric(
+                                                                  vertical:
+                                                                      AppSpacing
+                                                                          .xs,
+                                                                ),
+                                                            child: Icon(
+                                                              LucideIcons.x,
+                                                              size: 16,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  const SizedBox(
+                                                    height: AppSpacing.xs,
+                                                  ),
+                                                  Text(
+                                                    'This panel arrives in the next milestones of the Atelier merge.',
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .labelSmall
+                                                        ?.copyWith(
+                                                          color:
+                                                              tokens.textMuted,
+                                                        ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              ),
                             // Tools & Search floating dock panel.
                             if (showLauncherPanel)
                               TapRegion(
@@ -2679,6 +3143,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                         final panelContent =
                             showLauncherPanel ||
                                 hasFlyoutCategory ||
+                                showAtelierPanel ||
                                 showBrushPanel ||
                                 showDrawingPaperPanel
                             ? KeyedSubtree(key: panelKey, child: panels)
@@ -2726,7 +3191,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                           child: panelContent,
                         );
 
-                        if (constraints.maxWidth < 760 && !showBrushPanel) {
+                        if (constraints.maxWidth < 760 &&
+                            !showBrushPanel &&
+                            !showAtelierPanel) {
                           final maxPanelWidth = math.max(
                             0.0,
                             constraints.maxWidth - (AppSpacing.md * 2),

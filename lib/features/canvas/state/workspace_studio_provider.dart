@@ -43,13 +43,17 @@ enum WorkspaceStudioMode {
     description: 'Presentation slides, banners & social/print canvas',
     icon: LucideIcons.layers,
   ),
-  stacki(
-    id: 'stacki',
-    title: 'Stacki',
-    shortLabel: 'Stacki',
-    description: 'Visual style & layout editing, ala Stacki',
-    // 2x2 grid glyph (Stacki's marks pictogram family) instead of the
-    // generic component cube (batch 8).
+
+  /// Formerly the `stacki` studio; renamed to Atelier (own brand, no
+  /// borrowed product name). Internal `Stacki*` types predate the rename
+  /// and are kept for payload compatibility.
+  atelier(
+    id: 'atelier',
+    title: 'Atelier',
+    shortLabel: 'Atelier',
+    description:
+        "Workshop for this page's design system: framed page building with variables, selectors, components and assets",
+    // 2x2 grid glyph instead of the generic component cube (batch 8).
     icon: LucideIcons.grid2x2,
   );
 
@@ -68,6 +72,10 @@ enum WorkspaceStudioMode {
   });
 
   static WorkspaceStudioMode fromId(String? id) {
+    // Legacy alias: the mode was formerly id 'stacki'. The provider is
+    // in-memory today (no persistence found), so this is cheap insurance
+    // for tests/future deep links rather than a live data migration.
+    if (id == 'stacki') return WorkspaceStudioMode.atelier;
     for (final mode in values) {
       if (mode.id == id) return mode;
     }

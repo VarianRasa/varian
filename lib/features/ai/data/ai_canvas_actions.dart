@@ -3693,7 +3693,7 @@ class AICanvasActionsNotifier extends StateNotifier<AICanvasActionState> {
       // this notifier's Ref; executor fails closed on throw.
       stackiInspectBlocksMutation: () =>
           _ref.read(workspaceStudioModeProvider) ==
-              WorkspaceStudioMode.stacki &&
+              WorkspaceStudioMode.atelier &&
           !_ref.read(stackiInteractModeProvider),
     );
     final result = await executor.execute(action, confirmed: confirmed);

@@ -254,13 +254,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('hides the Stacki tab from the workspace switcher', (
+  testWidgets('hides the Atelier tab from the workspace switcher', (
     tester,
   ) async {
     await _pumpStudio(tester, _payload(), embeddedInWorkspace: true);
 
     expect(
-      find.byKey(const ValueKey('workspace-studio-tab-stacki')),
+      find.byKey(const ValueKey('workspace-studio-tab-atelier')),
       findsNothing,
     );
     for (final tabId in ['canvas', 'drawing', 'motion', 'dev', 'decks']) {
@@ -272,7 +272,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('hides the Stacki tab from the compact studio menu', (
+  testWidgets('hides the Atelier tab from the compact studio menu', (
     tester,
   ) async {
     await _pumpStudio(
@@ -289,7 +289,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Canva & Decks'), findsOneWidget);
-    expect(find.text('Stacki'), findsNothing);
+    expect(find.text('Atelier'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

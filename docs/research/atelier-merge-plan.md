@@ -1,0 +1,169 @@
+# Atelier Merge Plan — Stacki × Webflow features into one own-named studio
+
+Plan for merging the implemented Stacki category with Webflow Designer
+features in Varian. Sources: the Webflow live study
+([webflow-feature-study.md](webflow-feature-study.md)), the Stacki study and
+reconciliation ([stacki-feature-study.md](stacki-feature-study.md),
+[varian-stacki-audit.md](varian-stacki-audit.md)), and a 3-architect /
+3-reviewer / 1-synthesis design workflow (2026-12-11).
+
+User rules honored here:
+
+- Same feature in both → keep the existing Varian implementation.
+- Different feature → add it if compatible with the implemented Stacki.
+- Webflow's left-panel features move into this project's bottom toolbar
+  (the Stacki category group), with each tool's panel appearing as a widget
+  panel **above the toolbar**.
+- The project's left panel stays untouched.
+- The canvas adapts to Webflow features where Varian lacks them.
+- **New own name, no element of "Stacki" or "Webflow".**
+
+## 1. Name decision
+
+**Atelier** — id `atelier`, title/shortLabel `Atelier`, description
+*"Workshop for this page's design system: framed page building with
+variables, selectors, components and assets."* (no internal em-dash; the
+switcher builds the tooltip as `Atelier — <description>`).
+
+Rationale: an atelier is the workshop where a design system is crafted and
+kept; it names the platform surface (tokens + selectors + components + assets
++ page building) rather than either reference product.
+
+Candidates considered by the design workflow:
+
+- **Rakit** (Indonesian "to assemble/rig together") — best fits tile assembly;
+  weakest sibling-mode parallelism with Canvas/Drawing/Motion/Dev/Decks.
+- **Atrium** (framed central hall) — fits the framed-page canvas.
+- **Atelier** — chosen: names the workshop/platform, single own word,
+  sibling-consistent (one-word studios).
+
+This is a **user-facing rename only** (open decision for the user to confirm;
+see §6). Internal identifiers (`StackiStyle`, `StackiLayoutEngine`,
+`stacki_*` filenames, the persisted `'stackiProject'` JSON key, provider
+names) deliberately stay for payload compatibility; a codebase-wide internal
+rename would be a separate data-migration project.
+
+## 2. Tool mapping (Webflow left rail → toolbar, panels above toolbar)
+
+Dock budget: permanent viewport capped at **5 creation tools + 6 feature
+buttons** (≤12 clamp). The other panels are reached from the Insert panel
+footer + command palette. Fixed dock width stays ~420–436 px.
+
+| Webflow feature | Decision | Toolbar label (own naming) | Panel above toolbar | Backing |
+|---|---|---|---|---|
+| Add (+) | adapt-existing | Add element | Insert follower (existing `stacki_insert_palette` refactored to embeddable body; dialog path kept for secondary-tap) | `CanvasEmptyContextAction` + surface-mediated insert request (viewport-centre, consume-time re-veto) |
+| Pages | adapt-existing | Pages | Follower, two sections Documents \| Frames; switch = focus/pan only, never writes context width | `CanvasPage`/navigation state + verified `openDocumentTabsProvider` |
+| Navigator | adapt-existing | Navigator | Action button toggling existing navigator overlay (no LayersPanel embed) | `stackiNavigatorVisibleProvider` |
+| Components | adapt-existing | Components | Follower: derived masters list, create-from-selection, open library; insert via mediated spawn-from-master | `ComponentPayload`, `ComponentEditorModal`, `ComponentLibraryDialog` |
+| Variables (V) | adapt-existing | Variables | Action button opening existing token dialog (readOnly fixed to include inspect gate) | `DesignTokenSet` + `DesignTokenManagerDialog` |
+| Style selectors (G) | adapt-existing | Selectors | Follower: derived selector registry, search, pin/unpin (sanitized), click selects carriers | `StackiStyle.selectorCss`, `StackiProjectConfig.selectorKeepList` |
+| Assets | adapt-existing | Assets | Follower (permanent slot 6): document manifest \| library tabs; insert = mediated spawn+bind | `AssetLibraryCatalogPanel`, `AssetLibraryMaterializer` |
+| Interactions | adapt-existing | Interactions | Follower via Insert footer: list for selection over existing trigger/action enums (honest header), opens existing editor dialog | `PrototypeInteraction`, `PrototypeInteractionEditorDialog` |
+| Instructions (</>) | adapt-existing | Code & attributes | Follower via Insert footer: open AI panel, inert code-block insert, custom-attributes focus | hardened AI surface, `addCodeBlock`, inspector Settings tab |
+| Settings | adapt-existing | Project settings | Follower via Insert footer: stylesheet import, breakpoints, keep-list, chrome toggles; writes gated, view prefs allowed | `StackiProjectConfig` via `designTokenSetProvider` |
+| Help | adapt-existing | Help & shortcuts | Follower via Insert footer: shortcut table from command catalog, onboarding/AI links | `CanvasCommandPalette` catalog |
+| Audits (U) | **adopt (new)** | Audit | Follower via Insert footer: run audit, grouped findings, row tap focuses node; read-only by construction | NEW `page_audit.dart` + reuse `BoardA11yChecker` |
+| Find anything (CTRL+E) | adapt-existing | — (no dock button) | Existing modal palette via F2; **Ctrl+E added** as new binding | `CanvasCommandPalette` |
+
+Deferred (honest, no facade buttons): Libraries (no cross-project backend),
+Apps/MCP connectors (no connector runtime; security surface), Localize (no
+locale content model), Video tutorials (no hosted pipeline), CMS workspace +
+Collection List (no collections model), Add-panel AI banner (no grounded
+section generator behind the hardened AI gate), unsupported tiles (Forms
+suite, media embeds, Navbar/Slider/Tabs/Map, Modal/Popover, Custom
+Element/Code Embed — no payload/renderer/sanitizer path), full-width fixed
+Body page (Varian canvas stays infinite multi-document; frames-as-pages is
+the hybrid), dashed sibling insertion line (no insertion-index model),
+token/selector hover usage outlines (new painter work), drag of specific
+component masters/assets (needs drop-handler veto extension first), selector
+rename, GSAP-grade triggers, page slug/SEO settings.
+
+## 3. Canvas adaptations
+
+- **Framed page + device bar:** existing 44 px `StackiCanvasToolbar`
+  (device presets, width field/steppers, Fit, guides/navigator/interact)
+  unchanged geometrically; `stackiContextWidthProvider` stays the single
+  width source, written only by the chrome.
+- **Breadcrumb + selection tag:** breadcrumb already selects ancestors on tap
+  (verified: `stacki_canvas_chrome.dart:311-314`). Add a selection tag widget
+  (name/kind + selector when present) in the existing overlay pass.
+- **Drop zones:** existing canvas-wide `DragTarget` spawn-at-drop kept;
+  phase-1 visual aid = hovered frame/container highlight only.
+- **Element tiles:** `Draggable<CanvasTool>` tiles use the existing feedback
+  and close the follower on drag-start; tool-less tiles tap-to-insert via the
+  surface-mediated request.
+- **Inspector:** keep `StackiStylePanel2` as the single inspector; close only
+  the gaps enumerated by the batch-0 parity table (spacing box, size rows,
+  etc. — §5.4 W1/W2 items already scoped there).
+- **Interact gate:** mechanics unchanged and authoritative. Read-only surfaces
+  (lists, browse, audit, help) always allowed; mutations gated by
+  `readOnly = _collaborationReadOnly || _stackiInspectBlocksMutation` with
+  consume-time re-veto in the surface. Security rounds 1–7 untouched; no
+  direct document writes from new panel files.
+
+## 4. Dock plumbing contract (batch 2)
+
+- Panels live in the existing `CompositedTransformFollower(link: _dockLink)`
+  stack. All three touch points must be wired: show-booleans, `panelKey`
+  ternary, panel-content gate — missing one silently never shows the panel.
+- Precedence: launcher > category flyout > atelier panel > derived
+  brush/paper panels (derived panels stay derived, not enum-ified).
+- One `TapRegion` group containing all triggers + panel; outside-tap clears
+  both launcher and atelier state. Mutual close on launcher toggle, studio
+  switch, and tool activation; cleared by compact-panel coverage.
+- Width via the existing launcher formula `min(468, max(260, available))`,
+  height capped at existing `menuMaxHeight` (360) with internal scroll;
+  narrow screens use vertical scroll, bypassing the <760 px horizontal
+  wrapper.
+- Escape: handled in the surface key handler (docked editor > atelier-panel
+  close > connector/pen > clear selection), not via toolbar autofocus.
+- `atelierPanelProvider` (`StateProvider<AtelierPanel?>`) extends
+  `stacki_preview_provider.dart`.
+
+## 5. Implementation order
+
+- **Batch 0 — verification (no behavior change):** Lucide getter compile
+  verification (done for circleHelp/hash/shieldCheck/mousePointerClick;
+  `variable`/`component` — `component` verified in-repo, `variable` not yet:
+  fall back to `palette`), Pages surface grep (done: tabs provider exists),
+  breadcrumb tap-to-ancestor (done: already clickable), inspector parity gap
+  table, PrototypeInteraction editor gating audit, stylesheet-import probe
+  audit, user-visible "Stacki"/"Webflow" baseline grep.
+- **Batch 1 — rename:** enum `stacki → atelier`, id/title/shortLabel/
+  description, `fromId` legacy alias (`'stacki'` → atelier), 17 lib refs,
+  test string-keys fallout; full test suite gate.
+- **Batch 2 — dock plumbing:** counted dock items (width math), permanent
+  feature buttons (Pages/Navigator/Components/Variables/Selectors/Assets),
+  `atelierPanelProvider`, follower wiring, Escape + Ctrl+E, tests.
+- **Batch 3 — Insert panel:** embeddable palette body, surface-mediated
+  insert request, `+` opens Insert in Atelier mode, footer shortcuts.
+- **Batch 4 — core panels:** Pages, Components, Variables action (readOnly
+  fix), Selectors.
+- **Batch 5 — secondary panels:** Assets, Interactions, Code & attributes,
+  Project settings, Audit (+ `page_audit.dart`), Help, palette commands.
+- **Batch 6 — canvas finishes:** selection tag, hovered-container highlight,
+  enumerated inspector gaps, drop-handler veto extension prerequisite.
+- **Batch 7 — validation:** format/analyze/full tests + user-visible string
+  grep audit (zero "Stacki"/"Webflow" in UI copy; internal hits listed
+  exempt).
+
+## 6. Open decisions for the user
+
+1. **Name:** Atelier chosen; alternatives Rakit or Atrium. Free to swap now,
+   costly after batch 1.
+2. **Internal names:** user-facing rename only; internal `Stacki*` stays.
+   Confirm, or commission a separate phase-2 internal rename with dual-read
+   JSON migration.
+3. **`+` behavior:** in Atelier mode `+` opens Insert (no duplicate plus
+   button; generic search stays F2/Ctrl+E/`/`). Confirm vs. a separate
+   Add button (+44 px dock cost).
+4. **Dock cap:** 6 permanent feature buttons; Interactions/Code/Project
+   settings/Audit/Help via Insert footer + palette. Confirm vs. demanding
+   all Webflow rail items as permanent buttons (forces permanent scroll).
+5. **Variables surface:** dialog, not a 360 px follower. Confirm.
+6. **Navigator target:** toggles the existing navigator overlay (not the
+   Layers rail). Confirm.
+7. **Project-config gating:** stylesheet/breakpoint/keep-list writes blocked
+   under inspect/collab-read-only; chrome/view toggles allowed. Confirm.
+8. **Pages scope:** no slug/SEO page settings until a publishing-page model
+   exists. Confirm.

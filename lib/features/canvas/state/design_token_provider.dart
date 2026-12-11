@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/models/design_tokens.dart';
+import '../../../domain/models/stacki_style.dart' show stackiSafeSelectorText;
 
 final designTokenSetProvider =
     StateNotifierProvider<DesignTokenSetNotifier, DesignTokenSet>(
@@ -31,9 +32,18 @@ class DesignTokenSetNotifier extends StateNotifier<DesignTokenSet> {
   }
 
   /// Adds [selector] to the keep-list (no-op when already kept).
+  ///
+  /// Security review (merge, batch 4): the value passes the same
+  /// allowlist sanitizer as stored selectors
+  /// ([stackiSafeSelectorText]) before it can enter the persisted
+  /// keep-list — the registry panel derives values from node styles,
+  /// which are already sanitized at restore, but defense in depth
+  /// keeps this write path total even for direct callers.
   void keepSelector(String selector) {
-    final t = selector.trim();
-    if (t.isEmpty || state.stackiProject.keepsSelector(t)) return;
+    final t = stackiSafeSelectorText(selector.trim());
+    if (t == null || t.isEmpty || t.length > 256) return;
+    if (state.stackiProject.keepsSelector(t)) return;
+    if (state.stackiProject.selectorKeepList.length >= 256) return;
     state = state.withStackiProject(
       state.stackiProject.copyWith(
         selectorKeepList: [...state.stackiProject.selectorKeepList, t],
@@ -43,8 +53,8 @@ class DesignTokenSetNotifier extends StateNotifier<DesignTokenSet> {
 
   /// Removes [selector] from the keep-list.
   void unkeepSelector(String selector) {
-    final t = selector.trim();
-    if (!state.stackiProject.keepsSelector(t)) return;
+    final t = stackiSafeSelectorText(selector.trim()) ?? selector.trim();
+    if (t.isEmpty || !state.stackiProject.keepsSelector(t)) return;
     state = state.withStackiProject(
       state.stackiProject.copyWith(
         selectorKeepList: [

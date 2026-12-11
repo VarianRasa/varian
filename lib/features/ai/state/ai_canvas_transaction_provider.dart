@@ -397,7 +397,7 @@ class AICanvasTransactionNotifier
     // Per-instance inspect gate (round 7): reads THIS notifier's
     // Ref at call time; executor fails closed if it throws.
     stackiInspectBlocksMutation: () =>
-        _ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki &&
+        _ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier &&
         !_ref.read(stackiInteractModeProvider),
   );
 

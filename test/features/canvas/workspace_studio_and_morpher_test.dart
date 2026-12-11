@@ -21,17 +21,20 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('stacki adalah anggota enum terakhir dengan metadata yang benar', () {
-    expect(WorkspaceStudioMode.values.last, WorkspaceStudioMode.stacki);
-    expect(WorkspaceStudioMode.stacki.id, 'stacki');
-    expect(WorkspaceStudioMode.stacki.title, 'Stacki');
-    expect(WorkspaceStudioMode.stacki.shortLabel, 'Stacki');
+  test('atelier adalah anggota enum terakhir dengan metadata yang benar', () {
+    expect(WorkspaceStudioMode.values.last, WorkspaceStudioMode.atelier);
+    expect(WorkspaceStudioMode.atelier.id, 'atelier');
+    expect(WorkspaceStudioMode.atelier.title, 'Atelier');
+    expect(WorkspaceStudioMode.atelier.shortLabel, 'Atelier');
     expect(
-      WorkspaceStudioMode.stacki.description,
-      'Visual style & layout editing, ala Stacki',
+      WorkspaceStudioMode.atelier.description,
+      "Workshop for this page's design system: framed page building with variables, selectors, components and assets",
     );
-    expect(WorkspaceStudioMode.stacki.icon, LucideIcons.grid2x2);
-    expect(WorkspaceStudioMode.fromId('stacki'), WorkspaceStudioMode.stacki);
+    expect(WorkspaceStudioMode.atelier.icon, LucideIcons.grid2x2);
+    expect(WorkspaceStudioMode.fromId('atelier'), WorkspaceStudioMode.atelier);
+    // Legacy alias: the mode formerly had id 'stacki'.
+    expect(WorkspaceStudioMode.fromId('stacki'), WorkspaceStudioMode.atelier);
+    expect(WorkspaceStudioMode.fromId('tidak-ada'), WorkspaceStudioMode.canvas);
   });
 
   group('NodeMorpher polymorphic card conversions', () {
@@ -350,20 +353,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1 slides'), findsOneWidget);
 
-      // Switching to Stacki keeps Canvas & dock with the Stacki tool set.
+      // Switching to Atelier keeps Canvas & dock with the Atelier tool set.
       await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-stacki')),
+        find.byKey(const ValueKey('workspace-studio-tab-atelier')),
       );
       await tester.pumpAndSettle();
       expect(
         container.read(workspaceStudioModeProvider),
-        WorkspaceStudioMode.stacki,
+        WorkspaceStudioMode.atelier,
       );
       for (final expectedTool in const ['select', 'hand']) {
         expect(
           find.byKey(ValueKey('canvas-toolbar-tool-$expectedTool')),
           findsOneWidget,
-          reason: 'Expected Stacki dock tool $expectedTool',
+          reason: 'Expected Atelier dock tool $expectedTool',
         );
       }
       for (final expectedTool in const [

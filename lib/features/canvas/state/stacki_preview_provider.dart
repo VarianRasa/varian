@@ -151,3 +151,105 @@ StackiStyle effectiveAtNode(
   required double contextWidth,
   StackiPseudoState pseudo = StackiPseudoState.none,
 }) => style.effectiveAt(width: contextWidth, pseudo: pseudo);
+
+/// Dock panels for the Atelier studio (merge plan, batch 2): follower
+/// panels that appear above the bottom toolbar when a feature button
+/// is tapped. At most one is open at a time; `null` means none. The
+/// toolbar renders the open panel inside its existing
+/// `CompositedTransformFollower` stack, and the surface's Escape
+/// handler closes it before clearing the selection.
+enum AtelierPanel {
+  /// Element insert palette (`Add element`).
+  insert('Insert element'),
+
+  /// Project documents + frames/pages list.
+  pages('Pages'),
+
+  /// Component masters list + create/open-library.
+  components('Components'),
+
+  /// Project selector registry (keep-list pins, usage counts).
+  selectors('Selectors'),
+
+  /// Document assets + asset library.
+  assets('Assets'),
+
+  /// Prototype interactions for the current selection.
+  interactions('Interactions'),
+
+  /// AI panel / inert code-block insert / custom attributes.
+  codeAttributes('Code & attributes'),
+
+  /// Project design-system configuration (stylesheet vars, breakpoints,
+  /// selector keep-list, canvas chrome toggles).
+  projectSettings('Project settings'),
+
+  /// Page audit findings (orphan selectors, unused tokens, …).
+  audit('Audit'),
+
+  /// Keyboard shortcuts + onboarding links.
+  help('Help & shortcuts');
+
+  /// User-facing panel title (own naming; no borrowed product names).
+  final String label;
+
+  const AtelierPanel(this.label);
+}
+
+/// Currently open Atelier dock panel, or null. Written by the toolbar
+/// feature buttons and by panel cross-links (e.g. the Insert footer);
+/// read by the toolbar follower stack. Cleared on studio switch,
+/// tool activation, and compact-panel coverage.
+final atelierPanelProvider = StateProvider<AtelierPanel?>((ref) => null);
+
+/// Mediated insert request (merge plan, batch 3): the Insert palette's
+/// tile tap publishes a request here; the canvas surface is the ONLY
+/// consumer — it computes the viewport-centre world position, re-vetoes
+/// the inspect/collaboration gates at consume time, and routes through
+/// its existing empty-context dispatch. The toolbar never owns a
+/// world position and never calls the surface's private dispatch.
+/// The Int payload is a monotonic sequence so repeated identical
+/// requests still trigger consumption.
+final class AtelierInsertRequest {
+  final String actionName;
+  final int seq;
+
+  const AtelierInsertRequest(this.actionName, this.seq);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AtelierInsertRequest &&
+      other.actionName == actionName &&
+      other.seq == seq;
+
+  @override
+  int get hashCode => Object.hash(actionName, seq);
+}
+
+final atelierInsertRequestProvider = StateProvider<AtelierInsertRequest?>(
+  (ref) => null,
+);
+
+/// Mediated component-master spawn request (merge plan, batch 4):
+/// the Components panel publishes a master id; the surface consumes
+/// it with the same consume-time vetoes as insert requests, spawns an
+/// instance via `ComponentInstanceFactory`, and selects it. Payload
+/// is `(masterId, seq)` so repeats still trigger.
+final class AtelierComponentSpawnRequest {
+  final String masterId;
+  final int seq;
+
+  const AtelierComponentSpawnRequest(this.masterId, this.seq);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AtelierComponentSpawnRequest &&
+      other.masterId == masterId &&
+      other.seq == seq;
+
+  @override
+  int get hashCode => Object.hash(masterId, seq);
+}
+
+final atelierComponentSpawnRequestProvider =
+    StateProvider<AtelierComponentSpawnRequest?>((ref) => null);
