@@ -422,6 +422,33 @@ class InspectorPanel extends ConsumerWidget {
       mediaArtifactStore ??
       ref.read(artifactStoreBundleProvider).mediaArtifactStore;
 
+  /// Live mutation gate (security review, Batch 5 follow-up):
+  /// consults [mutationBlocked] at WRITE time, falling back to the
+  /// captured [readOnly]. Async dialog returns must use this — the
+  /// gate can flip (inspect/collaboration) while a dialog is open,
+  /// and the captured [readOnly] would be stale.
+  bool _liveMutationBlocked() => mutationBlocked?.call() ?? readOnly;
+
+  /// Re-fetches the current node by id (security review, Batch 5
+  /// follow-up): dialog-return writes must apply to the LATEST node,
+  /// never a captured snapshot that may be deleted or locked by now.
+  CanvasNode? _latestNode(WidgetRef ref, String id) => ref
+      .read(documentNodesProvider)
+      .where((candidate) => candidate.id == id)
+      .firstOrNull;
+
+  /// Dialog-return write parity (security review, Batch 5
+  /// follow-up): re-checks the live gate, re-fetches the latest node,
+  /// and bails when it is missing or newly locked. Returns the node
+  /// to write, or null when the write must not happen. Mirrors the
+  /// hardened Prototype Configure path in [_buildPrototypeControls].
+  CanvasNode? _liveWritableNode(WidgetRef ref, String id) {
+    if (_liveMutationBlocked()) return null;
+    final latest = _latestNode(ref, id);
+    if (latest == null || latest.locked) return null;
+    return latest;
+  }
+
   String? _validatedImageStoragePath(WidgetRef ref, String? rawPath) {
     final value = rawPath?.trim();
     if (value == null || value.isEmpty || value != rawPath) return null;
@@ -593,7 +620,11 @@ class InspectorPanel extends ConsumerWidget {
       ),
     );
     if (edited == null || !context.mounted) return;
-    final updatedNode = node.copyWith(payload: payloadWithTimeline(edited));
+    // Security review (Batch 5 follow-up): live gate + latest-node
+    // re-fetch at write time (dialog-return parity).
+    final latest = _liveWritableNode(ref, node.id);
+    if (latest == null) return;
+    final updatedNode = latest.copyWith(payload: payloadWithTimeline(edited));
     ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
     unawaited(_processMediaTimeline(ref, updatedNode, edited, context));
   }
@@ -637,10 +668,9 @@ class InspectorPanel extends ConsumerWidget {
             maxAttempts: 2,
             metadata: {'sourceMimeType': isVideo ? 'video/mp4' : 'audio/mpeg'},
           );
-      final current = ref
-          .read(documentNodesProvider)
-          .where((candidate) => candidate.id == node.id)
-          .firstOrNull;
+      // Security review (Batch 5 follow-up): processing is async —
+      // re-check the live gate + latest node before writing back.
+      final current = _liveWritableNode(ref, node.id);
       if (current == null) return;
       final nextPayload = current.payload is VideoPayload
           ? (current.payload as VideoPayload).copyWith(mediaTimeline: processed)
@@ -1493,21 +1523,31 @@ class InspectorPanel extends ConsumerWidget {
                         pin: pin,
                         pinIndex: idx,
                         onSave: (updatedPin) {
+                          // Security review (Batch 5 follow-up):
+                          // live gate + latest node at write time.
+                          final latest = _liveWritableNode(ref, node.id);
+                          if (latest == null || idx >= latest.pins.length) {
+                            return;
+                          }
                           final newPins = List<ImageAnnotationPin>.from(
-                            node.pins,
+                            latest.pins,
                           );
                           newPins[idx] = updatedPin;
                           ref
                               .read(documentNodesProvider.notifier)
-                              .updateNode(node.copyWith(pins: newPins));
+                              .updateNode(latest.copyWith(pins: newPins));
                         },
                         onDelete: () {
+                          final latest = _liveWritableNode(ref, node.id);
+                          if (latest == null || idx >= latest.pins.length) {
+                            return;
+                          }
                           final newPins = List<ImageAnnotationPin>.from(
-                            node.pins,
+                            latest.pins,
                           )..removeAt(idx);
                           ref
                               .read(documentNodesProvider.notifier)
-                              .updateNode(node.copyWith(pins: newPins));
+                              .updateNode(latest.copyWith(pins: newPins));
                         },
                       ),
                     );
@@ -1519,11 +1559,15 @@ class InspectorPanel extends ConsumerWidget {
                   variant: UiButtonVariant.destructive,
                   size: UiButtonSize.sm,
                   onPressed: () {
-                    final newPins = List<ImageAnnotationPin>.from(node.pins)
+                    // Security review (Batch 5 follow-up): live gate
+                    // + latest node at write time.
+                    final latest = _liveWritableNode(ref, node.id);
+                    if (latest == null || idx >= latest.pins.length) return;
+                    final newPins = List<ImageAnnotationPin>.from(latest.pins)
                       ..removeAt(idx);
                     ref
                         .read(documentNodesProvider.notifier)
-                        .updateNode(node.copyWith(pins: newPins));
+                        .updateNode(latest.copyWith(pins: newPins));
                   },
                 ),
               ],

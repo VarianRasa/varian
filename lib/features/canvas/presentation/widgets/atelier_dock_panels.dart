@@ -1373,7 +1373,10 @@ class AtelierCodeAttributesPanel extends ConsumerWidget {
               Expanded(
                 child: UiButton(
                   key: const ValueKey('atelier-code-open-ai'),
-                  onPressed: aiEnabled ? onOpenAiPanel : null,
+                  // Security review (Batch 5 follow-up): mirror the
+                  // surface inspect gate — the composer mutates the
+                  // canvas, so read-only/inspect disables the entry.
+                  onPressed: aiEnabled && !readOnly ? onOpenAiPanel : null,
                   variant: UiButtonVariant.primary,
                   size: UiButtonSize.sm,
                   prefix: const Icon(LucideIcons.sparkles, size: 16),
@@ -1780,23 +1783,58 @@ class _AtelierProjectSettingsPanelState
 /// Audit follower (merge plan, batch 5): strictly read-only
 /// [PageAudit] findings grouped by severity, then rule. Row tap on
 /// a node-bound issue selects + zooms (surface callback).
-class AtelierAuditPanel extends ConsumerWidget {
+class AtelierAuditPanel extends ConsumerStatefulWidget {
   /// Focuses the issue's node (surface: select + zoomToNode).
   final ValueChanged<String> onFocusNode;
 
   const AtelierAuditPanel({super.key, required this.onFocusNode});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = context.appTokens;
-    final nodes = ref.watch(documentNodesProvider);
-    final tokenSet = ref.watch(designTokenSetProvider);
-    final manifest = ref.watch(documentAssetsProvider);
+  ConsumerState<AtelierAuditPanel> createState() => _AtelierAuditPanelState();
+}
+
+class _AtelierAuditPanelState extends ConsumerState<AtelierAuditPanel> {
+  // Security review (Batch 5 follow-up): PageAudit.audit is an O(n)
+  // scan over every node's stored CSS; recomputing it on every build
+  // (hover, follower animation, parent rebuild) stalls the frame on
+  // large documents. Memoize keyed on input IDENTITY — Riverpod
+  // replaces the list/set/manifest instances on change, so identical
+  // instances mean identical inputs.
+  List<CanvasNode>? _cachedNodes;
+  DesignTokenSet? _cachedTokenSet;
+  DocumentAssetManifest? _cachedManifest;
+  List<PageAuditIssue>? _cachedIssues;
+
+  List<PageAuditIssue> _issuesFor(
+    List<CanvasNode> nodes,
+    DesignTokenSet tokenSet,
+    DocumentAssetManifest manifest,
+  ) {
+    if (identical(_cachedNodes, nodes) &&
+        identical(_cachedTokenSet, tokenSet) &&
+        identical(_cachedManifest, manifest) &&
+        _cachedIssues != null) {
+      return _cachedIssues!;
+    }
     final issues = PageAudit.audit(
       nodes: nodes,
       tokenSet: tokenSet,
       manifest: manifest,
     );
+    _cachedNodes = nodes;
+    _cachedTokenSet = tokenSet;
+    _cachedManifest = manifest;
+    _cachedIssues = issues;
+    return issues;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final nodes = ref.watch(documentNodesProvider);
+    final tokenSet = ref.watch(designTokenSetProvider);
+    final manifest = ref.watch(documentAssetsProvider);
+    final issues = _issuesFor(nodes, tokenSet, manifest);
 
     final errors = issues
         .where((i) => i.severity == PageAuditSeverity.error)
@@ -1823,7 +1861,7 @@ class AtelierAuditPanel extends ConsumerWidget {
               enabled: issue.nodeId != null,
               onTap: issue.nodeId == null
                   ? null
-                  : () => onFocusNode(issue.nodeId!),
+                  : () => widget.onFocusNode(issue.nodeId!),
             ),
           const SizedBox(height: AppSpacing.sm),
         ],

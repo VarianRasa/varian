@@ -3844,7 +3844,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _focusAiComposer() {
-    if (_collaborationReadOnly || !widget.services.enableAiStudio) return;
+    // Security review (Batch 5 follow-up): the AI composer applies
+    // canvas mutations, so inspect mode must gate it here — this is
+    // the single funnel for the toolbar toggle, the empty-canvas
+    // `openAiPrompt` action, and the Atelier Code panel entry.
+    if (_collaborationReadOnly ||
+        _stackiInspectBlocksMutation ||
+        !widget.services.enableAiStudio) {
+      return;
+    }
     if (!_showAiComposer) {
       if (_activeDockedEditor != null) {
         _closeDockedEditorPanel();
@@ -3865,7 +3873,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _toggleAiComposer() {
-    if (_collaborationReadOnly || !widget.services.enableAiStudio) return;
+    // Same inspect gate as [_focusAiComposer] (security review,
+    // Batch 5 follow-up) so the toolbar toggle cannot bypass it.
+    if (_collaborationReadOnly ||
+        _stackiInspectBlocksMutation ||
+        !widget.services.enableAiStudio) {
+      return;
+    }
     if (_showAiComposer) {
       _aiPromptFocusNode.unfocus();
       setState(() => _showAiComposer = false);

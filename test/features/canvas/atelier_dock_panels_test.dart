@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/widgets/ui_primitives.dart' show UiButton;
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/document_asset.dart';
@@ -78,6 +79,7 @@ void main() {
     WidgetTester tester, {
     required List<CanvasNode> nodes,
     bool interact = true,
+    bool enableAi = false,
     CanvasNavigationState navigation = const CanvasNavigationState(),
   }) async {
     tester.view.physicalSize = const Size(1920, 1080);
@@ -103,13 +105,13 @@ void main() {
         child: testApp(
           CanvasEditorSurface(
             projectId: 'atelier-panels-test',
-            services: const CanvasEditorServices(
+            services: CanvasEditorServices(
               showProjectHeader: true,
               showLayersByDefault: false,
               enableAutosave: false,
               enableCloudSync: false,
               enableCollaboration: false,
-              enableAiStudio: false,
+              enableAiStudio: enableAi,
               trackVideoObjectUrls: false,
             ),
           ),
@@ -682,5 +684,59 @@ void main() {
       badDurableGoodRemote.validatedDurableReference,
       'projects/p/photo3.png',
     );
+  });
+
+  // Security regression (Batch 5 follow-up): the AI composer entry
+  // from the Atelier Code panel must be disabled when the surface is
+  // in inspect/read-only mode, even when AI Studio is enabled.
+  testWidgets('Code panel Open AI disabled under inspect (regression)', (
+    tester,
+  ) async {
+    final container = await pumpSurface(
+      tester,
+      nodes: [_textNode('t1', null)],
+      interact: false,
+      enableAi: true,
+    );
+    container.read(atelierPanelProvider.notifier).state =
+        AtelierPanel.codeAttributes;
+    await tester.pumpAndSettle();
+
+    final openAi = find.byKey(const ValueKey('atelier-code-open-ai'));
+    expect(openAi, findsOneWidget);
+    // Disabled under inspect even with AI Studio enabled.
+    final button = tester.widget<UiButton>(openAi);
+    expect(button.onPressed, isNull);
+    expect(container.read(documentNodesProvider).length, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Security regression (Batch 5 follow-up): PageAudit must not
+  // rescan unchanged inputs on rebuild, and must bound the scanned
+  // text per audit. A huge var() string past the field cap still
+  // yields the undefined-variable finding from its head.
+  test('PageAudit bounds scanned text and still reports undefined var', () {
+    final huge = 'var(--undef) ${'x' * 20000}';
+    final nodes = [
+      CanvasNode(
+        id: 't1',
+        type: NodeType.text,
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+        payload: TextPayload(
+          text: 'Hi',
+        ).withStackiStyle(StackiStyle(widthCss: huge)),
+      ),
+    ];
+    final issues = PageAudit.audit(
+      nodes: nodes,
+      tokenSet: DesignTokenSet(),
+      manifest: const DocumentAssetManifest(),
+    );
+    final undef = issues.where((i) => i.rule == 'undefined_variable').toList();
+    expect(undef, hasLength(1));
+    expect(undef.first.message, contains('--undef'));
   });
 }

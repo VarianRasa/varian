@@ -155,12 +155,35 @@ class PageAudit {
     }
 
     // --- Variable references (tokens + stylesheet vars) ------------
+    // Security review (Batch 5 follow-up): bound the regex scan cost
+    // per audit. Each stored CSS string is scanned at most
+    // [_maxScannedFieldChars] and the two var() passes together scan
+    // at most [_maxScannedTotalChars] characters; beyond the budget
+    // the remaining text is skipped (worst case: an extra info-level
+    // "unused"/"undefined" note — never a wrong mutation).
+    const maxScannedFieldChars = 4096;
+    const maxScannedTotalChars = 512 * 1024;
+    var scannedChars = 0;
+    String? boundedText(String? text) {
+      if (text == null ||
+          text.isEmpty ||
+          scannedChars >= maxScannedTotalChars) {
+        return null;
+      }
+      final slice = text.length > maxScannedFieldChars
+          ? text.substring(0, maxScannedFieldChars)
+          : text;
+      scannedChars += slice.length;
+      return slice;
+    }
+
     final referencedTokens = <String>{};
     final referencedVars = <String>{};
     final varRefRe = RegExp(r'var\(\s*(--[A-Za-z0-9_-]+)');
     void scanText(String? text) {
-      if (text == null || text.isEmpty) return;
-      for (final match in varRefRe.allMatches(text)) {
+      final bounded = boundedText(text);
+      if (bounded == null) return;
+      for (final match in varRefRe.allMatches(bounded)) {
         referencedVars.add(match.group(1)!);
       }
     }
@@ -279,8 +302,9 @@ class PageAudit {
     final undefinedVars = <String, List<CanvasNode>>{};
     final fullVarRe = RegExp(r'var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,[^)]*)?\)');
     void scanUndefined(CanvasNode node, String? text) {
-      if (text == null || text.isEmpty) return;
-      for (final match in fullVarRe.allMatches(text)) {
+      final bounded = boundedText(text);
+      if (bounded == null) return;
+      for (final match in fullVarRe.allMatches(bounded)) {
         final name = match.group(1)!;
         if (tokenSet.entries.containsKey(name) ||
             tokenSet.stackiProject.stylesheetVariables.containsKey(name)) {
