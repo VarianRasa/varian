@@ -3302,6 +3302,10 @@ class MermaidPayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  MermaidPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   MermaidPayload copyWith({
     String? source,
     String? diagramType,
@@ -3319,6 +3323,7 @@ class MermaidPayload extends NodePayload {
     Object? rendererVersion = _sentinel,
     Object? lastError = _sentinel,
     Object? hotspotTargetFrameId = _sentinel,
+    StackiStyle? stackiStyle,
   }) {
     return MermaidPayload(
       source: source ?? this.source,
@@ -3349,6 +3354,7 @@ class MermaidPayload extends NodePayload {
       hotspotTargetFrameId: hotspotTargetFrameId == _sentinel
           ? this.hotspotTargetFrameId
           : hotspotTargetFrameId as String?,
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
 
@@ -5961,13 +5967,18 @@ class MindMapPayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
-  MindMapPayload copyWith({String? text}) => MindMapPayload(
-    text: text ?? this.text,
-    parentNodeId: parentNodeId,
-    order: order,
-    hotspotTargetFrameId: hotspotTargetFrameId,
-    stackiStyle: stackiStyle,
-  );
+  @override
+  MindMapPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
+  MindMapPayload copyWith({String? text, StackiStyle? stackiStyle}) =>
+      MindMapPayload(
+        text: text ?? this.text,
+        parentNodeId: parentNodeId,
+        order: order,
+        hotspotTargetFrameId: hotspotTargetFrameId,
+        stackiStyle: stackiStyle ?? this.stackiStyle,
+      );
 }
 
 enum MindMapSide { root, left, right }
@@ -6053,6 +6064,10 @@ class MindMapNodePayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  MindMapNodePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   MindMapNodePayload copyWith({
     String? text,
     Color? branchColor,
@@ -6062,6 +6077,7 @@ class MindMapNodePayload extends NodePayload {
     Object? parentMindMapNodeId = _unset,
     Object? rootMindMapNodeId = _unset,
     Object? hotspotTargetFrameId = _unset,
+    StackiStyle? stackiStyle,
   }) => MindMapNodePayload(
     text: text ?? this.text,
     branchColor: branchColor ?? this.branchColor,
@@ -6077,6 +6093,7 @@ class MindMapNodePayload extends NodePayload {
     hotspotTargetFrameId: hotspotTargetFrameId == _unset
         ? this.hotspotTargetFrameId
         : hotspotTargetFrameId as String?,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 }
 
@@ -6208,18 +6225,24 @@ class StickyStackPayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  StickyStackPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   StickyStackPayload copyWith({
     List<StickyStackItem>? items,
     Color? color,
     String? label,
     int? spawnCount,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => StickyStackPayload(
     items: items ?? this.items,
     color: color ?? this.color,
     label: label ?? this.label,
     spawnCount: spawnCount ?? this.spawnCount,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 
   static List<StickyStackItem> _boundedItems(List<StickyStackItem> source) {
@@ -6370,6 +6393,10 @@ class FlipCardPayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  FlipCardPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   FlipCardPayload copyWith({
     String? frontText,
     String? backText,
@@ -6377,6 +6404,7 @@ class FlipCardPayload extends NodePayload {
     Color? frontColor,
     Color? backColor,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => FlipCardPayload(
     frontText: frontText ?? this.frontText,
     backText: backText ?? this.backText,
@@ -6384,6 +6412,7 @@ class FlipCardPayload extends NodePayload {
     frontColor: frontColor ?? this.frontColor,
     backColor: backColor ?? this.backColor,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 }
 
@@ -6515,6 +6544,10 @@ class ActionButtonPayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  ActionButtonPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   ActionButtonPayload copyWith({
     String? label,
     CanvasActionButtonType? actionType,
@@ -6522,6 +6555,7 @@ class ActionButtonPayload extends NodePayload {
     Color? accentColor,
     List<ActionButtonStep>? additionalActions,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => ActionButtonPayload(
     label: label ?? this.label,
     actionType: actionType ?? this.actionType,
@@ -6529,6 +6563,7 @@ class ActionButtonPayload extends NodePayload {
     accentColor: accentColor ?? this.accentColor,
     additionalActions: additionalActions ?? this.additionalActions,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 }
 
@@ -6659,6 +6694,10 @@ class Matrix2x2Payload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  Matrix2x2Payload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   Matrix2x2Payload copyWith({
     String? title,
     String? xAxisLabel,
@@ -6666,6 +6705,7 @@ class Matrix2x2Payload extends NodePayload {
     List<String>? quadrantLabels,
     List<Color>? quadrantColors,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => Matrix2x2Payload(
     title: title ?? this.title,
     xAxisLabel: xAxisLabel ?? this.xAxisLabel,
@@ -6673,6 +6713,7 @@ class Matrix2x2Payload extends NodePayload {
     quadrantLabels: quadrantLabels ?? List<String>.from(this.quadrantLabels),
     quadrantColors: quadrantColors ?? List<Color>.from(this.quadrantColors),
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 }
 
@@ -6884,16 +6925,22 @@ class TimelinePayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  TimelinePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   TimelinePayload copyWith({
     String? title,
     List<String>? periodLabels,
     List<TimelineItem>? items,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => TimelinePayload(
     title: title ?? this.title,
     periodLabels: periodLabels ?? List<String>.from(this.periodLabels),
     items: items ?? [for (final item in this.items) item.clone()],
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 }
 
@@ -7054,18 +7101,24 @@ class PollPayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  PollPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   PollPayload copyWith({
     String? question,
     List<PollOption>? options,
     bool? isAnonymous,
     bool? allowMultiple,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => PollPayload(
     question: question ?? this.question,
     options: options ?? [for (final option in this.options) option.clone()],
     isAnonymous: isAnonymous ?? this.isAnonymous,
     allowMultiple: allowMultiple ?? this.allowMultiple,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 }
 
@@ -7389,6 +7442,10 @@ class AlignmentScalePayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  AlignmentScalePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   AlignmentScalePayload copyWith({
     String? title,
     String? prompt,
@@ -7398,6 +7455,7 @@ class AlignmentScalePayload extends NodePayload {
     List<AlignmentScaleQuestion>? questions,
     String? activeQuestionId,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) {
     final nextActiveId = activeQuestionId ?? this.activeQuestionId;
     final copiedQuestions = [
@@ -7416,6 +7474,7 @@ class AlignmentScalePayload extends NodePayload {
       activeQuestionId: nextActiveId,
       title: title ?? this.title,
       hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
 }
@@ -7558,6 +7617,10 @@ class SpinnerWheelPayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  SpinnerWheelPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   SpinnerWheelPayload copyWith({
     String? title,
     List<String>? segments,
@@ -7568,6 +7631,7 @@ class SpinnerWheelPayload extends NodePayload {
     int? spinTurns,
     String? spinEasing,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => SpinnerWheelPayload(
     title: title ?? this.title,
     segments: segments ?? List<String>.from(this.segments),
@@ -7579,6 +7643,7 @@ class SpinnerWheelPayload extends NodePayload {
     spinTurns: spinTurns ?? this.spinTurns,
     spinEasing: spinEasing ?? this.spinEasing,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 }
 
@@ -7674,6 +7739,10 @@ class AiFlowNodePayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  AiFlowNodePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   AiFlowNodePayload copyWith({
     String? title,
     String? prompt,
@@ -7683,6 +7752,7 @@ class AiFlowNodePayload extends NodePayload {
     bool clearLastRunSummary = false,
     List<String>? lastOutputNodeIds,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => AiFlowNodePayload(
     title: title ?? this.title,
     prompt: prompt ?? this.prompt,
@@ -7694,6 +7764,7 @@ class AiFlowNodePayload extends NodePayload {
     lastOutputNodeIds:
         lastOutputNodeIds ?? List<String>.from(this.lastOutputNodeIds),
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 }
 
@@ -7917,6 +7988,10 @@ class MathNodePayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
+  @override
+  MathNodePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   MathNodePayload copyWith({
     MathNodeMode? mode,
     String? expression,
@@ -7935,6 +8010,7 @@ class MathNodePayload extends NodePayload {
     bool? hasRun,
     String? conditionOperator,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => MathNodePayload(
     mode: mode ?? this.mode,
     expression: expression ?? this.expression,
@@ -7951,5 +8027,6 @@ class MathNodePayload extends NodePayload {
     hasRun: hasRun ?? this.hasRun,
     conditionOperator: conditionOperator ?? this.conditionOperator,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 }

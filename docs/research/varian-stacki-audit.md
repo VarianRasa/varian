@@ -212,15 +212,19 @@ same raw `x`/`y`.
 
 ## 3. Remaining gaps (honest list)
 
-- **Hotspot payloads** (Mermaid, MindMap, MindMapNode, StickyStack,
-  FlipCard, ActionButton, Matrix2x2, Timeline, Poll, AlignmentScale,
-  SpinnerWheel, AiFlowNode, MathNode): constructor/JSON accept
-  `stackiStyle`, but the panel cannot edit them yet because they lack
-  `copyWith`/`clone` forwarding plus a `withStackiStyle` override.
-  Base behavior returns the payload unchanged, so the planner derives
-  an empty diff and rejects with `noChanges` instead of silently
-  claiming success. Wiring these needs per-type copyWith parameters;
-  deferred, not hidden.
+- **Hotspot payloads — wired** (Mermaid, MindMap, MindMapNode,
+  StickyStack, FlipCard, ActionButton, Matrix2x2, Timeline, Poll,
+  AlignmentScale, SpinnerWheel, AiFlowNode, MathNode, plus the
+  external Drawing, VectorPath, Component, DrawingPaper, and
+  Model3D payloads): every `NodePayload` subclass now accepts
+  `stackiStyle` in constructor/`fromJson`/`toJson`, forwards it in
+  `copyWith` and `clone()`, and overrides `withStackiStyle`, so the
+  panel edits all 40 node types (verified by
+  `stacki_style_wiring_test`). `StackiStyle` also got full value
+  equality (111 scalar fields + 8 lists + `variableBindings` map;
+  sub-values `StackiVarBinding`, `StackiCustomProperty`,
+  `StackiBackgroundLayer`, `StackiSettingsAttributes` compare by
+  value), which the wiring tests need for JSON round-trip asserts.
 - **Canvas rendering limits (narrowed by §2.5 + §2.6)**: margin
   reflow, flex/grid tracks+areas+spans, subgrid inheritance via
   `layoutAll`, `display: contents` promotion, clip-aware and
@@ -285,3 +289,12 @@ same raw `x`/`y`.
   round-trip probe.
 - Markdown links in this file and the study checked with
   `python tool/check_markdown_links.py`.
+- Full-subclass wiring suite: `stacki_style_wiring_test` (18: per-type
+  `withStackiStyle`/`clone`/JSON round-trip for the 13 hotspot payloads
+  and 5 external payloads, `StackiStyle` value-equality group, and a
+  40-type sweep via `NodePayload.fromJson`). Combined targeted run
+  (wiring + layout engine + painter + panel2 + old panel + store +
+  review-before-write + mutation adapter + auto-layout + hit suites):
+  169 passed. Two regressions caught and fixed: `StackiStyle` had no
+  `==` override (JSON round-trips compared by identity), and the first
+  sweep run used two nonexistent test paths (no source breakage).

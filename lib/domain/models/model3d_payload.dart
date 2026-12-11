@@ -1,4 +1,5 @@
 import 'node_payload.dart';
+import 'stacki_style.dart';
 import 'model3d_studio.dart';
 import 'durable_asset_reference.dart';
 
@@ -111,6 +112,7 @@ class Model3DPayload extends NodePayload {
     this.lightingPreset = Model3DLightingPreset.studio,
     this.snapshots = const [],
     Model3DInspectorSelection? inspectorSelection,
+    super.stackiStyle,
   }) : inspectorSelection =
            inspectorSelection ??
            _selectionForFields(
@@ -191,6 +193,7 @@ class Model3DPayload extends NodePayload {
       json['inspectorSelection'],
       _legacyInspectorSelection(json),
     ),
+    stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
   bool get hasArtifactReference =>
@@ -240,6 +243,7 @@ class Model3DPayload extends NodePayload {
     'snapshots': snapshots
         .map((snapshot) => snapshot.toJson())
         .toList(growable: false),
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -274,7 +278,12 @@ class Model3DPayload extends NodePayload {
     annotations: annotations,
     lightingPreset: lightingPreset,
     snapshots: snapshots,
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  Model3DPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   Model3DPayload copyWith({
     String? fileName,
@@ -305,6 +314,7 @@ class Model3DPayload extends NodePayload {
     List<Model3DAnnotation>? annotations,
     Model3DLightingPreset? lightingPreset,
     List<Model3DSnapshot>? snapshots,
+    StackiStyle? stackiStyle,
   }) {
     final nextRenderMode = renderMode ?? this.renderMode;
     final nextMaterialChannel = materialChannel ?? this.materialChannel;
@@ -360,6 +370,7 @@ class Model3DPayload extends NodePayload {
       annotations: annotations ?? this.annotations,
       lightingPreset: lightingPreset ?? this.lightingPreset,
       snapshots: snapshots ?? this.snapshots,
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
 

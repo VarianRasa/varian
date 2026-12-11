@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'node_payload.dart';
+import 'stacki_style.dart';
 
 enum BrushType {
   ink,
@@ -80,6 +81,7 @@ class DrawingPayload extends NodePayload {
     this.isSmoothed = true,
     this.cutouts = const [],
     this.controlPointIndices = const [],
+    super.stackiStyle,
   });
 
   factory DrawingPayload.fromJson(Map<String, dynamic> json) {
@@ -106,6 +108,7 @@ class DrawingPayload extends NodePayload {
           .map((c) => EraserCutout.fromJson(c as Map<String, dynamic>))
           .toList(),
       controlPointIndices: rawIndices.map((i) => (i as num).toInt()).toList(),
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -119,6 +122,7 @@ class DrawingPayload extends NodePayload {
     'isSmoothed': isSmoothed,
     'cutouts': cutouts.map((c) => c.toJson()).toList(),
     'controlPointIndices': controlPointIndices,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -131,7 +135,12 @@ class DrawingPayload extends NodePayload {
     isSmoothed: isSmoothed,
     cutouts: List.of(cutouts),
     controlPointIndices: List.of(controlPointIndices),
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  DrawingPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   DrawingPayload copyWith({
     List<Offset>? points,
@@ -142,6 +151,7 @@ class DrawingPayload extends NodePayload {
     bool? isSmoothed,
     List<EraserCutout>? cutouts,
     List<int>? controlPointIndices,
+    StackiStyle? stackiStyle,
   }) {
     return DrawingPayload(
       points: points ?? this.points,
@@ -152,6 +162,7 @@ class DrawingPayload extends NodePayload {
       isSmoothed: isSmoothed ?? this.isSmoothed,
       cutouts: cutouts ?? this.cutouts,
       controlPointIndices: controlPointIndices ?? this.controlPointIndices,
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
 }

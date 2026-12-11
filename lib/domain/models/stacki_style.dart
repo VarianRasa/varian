@@ -204,6 +204,13 @@ class StackiVarBinding {
     final raw = json['tokenId'];
     return StackiVarBinding(tokenId: raw is String ? raw.trim() : '');
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is StackiVarBinding && other.tokenId == tokenId;
+
+  @override
+  int get hashCode => tokenId.hashCode;
 }
 
 /// One custom CSS property from `Other properties` (Add property editor,
@@ -221,6 +228,15 @@ class StackiCustomProperty {
         name: (json['name'] as String? ?? '').trim(),
         value: json['value'] as String? ?? '',
       );
+
+  @override
+  bool operator ==(Object other) =>
+      other is StackiCustomProperty &&
+      other.name == name &&
+      other.value == value;
+
+  @override
+  int get hashCode => Object.hash(name, value);
 }
 
 /// One background layer (`Add a background layer`, study Â§5.13: an
@@ -250,6 +266,16 @@ class StackiBackgroundLayer {
         cssText: json['cssText'] as String? ?? '',
         imageUrl: json['imageUrl'] as String?,
       );
+
+  @override
+  bool operator ==(Object other) =>
+      other is StackiBackgroundLayer &&
+      other.kind == kind &&
+      other.cssText == cssText &&
+      other.imageUrl == imageUrl;
+
+  @override
+  int get hashCode => Object.hash(kind, cssText, imageUrl);
 }
 
 /// Attributes-editor state for the right Settings tab (study Â§5.14/Â§5.15:
@@ -335,7 +361,67 @@ class StackiSettingsAttributes {
     hasComment: hasComment ?? this.hasComment,
     comment: comment ?? this.comment,
   );
+
+  @override
+  bool operator ==(Object other) =>
+      other is StackiSettingsAttributes &&
+      other.tag == tag &&
+      other.cssClass == cssClass &&
+      other.inlineStyle == inlineStyle &&
+      other.tagIsExpression == tagIsExpression &&
+      other.classIsExpression == classIsExpression &&
+      other.styleIsExpression == styleIsExpression &&
+      _mapEntriesEqual(other.attributes, attributes) &&
+      other.hasComment == hasComment &&
+      other.comment == comment;
+
+  @override
+  int get hashCode => Object.hash(
+    tag,
+    cssClass,
+    inlineStyle,
+    tagIsExpression,
+    classIsExpression,
+    styleIsExpression,
+    Object.hashAll(attributes.map((e) => Object.hash(e.key, e.value))),
+    hasComment,
+    comment,
+  );
+
+  static bool _mapEntriesEqual(
+    List<MapEntry<String, String>> a,
+    List<MapEntry<String, String>> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].key != b[i].key || a[i].value != b[i].value) return false;
+    }
+    return true;
+  }
 }
+
+bool _listEquals<T>(List<T> a, List<T> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _mapEquals<V>(Map<String, V> a, Map<String, V> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (!b.containsKey(entry.key) || b[entry.key] != entry.value) {
+      return false;
+    }
+  }
+  return true;
+}
+
+int _orderedMapHash<V>(Map<String, V> map) =>
+    Object.hashAll(map.entries.map((e) => Object.hash(e.key, e.value)));
 
 /// The full CSS style store for one node. Defaults are the live-seen
 /// baseline values of study Â§5.12.3 (html.class, unstyled): display
@@ -1605,4 +1691,252 @@ class StackiStyle {
         .toUpperCase();
     return '#$hex';
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is StackiStyle &&
+      other.display == display &&
+      other.flexChildSizing == flexChildSizing &&
+      other.flexChildCustomize == flexChildCustomize &&
+      other.alignSelf == alignSelf &&
+      other.justifySelf == justifySelf &&
+      other.order == order &&
+      other.columnStart == columnStart &&
+      other.columnEnd == columnEnd &&
+      other.rowStart == rowStart &&
+      other.rowEnd == rowEnd &&
+      other.gridColumns == gridColumns &&
+      other.gridRows == gridRows &&
+      other.gridDirection == gridDirection &&
+      other.gridDense == gridDense &&
+      other.gridGap == gridGap &&
+      other.gridJustifyContent == gridJustifyContent &&
+      other.gridAlignContent == gridAlignContent &&
+      other.inlineAlignY == inlineAlignY &&
+      other.gridColumnsMode == gridColumnsMode &&
+      other.gridRowsMode == gridRowsMode &&
+      other.gridAreasCss == gridAreasCss &&
+      other.centerHorizontally == centerHorizontally &&
+      other.marginTop == marginTop &&
+      other.marginRight == marginRight &&
+      other.marginBottom == marginBottom &&
+      other.marginLeft == marginLeft &&
+      other.paddingTop == paddingTop &&
+      other.paddingRight == paddingRight &&
+      other.paddingBottom == paddingBottom &&
+      other.paddingLeft == paddingLeft &&
+      other.widthCss == widthCss &&
+      other.heightCss == heightCss &&
+      other.minWidthCss == minWidthCss &&
+      other.minHeightCss == minHeightCss &&
+      other.maxWidthCss == maxWidthCss &&
+      other.maxHeightCss == maxHeightCss &&
+      other.overflow == overflow &&
+      other.aspectRatioCss == aspectRatioCss &&
+      other.boxSizing == boxSizing &&
+      other.objectFit == objectFit &&
+      other.objectPositionCss == objectPositionCss &&
+      other.position == position &&
+      other.positionCustomCss == positionCustomCss &&
+      other.pinTo == pinTo &&
+      other.insetTopCss == insetTopCss &&
+      other.insetRightCss == insetRightCss &&
+      other.insetBottomCss == insetBottomCss &&
+      other.insetLeftCss == insetLeftCss &&
+      other.zIndexCss == zIndexCss &&
+      other.floatCss == floatCss &&
+      other.clearCss == clearCss &&
+      other.fontFamilyCss == fontFamilyCss &&
+      other.fontWeight == fontWeight &&
+      other.fontWeightCustomCss == fontWeightCustomCss &&
+      other.fontSizeCss == fontSizeCss &&
+      other.lineHeightCss == lineHeightCss &&
+      other.textColor == textColor &&
+      other.textAlign == textAlign &&
+      other.textDecoration == textDecoration &&
+      other.letterSpacingCss == letterSpacingCss &&
+      other.textIndentCss == textIndentCss &&
+      other.columnsCss == columnsCss &&
+      other.fontStyle == fontStyle &&
+      other.textTransform == textTransform &&
+      other.textDirection == textDirection &&
+      other.wordBreakingCss == wordBreakingCss &&
+      other.lineBreakingCss == lineBreakingCss &&
+      other.textWrapCss == textWrapCss &&
+      other.truncate == truncate &&
+      other.textStrokeWidth == textStrokeWidth &&
+      other.textStrokeColor == textStrokeColor &&
+      other.textShadowCss == textShadowCss &&
+      other.backgroundColor == backgroundColor &&
+      other.backgroundClipCss == backgroundClipCss &&
+      other.borderRadius == borderRadius &&
+      other.borderRadiusTopLeft == borderRadiusTopLeft &&
+      other.borderRadiusTopRight == borderRadiusTopRight &&
+      other.borderRadiusBottomRight == borderRadiusBottomRight &&
+      other.borderRadiusBottomLeft == borderRadiusBottomLeft &&
+      other.borderSide == borderSide &&
+      other.borderStyle == borderStyle &&
+      other.borderWidthAll == borderWidthAll &&
+      other.borderColor == borderColor &&
+      other.blendModeCss == blendModeCss &&
+      other.opacity == opacity &&
+      other.outlineStyle == outlineStyle &&
+      other.outlineWidth == outlineWidth &&
+      other.outlineOffset == outlineOffset &&
+      other.outlineColor == outlineColor &&
+      other.boxShadowCss == boxShadowCss &&
+      other.transformCss == transformCss &&
+      other.transitionCss == transitionCss &&
+      other.filterCss == filterCss &&
+      other.backdropFilterCss == backdropFilterCss &&
+      other.clipCss == clipCss &&
+      other.clipMode == clipMode &&
+      other.clipInsetTop == clipInsetTop &&
+      other.clipInsetRight == clipInsetRight &&
+      other.clipInsetBottom == clipInsetBottom &&
+      other.clipInsetLeft == clipInsetLeft &&
+      other.clipRadius == clipRadius &&
+      other.clipEllipseRx == clipEllipseRx &&
+      other.clipEllipseRy == clipEllipseRy &&
+      other.clipShapeCss == clipShapeCss &&
+      other.clipCustomCss == clipCustomCss &&
+      other.cursorCss == cursorCss &&
+      other.pointerEventsCss == pointerEventsCss &&
+      other.selectorCss == selectorCss &&
+      other.selectorActive == selectorActive &&
+      other.styleSourceCss == styleSourceCss &&
+      other.settingsAttributes == settingsAttributes &&
+      _listEquals(other.gridColumnTracks, gridColumnTracks) &&
+      _listEquals(other.gridRowTracks, gridRowTracks) &&
+      _listEquals(other.gridAreaCells, gridAreaCells) &&
+      _listEquals(other.backgroundLayers, backgroundLayers) &&
+      _listEquals(other.clipPolygonPoints, clipPolygonPoints) &&
+      _listEquals(other.filterFunctions, filterFunctions) &&
+      _listEquals(other.backdropFilterFunctions, backdropFilterFunctions) &&
+      _listEquals(other.customProperties, customProperties) &&
+      _mapEquals(other.variableBindings, variableBindings);
+
+  @override
+  int get hashCode => Object.hashAll([
+    Object.hashAll(gridColumnTracks),
+    Object.hashAll(gridRowTracks),
+    Object.hashAll(gridAreaCells),
+    Object.hashAll(backgroundLayers),
+    Object.hashAll(clipPolygonPoints),
+    Object.hashAll(filterFunctions),
+    Object.hashAll(backdropFilterFunctions),
+    Object.hashAll(customProperties),
+    _orderedMapHash(variableBindings),
+    display,
+    flexChildSizing,
+    flexChildCustomize,
+    alignSelf,
+    justifySelf,
+    order,
+    columnStart,
+    columnEnd,
+    rowStart,
+    rowEnd,
+    gridColumns,
+    gridRows,
+    gridDirection,
+    gridDense,
+    gridGap,
+    gridJustifyContent,
+    gridAlignContent,
+    inlineAlignY,
+    gridColumnsMode,
+    gridRowsMode,
+    gridAreasCss,
+    centerHorizontally,
+    marginTop,
+    marginRight,
+    marginBottom,
+    marginLeft,
+    paddingTop,
+    paddingRight,
+    paddingBottom,
+    paddingLeft,
+    widthCss,
+    heightCss,
+    minWidthCss,
+    minHeightCss,
+    maxWidthCss,
+    maxHeightCss,
+    overflow,
+    aspectRatioCss,
+    boxSizing,
+    objectFit,
+    objectPositionCss,
+    position,
+    positionCustomCss,
+    pinTo,
+    insetTopCss,
+    insetRightCss,
+    insetBottomCss,
+    insetLeftCss,
+    zIndexCss,
+    floatCss,
+    clearCss,
+    fontFamilyCss,
+    fontWeight,
+    fontWeightCustomCss,
+    fontSizeCss,
+    lineHeightCss,
+    textColor,
+    textAlign,
+    textDecoration,
+    letterSpacingCss,
+    textIndentCss,
+    columnsCss,
+    fontStyle,
+    textTransform,
+    textDirection,
+    wordBreakingCss,
+    lineBreakingCss,
+    textWrapCss,
+    truncate,
+    textStrokeWidth,
+    textStrokeColor,
+    textShadowCss,
+    backgroundColor,
+    backgroundClipCss,
+    borderRadius,
+    borderRadiusTopLeft,
+    borderRadiusTopRight,
+    borderRadiusBottomRight,
+    borderRadiusBottomLeft,
+    borderSide,
+    borderStyle,
+    borderWidthAll,
+    borderColor,
+    blendModeCss,
+    opacity,
+    outlineStyle,
+    outlineWidth,
+    outlineOffset,
+    outlineColor,
+    boxShadowCss,
+    transformCss,
+    transitionCss,
+    filterCss,
+    backdropFilterCss,
+    clipCss,
+    clipMode,
+    clipInsetTop,
+    clipInsetRight,
+    clipInsetBottom,
+    clipInsetLeft,
+    clipRadius,
+    clipEllipseRx,
+    clipEllipseRy,
+    clipShapeCss,
+    clipCustomCss,
+    cursorCss,
+    pointerEventsCss,
+    selectorCss,
+    selectorActive,
+    styleSourceCss,
+    settingsAttributes,
+  ]);
 }

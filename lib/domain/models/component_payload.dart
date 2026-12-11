@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import 'design_tokens.dart';
 import 'node.dart';
 import 'node_payload.dart';
+import 'stacki_style.dart';
 
 enum ComponentPropType { text, boolean, variant, instanceSwap }
 
@@ -291,6 +292,7 @@ class ComponentPayload extends NodePayload {
     this.borderWidth = 1.5,
     this.borderColor = const Color(0xFFA855F7),
     this.showBadge = true,
+    super.stackiStyle,
   });
 
   factory ComponentPayload.fromJson(Map<String, dynamic> json) {
@@ -389,6 +391,7 @@ class ComponentPayload extends NodePayload {
           ? Color(json['borderColor'] as int)
           : const Color(0xFFA855F7),
       showBadge: json['showBadge'] as bool? ?? true,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -422,6 +425,7 @@ class ComponentPayload extends NodePayload {
     'borderWidth': borderWidth,
     'borderColor': borderColor.toARGB32(),
     'showBadge': showBadge,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -474,6 +478,7 @@ class ComponentPayload extends NodePayload {
     'borderWidth': borderWidth,
     'borderColor': borderColor.toARGB32(),
     'showBadge': showBadge,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -508,6 +513,10 @@ class ComponentPayload extends NodePayload {
         .toList(growable: false),
   );
 
+  @override
+  ComponentPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
+
   ComponentPayload copyWith({
     String? masterComponentId,
     String? componentName,
@@ -532,6 +541,7 @@ class ComponentPayload extends NodePayload {
     double? borderWidth,
     Color? borderColor,
     bool? showBadge,
+    StackiStyle? stackiStyle,
   }) => ComponentPayload(
     masterComponentId: masterComponentId ?? this.masterComponentId,
     componentName: componentName ?? this.componentName,
@@ -556,6 +566,7 @@ class ComponentPayload extends NodePayload {
     borderWidth: borderWidth ?? this.borderWidth,
     borderColor: borderColor ?? this.borderColor,
     showBadge: showBadge ?? this.showBadge,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
 
   ComponentProperty? property(String propertyIdOrName) {

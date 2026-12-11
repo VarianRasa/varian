@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'node_payload.dart';
+import 'stacki_style.dart';
 import '../../features/drawing_paper/domain/models/manga_frame.dart';
 import '../../features/drawing_paper/domain/models/raster_edit_operation.dart';
 import '../../features/drawing_paper/domain/models/ruler_guide.dart';
@@ -992,6 +993,7 @@ class DrawingPaperPayload extends NodePayload {
       '#EAB308',
     ],
     this.studioPages = const [],
+    super.stackiStyle,
   }) : layers =
            layers ??
            [
@@ -1085,6 +1087,7 @@ class DrawingPaperPayload extends NodePayload {
             '#8B5CF6',
             '#EAB308',
           ],
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -1117,6 +1120,7 @@ class DrawingPaperPayload extends NodePayload {
     'stabilizerStrength': stabilizerStrength,
     'enableTaper': enableTaper,
     'colorHistory': colorHistory,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   static bool _isDurablePreviewReference(String? value) {
@@ -1166,6 +1170,7 @@ class DrawingPaperPayload extends NodePayload {
     'stabilizerStrength': stabilizerStrength,
     'enableTaper': enableTaper,
     'colorHistory': colorHistory,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -1194,7 +1199,12 @@ class DrawingPaperPayload extends NodePayload {
     stabilizerStrength: stabilizerStrength,
     enableTaper: enableTaper,
     colorHistory: List.of(colorHistory),
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  DrawingPaperPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   DrawingPaperPayload copyWith({
     String? presetName,
@@ -1221,6 +1231,7 @@ class DrawingPaperPayload extends NodePayload {
     bool? enableTaper,
     List<String>? colorHistory,
     List<DrawingPaperPage>? studioPages,
+    StackiStyle? stackiStyle,
   }) {
     return DrawingPaperPayload(
       presetName: presetName ?? this.presetName,
@@ -1253,6 +1264,7 @@ class DrawingPaperPayload extends NodePayload {
       stabilizerStrength: stabilizerStrength ?? this.stabilizerStrength,
       enableTaper: enableTaper ?? this.enableTaper,
       colorHistory: colorHistory ?? this.colorHistory,
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
 }

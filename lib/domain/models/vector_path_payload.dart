@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'node_payload.dart';
+import 'stacki_style.dart';
 
 enum PointType {
   corner, // sharp corner without handles (or independent sharp)
@@ -190,6 +191,7 @@ class VectorPathPayload extends NodePayload {
     this.maskNodeId,
     this.maskMode = VectorMaskMode.alpha,
     this.effects = const [],
+    super.stackiStyle,
   }) : points = subpaths.isEmpty
            ? points
            : List<BezierPoint>.unmodifiable(subpaths.expand((path) => path));
@@ -269,6 +271,7 @@ class VectorPathPayload extends NodePayload {
             (value) => VectorEffect.fromJson(Map<String, dynamic>.from(value)),
           )
           .toList(growable: false),
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -409,6 +412,7 @@ class VectorPathPayload extends NodePayload {
     'maskNodeId': maskNodeId,
     'maskMode': maskMode.name,
     'effects': effects.map((effect) => effect.toJson()).toList(growable: false),
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -433,7 +437,12 @@ class VectorPathPayload extends NodePayload {
     maskNodeId: maskNodeId,
     maskMode: maskMode,
     effects: effects.map((effect) => effect.copyWith()).toList(growable: false),
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  VectorPathPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   VectorPathPayload copyWith({
     List<BezierPoint>? points,
@@ -454,6 +463,7 @@ class VectorPathPayload extends NodePayload {
     Object? maskNodeId = _sentinel,
     VectorMaskMode? maskMode,
     List<VectorEffect>? effects,
+    StackiStyle? stackiStyle,
   }) {
     var contours = subpaths ?? this.subpaths;
     if (points != null && subpaths == null && contours.isNotEmpty) {
@@ -496,6 +506,7 @@ class VectorPathPayload extends NodePayload {
           : maskNodeId as String?,
       maskMode: maskMode ?? this.maskMode,
       effects: effects ?? this.effects,
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
 
