@@ -548,7 +548,15 @@ class StackiBackgroundLayer {
         kind: json['kind'] as String? ?? 'image',
         cssText: json['cssText'] as String? ?? '',
         imageUrl: json['imageUrl'] as String?,
-        visible: json['visible'] != false,
+        // Security review (batch 9): fail-closed on present-but-
+        // malformed values only. Absent key = visible (legacy payloads);
+        // an explicit non-bool (0, 'false', map, ...) hides the layer
+        // instead of silently showing it.
+        visible: json['visible'] == null
+            ? true
+            : json['visible'] is bool
+            ? json['visible'] as bool
+            : false,
       );
 
   @override
@@ -2514,20 +2522,14 @@ class StackiStyle {
         json['overflow'],
         StackiOverflow.visible,
       ),
-      overflowX: json['overflowX'] == null
-          ? null
-          : enumOf(
-              StackiOverflow.values,
-              json['overflowX'],
-              StackiOverflow.visible,
-            ),
-      overflowY: json['overflowY'] == null
-          ? null
-          : enumOf(
-              StackiOverflow.values,
-              json['overflowY'],
-              StackiOverflow.visible,
-            ),
+      // Security review (batch 9): absent OR invalid axis value means
+      // "follow the unified overflow" (null) — never silently `visible`.
+      overflowX: StackiOverflow.values
+          .where((v) => v.name == json['overflowX'])
+          .firstOrNull,
+      overflowY: StackiOverflow.values
+          .where((v) => v.name == json['overflowY'])
+          .firstOrNull,
       aspectRatioCss: strOf(json['aspectRatioCss']),
       boxSizing: enumOf(
         StackiBoxSizing.values,

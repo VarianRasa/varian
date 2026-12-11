@@ -51,6 +51,54 @@ void main() {
       expect(parsed.unknownProperties, isNot(contains('row-gap')));
     });
 
+    test('malformed layer visibility is fail-closed (9)', () {
+      // Absent key = visible (legacy payloads written before batch 9).
+      expect(
+        StackiBackgroundLayer.fromJson(const <String, dynamic>{}).visible,
+        isTrue,
+      );
+      expect(
+        StackiBackgroundLayer.fromJson(const <String, dynamic>{
+          'visible': true,
+        }).visible,
+        isTrue,
+      );
+      expect(
+        StackiBackgroundLayer.fromJson(const <String, dynamic>{
+          'visible': false,
+        }).visible,
+        isFalse,
+      );
+      // Present-but-malformed values hide the layer (never show).
+      for (final bad in <Object?>[0, 1, 'false', 'true', '', 0.0]) {
+        expect(
+          StackiBackgroundLayer.fromJson(<String, dynamic>{
+            'visible': bad,
+          }).visible,
+          isFalse,
+          reason: 'visible=$bad must hide',
+        );
+      }
+    });
+
+    test('invalid overflowX/Y inherit unified overflow (null) (9)', () {
+      final restored = StackiStyle.fromJson(const <String, dynamic>{
+        'overflow': 'hidden',
+        'overflowX': 'bogus',
+        'overflowY': 42,
+      });
+      expect(restored.overflow, StackiOverflow.hidden);
+      expect(restored.overflowX, isNull);
+      expect(restored.overflowY, isNull);
+      // Valid values still parse.
+      final valid = StackiStyle.fromJson(const <String, dynamic>{
+        'overflowX': 'scroll',
+        'overflowY': 'auto',
+      });
+      expect(valid.overflowX, StackiOverflow.scroll);
+      expect(valid.overflowY, StackiOverflow.auto);
+    });
+
     test('resetField clears per-axis overflow to follow unified', () {
       const style = StackiStyle(
         overflow: StackiOverflow.hidden,

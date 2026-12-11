@@ -1788,6 +1788,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ref.read(activeToolProvider) != CanvasTool.hand;
   }
 
+  /// Parameterized twin of [_stackiBlocksPanStart] (security review,
+  /// batch 9 follow-up): true when [tool] would be coerced by the
+  /// interact gate — i.e. a creation/drawing tool while inspecting.
+  /// Handlers use it with the tool THEY received, so a raw-tool
+  /// dispatch from any sibling site is vetoed at the handler top.
+  bool _stackiBlocksCreation(CanvasTool tool) => _stackiGatedTool(tool) != tool;
+
   /// Stacki `Fit`: zoom the canvas to the framed node.
   void _fitStackiFrame(List<CanvasNode> nodes, Set<String> selectedIds) {
     final frame = _stackiFrameNode(nodes, selectedIds);
@@ -1812,8 +1819,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (isPrimaryButton) {
         final currentTool = ref.read(activeToolProvider);
         if (event.kind == PointerDeviceKind.stylus) {
-          if (currentTool == CanvasTool.select ||
-              currentTool == CanvasTool.hand) {
+          // Security review (batch 9): the stylus auto-switch must
+          // not smuggle the brush tool in while the interact gate
+          // would coerce it to hand at dispatch.
+          if ((currentTool == CanvasTool.select ||
+                  currentTool == CanvasTool.hand) &&
+              !_stackiBlocksCreation(CanvasTool.brush)) {
             _stylusPreviousTool = currentTool;
             ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
           }
@@ -8993,7 +9004,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               PointerDeviceKind
                                                                   .touch,
                                                         ),
-                                                        activeTool,
+                                                        _stackiGatedTool(
+                                                          activeTool,
+                                                        ),
                                                       );
                                                     },
                                                     child: GestureDetector(
@@ -13018,6 +13031,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleSecondaryTapUp(TapUpDetails details, CanvasTool activeTool) {
+    // Security review (batch 9): gated-to-hand secondary taps are
+    // no-ops (context menus stay reachable via the ungated tools,
+    // which pass through unchanged).
+    if (_stackiBlocksCreation(activeTool)) return;
     if (_suppressNextSecondaryTapUp) {
       _suppressNextSecondaryTapUp = false;
       return;
@@ -14005,6 +14022,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleDoubleTap(CanvasTool activeTool) {
+    final gatedTool = _stackiGatedTool(activeTool);
+    if (gatedTool != activeTool) return;
     _chartTapTimer?.cancel();
     _chartTapTimer = null;
     if (activeTool != CanvasTool.select && activeTool != CanvasTool.text) {
@@ -19006,12 +19025,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleTapUp(TapUpDetails details, CanvasTool activeTool) {
+    // Security review (batch 9): re-gate at the handler top so every
+    // dispatch site (gestures, semantics tap, future callers) is
+    // covered by one choke point.
+    final gatedTool = _stackiGatedTool(activeTool);
     _lastTapLocalPosition = details.localPosition;
     final worldPos = ref
         .read(viewportProvider.notifier)
         .toWorld(details.localPosition);
 
-    if (activeTool == CanvasTool.pen) {
+    // The pen-tool check below reads `activeTool`; switch it to the
+    // gated value so a gated-to-hand dispatch never enters pen logic.
+    if (gatedTool == CanvasTool.hand && activeTool == CanvasTool.pen) {
+      // Never leave a half-drawn path behind an inspect-mode tap:
+      // the gate only runs here on the raw-tool path; call-site gating
+      // already finalizes via the secondary-tap branch.
+      if (_activePenPoints.isNotEmpty) _finalizePenPath(isClosed: false);
+      return;
+    }
+    if (gatedTool == CanvasTool.pen) {
       final isShiftPressed =
           HardwareKeyboard.instance.logicalKeysPressed.contains(
             LogicalKeyboardKey.shiftLeft,
@@ -21389,6 +21421,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handlePanStart(DragStartDetails details, CanvasTool activeTool) {
+    // Security review (batch 9): coerce at the handler top too, so a
+    // raw-tool dispatch cannot start creation/drawing in inspect mode.
+    final gatedTool = _stackiGatedTool(activeTool);
+    if (gatedTool != activeTool && gatedTool == CanvasTool.hand) {
+      // Fall through as hand: pan handling below owns it.
+      activeTool = CanvasTool.hand;
+    }
     final startLocalPosition =
         _pointerDownLocalPosition ?? details.localPosition;
     _dragStart = startLocalPosition;
@@ -21847,6 +21886,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handlePanUpdate(DragUpdateDetails details, CanvasTool activeTool) {
+    // Security review (batch 9): a gated-to-hand creation drag must
+    // stay inert for the whole gesture (no mid-gesture pan takeover).
+    if (_stackiBlocksCreation(activeTool)) return;
     final viewport = ref.read(viewportProvider);
     final worldPos = ref
         .read(viewportProvider.notifier)
