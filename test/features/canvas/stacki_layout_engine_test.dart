@@ -59,6 +59,63 @@ CanvasNode _byId(List<CanvasNode> nodes, String id) =>
     nodes.firstWhere((n) => n.id == id);
 
 void main() {
+  group('Per-axis gaps (batch 9 completion)', () {
+    test('gridGapX/gridGapY space columns/rows independently', () {
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.grid,
+          gridColumns: 2,
+          gridRows: 2,
+          gridGapX: 10,
+          gridGapY: 30,
+        ),
+        width: 640,
+        height: 400,
+      );
+      final nodes = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [_text('a'), _text('b'), _text('c'), _text('d')],
+      );
+      final a = _byId(nodes, 'a');
+      final b = _byId(nodes, 'b');
+      final c = _byId(nodes, 'c');
+      // Column gap 10: second column starts one track + gap in.
+      // (track = (640 - 10) / 2 = 315; b.x - a.x = 315 + 10 = 325)
+      expect(b.x - a.x, closeTo(325, 0.5));
+      // Row gap 30: track = (400 - 30) / 2 = 185; delta 215 > 185.
+      expect(c.y - a.y, closeTo(215, 0.5));
+      // The whole point: the axes differ (30 vs 10), unlike unified.
+      expect((c.y - a.y) - (b.x - a.x), closeTo(-110, 1));
+    });
+
+    test('unified gridGap still drives both axes when axes are null', () {
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.grid,
+          gridColumns: 2,
+          gridRows: 2,
+          gridGap: 20,
+        ),
+        width: 640,
+        height: 400,
+      );
+      final nodes = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [_text('a'), _text('b'), _text('c')],
+      );
+      final a = _byId(nodes, 'a');
+      final b = _byId(nodes, 'b');
+      final c = _byId(nodes, 'c');
+      // Tracks differ by content size (640 vs 400) but both deltas
+      // exceed their track by the same 20px gap: (b.x-a.x) - trackX
+      // == (c.y-a.y) - trackY. trackX = (640-20)/2, trackY = (400-20)/2.
+      final gapImpliedX = (b.x - a.x) - (640 - 20) / 2;
+      final gapImpliedY = (c.y - a.y) - (400 - 20) / 2;
+      expect(gapImpliedX, closeTo(20, 0.5));
+      expect(gapImpliedY, closeTo(20, 0.5));
+    });
+  });
+
   group('Span, subgrid, contents', () {
     test('column span via span keyword occupies multiple tracks', () {
       final frame = _frame(

@@ -795,6 +795,8 @@ final class StackiStylePainter {
     canvas.save();
     canvas.clipRRect(rrect);
     for (final layer in style.backgroundLayers.reversed) {
+      // Hidden layers keep their data but never paint (batch 9).
+      if (!layer.visible) continue;
       final rect = rrect.outerRect;
       final paint = _backgroundLayerPaint(layer, rect.size, imageCache);
       if (paint != null) {
@@ -1388,6 +1390,8 @@ final class StackiStylePainter {
       // Discrete fields step at the midpoint.
       display: eased < 0.5 ? from.display : to.display,
       overflow: eased < 0.5 ? from.overflow : to.overflow,
+      overflowX: eased < 0.5 ? from.overflowX : to.overflowX,
+      overflowY: eased < 0.5 ? from.overflowY : to.overflowY,
       position: eased < 0.5 ? from.position : to.position,
       borderStyle: eased < 0.5 ? from.borderStyle : to.borderStyle,
       fontStyle: eased < 0.5 ? from.fontStyle : to.fontStyle,

@@ -130,6 +130,7 @@ class StackiCanvasToolbar extends ConsumerWidget {
         : stackiDevicePresetForWidth(frameWidth);
     final guidesOn = ref.watch(stackiGuidesVisibleProvider);
     final navigatorOn = ref.watch(stackiNavigatorVisibleProvider);
+    final interactOn = ref.watch(stackiInteractModeProvider);
     final zoom = ref.watch(viewportProvider).zoom;
     final scaleLabel = '${(zoom * 100).round()}%';
 
@@ -163,6 +164,18 @@ class StackiCanvasToolbar extends ConsumerWidget {
             value: navigatorOn,
             onChanged: (v) =>
                 ref.read(stackiNavigatorVisibleProvider.notifier).state = v,
+          ),
+          const SizedBox(width: AppSpacing.xxs),
+          // Interact-with-canvas (batch 9, Stacki live-preview
+          // analogue): on = canvas stays on the active tool; off =
+          // inspect/pan only (surface gates creation/drag tools).
+          _ChromeToggle(
+            key: const ValueKey('stacki-toggle-interact'),
+            icon: Icons.touch_app_outlined,
+            tooltip: 'Interact with canvas',
+            value: interactOn,
+            onChanged: (v) =>
+                ref.read(stackiInteractModeProvider.notifier).state = v,
           ),
           const SizedBox(width: AppSpacing.md),
           for (final preset in stackiDevicePresets) ...[
@@ -501,32 +514,100 @@ class _WidthFieldState extends ConsumerState<_WidthField> {
     resizeStackiFrame(ref, node, clamped, canEdit: widget.canEdit);
   }
 
+  /// Stepper verbs (±40px, batch 9): keyboard-accessible width nudges
+  /// through the same gated resize path as the field/device keys.
+  void _step(double delta) {
+    final node = widget.frameNode;
+    if (node == null || !widget.canEdit || node.locked) return;
+    final current = widget.frameWidth ?? node.width;
+    _commit('${current + delta}');
+  }
+
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 84,
-      child: UiTextField(
-        key: const ValueKey('stacki-canvas-width'),
-        controller: _controller,
-        focusNode: _focusNode,
-        label: null,
-        showVisibleLabel: false,
-        hint: '1440',
-        enabled:
-            widget.frameNode != null &&
-            widget.canEdit &&
-            !widget.frameNode!.locked,
-        textAlign: TextAlign.end,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        onSubmitted: widget.frameNode == null ? null : _commit,
-        suffix: Padding(
-          padding: const EdgeInsets.only(right: AppSpacing.xxs),
-          child: Text(
-            'px',
-            style: TextStyle(
-              color: context.appTokens.textMuted,
-              fontSize: AppTypography.metadataSize,
+    final stepEnabled =
+        widget.frameNode != null && widget.canEdit && !widget.frameNode!.locked;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _WidthStepButton(
+          key: const ValueKey('stacki-width-step-down'),
+          icon: Icons.remove,
+          tooltip: 'Decrease canvas width',
+          enabled: stepEnabled,
+          onPressed: () => _step(-40),
+        ),
+        SizedBox(
+          width: 84,
+          child: UiTextField(
+            key: const ValueKey('stacki-canvas-width'),
+            controller: _controller,
+            focusNode: _focusNode,
+            label: null,
+            showVisibleLabel: false,
+            hint: '1440',
+            enabled: stepEnabled,
+            textAlign: TextAlign.end,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onSubmitted: widget.frameNode == null ? null : _commit,
+            suffix: Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.xxs),
+              child: Text(
+                'px',
+                style: TextStyle(
+                  color: context.appTokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
             ),
+          ),
+        ),
+        _WidthStepButton(
+          key: const ValueKey('stacki-width-step-up'),
+          icon: Icons.add,
+          tooltip: 'Increase canvas width',
+          enabled: stepEnabled,
+          onPressed: () => _step(40),
+        ),
+      ],
+    );
+  }
+}
+
+/// Small ± stepper beside the width field (batch 9). 44px hit target,
+/// disabled (muted) when the frame cannot be edited.
+class _WidthStepButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  const _WidthStepButton({
+    required super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: enabled ? onPressed : null,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          width: AppControlSize.minimumHitTarget,
+          height: AppControlSize.minimumHitTarget,
+          alignment: Alignment.center,
+          child: Icon(
+            icon,
+            size: AppIconSize.regular,
+            color: enabled
+                ? tokens.textMuted
+                : tokens.textMuted.withValues(alpha: 0.4),
           ),
         ),
       ),

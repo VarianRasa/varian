@@ -536,6 +536,116 @@ class StackiSegmentedRow<T extends Enum> extends StatelessWidget {
   }
 }
 
+/// Pictogram segmented row (batch 9): icon buttons instead of a
+/// text select — Stacki's Display/Overflow/Pin-to glyph segments.
+/// Each option renders its icon with the option label as tooltip
+/// and a 44px hit target; the active icon is accent-tinted (color
+/// plus the selected ring is the redundant non-color channel).
+class StackiPictogramRow<T extends Enum> extends StatelessWidget {
+  final String label;
+  final T value;
+  final Map<T, IconData> icons;
+  final Map<T, String> labels;
+  final ValueChanged<T>? onChanged;
+  final StackiFieldProvenance? provenance;
+  final VoidCallback? onReset;
+  final Widget? trailing;
+
+  /// Optional key prefix: each glyph button gets
+  /// `ValueKey('$miniKey-${entry.name}')` so tests (and deep links)
+  /// can target one option without walking the tree.
+  final String? miniKey;
+
+  const StackiPictogramRow({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.icons,
+    required this.labels,
+    required this.onChanged,
+    this.provenance,
+    this.onReset,
+    this.trailing,
+    this.miniKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final enabled = onChanged != null;
+    return StackiFieldRow(
+      label: label,
+      provenance: provenance,
+      onReset: onReset,
+      trailing: trailing,
+      child: Wrap(
+        spacing: AppSpacing.xxs,
+        runSpacing: AppSpacing.xxs,
+        children: [
+          for (final entry in icons.entries)
+            _PictogramButton<T>(
+              key: miniKey == null
+                  ? null
+                  : ValueKey('$miniKey-${entry.key.name}'),
+              icon: entry.value,
+              tooltip: labels[entry.key] ?? entry.key.name,
+              selected: entry.key == value,
+              enabled: enabled,
+              onTap: enabled && entry.key != value
+                  ? () => onChanged!(entry.key)
+                  : null,
+              color: entry.key == value ? tokens.accent : tokens.textMuted,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PictogramButton<T extends Enum> extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback? onTap;
+  final Color color;
+
+  const _PictogramButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          width: AppControlSize.minimumHitTarget,
+          height: AppControlSize.minimumHitTarget,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? tokens.accent.withValues(alpha: 0.16) : null,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: selected
+                ? Border.all(color: tokens.accent, width: AppBorder.thin)
+                : null,
+          ),
+          child: Icon(icon, size: AppIconSize.regular, color: color),
+        ),
+      ),
+    );
+  }
+}
+
 /// Color swatch + value field with the shared color picker (study §5.13:
 /// SV square, hue/alpha sliders, HEX/RGBA fields, eyedropper).
 class StackiColorRow extends StatelessWidget {

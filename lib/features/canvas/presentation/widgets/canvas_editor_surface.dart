@@ -1758,6 +1758,36 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
+  /// Stacki interact-mode gate (batch 9): in Stacki mode with
+  /// interact off, the canvas stays in inspect/pan — every tool but
+  /// select/hand is coerced to hand before dispatch, so creation,
+  /// drawing, and free-form drag never fire while inspecting.
+  /// Select/hand pass through untouched (selection + pan still work).
+  CanvasTool _stackiGatedTool(CanvasTool tool) {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.stacki) {
+      return tool;
+    }
+    if (ref.read(stackiInteractModeProvider)) return tool;
+    return tool == CanvasTool.select || tool == CanvasTool.hand
+        ? tool
+        : CanvasTool.hand;
+  }
+
+  /// True when a pan *update* must be swallowed: the gated dispatch
+  /// produced `hand` from a non-hand tool during a Stacki inspect
+  /// drag (batch 9). Pan updates only move the viewport; a drag that
+  /// started as creation must not quietly become a pan mid-gesture.
+  /// Dispatch already coerced the tool to hand, so the pan branch
+  /// above lets through — this veto keeps the gesture inert instead.
+  bool _stackiBlocksPanStart() {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.stacki) {
+      return false;
+    }
+    if (ref.read(stackiInteractModeProvider)) return false;
+    return ref.read(activeToolProvider) != CanvasTool.select &&
+        ref.read(activeToolProvider) != CanvasTool.hand;
+  }
+
   /// Stacki `Fit`: zoom the canvas to the framed node.
   void _fitStackiFrame(List<CanvasNode> nodes, Set<String> selectedIds) {
     final frame = _stackiFrameNode(nodes, selectedIds);
@@ -5557,7 +5587,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       tracksByFrameId[frame.id] = StackiLayoutEngine.resolveFrameTracks(
         frame: parentFrame,
         style: parentStyle,
-        gap:
+        gapX:
+            parentStyle.gridGapX ??
+            parentStyle.gridGap ??
+            (parentFrame.payload is FramePayload
+                ? (parentFrame.payload as FramePayload).itemSpacing
+                : 16.0),
+        gapY:
+            parentStyle.gridGapY ??
             parentStyle.gridGap ??
             (parentFrame.payload is FramePayload
                 ? (parentFrame.payload as FramePayload).itemSpacing
@@ -8968,22 +9005,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       onSecondaryTapUp: (details) =>
                                                           _handleSecondaryTapUp(
                                                             details,
-                                                            activeTool,
+                                                            _stackiGatedTool(
+                                                              activeTool,
+                                                            ),
                                                           ),
                                                       onPanStart: (details) =>
                                                           _handlePanStart(
                                                             details,
-                                                            activeTool,
+                                                            _stackiGatedTool(
+                                                              activeTool,
+                                                            ),
                                                           ),
                                                       onPanUpdate: (details) =>
                                                           _handlePanUpdate(
                                                             details,
-                                                            activeTool,
+                                                            _stackiGatedTool(
+                                                              activeTool,
+                                                            ),
                                                           ),
                                                       onPanEnd: (details) {
                                                         _handlePanEnd(
                                                           details,
-                                                          activeTool,
+                                                          _stackiGatedTool(
+                                                            activeTool,
+                                                          ),
                                                         );
                                                         _pointerDownLocalPosition =
                                                             null;
@@ -9019,7 +9064,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       onTapUp: (details) {
                                                         _handleTapUp(
                                                           details,
-                                                          activeTool,
+                                                          _stackiGatedTool(
+                                                            activeTool,
+                                                          ),
                                                         );
                                                         _pointerDownLocalPosition =
                                                             null;
@@ -9031,7 +9078,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       },
                                                       onDoubleTap: () =>
                                                           _handleDoubleTap(
-                                                            activeTool,
+                                                            _stackiGatedTool(
+                                                              activeTool,
+                                                            ),
                                                           ),
                                                       child: RepaintBoundary(
                                                         key:
@@ -21968,6 +22017,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     if (activeTool == CanvasTool.hand) {
+      // Pan also starts when the Stacki inspect gate coerced a
+      // creation tool to hand at dispatch (batch 9): the gate reads
+      // the provider directly here because pan updates carry only
+      // deltas and no hit-testing to veto.
+      if (_stackiBlocksPanStart()) return;
       ref
           .read(viewportProvider.notifier)
           .pan(details.delta.dx, details.delta.dy);

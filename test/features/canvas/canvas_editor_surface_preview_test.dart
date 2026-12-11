@@ -847,6 +847,100 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(container.read(selectionProvider), {frame.id});
+
+    // Width steppers nudge the frame width through the gated path.
+    await tester.tap(find.byKey(const ValueKey('stacki-width-step-down')));
+    await tester.pumpAndSettle();
+    final stepped = container
+        .read(documentNodesProvider)
+        .firstWhere((n) => n.id == frame.id);
+    expect(stepped.width, 727);
+    expect(container.read(stackiContextWidthProvider), 727);
+    await tester.tap(find.byKey(const ValueKey('stacki-width-step-up')));
+    await tester.pumpAndSettle();
+    expect(
+      container
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == frame.id)
+          .width,
+      767,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Stacki interact gate: creation blocked while inspecting', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final frame = CanvasNode(
+      id: 'stacki-interact-frame',
+      type: NodeType.frame,
+      name: 'Hero',
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600,
+      payload: FramePayload(name: 'Hero'),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.stacki;
+    container.read(activeToolProvider.notifier).setTool(CanvasTool.rectangle);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'stacki-interact-test',
+            services: CanvasEditorServices(
+              showProjectHeader: true,
+              showLayersByDefault: false,
+              enableAutosave: false,
+              enableCloudSync: false,
+              enableCollaboration: false,
+              enableAiStudio: false,
+              trackVideoObjectUrls: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final canvas = find.byKey(const ValueKey('canvas-pointer-surface'));
+    expect(canvas, findsOneWidget);
+    final center = tester.getCenter(canvas);
+    final before = container.read(documentNodesProvider).length;
+
+    Future<void> dragCreate() async {
+      final drag = await tester.startGesture(center - const Offset(60, 30));
+      await tester.pump(const Duration(milliseconds: 400));
+      await drag.moveBy(const Offset(60, 40));
+      await tester.pump();
+      await drag.moveBy(const Offset(60, 40));
+      await tester.pump();
+      await drag.up();
+      await tester.pump();
+    }
+
+    // Inspect (interact off, the default): rectangle drag creates
+    // nothing — the gate coerces the tool to hand before dispatch.
+    expect(container.read(stackiInteractModeProvider), isFalse);
+    await dragCreate();
+    expect(container.read(documentNodesProvider), hasLength(before));
+
+    // Interact on: the same drag creates the rectangle.
+    await tester.tap(find.byKey(const ValueKey('stacki-toggle-interact')));
+    await tester.pumpAndSettle();
+    expect(container.read(stackiInteractModeProvider), isTrue);
+    await dragCreate();
+    expect(container.read(documentNodesProvider), hasLength(before + 1));
     expect(tester.takeException(), isNull);
   });
 

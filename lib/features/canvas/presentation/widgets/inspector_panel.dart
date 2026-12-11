@@ -23,6 +23,7 @@ import 'package:varian/features/assets/data/file_artifact_store.dart';
 import 'package:varian/features/assets/data/image_relink_service.dart';
 import 'package:varian/features/canvas/state/autosave_controller.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
+import 'package:varian/features/canvas/domain/font_catalog.dart';
 import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/canvas/state/document_assets_provider.dart';
 import 'package:varian/features/canvas/domain/document_asset_registry.dart';
@@ -3871,20 +3872,13 @@ class InspectorPanel extends ConsumerWidget {
               const SizedBox(height: AppSpacing.sm),
               _InspectorSelect<String>(
                 label: 'Label Font',
-                value:
-                    const [
-                      'Inter',
-                      'Caveat',
-                      'Playfair Display',
-                      'Fira Code',
-                    ].contains(payload.labelFontFamily)
+                value: fontCatalogContains(payload.labelFontFamily)
                     ? payload.labelFontFamily
                     : 'Inter',
-                options: const [
-                  ('Inter', 'Sans (Inter)'),
-                  ('Caveat', 'Draw (Caveat)'),
-                  ('Playfair Display', 'Serif (Playfair)'),
-                  ('Fira Code', 'Mono (Fira Code)'),
+                // Shared catalog (batch 9): every bundled family,
+                // labels from kFontCatalog instead of a local list.
+                options: [
+                  for (final entry in kFontCatalog) (entry.family, entry.label),
                 ],
                 onChanged: (value) {
                   ref
@@ -6772,14 +6766,8 @@ class InspectorPanel extends ConsumerWidget {
     TextPayload payload,
   ) {
     final tokens = context.appTokens;
-    const fonts = [
-      'Inter',
-      'Roboto',
-      'Poppins',
-      'Fira Code',
-      'Caveat',
-      'Playfair Display',
-    ];
+    // Shared catalog (batch 9): picker order = catalog order.
+    final fonts = [for (final entry in kFontCatalog) entry.family];
     final pathNodes = ref
         .read(documentNodesProvider)
         .where((candidate) => candidate.type == NodeType.vectorPath)

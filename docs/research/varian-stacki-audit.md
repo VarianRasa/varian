@@ -507,6 +507,70 @@ clean HEAD via stash in the previous pass; not regressed here).
   Overflow/Pin-to icon segments — tab icon + navigator/guide
   toggles converted; segmented enums remain text selects).
 
+### 5.5 Batch 9 completion (2026-12-11, third pass)
+
+Implemented after the §5.4 list above; the still-open items are the
+honest remainder at the end of this section.
+
+- **Selector/source UX** — Base section renders `stackiSelectorChips`
+  (active selector removable chip), `Hide global selectors (n)` /
+  `Hide inherited styles (n)` filters (`stackiHideGlobalSelectorsProvider`,
+  `stackiHideInheritedStylesProvider`); chip delete clears
+  `selectorCss` + `selectorActive` through the review plan. Provenance
+  dot + tooltip detail remain (full contributors popover still open).
+- **Background layers** — `StackiBackgroundLayer.visible` (eye toggle,
+  dimmed when hidden, painter + `toCssText` skip hidden layers) and
+  move up/down reorder buttons through the same plan path. True
+  drag-to-reorder and per-type popovers remain open (inline editors
+  shipped in batch 5).
+- **Fonts catalog** — `lib/features/canvas/domain/font_catalog.dart`:
+  one shared bundled-family list (`kFontCatalog` +
+  `fontCatalogWithCustom`/`resolveFontFamily`/`fontCatalogApply`),
+  wired into the inspector Label Font select, the floating
+  appearance popover chips, and the Stacki Typography picker
+  (`stacki-font-picker`) with the free-text Add-a-font hatch kept.
+  Stylesheet-sourced variables and breakpoint project config remain
+  open.
+- **Canvas chrome** — width steppers (±40px, `stacki-width-step-up/down`)
+  through the gated `resizeStackiFrame` path, and the interact-mode
+  switch (`stackiInteractModeProvider`): in Stacki mode with interact
+  off, creation/drawing tools are coerced to hand before dispatch
+  (`_stackiGatedTool`), so the canvas stays inspect/pan; select/hand
+  pass through. Canvas drag resize handles, spacing-hover overlays,
+  canvas clip handles, Shift+click, and multi-frame remain open.
+- **Pictograms (full conversion)** — `StackiPictogramRow` now drives
+  Display, Overflow (+X/Y), Pin-to, Position mode, Box sizing, Object
+  fit, Flex direction/align-items/justify-content, Grid direction/
+  Align X/Align Y, Flex/Grid Child (Sizing, Align/Justify self,
+  Order), Inline Align Y, Border side/style, Outline style, and
+  Typography (Align, Decor, Font style, Text transform, Text
+  direction, Truncate). Remaining text selects are deliberate:
+  Display secondary variants, Grid track modes (Count/Custom/Subgrid
+  semantics), blend picker, timing select, cursor select, ratio
+  presets.
+- **Size/Effects/Gap completion** — per-axis `overflowX`/`overflowY`
+  fields (null follows `overflow`; JSON/CSS round-trip, overlay,
+  reset, provenance, transition steps) with Overflow X/Y pictogram
+  rows; custom aspect-ratio hatch (`stacki-ratio-custom`); 3×3
+  object-focus presets writing keyword `objectPositionCss` (free-text
+  hatch kept); blend picker (`stacki-blend`, canonical 16 modes) +
+  opacity `UiSlider` + number row; easing preview glyph
+  (`stacki-transition-preview`) and cursor select (+ custom hatch);
+  per-axis `gridGapX`/`gridGapY` (`column-gap`/`row-gap`) honored by
+  block/flex/grid engine paths and `_gapRows` linked/unlinked UI
+  (`stackiGapLinkedProvider`, `stacki-gap-link`).
+- **Goldens** — `stacki_golden_test.dart` pins the Stacki painter
+  replay layer (gradient+shadow+radius, hidden-layer fallback,
+  transform+clip) next to the general canvas goldens.
+
+Still open after batch 9: selector save-status/pin/embed row and
+provenance contributors popover; true background drag-reorder;
+canvas drag resize handles, spacing-hover overlays, canvas clip
+handles, Shift+click, multi-frame mode; Typography decoration/
+columns popovers; Settings component-props product decision; insert
+palette/context ops; stylesheet-sourced variables, selector
+keep-list, breakpoint project config; narrow-screen panel sheet.
+
 ## 4. Verification
 
 - `dart analyze lib` — no issues (see §5.2 correction: this line

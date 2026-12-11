@@ -512,16 +512,35 @@ class StackiBackgroundLayer {
   final String cssText;
   final String? imageUrl;
 
+  /// Eye-toggle visibility (batch 9): hidden layers keep their data
+  /// but do not paint (Stacki layer visibility).
+  final bool visible;
+
   const StackiBackgroundLayer({
     this.kind = 'image',
     this.cssText = '',
     this.imageUrl,
+    this.visible = true,
   });
+
+  StackiBackgroundLayer copyWith({
+    String? kind,
+    String? cssText,
+    Object? imageUrl = _layerUnset,
+    bool? visible,
+  }) => StackiBackgroundLayer(
+    kind: kind ?? this.kind,
+    cssText: cssText ?? this.cssText,
+    imageUrl: imageUrl == _layerUnset ? this.imageUrl : imageUrl as String?,
+    visible: visible ?? this.visible,
+  );
 
   Map<String, dynamic> toJson() => {
     'kind': kind,
     'cssText': cssText,
     if (imageUrl != null) 'imageUrl': imageUrl,
+    // Written only when hidden so legacy payloads stay byte-clean.
+    if (!visible) 'visible': false,
   };
 
   factory StackiBackgroundLayer.fromJson(Map<String, dynamic> json) =>
@@ -529,6 +548,7 @@ class StackiBackgroundLayer {
         kind: json['kind'] as String? ?? 'image',
         cssText: json['cssText'] as String? ?? '',
         imageUrl: json['imageUrl'] as String?,
+        visible: json['visible'] != false,
       );
 
   @override
@@ -536,11 +556,14 @@ class StackiBackgroundLayer {
       other is StackiBackgroundLayer &&
       other.kind == kind &&
       other.cssText == cssText &&
-      other.imageUrl == imageUrl;
+      other.imageUrl == imageUrl &&
+      other.visible == visible;
 
   @override
-  int get hashCode => Object.hash(kind, cssText, imageUrl);
+  int get hashCode => Object.hash(kind, cssText, imageUrl, visible);
 }
+
+const Object _layerUnset = Object();
 
 /// Attributes-editor state for the right Settings tab (study Â§5.14/Â§5.15:
 /// Tag / class / inline style fields, each with a write-an-expression
@@ -714,6 +737,10 @@ class StackiStyle {
   final StackiFlexWrapMode flexWrap;
   final bool gridDense;
   final double? gridGap;
+  // Per-axis gaps (batch 9 completion): null follows [gridGap]; an
+  // explicit value wins on its axis (CSS `column-gap`/`row-gap`).
+  final double? gridGapX;
+  final double? gridGapY;
   final StackiJustifyContentMode gridJustifyContent;
   final StackiAlignContentMode gridAlignContent;
   final StackiAlignSelfMode inlineAlignY;
@@ -743,6 +770,10 @@ class StackiStyle {
   final String? maxWidthCss;
   final String? maxHeightCss;
   final StackiOverflow overflow;
+  // Per-axis overflow (batch 9 §5.4): null follows [overflow]; an
+  // explicit value wins on its axis (CSS `overflow-x`/`overflow-y`).
+  final StackiOverflow? overflowX;
+  final StackiOverflow? overflowY;
   final String? aspectRatioCss;
   final StackiBoxSizing boxSizing;
   final StackiObjectFit objectFit;
@@ -874,6 +905,8 @@ class StackiStyle {
     this.flexWrap = StackiFlexWrapMode.nowrap,
     this.gridDense = false,
     this.gridGap,
+    this.gridGapX,
+    this.gridGapY,
     this.gridJustifyContent = StackiJustifyContentMode.stretch,
     this.gridAlignContent = StackiAlignContentMode.stretch,
     this.inlineAlignY = StackiAlignSelfMode.auto,
@@ -899,6 +932,8 @@ class StackiStyle {
     this.maxWidthCss,
     this.maxHeightCss,
     this.overflow = StackiOverflow.visible,
+    this.overflowX,
+    this.overflowY,
     this.aspectRatioCss,
     this.boxSizing = StackiBoxSizing.borderBox,
     this.objectFit = StackiObjectFit.fill,
@@ -1037,6 +1072,8 @@ class StackiStyle {
           : StackiFlexWrapMode.nowrap,
       gridDense: fields.contains('gridDense') ? gridDense : false,
       gridGap: fields.contains('gridGap') ? gridGap : null,
+      gridGapX: fields.contains('gridGapX') ? gridGapX : null,
+      gridGapY: fields.contains('gridGapY') ? gridGapY : null,
       gridJustifyContent: fields.contains('gridJustifyContent')
           ? gridJustifyContent
           : StackiJustifyContentMode.stretch,
@@ -1080,6 +1117,8 @@ class StackiStyle {
       maxWidthCss: fields.contains('maxWidthCss') ? maxWidthCss : null,
       maxHeightCss: fields.contains('maxHeightCss') ? maxHeightCss : null,
       overflow: fields.contains('overflow') ? overflow : StackiOverflow.visible,
+      overflowX: fields.contains('overflowX') ? overflowX : null,
+      overflowY: fields.contains('overflowY') ? overflowY : null,
       aspectRatioCss: fields.contains('aspectRatioCss') ? aspectRatioCss : null,
       boxSizing: fields.contains('boxSizing')
           ? boxSizing
@@ -1331,6 +1370,8 @@ class StackiStyle {
       flexWrap: o.flexWrap != StackiFlexWrapMode.nowrap ? o.flexWrap : null,
       gridDense: o.gridDense ? true : null,
       gridGap: o.gridGap,
+      gridGapX: o.gridGapX,
+      gridGapY: o.gridGapY,
       gridJustifyContent:
           o.gridJustifyContent != StackiJustifyContentMode.stretch
           ? o.gridJustifyContent
@@ -1369,6 +1410,8 @@ class StackiStyle {
       maxWidthCss: o.maxWidthCss,
       maxHeightCss: o.maxHeightCss,
       overflow: o.overflow != StackiOverflow.visible ? o.overflow : null,
+      overflowX: o.overflowX,
+      overflowY: o.overflowY,
       aspectRatioCss: o.aspectRatioCss,
       boxSizing: o.boxSizing != StackiBoxSizing.borderBox ? o.boxSizing : null,
       objectFit: o.objectFit != StackiObjectFit.fill ? o.objectFit : null,
@@ -1558,6 +1601,10 @@ class StackiStyle {
         return copyWith(backgroundColor: null);
       case 'opacity':
         return copyWith(opacity: 1);
+      case 'overflowX':
+        return copyWith(overflowX: null);
+      case 'overflowY':
+        return copyWith(overflowY: null);
       case 'boxShadowCss':
         return copyWith(boxShadowCss: null);
       case 'transformCss':
@@ -1615,6 +1662,12 @@ class StackiStyle {
         'zIndexCss' => result.copyWith(zIndexCss: css),
         'gap' || 'gridGap' => result.copyWith(
           gridGap: double.tryParse(css.replaceAll(RegExp(r'[^0-9.\-]'), '')),
+        ),
+        'gridGapX' || 'column-gap' => result.copyWith(
+          gridGapX: double.tryParse(css.replaceAll(RegExp(r'[^0-9.\-]'), '')),
+        ),
+        'gridGapY' || 'row-gap' => result.copyWith(
+          gridGapY: double.tryParse(css.replaceAll(RegExp(r'[^0-9.\-]'), '')),
         ),
         'marginTop' => result.copyWith(
           marginTop:
@@ -1707,6 +1760,10 @@ class StackiStyle {
       'paddingBottom' => s.paddingBottom != 0,
       'paddingLeft' => s.paddingLeft != 0,
       'opacity' => s.opacity != 1,
+      'gridGapX' => s.gridGapX != null,
+      'gridGapY' => s.gridGapY != null,
+      'overflowX' => s.overflowX != null,
+      'overflowY' => s.overflowY != null,
       'borderRadius' => s.borderRadius != 0,
       'borderWidthAll' => s.borderWidthAll != 0,
       'display' => s.display != StackiDisplay.block,
@@ -1777,6 +1834,8 @@ class StackiStyle {
     StackiFlexWrapMode? flexWrap,
     bool? gridDense,
     Object? gridGap = _unset,
+    Object? gridGapX = _unset,
+    Object? gridGapY = _unset,
     StackiJustifyContentMode? gridJustifyContent,
     StackiAlignContentMode? gridAlignContent,
     StackiAlignSelfMode? inlineAlignY,
@@ -1802,6 +1861,8 @@ class StackiStyle {
     Object? maxWidthCss = _unset,
     Object? maxHeightCss = _unset,
     StackiOverflow? overflow,
+    Object? overflowX = _unset,
+    Object? overflowY = _unset,
     Object? aspectRatioCss = _unset,
     StackiBoxSizing? boxSizing,
     StackiObjectFit? objectFit,
@@ -1908,6 +1969,8 @@ class StackiStyle {
     flexWrap: flexWrap ?? this.flexWrap,
     gridDense: gridDense ?? this.gridDense,
     gridGap: gridGap == _unset ? this.gridGap : gridGap as double?,
+    gridGapX: gridGapX == _unset ? this.gridGapX : gridGapX as double?,
+    gridGapY: gridGapY == _unset ? this.gridGapY : gridGapY as double?,
     gridJustifyContent: gridJustifyContent ?? this.gridJustifyContent,
     gridAlignContent: gridAlignContent ?? this.gridAlignContent,
     inlineAlignY: inlineAlignY ?? this.inlineAlignY,
@@ -1943,6 +2006,12 @@ class StackiStyle {
         ? this.maxHeightCss
         : maxHeightCss as String?,
     overflow: overflow ?? this.overflow,
+    overflowX: overflowX == _unset
+        ? this.overflowX
+        : overflowX as StackiOverflow?,
+    overflowY: overflowY == _unset
+        ? this.overflowY
+        : overflowY as StackiOverflow?,
     aspectRatioCss: aspectRatioCss == _unset
         ? this.aspectRatioCss
         : aspectRatioCss as String?,
@@ -2128,6 +2197,8 @@ class StackiStyle {
     'flexWrap': flexWrap.name,
     'gridDense': gridDense,
     'gridGap': ?gridGap,
+    'gridGapX': ?gridGapX,
+    'gridGapY': ?gridGapY,
     'gridJustifyContent': gridJustifyContent.name,
     'gridAlignContent': gridAlignContent.name,
     'inlineAlignY': inlineAlignY.name,
@@ -2153,6 +2224,8 @@ class StackiStyle {
     'maxWidthCss': ?maxWidthCss,
     'maxHeightCss': ?maxHeightCss,
     'overflow': overflow.name,
+    'overflowX': ?overflowX?.name,
+    'overflowY': ?overflowY?.name,
     'aspectRatioCss': ?aspectRatioCss,
     'boxSizing': boxSizing.name,
     'objectFit': objectFit.name,
@@ -2390,6 +2463,8 @@ class StackiStyle {
       ),
       gridDense: json['gridDense'] == true,
       gridGap: dblOf(json['gridGap']),
+      gridGapX: dblOf(json['gridGapX']),
+      gridGapY: dblOf(json['gridGapY']),
       gridJustifyContent: enumOf(
         StackiJustifyContentMode.values,
         json['gridJustifyContent'],
@@ -2439,6 +2514,20 @@ class StackiStyle {
         json['overflow'],
         StackiOverflow.visible,
       ),
+      overflowX: json['overflowX'] == null
+          ? null
+          : enumOf(
+              StackiOverflow.values,
+              json['overflowX'],
+              StackiOverflow.visible,
+            ),
+      overflowY: json['overflowY'] == null
+          ? null
+          : enumOf(
+              StackiOverflow.values,
+              json['overflowY'],
+              StackiOverflow.visible,
+            ),
       aspectRatioCss: strOf(json['aspectRatioCss']),
       boxSizing: enumOf(
         StackiBoxSizing.values,
@@ -2774,16 +2863,25 @@ class StackiStyle {
     applyKnown('z-index', (s, v) => s.copyWith(zIndexCss: v));
     applyKnown('float', (s, v) => s.copyWith(floatCss: v));
     applyKnown('clear', (s, v) => s.copyWith(clearCss: v));
+    StackiOverflow? parseOverflow(String v) => switch (v.toLowerCase().trim()) {
+      'visible' => StackiOverflow.visible,
+      'hidden' => StackiOverflow.hidden,
+      'clip' => StackiOverflow.clip,
+      'scroll' => StackiOverflow.scroll,
+      'auto' => StackiOverflow.auto,
+      _ => null,
+    };
     applyKnown('overflow', (s, v) {
-      final o = switch (v.toLowerCase().trim()) {
-        'visible' => StackiOverflow.visible,
-        'hidden' => StackiOverflow.hidden,
-        'clip' => StackiOverflow.clip,
-        'scroll' => StackiOverflow.scroll,
-        'auto' => StackiOverflow.auto,
-        _ => null,
-      };
+      final o = parseOverflow(v);
       return o == null ? s : s.copyWith(overflow: o);
+    });
+    applyKnown('overflow-x', (s, v) {
+      final o = parseOverflow(v);
+      return o == null ? s : s.copyWith(overflowX: o);
+    });
+    applyKnown('overflow-y', (s, v) {
+      final o = parseOverflow(v);
+      return o == null ? s : s.copyWith(overflowY: o);
     });
     applyKnown('aspect-ratio', (s, v) => s.copyWith(aspectRatioCss: v));
     applyKnown('box-shadow', (s, v) => s.copyWith(boxShadowCss: v));
@@ -2829,6 +2927,9 @@ class StackiStyle {
     );
     applyKnown('text-indent', (s, v) => s.copyWith(textIndentCss: num(v)));
     applyKnown('text-shadow', (s, v) => s.copyWith(textShadowCss: v));
+    applyKnown('gap', (s, v) => s.copyWith(gridGap: num(v)));
+    applyKnown('column-gap', (s, v) => s.copyWith(gridGapX: num(v)));
+    applyKnown('row-gap', (s, v) => s.copyWith(gridGapY: num(v)));
 
     // Everything else round-trips as custom properties (never dropped).
     const known = {
@@ -2867,6 +2968,8 @@ class StackiStyle {
       'float',
       'clear',
       'overflow',
+      'overflow-x',
+      'overflow-y',
       'aspect-ratio',
       'box-shadow',
       'transform',
@@ -2888,6 +2991,9 @@ class StackiStyle {
       'letter-spacing',
       'text-indent',
       'text-shadow',
+      'gap',
+      'column-gap',
+      'row-gap',
     };
     for (final entry in declarations.entries) {
       if (known.contains(entry.key)) continue;
@@ -3001,6 +3107,8 @@ class StackiStyle {
     add('padding-bottom', '${_num(paddingBottom)}px');
     add('padding-left', '${_num(paddingLeft)}px');
     add('overflow', overflow.name == 'visible' ? 'visible' : overflow.name);
+    if (overflowX != null) add('overflow-x', overflowX!.name);
+    if (overflowY != null) add('overflow-y', overflowY!.name);
     if (aspectRatioCss != null) add('aspect-ratio', aspectRatioCss);
     add(
       'box-sizing',
@@ -3077,12 +3185,13 @@ class StackiStyle {
       add('background-color', _colorCss(backgroundColor!));
     }
     if (backgroundLayers.isNotEmpty) {
-      add(
-        'background-image',
-        backgroundLayers
-            .map((l) => l.cssText.isEmpty ? 'url()' : l.cssText)
-            .join(', '),
-      );
+      // Hidden layers are omitted from exported CSS (batch 9 eye
+      // toggle); when every layer is hidden the declaration drops.
+      final visibleCss = backgroundLayers
+          .where((l) => l.visible)
+          .map((l) => l.cssText.isEmpty ? 'url()' : l.cssText)
+          .join(', ');
+      if (visibleCss.isNotEmpty) add('background-image', visibleCss);
     }
     if (backgroundClipCss != null) add('background-clip', backgroundClipCss);
     if (backgroundSizeCss != null) add('background-size', backgroundSizeCss);
@@ -3118,6 +3227,8 @@ class StackiStyle {
       add('justify-content', _justifyContentCss(gridJustifyContent));
       add('align-content', _alignContentCss(gridAlignContent));
       if (gridGap != null) add('gap', '${_num(gridGap!)}px');
+      if (gridGapX != null) add('column-gap', '${_num(gridGapX!)}px');
+      if (gridGapY != null) add('row-gap', '${_num(gridGapY!)}px');
     }
     add('border-radius', '${_num(borderRadius)}px');
     if (borderRadiusTopLeft != null) {
@@ -3424,6 +3535,8 @@ class StackiStyle {
       other.flexWrap == flexWrap &&
       other.gridDense == gridDense &&
       other.gridGap == gridGap &&
+      other.gridGapX == gridGapX &&
+      other.gridGapY == gridGapY &&
       other.gridJustifyContent == gridJustifyContent &&
       other.gridAlignContent == gridAlignContent &&
       other.inlineAlignY == inlineAlignY &&
@@ -3446,6 +3559,8 @@ class StackiStyle {
       other.maxWidthCss == maxWidthCss &&
       other.maxHeightCss == maxHeightCss &&
       other.overflow == overflow &&
+      other.overflowX == overflowX &&
+      other.overflowY == overflowY &&
       other.aspectRatioCss == aspectRatioCss &&
       other.boxSizing == boxSizing &&
       other.objectFit == objectFit &&
@@ -3565,6 +3680,8 @@ class StackiStyle {
     flexWrap,
     gridDense,
     gridGap,
+    gridGapX,
+    gridGapY,
     gridJustifyContent,
     gridAlignContent,
     inlineAlignY,
@@ -3587,6 +3704,8 @@ class StackiStyle {
     maxWidthCss,
     maxHeightCss,
     overflow,
+    overflowX,
+    overflowY,
     aspectRatioCss,
     boxSizing,
     objectFit,

@@ -9,12 +9,40 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/data/canvas_style_mutation_adapter.dart';
+import 'package:varian/features/canvas/domain/font_catalog.dart';
 import 'package:varian/features/canvas/domain/stacki_effect_editors.dart';
 import 'package:varian/features/canvas/state/design_token_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
 import 'package:varian/features/mutation_review/domain/mutation_plan.dart';
 import 'stacki_style_sections.dart';
+
+/// Reads a style layer's selector chips (batch 9): the active
+/// selector first, then the raw selector text as one chip when set.
+/// Empty for unstyled nodes, so the Base section renders clean.
+List<String> stackiSelectorChips(StackiStyle style) {
+  final chips = <String>[];
+  final selector = style.selectorCss?.trim();
+  if (style.selectorActive && (selector?.isNotEmpty ?? false)) {
+    chips.add(selector!);
+  }
+  return chips;
+}
+
+/// Whether any context layer declares its own (non-base) selector —
+/// the count behind Stacki's `Hide global selectors (n)` chip.
+int stackiGlobalSelectorCount(StackiStyle style) {
+  var count = 0;
+  for (final layer in style.contextOverrides.values) {
+    if (stackiSelectorChips(layer).isNotEmpty) count++;
+  }
+  return count;
+}
+
+/// Whether any context layer carries styles at all — the count
+/// behind Stacki's `Hide inherited styles (n)` chip.
+int stackiInheritedLayerCount(StackiStyle style) =>
+    style.contextOverrides.length;
 
 /// Style panel for the Stacki studio mode, rebuilt to the live-seen
 /// Stacki right-panel spec (study §5.12.3 / §5.13 / §5.15).
@@ -419,7 +447,12 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
                     update?.call(baseStyle.withContextOverride(context, null)),
         ),
         const SizedBox(height: AppSpacing.lg),
-        _BaseSection(node: node, style: scopedStyle, upd: upd),
+        _BaseSection(
+          node: node,
+          style: scopedStyle,
+          upd: upd,
+          fullStyle: style,
+        ),
         const SizedBox(height: AppSpacing.lg),
         _CssCodeSection(style: scopedStyle, upd: upd, update: scopedUpdate),
         const SizedBox(height: AppSpacing.lg),
@@ -921,21 +954,33 @@ class _ContextBar extends ConsumerWidget {
 
 /// hide-global/hide-inherited checkboxes, style-source menubutton,
 /// plus the node's identity rows kept from the original panel.
-class _BaseSection extends StatelessWidget {
+class _BaseSection extends ConsumerWidget {
   final CanvasNode node;
   final StackiStyle style;
   final void Function(StackiStyle Function(StackiStyle)) upd;
+
+  /// Full (unscoped) style for selector-source counts and hide
+  /// filters (batch 9). Falls back to [style] when omitted.
+  final StackiStyle? fullStyle;
 
   const _BaseSection({
     required this.node,
     required this.style,
     required this.upd,
+    this.fullStyle,
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.appTokens;
     final name = node.name?.trim();
+    final effective = fullStyle ?? style;
+    final hideGlobals = ref.watch(stackiHideGlobalSelectorsProvider);
+    final hideInherited = ref.watch(stackiHideInheritedStylesProvider);
+    final globalCount = stackiGlobalSelectorCount(effective);
+    final inheritedCount = stackiInheritedLayerCount(effective);
+    final chips = hideGlobals ? const <String>[] : stackiSelectorChips(style);
+    final showInheritedRow = !hideInherited || inheritedCount == 0;
     return StackiSectionShell(
       heading: 'Base',
       children: [
@@ -998,6 +1043,72 @@ class _BaseSection extends StatelessWidget {
           fieldKey: 'stacki-style-source',
           onChanged: (v) => upd((s) => s.copyWith(styleSourceCss: v)),
         ),
+        // Selector chips (batch 9): the active selector renders as a
+        // removable chip; hiding globals collapses the row.
+        if (chips.isNotEmpty)
+          Wrap(
+            key: const ValueKey('stacki-selector-chips'),
+            spacing: AppSpacing.xxs,
+            runSpacing: AppSpacing.xxs,
+            children: [
+              for (final chip in chips)
+                Chip(
+                  label: Text(chip),
+                  deleteIcon: const Icon(LucideIcons.x, size: 14),
+                  onDeleted: () => upd(
+                    (s) => s.copyWith(selectorCss: null, selectorActive: false),
+                  ),
+                ),
+            ],
+          ),
+        _HideFilterRow(
+          key: const ValueKey('stacki-hide-global-selectors'),
+          label: 'Hide global selectors ($globalCount)',
+          value: hideGlobals,
+          onChanged: (v) =>
+              ref.read(stackiHideGlobalSelectorsProvider.notifier).state = v,
+        ),
+        if (showInheritedRow)
+          _HideFilterRow(
+            key: const ValueKey('stacki-hide-inherited-styles'),
+            label: 'Hide inherited styles ($inheritedCount)',
+            value: hideInherited,
+            onChanged: (v) =>
+                ref.read(stackiHideInheritedStylesProvider.notifier).state = v,
+          ),
+      ],
+    );
+  }
+}
+
+/// One hide-filter toggle row for the Base section (batch 9).
+class _HideFilterRow extends StatelessWidget {
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const _HideFilterRow({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(
+              color: tokens.textMuted,
+              fontSize: AppTypography.labelSize,
+            ),
+          ),
+        ),
+        UiSwitch(value: value, semanticsLabel: label, onChange: onChanged),
       ],
     );
   }
@@ -1183,13 +1294,20 @@ class _FlexGridChildSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          StackiSegmentedRow<StackiFlexSizingMode>(
+          StackiPictogramRow<StackiFlexSizingMode>(
             label: 'Sizing',
             value: style.flexChildSizing,
-            options: const {
-              'Shrink if needed': StackiFlexSizingMode.shrinkIfNeeded,
-              'Grow if possible': StackiFlexSizingMode.growIfPossible,
-              "Don't shrink or grow": StackiFlexSizingMode.dontShrinkOrGrow,
+            icons: const {
+              StackiFlexSizingMode.shrinkIfNeeded:
+                  Icons.keyboard_double_arrow_down,
+              StackiFlexSizingMode.growIfPossible:
+                  Icons.keyboard_double_arrow_up,
+              StackiFlexSizingMode.dontShrinkOrGrow: Icons.block,
+            },
+            labels: const {
+              StackiFlexSizingMode.shrinkIfNeeded: 'Shrink if needed',
+              StackiFlexSizingMode.growIfPossible: 'Grow if possible',
+              StackiFlexSizingMode.dontShrinkOrGrow: "Don't shrink or grow",
             },
             onChanged: editable
                 ? (v) => upd((s) => s.copyWith(flexChildSizing: v))
@@ -1253,43 +1371,64 @@ class _FlexGridChildSection extends StatelessWidget {
                 ? (v) => upd((s) => s.copyWith(rowEnd: v))
                 : null,
           ),
-          StackiSegmentedRow<StackiAlignSelfMode>(
+          StackiPictogramRow<StackiAlignSelfMode>(
             label: 'Align self',
             value: style.alignSelf,
-            options: const {
-              'Auto': StackiAlignSelfMode.auto,
-              'Start': StackiAlignSelfMode.start,
-              'Center': StackiAlignSelfMode.center,
-              'End': StackiAlignSelfMode.end,
-              'Stretch': StackiAlignSelfMode.stretch,
-              'Baseline': StackiAlignSelfMode.baseline,
+            icons: const {
+              StackiAlignSelfMode.auto: Icons.format_align_left,
+              StackiAlignSelfMode.start: Icons.vertical_align_top,
+              StackiAlignSelfMode.center: Icons.center_focus_weak,
+              StackiAlignSelfMode.end: Icons.vertical_align_bottom,
+              StackiAlignSelfMode.stretch: Icons.open_in_full,
+              StackiAlignSelfMode.baseline: Icons.format_align_justify,
+            },
+            labels: const {
+              StackiAlignSelfMode.auto: 'Auto',
+              StackiAlignSelfMode.start: 'Start',
+              StackiAlignSelfMode.center: 'Center',
+              StackiAlignSelfMode.end: 'End',
+              StackiAlignSelfMode.stretch: 'Stretch',
+              StackiAlignSelfMode.baseline: 'Baseline',
             },
             onChanged: editable
                 ? (v) => upd((s) => s.copyWith(alignSelf: v))
                 : null,
           ),
-          StackiSegmentedRow<StackiJustifySelfMode>(
+          StackiPictogramRow<StackiJustifySelfMode>(
             label: 'Justify self',
             value: style.justifySelf,
-            options: const {
-              'Auto': StackiJustifySelfMode.auto,
-              'Start': StackiJustifySelfMode.start,
-              'Center': StackiJustifySelfMode.center,
-              'End': StackiJustifySelfMode.end,
-              'Stretch': StackiJustifySelfMode.stretch,
-              'Baseline': StackiJustifySelfMode.baseline,
+            icons: const {
+              StackiJustifySelfMode.auto: Icons.format_align_left,
+              StackiJustifySelfMode.start: Icons.format_align_left,
+              StackiJustifySelfMode.center: Icons.format_align_center,
+              StackiJustifySelfMode.end: Icons.format_align_right,
+              StackiJustifySelfMode.stretch: Icons.open_in_full,
+              StackiJustifySelfMode.baseline: Icons.format_align_justify,
+            },
+            labels: const {
+              StackiJustifySelfMode.auto: 'Auto',
+              StackiJustifySelfMode.start: 'Start',
+              StackiJustifySelfMode.center: 'Center',
+              StackiJustifySelfMode.end: 'End',
+              StackiJustifySelfMode.stretch: 'Stretch',
+              StackiJustifySelfMode.baseline: 'Baseline',
             },
             onChanged: editable
                 ? (v) => upd((s) => s.copyWith(justifySelf: v))
                 : null,
           ),
-          StackiSegmentedRow<StackiOrderMode>(
+          StackiPictogramRow<StackiOrderMode>(
             label: 'Order',
             value: style.order,
-            options: const {
-              'Default order': StackiOrderMode.defaultOrder,
-              'First': StackiOrderMode.first,
-              'Last': StackiOrderMode.last,
+            icons: const {
+              StackiOrderMode.defaultOrder: Icons.format_list_numbered,
+              StackiOrderMode.first: Icons.first_page,
+              StackiOrderMode.last: Icons.last_page,
+            },
+            labels: const {
+              StackiOrderMode.defaultOrder: 'Default order',
+              StackiOrderMode.first: 'First',
+              StackiOrderMode.last: 'Last',
             },
             onChanged: editable
                 ? (v) => upd((s) => s.copyWith(order: v))
@@ -1328,14 +1467,22 @@ class _LayoutSection extends StatelessWidget {
     return StackiSectionShell(
       heading: 'Layout',
       children: [
-        StackiSegmentedRow<StackiDisplay>(
+        // Display pictograms (batch 9): block/flex/grid/none glyphs.
+        StackiPictogramRow<StackiDisplay>(
+          key: const ValueKey('stacki-display-main'),
           label: 'Display',
           value: style.display,
-          options: const {
-            'Block': StackiDisplay.block,
-            'Flex': StackiDisplay.flex,
-            'Grid': StackiDisplay.grid,
-            'None': StackiDisplay.none,
+          icons: const {
+            StackiDisplay.block: Icons.square_outlined,
+            StackiDisplay.flex: Icons.view_week_outlined,
+            StackiDisplay.grid: Icons.grid_view_outlined,
+            StackiDisplay.none: Icons.visibility_off_outlined,
+          },
+          labels: const {
+            StackiDisplay.block: 'Block',
+            StackiDisplay.flex: 'Flex',
+            StackiDisplay.grid: 'Grid',
+            StackiDisplay.none: 'None',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(display: v))
@@ -1362,48 +1509,83 @@ class _LayoutSection extends StatelessWidget {
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    StackiSegmentedRow<StackiFlexDirectionMode>(
+                    StackiPictogramRow<StackiFlexDirectionMode>(
                       label: 'Direction',
                       value: style.flexDirection,
-                      options: const {
-                        'Row': StackiFlexDirectionMode.row,
-                        'Row reverse': StackiFlexDirectionMode.rowReverse,
-                        'Column': StackiFlexDirectionMode.column,
-                        'Column reverse': StackiFlexDirectionMode.columnReverse,
+                      icons: const {
+                        StackiFlexDirectionMode.row: Icons.arrow_right_alt,
+                        StackiFlexDirectionMode.rowReverse: Icons.arrow_left,
+                        StackiFlexDirectionMode.column: Icons.arrow_downward,
+                        StackiFlexDirectionMode.columnReverse:
+                            Icons.arrow_upward,
+                      },
+                      labels: const {
+                        StackiFlexDirectionMode.row: 'Row',
+                        StackiFlexDirectionMode.rowReverse: 'Row reverse',
+                        StackiFlexDirectionMode.column: 'Column',
+                        StackiFlexDirectionMode.columnReverse: 'Column reverse',
                       },
                       onChanged: editable
                           ? (v) => upd((s) => s.copyWith(flexDirection: v))
                           : null,
                     ),
-                    StackiSegmentedRow<StackiFlexAlignItemsMode>(
+                    StackiPictogramRow<StackiFlexAlignItemsMode>(
                       label: 'Align items',
                       value: style.flexAlignItems,
-                      options: const {
-                        'Normal': StackiFlexAlignItemsMode.auto,
-                        'Start': StackiFlexAlignItemsMode.start,
-                        'Center': StackiFlexAlignItemsMode.center,
-                        'End': StackiFlexAlignItemsMode.end,
-                        'Stretch': StackiFlexAlignItemsMode.stretch,
-                        'Baseline': StackiFlexAlignItemsMode.baseline,
+                      icons: const {
+                        StackiFlexAlignItemsMode.auto: Icons.format_align_left,
+                        StackiFlexAlignItemsMode.start:
+                            Icons.vertical_align_top,
+                        StackiFlexAlignItemsMode.center:
+                            Icons.center_focus_weak,
+                        StackiFlexAlignItemsMode.end:
+                            Icons.vertical_align_bottom,
+                        StackiFlexAlignItemsMode.stretch: Icons.open_in_full,
+                        StackiFlexAlignItemsMode.baseline:
+                            Icons.format_align_justify,
+                      },
+                      labels: const {
+                        StackiFlexAlignItemsMode.auto: 'Normal',
+                        StackiFlexAlignItemsMode.start: 'Start',
+                        StackiFlexAlignItemsMode.center: 'Center',
+                        StackiFlexAlignItemsMode.end: 'End',
+                        StackiFlexAlignItemsMode.stretch: 'Stretch',
+                        StackiFlexAlignItemsMode.baseline: 'Baseline',
                       },
                       onChanged: editable
                           ? (v) => upd((s) => s.copyWith(flexAlignItems: v))
                           : null,
                     ),
-                    StackiSegmentedRow<StackiFlexJustifyContentMode>(
+                    StackiPictogramRow<StackiFlexJustifyContentMode>(
                       label: 'Justify content',
                       value: style.flexJustifyContent,
-                      options: const {
-                        'Start': StackiFlexJustifyContentMode.start,
-                        'Center': StackiFlexJustifyContentMode.center,
-                        'End': StackiFlexJustifyContentMode.end,
-                        'Stretch': StackiFlexJustifyContentMode.stretch,
-                        'Space between':
-                            StackiFlexJustifyContentMode.spaceBetween,
-                        'Space around':
-                            StackiFlexJustifyContentMode.spaceAround,
-                        'Space evenly':
-                            StackiFlexJustifyContentMode.spaceEvenly,
+                      icons: const {
+                        StackiFlexJustifyContentMode.start:
+                            Icons.format_align_left,
+                        StackiFlexJustifyContentMode.center:
+                            Icons.format_align_center,
+                        StackiFlexJustifyContentMode.end:
+                            Icons.format_align_right,
+                        StackiFlexJustifyContentMode.stretch:
+                            Icons.open_in_full,
+                        StackiFlexJustifyContentMode.spaceBetween:
+                            Icons.density_small,
+                        StackiFlexJustifyContentMode.spaceAround:
+                            Icons.density_medium,
+                        StackiFlexJustifyContentMode.spaceEvenly:
+                            Icons.density_large,
+                      },
+                      labels: const {
+                        StackiFlexJustifyContentMode.start: 'Start',
+                        StackiFlexJustifyContentMode.center: 'Center',
+                        StackiFlexJustifyContentMode.end: 'End',
+                        StackiFlexJustifyContentMode.stretch: 'Stretch',
+                        StackiFlexJustifyContentMode.spaceBetween:
+                            'Space between',
+                        StackiFlexJustifyContentMode.spaceAround:
+                            'Space around',
+                        StackiFlexJustifyContentMode.spaceEvenly:
+                            'Space evenly',
                       },
                       onChanged: editable
                           ? (v) => upd((s) => s.copyWith(flexJustifyContent: v))
@@ -1436,16 +1618,24 @@ class _LayoutSection extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              StackiSegmentedRow<StackiAlignSelfMode>(
+              StackiPictogramRow<StackiAlignSelfMode>(
                 label: 'Align Y',
                 value: style.inlineAlignY,
-                options: const {
-                  'Auto': StackiAlignSelfMode.auto,
-                  'Start': StackiAlignSelfMode.start,
-                  'Center': StackiAlignSelfMode.center,
-                  'End': StackiAlignSelfMode.end,
-                  'Stretch': StackiAlignSelfMode.stretch,
-                  'Baseline': StackiAlignSelfMode.baseline,
+                icons: const {
+                  StackiAlignSelfMode.auto: Icons.format_align_left,
+                  StackiAlignSelfMode.start: Icons.vertical_align_top,
+                  StackiAlignSelfMode.center: Icons.center_focus_weak,
+                  StackiAlignSelfMode.end: Icons.vertical_align_bottom,
+                  StackiAlignSelfMode.stretch: Icons.open_in_full,
+                  StackiAlignSelfMode.baseline: Icons.format_align_justify,
+                },
+                labels: const {
+                  StackiAlignSelfMode.auto: 'Auto',
+                  StackiAlignSelfMode.start: 'Start',
+                  StackiAlignSelfMode.center: 'Center',
+                  StackiAlignSelfMode.end: 'End',
+                  StackiAlignSelfMode.stretch: 'Stretch',
+                  StackiAlignSelfMode.baseline: 'Baseline',
                 },
                 onChanged: editable
                     ? (v) => upd((s) => s.copyWith(inlineAlignY: v))
@@ -1464,7 +1654,7 @@ class _LayoutSection extends StatelessWidget {
 /// pictograms, Align X/Y, justify/align-content, Gap). Count mode
 /// shows steppers; Custom shows per-track CSS fields; Subgrid shows
 /// the `subgrid` token. Areas paint a rows×cols grid of named cells.
-class _GridSettingsBody extends StatelessWidget {
+class _GridSettingsBody extends ConsumerWidget {
   final StackiStyle style;
   final void Function(StackiStyle Function(StackiStyle)) upd;
   final bool editable;
@@ -1476,7 +1666,7 @@ class _GridSettingsBody extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1565,12 +1755,16 @@ class _GridSettingsBody extends StatelessWidget {
             child: const Text('Configure grid'),
           ),
         ),
-        StackiSegmentedRow<StackiGridDirectionMode>(
+        StackiPictogramRow<StackiGridDirectionMode>(
           label: 'Direction',
           value: style.gridDirection,
-          options: const {
-            'Horizontal': StackiGridDirectionMode.horizontal,
-            'Vertical': StackiGridDirectionMode.vertical,
+          icons: const {
+            StackiGridDirectionMode.horizontal: Icons.arrow_right_alt,
+            StackiGridDirectionMode.vertical: Icons.arrow_downward,
+          },
+          labels: const {
+            StackiGridDirectionMode.horizontal: 'Horizontal',
+            StackiGridDirectionMode.vertical: 'Vertical',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(gridDirection: v))
@@ -1598,46 +1792,136 @@ class _GridSettingsBody extends StatelessWidget {
             ),
           ],
         ),
-        StackiSegmentedRow<StackiJustifyContentMode>(
+        StackiPictogramRow<StackiJustifyContentMode>(
           label: 'Align X',
           value: style.gridJustifyContent,
-          options: const {
-            'Start': StackiJustifyContentMode.start,
-            'Center': StackiJustifyContentMode.center,
-            'End': StackiJustifyContentMode.end,
-            'Stretch': StackiJustifyContentMode.stretch,
-            'Space between': StackiJustifyContentMode.spaceBetween,
-            'Space around': StackiJustifyContentMode.spaceAround,
-            'Space evenly': StackiJustifyContentMode.spaceEvenly,
+          icons: const {
+            StackiJustifyContentMode.start: Icons.format_align_left,
+            StackiJustifyContentMode.center: Icons.format_align_center,
+            StackiJustifyContentMode.end: Icons.format_align_right,
+            StackiJustifyContentMode.stretch: Icons.open_in_full,
+            StackiJustifyContentMode.spaceBetween: Icons.density_small,
+            StackiJustifyContentMode.spaceAround: Icons.density_medium,
+            StackiJustifyContentMode.spaceEvenly: Icons.density_large,
+          },
+          labels: const {
+            StackiJustifyContentMode.start: 'Start',
+            StackiJustifyContentMode.center: 'Center',
+            StackiJustifyContentMode.end: 'End',
+            StackiJustifyContentMode.stretch: 'Stretch',
+            StackiJustifyContentMode.spaceBetween: 'Space between',
+            StackiJustifyContentMode.spaceAround: 'Space around',
+            StackiJustifyContentMode.spaceEvenly: 'Space evenly',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(gridJustifyContent: v))
               : null,
         ),
-        StackiSegmentedRow<StackiAlignContentMode>(
+        StackiPictogramRow<StackiAlignContentMode>(
           label: 'Align Y',
           value: style.gridAlignContent,
-          options: const {
-            'Start': StackiAlignContentMode.start,
-            'Center': StackiAlignContentMode.center,
-            'End': StackiAlignContentMode.end,
-            'Stretch': StackiAlignContentMode.stretch,
-            'Space between': StackiAlignContentMode.spaceBetween,
-            'Space around': StackiAlignContentMode.spaceAround,
-            'Space evenly': StackiAlignContentMode.spaceEvenly,
+          icons: const {
+            StackiAlignContentMode.start: Icons.vertical_align_top,
+            StackiAlignContentMode.center: Icons.center_focus_weak,
+            StackiAlignContentMode.end: Icons.vertical_align_bottom,
+            StackiAlignContentMode.stretch: Icons.open_in_full,
+            StackiAlignContentMode.spaceBetween: Icons.density_small,
+            StackiAlignContentMode.spaceAround: Icons.density_medium,
+            StackiAlignContentMode.spaceEvenly: Icons.density_large,
+          },
+          labels: const {
+            StackiAlignContentMode.start: 'Start',
+            StackiAlignContentMode.center: 'Center',
+            StackiAlignContentMode.end: 'End',
+            StackiAlignContentMode.stretch: 'Stretch',
+            StackiAlignContentMode.spaceBetween: 'Space between',
+            StackiAlignContentMode.spaceAround: 'Space around',
+            StackiAlignContentMode.spaceEvenly: 'Space evenly',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(gridAlignContent: v))
               : null,
         ),
-        StackiNumberRow(
-          label: 'Gap',
-          value: style.gridGap ?? 0,
-          fieldKey: 'stacki-grid-gap',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(gridGap: v))
-              : null,
+        _gapRows(context, ref),
+      ],
+    );
+  }
+
+  /// Gap rows (batch 9 completion): a unified Gap row plus per-axis
+  /// Column/Row gap rows. Linked (default, `stackiGapLinkedProvider`):
+  /// only the unified row shows — per-axis fields stay null and follow
+  /// it. Unlinked: the unified row clears both axes to null and the
+  /// per-axis rows edit `gridGapX`/`gridGapY` independently (the
+  /// unified value shows as the fallback hint in each axis row).
+  Widget _gapRows(BuildContext context, WidgetRef ref) {
+    final linked = ref.watch(stackiGapLinkedProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: StackiNumberRow(
+                label: 'Gap',
+                value: style.gridGap ?? style.gridGapX ?? style.gridGapY ?? 0,
+                fieldKey: 'stacki-grid-gap',
+                onChanged: editable
+                    ? (v) => upd(
+                        (s) => s.copyWith(
+                          gridGap: v,
+                          gridGapX: null,
+                          gridGapY: null,
+                        ),
+                      )
+                    : null,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Tooltip(
+              message: linked ? 'Unlink gaps' : 'Link gaps',
+              child: InkWell(
+                key: const ValueKey('stacki-gap-link'),
+                onTap: editable
+                    ? () => ref.read(stackiGapLinkedProvider.notifier).state =
+                          !linked
+                    : null,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                child: Container(
+                  width: AppControlSize.minimumHitTarget,
+                  height: AppControlSize.minimumHitTarget,
+                  alignment: Alignment.center,
+                  child: Icon(
+                    linked ? Icons.link : Icons.link_off,
+                    size: AppIconSize.regular,
+                    color: linked
+                        ? context.appTokens.accent
+                        : context.appTokens.textMuted,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
+        if (!linked) ...[
+          const SizedBox(height: AppSpacing.xs),
+          StackiNumberRow(
+            label: 'Column gap',
+            value: style.gridGapX ?? style.gridGap ?? 0,
+            fieldKey: 'stacki-grid-gap-x',
+            onChanged: editable
+                ? (v) => upd((s) => s.copyWith(gridGapX: v))
+                : null,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          StackiNumberRow(
+            label: 'Row gap',
+            value: style.gridGapY ?? style.gridGap ?? 0,
+            fieldKey: 'stacki-grid-gap-y',
+            onChanged: editable
+                ? (v) => upd((s) => s.copyWith(gridGapY: v))
+                : null,
+          ),
+        ],
       ],
     );
   }
@@ -2040,18 +2324,85 @@ class _SizeSection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(maxHeightCss: v))
               : null,
         ),
-        StackiSegmentedRow<StackiOverflow>(
+        // Overflow eye pictograms (batch 9; per-axis rows batch 9
+        // completion): the unified row drives `overflow`; the X/Y
+        // rows drive `overflow-x/y` independently (null follows the
+        // unified value). The pictogram widget has no clear affordance,
+        // so per-axis values are cleared via the reset-X provenance
+        // control.
+        StackiPictogramRow<StackiOverflow>(
+          key: const ValueKey('stacki-overflow'),
           label: 'Overflow',
           value: style.overflow,
-          options: const {
-            'Visible': StackiOverflow.visible,
-            'Hidden': StackiOverflow.hidden,
-            'Clip': StackiOverflow.clip,
-            'Scroll': StackiOverflow.scroll,
-            'Auto': StackiOverflow.auto,
+          icons: const {
+            StackiOverflow.visible: Icons.visibility_outlined,
+            StackiOverflow.hidden: Icons.visibility_off_outlined,
+            StackiOverflow.clip: Icons.content_cut,
+            StackiOverflow.scroll: Icons.swap_vert,
+            StackiOverflow.auto: Icons.open_in_full,
           },
+          labels: const {
+            StackiOverflow.visible: 'Visible',
+            StackiOverflow.hidden: 'Hidden',
+            StackiOverflow.clip: 'Clip',
+            StackiOverflow.scroll: 'Scroll',
+            StackiOverflow.auto: 'Auto',
+          },
+          provenance: provenanceOf?.call('overflow'),
+          onReset: resetFor?.call('overflow'),
+          trailing: connectFor?.call('overflow'),
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(overflow: v))
+              : null,
+        ),
+        StackiPictogramRow<StackiOverflow>(
+          key: const ValueKey('stacki-overflow-x'),
+          label: 'Overflow X',
+          value: style.overflowX ?? style.overflow,
+          icons: const {
+            StackiOverflow.visible: Icons.visibility_outlined,
+            StackiOverflow.hidden: Icons.visibility_off_outlined,
+            StackiOverflow.clip: Icons.content_cut,
+            StackiOverflow.scroll: Icons.swap_vert,
+            StackiOverflow.auto: Icons.open_in_full,
+          },
+          labels: const {
+            StackiOverflow.visible: 'Visible',
+            StackiOverflow.hidden: 'Hidden',
+            StackiOverflow.clip: 'Clip',
+            StackiOverflow.scroll: 'Scroll',
+            StackiOverflow.auto: 'Auto',
+          },
+          provenance: provenanceOf?.call('overflowX'),
+          onReset: resetFor?.call('overflowX'),
+          trailing: connectFor?.call('overflowX'),
+          onChanged: editable
+              ? (v) => upd((s) => s.copyWith(overflowX: v))
+              : null,
+        ),
+        StackiPictogramRow<StackiOverflow>(
+          key: const ValueKey('stacki-overflow-y'),
+          label: 'Overflow Y',
+          value: style.overflowY ?? style.overflow,
+          icons: const {
+            StackiOverflow.visible: Icons.visibility_outlined,
+            StackiOverflow.hidden: Icons.visibility_off_outlined,
+            StackiOverflow.clip: Icons.content_cut,
+            StackiOverflow.scroll: Icons.swap_vert,
+            StackiOverflow.auto: Icons.open_in_full,
+          },
+          labels: const {
+            StackiOverflow.visible: 'Visible',
+            StackiOverflow.hidden: 'Hidden',
+            StackiOverflow.clip: 'Clip',
+            StackiOverflow.scroll: 'Scroll',
+            StackiOverflow.auto: 'Auto',
+          },
+          provenance: provenanceOf?.call('overflowY'),
+          onReset: resetFor?.call('overflowY'),
+          trailing: connectFor?.call('overflowY'),
+          onChanged: editable
+              ? (v) => upd((s) => s.copyWith(overflowY: v))
               : null,
         ),
         StackiFieldRow(
@@ -2076,30 +2427,82 @@ class _SizeSection extends StatelessWidget {
             },
           ),
         ),
-        StackiSegmentedRow<StackiBoxSizing>(
+        StackiCssTextRow(
+          label: 'Ratio custom…',
+          value: style.aspectRatioCss,
+          hint: 'e.g. 4/3',
+          fieldKey: 'stacki-ratio-custom',
+          onChanged: editable
+              ? (v) => upd((s) => s.copyWith(aspectRatioCss: v))
+              : null,
+        ),
+        StackiPictogramRow<StackiBoxSizing>(
           label: 'Box sizing',
           value: style.boxSizing,
-          options: const {
-            'Border box': StackiBoxSizing.borderBox,
-            'Content box': StackiBoxSizing.contentBox,
+          icons: const {
+            StackiBoxSizing.borderBox: Icons.border_all,
+            StackiBoxSizing.contentBox: Icons.crop_free,
+          },
+          labels: const {
+            StackiBoxSizing.borderBox: 'Border box',
+            StackiBoxSizing.contentBox: 'Content box',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(boxSizing: v))
               : null,
         ),
-        StackiSegmentedRow<StackiObjectFit>(
+        StackiPictogramRow<StackiObjectFit>(
           label: 'Object fit',
           value: style.objectFit,
-          options: const {
-            'Fill': StackiObjectFit.fill,
-            'Contain': StackiObjectFit.contain,
-            'Cover': StackiObjectFit.cover,
-            'None': StackiObjectFit.none,
-            'Scale Down': StackiObjectFit.scaleDown,
+          icons: const {
+            StackiObjectFit.fill: Icons.open_in_full,
+            StackiObjectFit.contain: Icons.fit_screen_outlined,
+            StackiObjectFit.cover: Icons.crop_free,
+            StackiObjectFit.none: Icons.block,
+            StackiObjectFit.scaleDown: Icons.zoom_out,
+          },
+          labels: const {
+            StackiObjectFit.fill: 'Fill',
+            StackiObjectFit.contain: 'Contain',
+            StackiObjectFit.cover: 'Cover',
+            StackiObjectFit.none: 'None',
+            StackiObjectFit.scaleDown: 'Scale Down',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(objectFit: v))
               : null,
+        ),
+        // Object-position focus presets (batch 9 completion): the
+        // 3x3 grid writes the keyword form of `objectPositionCss`;
+        // the free-text row below remains the custom hatch (and wins
+        // visually when a non-preset value is stored).
+        StackiFieldRow(
+          label: 'Object focus',
+          child: Wrap(
+            spacing: AppSpacing.xxs,
+            runSpacing: AppSpacing.xxs,
+            children: [
+              for (final (name, css, icon) in const [
+                ('top-left', 'left top', Icons.arrow_outward),
+                ('top', 'center top', Icons.arrow_upward),
+                ('top-right', 'right top', Icons.north_east),
+                ('left', 'left center', Icons.arrow_back),
+                ('center', 'center', Icons.center_focus_weak),
+                ('right', 'right center', Icons.arrow_forward),
+                ('bottom-left', 'left bottom', Icons.south_west),
+                ('bottom', 'center bottom', Icons.arrow_downward),
+                ('bottom-right', 'right bottom', Icons.south_east),
+              ])
+                _ObjectFocusButton(
+                  key: ValueKey('stacki-object-focus-$name'),
+                  icon: icon,
+                  tooltip: name,
+                  selected: style.objectPositionCss == css,
+                  enabled: editable,
+                  onTap: () => upd((s) => s.copyWith(objectPositionCss: css)),
+                ),
+            ],
+          ),
         ),
         StackiCssTextRow(
           label: 'Object position',
@@ -2111,6 +2514,55 @@ class _SizeSection extends StatelessWidget {
               : null,
         ),
       ],
+    );
+  }
+}
+
+/// One object-position focus glyph (batch 9 completion). Mirrors
+/// `_PictogramButton` visuals (accent fill + ring when selected) but
+/// carries a CSS string value instead of an enum.
+class _ObjectFocusButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _ObjectFocusButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          width: AppControlSize.minimumHitTarget,
+          height: AppControlSize.minimumHitTarget,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? tokens.accent.withValues(alpha: 0.16) : null,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: selected
+                ? Border.all(color: tokens.accent, width: AppBorder.thin)
+                : null,
+          ),
+          child: Icon(
+            icon,
+            size: AppIconSize.regular,
+            color: selected ? tokens.accent : tokens.textMuted,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -2140,18 +2592,26 @@ class _PositionSection extends StatelessWidget {
     return StackiSectionShell(
       heading: 'Position',
       children: [
-        StackiSegmentedRow<StackiPositionMode>(
+        StackiPictogramRow<StackiPositionMode>(
           label: 'Position',
+          miniKey: 'stacki-position',
           value: style.position,
           provenance: provenanceOf?.call('position'),
           onReset: resetFor?.call('position'),
           trailing: connectFor?.call('position'),
-          options: const {
-            'Static': StackiPositionMode.staticMode,
-            'Relative': StackiPositionMode.relative,
-            'Absolute': StackiPositionMode.absolute,
-            'Fixed': StackiPositionMode.fixed,
-            'Sticky': StackiPositionMode.sticky,
+          icons: const {
+            StackiPositionMode.staticMode: Icons.pause,
+            StackiPositionMode.relative: Icons.open_with,
+            StackiPositionMode.absolute: Icons.my_location,
+            StackiPositionMode.fixed: Icons.push_pin_outlined,
+            StackiPositionMode.sticky: Icons.sticky_note_2_outlined,
+          },
+          labels: const {
+            StackiPositionMode.staticMode: 'Static',
+            StackiPositionMode.relative: 'Relative',
+            StackiPositionMode.absolute: 'Absolute',
+            StackiPositionMode.fixed: 'Fixed',
+            StackiPositionMode.sticky: 'Sticky',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(position: v))
@@ -2166,20 +2626,37 @@ class _PositionSection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(positionCustomCss: v))
               : null,
         ),
-        StackiSegmentedRow<StackiPinToMode>(
+        // Pin-to pictograms (batch 9): 3x3 anchor grid + fill, the
+        // glyph positions mirror the anchors they select.
+        StackiPictogramRow<StackiPinToMode>(
+          key: const ValueKey('stacki-pin-to'),
           label: 'Pin to',
           value: style.pinTo,
-          options: const {
-            'Top left': StackiPinToMode.topLeft,
-            'Top right': StackiPinToMode.topRight,
-            'Bottom left': StackiPinToMode.bottomLeft,
-            'Bottom right': StackiPinToMode.bottomRight,
-            'Left edge': StackiPinToMode.leftEdge,
-            'Right edge': StackiPinToMode.rightEdge,
-            'Bottom edge': StackiPinToMode.bottomEdge,
-            'Top edge': StackiPinToMode.topEdge,
-            'Fill': StackiPinToMode.fill,
+          icons: const {
+            StackiPinToMode.topLeft: Icons.arrow_outward,
+            StackiPinToMode.topRight: Icons.north_east,
+            StackiPinToMode.bottomLeft: Icons.south_west,
+            StackiPinToMode.bottomRight: Icons.south_east,
+            StackiPinToMode.leftEdge: Icons.arrow_back,
+            StackiPinToMode.rightEdge: Icons.arrow_forward,
+            StackiPinToMode.bottomEdge: Icons.arrow_downward,
+            StackiPinToMode.topEdge: Icons.arrow_upward,
+            StackiPinToMode.fill: Icons.fullscreen,
           },
+          labels: const {
+            StackiPinToMode.topLeft: 'Top left',
+            StackiPinToMode.topRight: 'Top right',
+            StackiPinToMode.bottomLeft: 'Bottom left',
+            StackiPinToMode.bottomRight: 'Bottom right',
+            StackiPinToMode.leftEdge: 'Left edge',
+            StackiPinToMode.rightEdge: 'Right edge',
+            StackiPinToMode.bottomEdge: 'Bottom edge',
+            StackiPinToMode.topEdge: 'Top edge',
+            StackiPinToMode.fill: 'Fill',
+          },
+          provenance: provenanceOf?.call('pinTo'),
+          onReset: resetFor?.call('pinTo'),
+          trailing: connectFor?.call('pinTo'),
           onChanged: editable ? (v) => upd((s) => s.copyWith(pinTo: v)) : null,
         ),
         StackiCssTextRow(
@@ -2335,17 +2812,50 @@ class _TypographySection extends StatelessWidget {
       combined!(change(style), native);
     }
 
+    // Shared font catalog (batch 9): the picker lists every bundled
+    // family plus any resolved-but-not-bundled value, so the current
+    // value is always selectable; the free-text row below stays the
+    // "Add a font" hatch for arbitrary CSS stacks.
+    final currentFamily = style.fontFamilyCss ?? nativeFamily;
+    final familyOptions = fontCatalogWithCustom([?currentFamily]);
     return StackiSectionShell(
       heading: 'Typography',
       children: [
-        StackiCssTextRow(
+        StackiFieldRow(
           label: 'Font family',
-          value: style.fontFamilyCss ?? nativeFamily,
-          hint: 'Default',
-          fieldKey: 'stacki-font-family',
           provenance: provenanceOf?.call('fontFamilyCss'),
           onReset: resetFor?.call('fontFamilyCss'),
           trailing: connectFor?.call('fontFamilyCss'),
+          child: UiSelect<String>(
+            key: const ValueKey('stacki-font-picker'),
+            items: {
+              for (final entry in familyOptions) entry.label: entry.family,
+            },
+            value:
+                currentFamily != null &&
+                    familyOptions.any((e) => e.family == currentFamily)
+                ? currentFamily
+                : 'Inter',
+            enabled: editable,
+            onChanged: (v) {
+              if (!editable || v == null) return;
+              cupd(
+                (s) => s.copyWith(fontFamilyCss: v),
+                (current) => switch (current) {
+                  TextPayload t => t.copyWith(fontFamily: v),
+                  StickyNotePayload sc => sc.copyWith(fontFamily: v),
+                  ShapePayload sh => sh.copyWith(labelFontFamily: v),
+                  _ => current,
+                },
+              );
+            },
+          ),
+        ),
+        StackiCssTextRow(
+          label: 'Font family (custom)',
+          value: style.fontFamilyCss ?? nativeFamily,
+          hint: 'Default',
+          fieldKey: 'stacki-font-family',
           onChanged: editable
               ? (v) => cupd(
                   (s) => s.copyWith(fontFamilyCss: v),
@@ -2442,30 +2952,44 @@ class _TypographySection extends StatelessWidget {
                 )
               : null,
         ),
-        StackiSegmentedRow<StackiTextAlignMode>(
+        StackiPictogramRow<StackiTextAlignMode>(
           label: 'Align',
+          miniKey: 'stacki-text-align',
           value: style.textAlign,
           provenance: provenanceOf?.call('textAlign'),
           onReset: resetFor?.call('textAlign'),
           trailing: connectFor?.call('textAlign'),
-          options: const {
-            'Left': StackiTextAlignMode.left,
-            'Center': StackiTextAlignMode.center,
-            'Right': StackiTextAlignMode.right,
-            'Justify': StackiTextAlignMode.justify,
+          icons: const {
+            StackiTextAlignMode.left: Icons.format_align_left,
+            StackiTextAlignMode.center: Icons.format_align_center,
+            StackiTextAlignMode.right: Icons.format_align_right,
+            StackiTextAlignMode.justify: Icons.format_align_justify,
+          },
+          labels: const {
+            StackiTextAlignMode.left: 'Left',
+            StackiTextAlignMode.center: 'Center',
+            StackiTextAlignMode.right: 'Right',
+            StackiTextAlignMode.justify: 'Justify',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(textAlign: v))
               : null,
         ),
-        StackiSegmentedRow<StackiTextDecorationMode>(
+        StackiPictogramRow<StackiTextDecorationMode>(
           label: 'Decor',
+          miniKey: 'stacki-text-decoration',
           value: style.textDecoration,
-          options: const {
-            'None': StackiTextDecorationMode.none,
-            'Strikethrough': StackiTextDecorationMode.strikethrough,
-            'Underline': StackiTextDecorationMode.underline,
-            'Overline': StackiTextDecorationMode.overline,
+          icons: const {
+            StackiTextDecorationMode.none: Icons.block,
+            StackiTextDecorationMode.strikethrough: Icons.format_strikethrough,
+            StackiTextDecorationMode.underline: Icons.format_underlined,
+            StackiTextDecorationMode.overline: Icons.format_overline,
+          },
+          labels: const {
+            StackiTextDecorationMode.none: 'None',
+            StackiTextDecorationMode.strikethrough: 'Strikethrough',
+            StackiTextDecorationMode.underline: 'Underline',
+            StackiTextDecorationMode.overline: 'Overline',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(textDecoration: v))
@@ -2502,36 +3026,50 @@ class _TypographySection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(columnsCss: v))
               : null,
         ),
-        StackiSegmentedRow<StackiFontStyleMode>(
+        StackiPictogramRow<StackiFontStyleMode>(
           label: 'Font style',
           value: style.fontStyle,
-          options: const {
-            'Regular': StackiFontStyleMode.regular,
-            'Italic': StackiFontStyleMode.italic,
+          icons: const {
+            StackiFontStyleMode.regular: Icons.format_clear,
+            StackiFontStyleMode.italic: Icons.format_italic,
+          },
+          labels: const {
+            StackiFontStyleMode.regular: 'Regular',
+            StackiFontStyleMode.italic: 'Italic',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(fontStyle: v))
               : null,
         ),
-        StackiSegmentedRow<StackiTextTransformMode>(
+        StackiPictogramRow<StackiTextTransformMode>(
           label: 'Text transform',
           value: style.textTransform,
-          options: const {
-            'None': StackiTextTransformMode.none,
-            'ALL CAPS': StackiTextTransformMode.uppercase,
-            'Capitalize Every Word': StackiTextTransformMode.capitalize,
-            'lowercase': StackiTextTransformMode.lowercase,
+          icons: const {
+            StackiTextTransformMode.none: Icons.block,
+            StackiTextTransformMode.uppercase: Icons.title,
+            StackiTextTransformMode.capitalize: Icons.text_fields,
+            StackiTextTransformMode.lowercase: Icons.text_fields,
+          },
+          labels: const {
+            StackiTextTransformMode.none: 'None',
+            StackiTextTransformMode.uppercase: 'ALL CAPS',
+            StackiTextTransformMode.capitalize: 'Capitalize Every Word',
+            StackiTextTransformMode.lowercase: 'lowercase',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(textTransform: v))
               : null,
         ),
-        StackiSegmentedRow<StackiTextDirectionMode>(
+        StackiPictogramRow<StackiTextDirectionMode>(
           label: 'Text direction',
           value: style.textDirection,
-          options: const {
-            'Left to right': StackiTextDirectionMode.ltr,
-            'Right to left': StackiTextDirectionMode.rtl,
+          icons: const {
+            StackiTextDirectionMode.ltr: Icons.arrow_right_alt,
+            StackiTextDirectionMode.rtl: Icons.arrow_left,
+          },
+          labels: const {
+            StackiTextDirectionMode.ltr: 'Left to right',
+            StackiTextDirectionMode.rtl: 'Right to left',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(textDirection: v))
@@ -2564,12 +3102,16 @@ class _TypographySection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(textWrapCss: v))
               : null,
         ),
-        StackiSegmentedRow<StackiTruncateMode>(
+        StackiPictogramRow<StackiTruncateMode>(
           label: 'Truncate',
           value: style.truncate,
-          options: const {
-            'Clip': StackiTruncateMode.clip,
-            'Ellipsis': StackiTruncateMode.ellipsis,
+          icons: const {
+            StackiTruncateMode.clip: Icons.content_cut,
+            StackiTruncateMode.ellipsis: Icons.more_horiz,
+          },
+          labels: const {
+            StackiTruncateMode.clip: 'Clip',
+            StackiTruncateMode.ellipsis: 'Ellipsis',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(truncate: v))
@@ -2724,6 +3266,38 @@ class _BackgroundsSection extends StatelessWidget {
                 ],
               ),
             ),
+            // Reorder (batch 9): list order is stacking order (first
+            // on top); swap with the neighbor in the same plan path.
+            canMoveUp: i > 0,
+            canMoveDown: i < style.backgroundLayers.length - 1,
+            onMoveUp: i == 0
+                ? null
+                : () => upd(
+                    (s) => s.copyWith(
+                      backgroundLayers: [
+                        for (var j = 0; j < s.backgroundLayers.length; j++)
+                          j == i - 1
+                              ? s.backgroundLayers[i]
+                              : j == i
+                              ? s.backgroundLayers[i - 1]
+                              : s.backgroundLayers[j],
+                      ],
+                    ),
+                  ),
+            onMoveDown: i >= style.backgroundLayers.length - 1
+                ? null
+                : () => upd(
+                    (s) => s.copyWith(
+                      backgroundLayers: [
+                        for (var j = 0; j < s.backgroundLayers.length; j++)
+                          j == i + 1
+                              ? s.backgroundLayers[i]
+                              : j == i
+                              ? s.backgroundLayers[i + 1]
+                              : s.backgroundLayers[j],
+                      ],
+                    ),
+                  ),
           ),
         if (editable)
           Align(
@@ -2826,6 +3400,13 @@ class _BackgroundLayerEditor extends StatefulWidget {
   final ValueChanged<StackiBackgroundLayer>? onChanged;
   final VoidCallback? onRemove;
 
+  /// Reorder affordances (batch 9): move up = toward the top of the
+  /// stack (earlier in the list = painted on top, CSS order).
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
+  final bool canMoveUp;
+  final bool canMoveDown;
+
   const _BackgroundLayerEditor({
     super.key,
     required this.layer,
@@ -2833,6 +3414,10 @@ class _BackgroundLayerEditor extends StatefulWidget {
     required this.editable,
     required this.onChanged,
     required this.onRemove,
+    this.onMoveUp,
+    this.onMoveDown,
+    this.canMoveUp = false,
+    this.canMoveDown = false,
   });
 
   @override
@@ -2934,53 +3519,84 @@ class _BackgroundLayerEditorState extends State<_BackgroundLayerEditor> {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final isImage = widget.layer.kind == 'image';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Layer ${widget.index + 1} · $_label',
-                style: TextStyle(
-                  color: tokens.text,
-                  fontSize: AppTypography.labelSize,
+    final hidden = !widget.layer.visible;
+    return Opacity(
+      // Hidden layers render dimmed but stay editable (batch 9).
+      opacity: hidden ? 0.55 : 1,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Layer ${widget.index + 1} · $_label',
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: AppTypography.labelSize,
+                  ),
                 ),
               ),
-            ),
-            if (widget.editable && widget.onRemove != null)
-              UiIconButton(
-                tooltip: 'Remove layer',
-                icon: LucideIcons.trash2,
-                onPressed: widget.onRemove,
-              ),
-          ],
-        ),
-        if (isImage)
-          UiTextField(
-            key: ValueKey('stacki-bg-layer-${widget.index}-url'),
-            controller: _url,
-            focusNode: _urlFocus,
-            label: null,
-            showVisibleLabel: false,
-            hint: 'https://…',
-            enabled: widget.editable,
-            onSubmitted: widget.editable ? _commitUrl : null,
-          )
-        else
-          UiTextField(
-            key: ValueKey('stacki-bg-layer-${widget.index}-css'),
-            controller: _css,
-            focusNode: _cssFocus,
-            label: null,
-            showVisibleLabel: false,
-            hint: _cssHint,
-            enabled: widget.editable,
-            minLines: 1,
-            maxLines: 3,
-            onSubmitted: widget.editable ? _commitCss : null,
+              if (widget.editable) ...[
+                UiIconButton(
+                  key: ValueKey(
+                    'stacki-bg-layer-${widget.index}-toggle-visible',
+                  ),
+                  tooltip: hidden ? 'Show layer' : 'Hide layer',
+                  icon: hidden ? LucideIcons.eyeOff : LucideIcons.eye,
+                  onPressed: () => widget.onChanged?.call(
+                    widget.layer.copyWith(visible: hidden),
+                  ),
+                ),
+                if (widget.canMoveUp && widget.onMoveUp != null)
+                  UiIconButton(
+                    key: ValueKey('stacki-bg-layer-${widget.index}-move-up'),
+                    tooltip: 'Move layer up',
+                    icon: LucideIcons.chevronUp,
+                    onPressed: widget.onMoveUp,
+                  ),
+                if (widget.canMoveDown && widget.onMoveDown != null)
+                  UiIconButton(
+                    key: ValueKey('stacki-bg-layer-${widget.index}-move-down'),
+                    tooltip: 'Move layer down',
+                    icon: LucideIcons.chevronDown,
+                    onPressed: widget.onMoveDown,
+                  ),
+              ],
+              if (widget.editable && widget.onRemove != null)
+                UiIconButton(
+                  tooltip: 'Remove layer',
+                  icon: LucideIcons.trash2,
+                  onPressed: widget.onRemove,
+                ),
+            ],
           ),
-      ],
+          if (isImage)
+            UiTextField(
+              key: ValueKey('stacki-bg-layer-${widget.index}-url'),
+              controller: _url,
+              focusNode: _urlFocus,
+              label: null,
+              showVisibleLabel: false,
+              hint: 'https://…',
+              enabled: widget.editable,
+              onSubmitted: widget.editable ? _commitUrl : null,
+            )
+          else
+            UiTextField(
+              key: ValueKey('stacki-bg-layer-${widget.index}-css'),
+              controller: _css,
+              focusNode: _cssFocus,
+              label: null,
+              showVisibleLabel: false,
+              hint: _cssHint,
+              enabled: widget.editable,
+              minLines: 1,
+              maxLines: 3,
+              onSubmitted: widget.editable ? _commitCss : null,
+            ),
+        ],
+      ),
     );
   }
 }
@@ -3061,28 +3677,41 @@ class _BordersSection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(borderRadiusBottomRight: v))
               : null,
         ),
-        StackiSegmentedRow<StackiBorderSideMode>(
+        StackiPictogramRow<StackiBorderSideMode>(
           label: 'Side',
           value: style.borderSide,
-          options: const {
-            'Top': StackiBorderSideMode.top,
-            'Left': StackiBorderSideMode.left,
-            'All': StackiBorderSideMode.all,
-            'Right': StackiBorderSideMode.right,
-            'Bottom': StackiBorderSideMode.bottom,
+          icons: const {
+            StackiBorderSideMode.top: Icons.arrow_upward,
+            StackiBorderSideMode.left: Icons.arrow_back,
+            StackiBorderSideMode.all: Icons.border_all,
+            StackiBorderSideMode.right: Icons.arrow_forward,
+            StackiBorderSideMode.bottom: Icons.arrow_downward,
+          },
+          labels: const {
+            StackiBorderSideMode.top: 'Top',
+            StackiBorderSideMode.left: 'Left',
+            StackiBorderSideMode.all: 'All',
+            StackiBorderSideMode.right: 'Right',
+            StackiBorderSideMode.bottom: 'Bottom',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(borderSide: v))
               : null,
         ),
-        StackiSegmentedRow<StackiBorderStyleMode>(
+        StackiPictogramRow<StackiBorderStyleMode>(
           label: 'Border style',
           value: style.borderStyle,
-          options: const {
-            'None': StackiBorderStyleMode.none,
-            'Solid': StackiBorderStyleMode.solid,
-            'Dashed': StackiBorderStyleMode.dashed,
-            'Dotted': StackiBorderStyleMode.dotted,
+          icons: const {
+            StackiBorderStyleMode.none: Icons.block,
+            StackiBorderStyleMode.solid: Icons.remove,
+            StackiBorderStyleMode.dashed: Icons.more_horiz,
+            StackiBorderStyleMode.dotted: Icons.circle,
+          },
+          labels: const {
+            StackiBorderStyleMode.none: 'None',
+            StackiBorderStyleMode.solid: 'Solid',
+            StackiBorderStyleMode.dashed: 'Dashed',
+            StackiBorderStyleMode.dotted: 'Dotted',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(borderStyle: v))
@@ -3115,6 +3744,29 @@ class _BordersSection extends StatelessWidget {
   }
 }
 
+/// Canonical blend value for the picker: known modes pass through,
+/// anything else (custom/legacy text) collapses to `normal` for
+/// display — the stored value is only overwritten on an explicit
+/// pick.
+String _canonicalBlend(String? raw) => switch (raw?.trim().toLowerCase()) {
+  'multiply' ||
+  'screen' ||
+  'overlay' ||
+  'darken' ||
+  'lighten' ||
+  'color-dodge' ||
+  'color-burn' ||
+  'hard-light' ||
+  'soft-light' ||
+  'difference' ||
+  'exclusion' ||
+  'hue' ||
+  'saturation' ||
+  'color' ||
+  'luminosity' => raw!.trim().toLowerCase(),
+  _ => 'normal',
+};
+
 /// Effects: blending, opacity, outline, box-shadow, transform,
 /// transition, filters, clip, cursor, pointer-events (study §5.12.3).
 class _EffectsSection extends StatelessWidget {
@@ -3134,31 +3786,88 @@ class _EffectsSection extends StatelessWidget {
     return StackiSectionShell(
       heading: 'Effects',
       children: [
-        StackiCssTextRow(
+        // Blend picker (batch 9): segmented over the standard CSS
+        // blend modes instead of a free-text field (free values from
+        // documents still show in the tooltip when unsupported).
+        StackiFieldRow(
           label: 'Blending',
-          value: style.blendModeCss,
-          hint: 'normal',
-          fieldKey: 'stacki-blend',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(blendModeCss: v))
-              : null,
+          child: UiSelect<String>(
+            key: const ValueKey('stacki-blend'),
+            label: null,
+            value: _canonicalBlend(style.blendModeCss),
+            items: const {
+              'Normal': 'normal',
+              'Multiply': 'multiply',
+              'Screen': 'screen',
+              'Overlay': 'overlay',
+              'Darken': 'darken',
+              'Lighten': 'lighten',
+              'Color dodge': 'color-dodge',
+              'Color burn': 'color-burn',
+              'Hard light': 'hard-light',
+              'Soft light': 'soft-light',
+              'Difference': 'difference',
+              'Exclusion': 'exclusion',
+              'Hue': 'hue',
+              'Saturation': 'saturation',
+              'Color': 'color',
+              'Luminosity': 'luminosity',
+            },
+            enabled: editable,
+            onChanged: (v) {
+              if (v != null) upd((s) => s.copyWith(blendModeCss: v));
+            },
+          ),
         ),
-        StackiNumberRow(
+        // Opacity slider + numeric (batch 9): slider commits on
+        // change-end (one plan per gesture); the number row stays
+        // the precise path.
+        StackiFieldRow(
           label: 'Opacity',
-          value: style.opacity,
-          fieldKey: 'stacki-opacity',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(opacity: v.clamp(0, 1).toDouble()))
-              : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              UiSlider(
+                key: const ValueKey('stacki-opacity-slider'),
+                value: style.opacity.clamp(0, 1).toDouble(),
+                min: 0,
+                max: 1,
+                semanticsLabel:
+                    'Opacity ${(style.opacity.clamp(0, 1) * 100).round()}%',
+                onChanged: editable ? (_) {} : null,
+                onChangeEnd: editable
+                    ? (v) => upd(
+                        (s) => s.copyWith(opacity: v.clamp(0, 1).toDouble()),
+                      )
+                    : null,
+              ),
+              StackiNumberRow(
+                label: 'Opacity value',
+                value: style.opacity,
+                fieldKey: 'stacki-opacity',
+                onChanged: editable
+                    ? (v) => upd(
+                        (s) => s.copyWith(opacity: v.clamp(0, 1).toDouble()),
+                      )
+                    : null,
+              ),
+            ],
+          ),
         ),
-        StackiSegmentedRow<StackiOutlineStyleMode>(
+        StackiPictogramRow<StackiOutlineStyleMode>(
           label: 'Outline',
           value: style.outlineStyle,
-          options: const {
-            'No outline': StackiOutlineStyleMode.none,
-            'Solid': StackiOutlineStyleMode.solid,
-            'Dashed': StackiOutlineStyleMode.dashed,
-            'Dotted': StackiOutlineStyleMode.dotted,
+          icons: const {
+            StackiOutlineStyleMode.none: Icons.block,
+            StackiOutlineStyleMode.solid: Icons.remove,
+            StackiOutlineStyleMode.dashed: Icons.more_horiz,
+            StackiOutlineStyleMode.dotted: Icons.circle,
+          },
+          labels: const {
+            StackiOutlineStyleMode.none: 'No outline',
+            StackiOutlineStyleMode.solid: 'Solid',
+            StackiOutlineStyleMode.dashed: 'Dashed',
+            StackiOutlineStyleMode.dotted: 'Dotted',
           },
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(outlineStyle: v))
@@ -3225,8 +3934,34 @@ class _EffectsSection extends StatelessWidget {
           editable: editable,
           onChanged: (v) => upd((s) => s.copyWith(clipCss: v)),
         ),
-        StackiCssTextRow(
+        StackiFieldRow(
           label: 'Cursor',
+          child: UiSelect<String>(
+            key: const ValueKey('stacki-cursor-select'),
+            label: null,
+            value: style.cursorCss ?? 'auto',
+            items: const {
+              'Auto': 'auto',
+              'Default': 'default',
+              'Pointer': 'pointer',
+              'Text': 'text',
+              'Grab': 'grab',
+              'Grabbing': 'grabbing',
+              'Crosshair': 'crosshair',
+              'Move': 'move',
+              'Not allowed': 'not-allowed',
+              'Wait': 'wait',
+              'Zoom in': 'zoom-in',
+              'Zoom out': 'zoom-out',
+            },
+            enabled: editable,
+            onChanged: (v) {
+              if (v != null) upd((s) => s.copyWith(cursorCss: v));
+            },
+          ),
+        ),
+        StackiCssTextRow(
+          label: 'Cursor custom…',
           value: style.cursorCss,
           hint: 'auto',
           fieldKey: 'stacki-cursor',
@@ -3657,6 +4392,16 @@ class _TransitionEditor extends StatelessWidget {
               },
             ),
           ),
+          // Easing preview (batch 9 completion): a 3-bar glyph whose
+          // heights encode the chosen timing curve, so users can tell
+          // ease/linear/-in/-out/-in-out apart without a live demo.
+          StackiFieldRow(
+            label: 'Preview',
+            child: _EasingPreview(
+              key: const ValueKey('stacki-transition-preview'),
+              timingCss: value.timingCss,
+            ),
+          ),
           StackiNumberRow(
             label: 'Delay ms',
             value: value.delayMs,
@@ -3667,6 +4412,54 @@ class _TransitionEditor extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Easing preview glyph (batch 9 completion): three bars whose
+/// heights (at t = 0 / 0.5 / 1) encode the chosen timing curve.
+/// Custom `cubic-bezier(...)` values draw as a flat mid bar; the
+/// tooltip still names the exact CSS value.
+class _EasingPreview extends StatelessWidget {
+  final String timingCss;
+
+  const _EasingPreview({super.key, required this.timingCss});
+
+  // (t0, t05, t1) heights per keyword timing; cubic-bezier falls back
+  // to the ease shape so custom curves still read as "eased".
+  static const _shapes = <String, (double, double, double)>{
+    'linear': (0.25, 0.5, 1.0),
+    'ease': (0.15, 0.8, 1.0),
+    'ease-in': (0.05, 0.35, 1.0),
+    'ease-out': (0.35, 0.85, 1.0),
+    'ease-in-out': (0.1, 0.5, 1.0),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final shape = _shapes[timingCss.trim().toLowerCase()] ?? _shapes['ease']!;
+    final bars = [shape.$1, shape.$2, shape.$3];
+    return Tooltip(
+      message: 'Timing: $timingCss',
+      child: SizedBox(
+        height: 28,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (final h in bars)
+              Container(
+                width: 10,
+                height: (h * 24).clamp(2.0, 24.0),
+                decoration: BoxDecoration(
+                  color: tokens.accent.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

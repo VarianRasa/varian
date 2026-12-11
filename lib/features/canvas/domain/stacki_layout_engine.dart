@@ -135,7 +135,8 @@ final class StackiLayoutEngine {
         tracksByFrameId[frame.id] = resolveFrameTracks(
           frame: current,
           style: style,
-          gap: _frameGap(current, style),
+          gapX: _frameGapX(current, style),
+          gapY: _frameGapY(current, style),
           parentTracks: parentTracks,
         );
       }
@@ -152,7 +153,8 @@ final class StackiLayoutEngine {
   static ({List<double> x, List<double> y}) resolveFrameTracks({
     required CanvasNode frame,
     required StackiStyle style,
-    required double gap,
+    required double gapX,
+    required double gapY,
     ({List<double> x, List<double> y})? parentTracks,
   }) {
     final payload = frame.payload is FramePayload
@@ -172,7 +174,7 @@ final class StackiLayoutEngine {
         count: style.gridColumns ?? payload?.gridColumnCount ?? 1,
         custom: style.gridColumnTracks,
         contentSize: contentW,
-        gap: gap,
+        gap: gapX,
         childSizes: const [],
         parentSizes: parentTracks?.x,
       ).sizes,
@@ -181,18 +183,28 @@ final class StackiLayoutEngine {
         count: style.gridRows ?? 1,
         custom: style.gridRowTracks,
         contentSize: contentH,
-        gap: gap,
+        gap: gapY,
         childSizes: const [],
         parentSizes: parentTracks?.y,
       ).sizes,
     );
   }
 
-  static double _frameGap(CanvasNode frame, StackiStyle style) {
+  /// Column gap (X axis): explicit `gridGapX` wins, else the unified
+  /// `gridGap`, else payload spacing (batch 9 gap-linked completion).
+  static double _frameGapX(CanvasNode frame, StackiStyle style) {
     final payload = frame.payload is FramePayload
         ? frame.payload as FramePayload
         : null;
-    return style.gridGap ?? payload?.itemSpacing ?? 16.0;
+    return style.gridGapX ?? style.gridGap ?? payload?.itemSpacing ?? 16.0;
+  }
+
+  /// Row gap (Y axis): explicit `gridGapY` wins, else the unified gap.
+  static double _frameGapY(CanvasNode frame, StackiStyle style) {
+    final payload = frame.payload is FramePayload
+        ? frame.payload as FramePayload
+        : null;
+    return style.gridGapY ?? style.gridGap ?? payload?.itemSpacing ?? 16.0;
   }
 
   /// Promoted children of a `display: contents` container: its
@@ -259,6 +271,7 @@ final class StackiLayoutEngine {
     final padT = payload is FramePayload ? payload.paddingTop : 0.0;
     final padR = payload is FramePayload ? payload.paddingRight : 0.0;
     final gap =
+        frameStyle.gridGapY ??
         frameStyle.gridGap ??
         (payload is FramePayload ? payload.itemSpacing : 0.0);
     var cursorY = frame.y + padT;
@@ -299,6 +312,8 @@ final class StackiLayoutEngine {
     final padT = payload?.paddingTop ?? 0.0;
     final padR = payload?.paddingRight ?? 0.0;
     final padB = payload?.paddingBottom ?? 0.0;
+    // Base gap resolved below once the main axis is known (batch 9:
+    // gridGapX/gridGapY per-axis, unified gridGap fallback).
     final gap = frameStyle.gridGap ?? payload?.itemSpacing ?? 0.0;
     // Flex container direction (Flex settings) wins over the grid
     // direction field; row-reverse/column-reverse mirror the main
@@ -310,6 +325,14 @@ final class StackiLayoutEngine {
     final reverseMain =
         flexDir == StackiFlexDirectionMode.rowReverse ||
         flexDir == StackiFlexDirectionMode.columnReverse;
+    // Per-axis gaps (batch 9 completion): main-axis gap follows the
+    // flex direction; cross-axis gap separates wrapped lines.
+    final mainGap = horizontal
+        ? (frameStyle.gridGapX ?? gap)
+        : (frameStyle.gridGapY ?? gap);
+    final crossGap = horizontal
+        ? (frameStyle.gridGapY ?? gap)
+        : (frameStyle.gridGapX ?? gap);
     final ordered = _sortedByOrder(children);
     final inFlow = <CanvasNode>[];
     final outOfFlow = <CanvasNode>[];
@@ -365,7 +388,9 @@ final class StackiLayoutEngine {
       var line = <CanvasNode>[];
       var lineMain = 0.0;
       for (final c in inFlow) {
-        final needed = line.isEmpty ? mainOf(c) : lineMain + gap + mainOf(c);
+        final needed = line.isEmpty
+            ? mainOf(c)
+            : lineMain + mainGap + mainOf(c);
         if (line.isNotEmpty && needed > contentMain) {
           lines.add(line);
           line = [c];
@@ -398,7 +423,7 @@ final class StackiLayoutEngine {
     }
     final totalCross =
         lineCrosses.fold<double>(0.0, (a, b) => a + b) +
-        gap * math.max(0, lines.length - 1);
+        crossGap * math.max(0, lines.length - 1);
     final freeCross = math.max(0.0, crossContentSize - totalCross);
 
     // align-content distribution over wrapped lines (grid align field
@@ -448,7 +473,7 @@ final class StackiLayoutEngine {
       var shrinkTotal = 0.0;
       for (final c in line) {
         final s = c.payload.effectiveStackiStyle;
-        totalMain += mainOf(c) + gap;
+        totalMain += mainOf(c) + mainGap;
         if (s.flexChildCustomize &&
             s.flexChildSizing == StackiFlexSizingMode.growIfPossible) {
           growTotal += 1;
@@ -462,7 +487,7 @@ final class StackiLayoutEngine {
           shrinkTotal += horizontal ? c.width : c.height;
         }
       }
-      if (line.isNotEmpty) totalMain -= gap;
+      if (line.isNotEmpty) totalMain -= mainGap;
       final freeMain = contentMain - totalMain;
       final shrink = freeMain < 0 && shrinkTotal > 0;
 
@@ -572,7 +597,7 @@ final class StackiLayoutEngine {
             : h + s.marginTop + s.marginBottom;
         cursor += mainSize + gap + spacingExtra;
       }
-      crossCursor += lineCross + gap + crossExtra;
+      crossCursor += lineCross + crossGap + crossExtra;
     }
     for (final child in outOfFlow) {
       result.add(
@@ -641,7 +666,16 @@ final class StackiLayoutEngine {
     final padT = payload?.paddingTop ?? 0.0;
     final padR = payload?.paddingRight ?? 0.0;
     final padB = payload?.paddingBottom ?? 0.0;
-    final gap = frameStyle.gridGap ?? payload?.itemSpacing ?? 16.0;
+    final gapX =
+        frameStyle.gridGapX ??
+        frameStyle.gridGap ??
+        payload?.itemSpacing ??
+        16.0;
+    final gapY =
+        frameStyle.gridGapY ??
+        frameStyle.gridGap ??
+        payload?.itemSpacing ??
+        16.0;
     final ordered = _sortedByOrder(children);
     final inFlow = <CanvasNode>[];
     final outOfFlow = <CanvasNode>[];
@@ -661,7 +695,7 @@ final class StackiLayoutEngine {
       count: frameStyle.gridColumns ?? payload?.gridColumnCount ?? 1,
       custom: frameStyle.gridColumnTracks,
       contentSize: contentW,
-      gap: gap,
+      gap: gapX,
       childSizes: [for (final c in inFlow) c.width],
       parentSizes: parentTracks?.x,
     );
@@ -670,11 +704,17 @@ final class StackiLayoutEngine {
       count: frameStyle.gridRows ?? 1,
       custom: frameStyle.gridRowTracks,
       contentSize: contentH,
-      gap: gap,
+      gap: gapY,
       childSizes: [for (final c in inFlow) c.height],
       parentSizes: parentTracks?.y,
     );
-    final areaRects = _areaRects(frameStyle, tracksX.sizes, tracksY.sizes, gap);
+    final areaRects = _areaRects(
+      frameStyle,
+      tracksX.sizes,
+      tracksY.sizes,
+      gapX,
+      gapY,
+    );
     final dense = frameStyle.gridDense;
 
     final occupied = <(int, int)>{};
@@ -689,10 +729,10 @@ final class StackiLayoutEngine {
       return (tracksY.sizes.length, 0);
     }
 
-    double trackStart(List<double> sizes, int index) {
+    double trackStart(List<double> sizes, int index, double axisGap) {
       var pos = 0.0;
       for (var i = 0; i < index && i < sizes.length; i++) {
-        pos += sizes[i] + gap;
+        pos += sizes[i] + axisGap;
       }
       return pos;
     }
@@ -705,20 +745,26 @@ final class StackiLayoutEngine {
       int colSpan = 1,
     }) {
       final s = child.payload.effectiveStackiStyle;
-      final cellX = frame.x + padL + trackStart(tracksX.sizes, col);
-      final cellY = frame.y + padT + trackStart(tracksY.sizes, row);
-      double spanSize(List<double> sizes, int from, int span, double fallback) {
+      final cellX = frame.x + padL + trackStart(tracksX.sizes, col, gapX);
+      final cellY = frame.y + padT + trackStart(tracksY.sizes, row, gapY);
+      double spanSize(
+        List<double> sizes,
+        int from,
+        int span,
+        double axisGap,
+        double fallback,
+      ) {
         var total = 0.0;
         var any = false;
         for (var i = from; i < from + span && i < sizes.length; i++) {
-          total += sizes[i] + gap;
+          total += sizes[i] + axisGap;
           any = true;
         }
-        return any ? total - gap : fallback;
+        return any ? total - axisGap : fallback;
       }
 
-      final cellW = spanSize(tracksX.sizes, col, colSpan, child.width);
-      final cellH = spanSize(tracksY.sizes, row, rowSpan, child.height);
+      final cellW = spanSize(tracksX.sizes, col, colSpan, gapX, child.width);
+      final cellH = spanSize(tracksY.sizes, row, rowSpan, gapY, child.height);
       final alignX = _alignInCell(
         content: _justifyToAlignContent(frameStyle.gridJustifyContent),
         alignSelf: null,
@@ -1225,7 +1271,8 @@ final class StackiLayoutEngine {
     StackiStyle frameStyle,
     List<double> cols,
     List<double> rows,
-    double gap,
+    double gapX,
+    double gapY,
   ) {
     final result = <String, _AreaRect>{};
     final cellGrid = <List<String>>[];
@@ -1257,20 +1304,20 @@ final class StackiLayoutEngine {
     }
     if (cellGrid.isEmpty) return result;
 
-    double startOf(List<double> sizes, int index) {
+    double startOf(List<double> sizes, int index, double axisGap) {
       var pos = 0.0;
       for (var i = 0; i < index && i < sizes.length; i++) {
-        pos += sizes[i] + gap;
+        pos += sizes[i] + axisGap;
       }
       return pos;
     }
 
-    double spanSize(List<double> sizes, int from, int span) {
+    double spanSize(List<double> sizes, int from, int span, double axisGap) {
       var total = 0.0;
       for (var i = from; i < from + span && i < sizes.length; i++) {
-        total += sizes[i] + gap;
+        total += sizes[i] + axisGap;
       }
-      return total == 0 ? 0 : total - gap;
+      return total == 0 ? 0 : total - axisGap;
     }
 
     for (var r = 0; r < cellGrid.length; r++) {
@@ -1282,10 +1329,10 @@ final class StackiLayoutEngine {
           result[name] = _AreaRect(
             row: r,
             col: c,
-            x: startOf(cols, c),
-            y: startOf(rows, r),
-            width: spanSize(cols, c, 1),
-            height: spanSize(rows, r, 1),
+            x: startOf(cols, c, gapX),
+            y: startOf(rows, r, gapY),
+            width: spanSize(cols, c, 1, gapX),
+            height: spanSize(rows, r, 1, gapY),
             rowSpan: 1,
             colSpan: 1,
           );
@@ -1299,10 +1346,10 @@ final class StackiLayoutEngine {
           result[name] = _AreaRect(
             row: minRow,
             col: minCol,
-            x: startOf(cols, minCol),
-            y: startOf(rows, minRow),
-            width: spanSize(cols, minCol, colSpan),
-            height: spanSize(rows, minRow, rowSpan),
+            x: startOf(cols, minCol, gapX),
+            y: startOf(rows, minRow, gapY),
+            width: spanSize(cols, minCol, colSpan, gapX),
+            height: spanSize(rows, minRow, rowSpan, gapY),
             rowSpan: rowSpan,
             colSpan: colSpan,
           );

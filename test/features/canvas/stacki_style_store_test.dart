@@ -4,6 +4,64 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 
 void main() {
+  group('Per-axis overflow/gap (batch 9 completion)', () {
+    test('overflowX/overflowY JSON round-trip (null omitted)', () {
+      const style = StackiStyle(
+        overflow: StackiOverflow.hidden,
+        overflowX: StackiOverflow.scroll,
+        overflowY: StackiOverflow.clip,
+      );
+      final restored = StackiStyle.fromJson(style.toJson());
+      expect(restored.overflow, StackiOverflow.hidden);
+      expect(restored.overflowX, StackiOverflow.scroll);
+      expect(restored.overflowY, StackiOverflow.clip);
+      expect(restored, style);
+      // Null axes are omitted from JSON (legacy documents unaffected).
+      final plain = const StackiStyle(overflow: StackiOverflow.auto);
+      expect(plain.toJson().containsKey('overflowX'), isFalse);
+      expect(plain.toJson().containsKey('overflowY'), isFalse);
+      expect(StackiStyle.fromJson(plain.toJson()), plain);
+    });
+
+    test('cssText round-trips overflow-x/y + column/row-gap', () {
+      const style = StackiStyle(
+        display: StackiDisplay.grid,
+        overflowX: StackiOverflow.hidden,
+        overflowY: StackiOverflow.auto,
+        gridGapX: 12,
+        gridGapY: 4,
+      );
+      final css = style.toCssText();
+      expect(css, contains('overflow-x: hidden'));
+      expect(css, contains('overflow-y: auto'));
+      expect(css, contains('column-gap: 12px'));
+      expect(css, contains('row-gap: 4px'));
+      final parsed = StackiStyle.empty.applyCssText(css);
+      expect(parsed.style.overflowX, StackiOverflow.hidden);
+      expect(parsed.style.overflowY, StackiOverflow.auto);
+      expect(parsed.style.gridGapX, 12);
+      expect(parsed.style.gridGapY, 4);
+      // Other always-emitted declarations (box-sizing, object-fit, ...)
+      // have no typed applier for a style seeded from empty, so they
+      // surface as unknowns — pre-existing behavior; what matters is
+      // that our axis properties parse typed and are NOT unknowns.
+      expect(parsed.unknownProperties, isNot(contains('overflow-x')));
+      expect(parsed.unknownProperties, isNot(contains('overflow-y')));
+      expect(parsed.unknownProperties, isNot(contains('column-gap')));
+      expect(parsed.unknownProperties, isNot(contains('row-gap')));
+    });
+
+    test('resetField clears per-axis overflow to follow unified', () {
+      const style = StackiStyle(
+        overflow: StackiOverflow.hidden,
+        overflowX: StackiOverflow.scroll,
+      );
+      final reset = style.resetField('overflowX');
+      expect(reset.overflowX, isNull);
+      expect(reset.overflow, StackiOverflow.hidden);
+    });
+  });
+
   group('StackiStyle store', () {
     test('empty defaults match live-seen baseline', () {
       const s = StackiStyle.empty;

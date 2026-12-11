@@ -12,6 +12,7 @@ import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
+import 'package:varian/features/canvas/domain/font_catalog.dart';
 import 'package:varian/features/canvas/presentation/widgets/color_picker_dialog.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
@@ -493,11 +494,10 @@ class _FigmaAppearancePopoverState
     extends ConsumerState<FigmaAppearancePopover> {
   bool _lockAspectRatio = false;
 
-  static const _fontOptions = [
-    ('Inter', 'Sans (Inter)'),
-    ('Caveat', 'Draw (Caveat)'),
-    ('Playfair Display', 'Serif (Playfair)'),
-    ('Fira Code', 'Mono (Fira Code)'),
+  // Shared catalog (batch 9): chips from kFontCatalog, label = first
+  // word of the entry label ("Sans (Inter)" → "Sans").
+  static final List<(String, String)> _fontOptions = [
+    for (final entry in kFontCatalog) (entry.family, entry.label),
   ];
 
   void _alignSingleNode(AlignmentType type) {

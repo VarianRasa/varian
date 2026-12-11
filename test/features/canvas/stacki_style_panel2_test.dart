@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
@@ -284,6 +285,106 @@ void main() {
     expect((stored.payload as TextPayload).fontSize, 24);
     expect(stored.payload.effectiveStackiStyle.fontSizeCss, 24);
     expect(container.read(historyProvider).undoStack, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Position pictograms + object focus presets (batch 9)', (
+    tester,
+  ) async {
+    final node = _textNode();
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    Future<void> applyPending() async {
+      final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+      expect(apply, findsOneWidget);
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      final applied = container.read(documentNodesProvider).single;
+      await tester.pumpWidget(_app(container, applied));
+      await tester.pumpAndSettle();
+    }
+
+    // Position mode glyph (absolute) via miniKey.
+    final absolute = find.byKey(const ValueKey('stacki-position-absolute'));
+    await tester.ensureVisible(absolute);
+    await tester.pumpAndSettle();
+    await tester.tap(absolute);
+    await tester.pumpAndSettle();
+    await applyPending();
+    var style = container
+        .read(documentNodesProvider)
+        .single
+        .payload
+        .effectiveStackiStyle;
+    expect(style.position, StackiPositionMode.absolute);
+
+    // Object focus preset (bottom-right keyword form).
+    final focus = find.byKey(
+      const ValueKey('stacki-object-focus-bottom-right'),
+    );
+    await tester.ensureVisible(focus);
+    await tester.pumpAndSettle();
+    await tester.tap(focus);
+    await tester.pumpAndSettle();
+    await applyPending();
+    style = container
+        .read(documentNodesProvider)
+        .single
+        .payload
+        .effectiveStackiStyle;
+    expect(style.objectPositionCss, 'right bottom');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Typography pictograms: align + decor (batch 9)', (tester) async {
+    final node = _textNode();
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    Future<void> applyPending() async {
+      final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+      expect(apply, findsOneWidget);
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      final applied = container.read(documentNodesProvider).single;
+      await tester.pumpWidget(_app(container, applied));
+      await tester.pumpAndSettle();
+    }
+
+    final center = find.byKey(const ValueKey('stacki-text-align-center'));
+    await tester.ensureVisible(center);
+    await tester.pumpAndSettle();
+    await tester.tap(center);
+    await tester.pumpAndSettle();
+    await applyPending();
+    var style = container
+        .read(documentNodesProvider)
+        .single
+        .payload
+        .effectiveStackiStyle;
+    expect(style.textAlign, StackiTextAlignMode.center);
+
+    final underline = find.byKey(
+      const ValueKey('stacki-text-decoration-underline'),
+    );
+    await tester.ensureVisible(underline);
+    await tester.pumpAndSettle();
+    await tester.tap(underline);
+    await tester.pumpAndSettle();
+    await applyPending();
+    style = container
+        .read(documentNodesProvider)
+        .single
+        .payload
+        .effectiveStackiStyle;
+    expect(style.textDecoration, StackiTextDecorationMode.underline);
     expect(tester.takeException(), isNull);
   });
 
@@ -784,6 +885,283 @@ void main() {
     expect(layers[0].kind, 'gradient-linear');
     expect(layers[0].cssText, contains('linear-gradient'));
     expect(layers[1].kind, 'image');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('background layer: hide eye-toggle + move up/down (batch 9)', (
+    tester,
+  ) async {
+    final node = _textNode().copyWith(
+      payload: TextPayload(
+        text: 'Halo Stacki',
+        stackiStyle: const StackiStyle(
+          backgroundLayers: [
+            StackiBackgroundLayer(
+              kind: 'gradient-linear',
+              cssText: 'linear-gradient(180deg, #111111, #222222)',
+            ),
+            StackiBackgroundLayer(
+              kind: 'gradient-radial',
+              cssText: 'radial-gradient(#333333, #444444)',
+            ),
+          ],
+        ),
+      ),
+    );
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    Future<void> applyPending() async {
+      final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+      expect(apply, findsOneWidget);
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      final applied = container.read(documentNodesProvider).single;
+      await tester.pumpWidget(_app(container, applied));
+      await tester.pumpAndSettle();
+    }
+
+    // Eye-toggle hides layer 0 (data kept, visible=false).
+    final eye = find.byKey(const ValueKey('stacki-bg-layer-0-toggle-visible'));
+    await tester.ensureVisible(eye);
+    await tester.pumpAndSettle();
+    await tester.tap(eye);
+    await tester.pumpAndSettle();
+    await applyPending();
+    var layers = container
+        .read(documentNodesProvider)
+        .single
+        .payload
+        .effectiveStackiStyle
+        .backgroundLayers;
+    expect(layers, hasLength(2));
+    expect(layers[0].visible, isFalse);
+    expect(layers[1].visible, isTrue);
+
+    // Move-down on layer 0 swaps it after layer 1.
+    final down = find.byKey(const ValueKey('stacki-bg-layer-0-move-down'));
+    await tester.ensureVisible(down);
+    await tester.pumpAndSettle();
+    await tester.tap(down);
+    await tester.pumpAndSettle();
+    await applyPending();
+    layers = container
+        .read(documentNodesProvider)
+        .single
+        .payload
+        .effectiveStackiStyle
+        .backgroundLayers;
+    expect(layers, hasLength(2));
+    expect(layers[0].kind, 'gradient-radial');
+    expect(layers[1].kind, 'gradient-linear');
+    expect(layers[1].visible, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selector chips + hide filters (batch 9)', (tester) async {
+    final node = _textNode().copyWith(
+      payload: TextPayload(
+        text: 'Halo Stacki',
+        stackiStyle: const StackiStyle(
+          selectorCss: '.hero-card',
+          selectorActive: true,
+          contextOverrides: {
+            'small': StackiStyle(
+              selectorCss: '.hero-card--small',
+              selectorActive: true,
+              opacity: 0.5,
+            ),
+          },
+        ),
+      ),
+    );
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    // Chips render the active selector; counts annotate the filters.
+    expect(find.byKey(const ValueKey('stacki-selector-chips')), findsWidgets);
+    expect(find.text('.hero-card'), findsWidgets);
+    expect(find.text('Hide global selectors (1)'), findsWidgets);
+    expect(find.text('Hide inherited styles (1)'), findsWidgets);
+
+    // Hide-globals collapses the chips row.
+    final hideGlobals = find.byKey(
+      const ValueKey('stacki-hide-global-selectors'),
+    );
+    await tester.ensureVisible(hideGlobals);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: hideGlobals, matching: find.byType(UiSwitch)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stacki-selector-chips')), findsNothing);
+
+    // Reset the filter, then delete the chip: selector clears.
+    await tester.ensureVisible(hideGlobals);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: hideGlobals, matching: find.byType(UiSwitch)),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('stacki-selector-chips')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stacki-selector-chips')), findsWidgets);
+    final chip = find.widgetWithText(Chip, '.hero-card');
+    expect(chip, findsWidgets);
+    await tester.ensureVisible(chip.first);
+    await tester.pumpAndSettle();
+    // The chip's delete affordance lives somewhere in its subtree;
+    // tap the icon widget wherever the Chip implementation puts it,
+    // falling back to the chip's trailing edge on the right.
+    final deleteIcon = find.descendant(
+      of: chip.first,
+      matching: find.byType(Icon),
+    );
+    if (deleteIcon.evaluate().isNotEmpty) {
+      await tester.tap(deleteIcon.first);
+    } else {
+      final chipRect = tester.getRect(chip.first);
+      await tester.tapAt(chipRect.centerRight - const Offset(10, 0));
+    }
+    await tester.pumpAndSettle();
+
+    final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+    expect(apply, findsOneWidget);
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+
+    final stored = container.read(documentNodesProvider).single;
+    final style = stored.payload.effectiveStackiStyle;
+    expect(style.selectorCss, isNull);
+    expect(style.selectorActive, isFalse);
+    // Context overrides survive the chip deletion.
+    expect(style.contextOverrides, contains('small'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('font catalog picker + custom hatch (batch 9)', (tester) async {
+    final node = _textNode();
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    final picker = find.byKey(const ValueKey('stacki-font-picker'));
+    await tester.ensureVisible(picker);
+    await tester.pumpAndSettle();
+    expect(picker, findsOneWidget);
+
+    // Open the menu and pick Playfair Display (Serif (Playfair)).
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    final serif = find.text('Serif (Playfair)');
+    expect(serif, findsWidgets);
+    await tester.tap(serif.last);
+    await tester.pumpAndSettle();
+
+    final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+    expect(apply, findsOneWidget);
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+
+    final stored = container.read(documentNodesProvider).single;
+    expect(
+      stored.payload.effectiveStackiStyle.fontFamilyCss,
+      'Playfair Display',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pictograms: Display glyphs + blend + opacity (batch 9)', (
+    tester,
+  ) async {
+    final node = _textNode();
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    Future<void> applyPending() async {
+      final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+      expect(apply, findsOneWidget);
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      final applied = container.read(documentNodesProvider).single;
+      await tester.pumpWidget(_app(container, applied));
+      await tester.pumpAndSettle();
+    }
+
+    // Display pictograms live in the Layout section; tap the Flex
+    // glyph (tooltip 'Flex') inside the row.
+    final displayRow = find.byKey(const ValueKey('stacki-display-main'));
+    expect(displayRow, findsOneWidget);
+    await tester.ensureVisible(displayRow);
+    await tester.pumpAndSettle();
+    final flexGlyph = find.descendant(
+      of: displayRow,
+      matching: find.byIcon(Icons.view_week_outlined),
+    );
+    expect(flexGlyph, findsOneWidget);
+    await tester.tap(flexGlyph);
+    await tester.pumpAndSettle();
+    await applyPending();
+    var style = container
+        .read(documentNodesProvider)
+        .single
+        .payload
+        .effectiveStackiStyle;
+    expect(style.display, StackiDisplay.flex);
+
+    // Blend picker: open the UiSelect and choose multiply.
+    final blend = find.byKey(const ValueKey('stacki-blend'));
+    await tester.ensureVisible(blend);
+    await tester.pumpAndSettle();
+    await tester.tap(blend);
+    await tester.pumpAndSettle();
+    final multiply = find.text('Multiply');
+    expect(multiply, findsWidgets);
+    await tester.tap(multiply.last);
+    await tester.pumpAndSettle();
+    await applyPending();
+    style = container
+        .read(documentNodesProvider)
+        .single
+        .payload
+        .effectiveStackiStyle;
+    expect(style.blendModeCss, 'multiply');
+
+    // Opacity number row writes through the same plan path.
+    final opacity = find.byKey(const ValueKey('stacki-opacity'));
+    await tester.scrollUntilVisible(
+      opacity,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(opacity, '0.4');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await applyPending();
+    style = container
+        .read(documentNodesProvider)
+        .single
+        .payload
+        .effectiveStackiStyle;
+    expect(style.opacity, closeTo(0.4, 0.001));
     expect(tester.takeException(), isNull);
   });
 
