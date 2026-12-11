@@ -374,6 +374,202 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('structured effect editors: add transform/shadow lalu Apply', (
+    tester,
+  ) async {
+    final node = _textNode();
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Effects').first,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    final addTransform = find.byKey(const ValueKey('stacki-add-transform'));
+    await tester.scrollUntilVisible(
+      addTransform,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(addTransform);
+    await tester.pumpAndSettle();
+
+    // Review-before-write: the tap stages a pending plan only. Apply
+    // commits the default CSS text, then the structured fields render
+    // and Scale X can be edited in a second plan.
+    expect(find.byKey(const ValueKey('stacki2-review-panel')), findsOneWidget);
+    var applyNow = find.byKey(const ValueKey('stacki2-review-apply'));
+    await tester.scrollUntilVisible(
+      applyNow,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(applyNow);
+    await tester.pumpAndSettle();
+
+    var storedNow = container.read(documentNodesProvider).single;
+    expect(
+      storedNow.payload.effectiveStackiStyle.transformCss,
+      'translate3d(0rem, 0rem, 0rem)',
+    );
+    await tester.pumpWidget(_app(container, storedNow));
+    await tester.pumpAndSettle();
+
+    final scaleX = find.byKey(const ValueKey('stacki-transform-sx'));
+    expect(scaleX, findsOneWidget);
+    await tester.scrollUntilVisible(
+      scaleX,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(scaleX, '2');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('stacki2-review-apply')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('stacki2-review-apply')));
+    await tester.pumpAndSettle();
+    storedNow = container.read(documentNodesProvider).single;
+    await tester.pumpWidget(_app(container, storedNow));
+    await tester.pumpAndSettle();
+
+    final addShadow = find.byKey(const ValueKey('stacki-add-box-shadow'));
+    expect(addShadow, findsOneWidget);
+    await tester.scrollUntilVisible(
+      addShadow,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(addShadow);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('stacki2-review-panel')), findsOneWidget);
+    applyNow = find.byKey(const ValueKey('stacki2-review-apply'));
+    await tester.scrollUntilVisible(
+      applyNow,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(applyNow);
+    await tester.pumpAndSettle();
+
+    final stored = container.read(documentNodesProvider).single;
+    expect(stored.payload.effectiveStackiStyle.transformCss, 'scale(2, 1)');
+    expect(
+      stored.payload.effectiveStackiStyle.boxShadowCss,
+      '0px 2px 5px 0px rgba(0, 0, 0, 0.2)',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('transition editor: add lalu edit duration', (tester) async {
+    final node = _textNode();
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Effects').first,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    final applyButton = find.byKey(const ValueKey('stacki2-review-apply'));
+    expect(applyButton, findsNothing);
+
+    final addTransition = find.byKey(const ValueKey('stacki-add-transition'));
+    expect(addTransition, findsOneWidget);
+    await tester.scrollUntilVisible(
+      addTransition,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(addTransition);
+    await tester.pumpAndSettle();
+
+    // Review-before-write: tap "Add" only stages a pending plan; the
+    // store still reads null and the structured fields stay hidden
+    // until Apply commits the CSS text.
+    expect(
+      container
+          .read(documentNodesProvider)
+          .single
+          .payload
+          .effectiveStackiStyle
+          .transitionCss,
+      isNull,
+      reason: 'review-before-write: belum Apply, store belum berubah',
+    );
+    expect(
+      find.byKey(const ValueKey('stacki-transition-duration')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('stacki2-review-panel')), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      applyButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(applyButton);
+    await tester.pumpAndSettle();
+
+    // After one Apply the CSS text is committed and the structured
+    // editor renders its fields.
+    var stored = container.read(documentNodesProvider).single;
+    expect(
+      stored.payload.effectiveStackiStyle.transitionCss,
+      'opacity 200ms ease',
+    );
+    await tester.pumpWidget(_app(container, stored));
+    await tester.pumpAndSettle();
+
+    final duration = find.byKey(const ValueKey('stacki-transition-duration'));
+    expect(duration, findsOneWidget);
+    await tester.scrollUntilVisible(
+      duration,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(duration, '350');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    final applyDuration = find.byKey(const ValueKey('stacki2-review-apply'));
+    expect(applyDuration, findsOneWidget);
+    await tester.scrollUntilVisible(
+      applyDuration,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(applyDuration);
+    await tester.pumpAndSettle();
+
+    stored = container.read(documentNodesProvider).single;
+    expect(
+      stored.payload.effectiveStackiStyle.transitionCss,
+      'opacity 350ms ease',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   test('style store pada FramePayload round-trip via node JSON', () {
     final node = _frameNode().copyWith(
       payload: FramePayload(

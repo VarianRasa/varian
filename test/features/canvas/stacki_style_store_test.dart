@@ -209,9 +209,7 @@ void main() {
 
     test('withStackiStyle returns styled copy keeping other fields', () {
       final payload = TextPayload(text: 'Halo', fontSize: 20);
-      final styled = payload.withStackiStyle(
-        const StackiStyle(marginTop: 9),
-      );
+      final styled = payload.withStackiStyle(const StackiStyle(marginTop: 9));
       expect(styled.text, 'Halo');
       expect(styled.fontSize, 20);
       expect(styled.effectiveStackiStyle.marginTop, 9);

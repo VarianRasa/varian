@@ -1297,10 +1297,12 @@ class CanvasNodeHitGeometry {
   }
 
   /// Inverts the supported CSS transform subset (translate/scale/
-  /// rotate about the box center) for a node-local point. Functions
-  /// compose in document order at paint time, so the inverse applies
-  /// them in reverse order about the center. Failures are total:
-  /// unparseable tokens are skipped, never thrown.
+  /// rotate/skew/matrix/matrix3d about the box center) for a
+  /// node-local point. Functions compose in document order at paint
+  /// time, so the inverse applies them in reverse order about the
+  /// center; `matrix3d` inverts the full centered 4×4 with a
+  /// perspective divide. Failures are total: unparseable tokens are
+  /// skipped, never thrown.
   static Offset _invertCssTransform(String css, Size box, Offset point) {
     final center = Offset(box.width / 2, box.height / 2);
     var p = point;
@@ -1386,7 +1388,26 @@ class CanvasNodeHitGeometry {
         case 'matrix3d':
           final m = _matrixArgs(args);
           if (m != null && m.length >= 16) {
-            p = _applyAffineInverseRaw(p, m[0], m[1], m[4], m[5], m[12], m[13]);
+            // Full CSS matrix3d about the box center: compose the
+            // centered homogeneous affine M' = T(center)·M·T(-center)
+            // (paint applies translate(+center) → canvas.transform(M)
+            // → translate(-center)), invert the 4×4, then divide by w.
+            // A zero/degenerate w falls back to the pre-§2.7 2D part so
+            // hit-testing never throws on hostile input.
+            final inv = _invert4x4(_centeredHomogeneous(m, center));
+            if (inv != null) {
+              p = _applyHomogeneous(p, inv);
+            } else {
+              p = _applyAffineInverseRaw(
+                p,
+                m[0],
+                m[1],
+                m[4],
+                m[5],
+                m[12],
+                m[13],
+              );
+            }
           }
         default:
           break;
@@ -1432,6 +1453,105 @@ class CanvasNodeHitGeometry {
     final dx = point.dx - e;
     final dy = point.dy - f;
     return Offset((d * dx - c * dy) / det, (-b * dx + a * dy) / det);
+  }
+
+  /// `T(center) · M · T(-center)` for a CSS column-major `matrix3d`
+  /// argument list [m] (16 entries), returned row-major for inversion.
+  static List<double> _centeredHomogeneous(List<double> m, Offset center) {
+    // Row-major view of the CSS column-major matrix.
+    final r = <double>[
+      m[0],
+      m[4],
+      m[8],
+      m[12],
+      m[1],
+      m[5],
+      m[9],
+      m[13],
+      m[2],
+      m[6],
+      m[10],
+      m[14],
+      m[3],
+      m[7],
+      m[11],
+      m[15],
+    ];
+    final cx = center.dx;
+    final cy = center.dy;
+    // M · T(-center): last column -= first two columns scaled.
+    final afterNeg = List<double>.from(r);
+    for (var row = 0; row < 4; row++) {
+      afterNeg[row * 4 + 3] =
+          r[row * 4 + 3] - r[row * 4] * cx - r[row * 4 + 1] * cy;
+    }
+    // T(center) · (...): row 0 += center.x * row 3; row 1 += center.y * row 3.
+    final out = List<double>.from(afterNeg);
+    for (var col = 0; col < 4; col++) {
+      out[col] = afterNeg[col] + cx * afterNeg[12 + col];
+      out[4 + col] = afterNeg[4 + col] + cy * afterNeg[12 + col];
+    }
+    return out;
+  }
+
+  /// Gauss–Jordan inverse of a row-major 4×4 [a] with partial pivoting.
+  /// Returns null for a singular or non-finite matrix (callers fall
+  /// back, never throw).
+  static List<double>? _invert4x4(List<double> a) {
+    if (a.length != 16 || a.any((v) => !v.isFinite)) return null;
+    final m = <List<double>>[
+      for (var i = 0; i < 4; i++)
+        <double>[
+          ...a.sublist(i * 4, i * 4 + 4),
+          for (var j = 0; j < 4; j++)
+            if (i == j) 1.0 else 0.0,
+        ],
+    ];
+    for (var col = 0; col < 4; col++) {
+      var pivot = col;
+      var best = m[col][col].abs();
+      for (var row = col + 1; row < 4; row++) {
+        final v = m[row][col].abs();
+        if (v > best) {
+          best = v;
+          pivot = row;
+        }
+      }
+      if (!(best > 1e-12) || !best.isFinite) return null;
+      if (pivot != col) {
+        final tmp = m[col];
+        m[col] = m[pivot];
+        m[pivot] = tmp;
+      }
+      final d = m[col][col];
+      for (var j = 0; j < 8; j++) {
+        m[col][j] /= d;
+      }
+      for (var row = 0; row < 4; row++) {
+        if (row == col) continue;
+        final factor = m[row][col];
+        if (factor == 0) continue;
+        for (var j = 0; j < 8; j++) {
+          m[row][j] -= factor * m[col][j];
+        }
+      }
+    }
+    final inv = <double>[];
+    for (var i = 0; i < 4; i++) {
+      inv.addAll(m[i].sublist(4));
+    }
+    return inv.any((v) => !v.isFinite) ? null : inv;
+  }
+
+  /// Applies a row-major homogeneous inverse [inv] to [p] with the
+  /// perspective divide. A degenerate `w` (zero or non-finite) returns
+  /// [p] unchanged rather than throwing.
+  static Offset _applyHomogeneous(Offset p, List<double> inv) {
+    final x = inv[0] * p.dx + inv[1] * p.dy + inv[2] * 0 + inv[3];
+    final y = inv[4] * p.dx + inv[5] * p.dy + inv[6] * 0 + inv[7];
+    final w = inv[12] * p.dx + inv[13] * p.dy + inv[14] * 0 + inv[15];
+    if (w == 0 || !w.isFinite || !x.isFinite || !y.isFinite) return p;
+    return Offset(x / w, y / w);
   }
 
   static List<double>? _matrixArgs(List<String> args) {

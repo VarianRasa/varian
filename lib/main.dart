@@ -13,6 +13,8 @@ import 'package:media_kit/media_kit.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'app/boot_snapshot_persist.dart';
+import 'app/boot_snapshot_writer.dart';
 import 'app/error_reporting.dart';
 import 'app/media_kit_hot_restart_guard.dart';
 import 'app/platform/desktop_window_manager.dart';
@@ -120,6 +122,21 @@ Future<void> main() async {
   unawaited(
     defaultSupabaseBootstrap.beginAfterFirstFrame(quietPeriod: Duration.zero),
   );
+
+  // Jalur C persisted boot snapshot: after the first real frame, store
+  // the bounded workspace summary the static snapshot hydrates from on
+  // the NEXT load. Refusals keep the previous copy (named, never a
+  // throw); off-web the persist shim is a no-op.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    final encoded = BootSnapshotWriter.encode(
+      title: 'Varian',
+      subtitle: 'Memuat kanvas…',
+    );
+    final payload = encoded.payload;
+    if (payload != null) {
+      persistBootSnapshotPayload(payload);
+    }
+  });
 
   // Legacy migration reads and validates every project. Keep it off the
   // startup isolate's first-frame path so the local library can render before

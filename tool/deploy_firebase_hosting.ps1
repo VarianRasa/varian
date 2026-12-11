@@ -42,6 +42,42 @@ try {
         throw "flutter build web gagal dengan exit code $LASTEXITCODE."
     }
 
+    # Deploy-completeness guard (build-3 splash regression): a partial
+    # build/web deploy leaves Firebase serving index.html for every
+    # missing asset, and without app_shell.js Flutter never boots —
+    # the boot snapshot hangs forever with no console clue beyond
+    # 404-as-HTML. Verify every boot-critical file exists and is
+    # non-empty BEFORE deploying; refuse loudly instead of shipping a
+    # broken splash.
+    $requiredBuildFiles = @(
+        "index.html",
+        "app_shell.js",
+        "viewport_zoom.js",
+        "flutter_bootstrap.js",
+        "flutter.js",
+        "main.dart.js",
+        "version.json",
+        "flutter_service_worker.js",
+        "manifest.json",
+        "assets/AssetManifest.bin.json",
+        "assets/assets/image/Logo.png",
+        "assets/assets/mermaid/mermaid.min.js",
+        "icons/Icon-192.png",
+        "feature-videos/landing-canvas-basics.mp4"
+    )
+    $missingBuildFiles = @()
+    foreach ($requiredFile in $requiredBuildFiles) {
+        $candidate = Join-Path $hostingPublicPath $requiredFile
+        if (-not (Test-Path $candidate) -or (Get-Item $candidate).Length -eq 0) {
+            $missingBuildFiles += $requiredFile
+        }
+    }
+    $buildFileCount = (Get-ChildItem -Recurse -File $hostingPublicPath).Count
+    if ($missingBuildFiles.Count -gt 0 -or $buildFileCount -lt 100) {
+        throw "Hasil build tidak lengkap ($buildFileCount file). Hilang/kosong: $($missingBuildFiles -join ', '). Deploy DIBATALKAN — rebuild bersih diperlukan (hapus build/web lalu flutter build web --release)."
+    }
+    Write-Host "    Build lengkap: $buildFileCount file, semua aset boot kritis hadir." -ForegroundColor Green
+
     if (-not $SkipDeploy) {
         Write-Host "[3/4] Deploying to Firebase Hosting..." -ForegroundColor Cyan
         firebase deploy --only hosting

@@ -49,6 +49,27 @@ void main() {
       expect(PreviewFailureKind.unsupportedPlatform.isRetryable, isFalse);
     });
 
+    test('Stacki named states: outOfStep needs restart, unmarked retries', () {
+      // out-of-step: counters desynced — a plain retry cannot fix it,
+      // the recovery is a preview restart (named on the kind).
+      expect(PreviewFailureKind.outOfStep.isRetryable, isFalse);
+      expect(PreviewFailureKind.outOfStep.requiresRestart, isTrue);
+      // unmarked: re-acquiring through the marked path can succeed.
+      expect(PreviewFailureKind.unmarked.isRetryable, isTrue);
+      expect(PreviewFailureKind.unmarked.requiresRestart, isFalse);
+      // No other kind requires a restart.
+      for (final kind in PreviewFailureKind.values) {
+        if (kind != PreviewFailureKind.outOfStep) {
+          expect(kind.requiresRestart, isFalse, reason: kind.name);
+        }
+      }
+      const failure = PreviewFailure(
+        kind: PreviewFailureKind.outOfStep,
+        message: 'Preview is out of step (build 7, expected 9).',
+      );
+      expect(failure.toString(), contains('outOfStep'));
+    });
+
     test(
       'toString redacts credential/query/fragment parts of the URL (item 1)',
       () {

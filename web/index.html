@@ -89,6 +89,12 @@
       font-size: 15px;
       margin: 0;
     }
+    #varian-boot-snapshot .boot-rows {
+      color: var(--text-muted);
+      font-size: 13px;
+      margin: 12px 0 0;
+      white-space: pre-line;
+    }
     #varian-boot-snapshot .boot-bar {
       width: 160px;
       height: 4px;
@@ -122,8 +128,50 @@
       <p class="boot-title">Varian</p>
       <p class="boot-subtitle">Memuat kanvas…</p>
       <div class="boot-bar"><div class="boot-bar-fill"></div></div>
+      <p class="boot-rows"></p>
     </div>
   </div>
+  <!-- The hydrator script below is OUTSIDE the snapshot subtree (the
+       allowlist contract covers only the snapshot element itself);
+       it reads the bounded persisted copy written by the Dart
+       BootSnapshotWriter and assigns text via textContent only. -->
+  <script>
+    // Stacki Jalur C persisted snapshot: hydrate the generic snapshot
+    // from the bounded, last-validated persisted copy (written by the
+    // Dart boot-snapshot writer after the first real frame, read back
+    // here BEFORE app_shell.js boots Flutter). The persisted copy is
+    // plain text only — it can never inject markup — and any malformed
+    // or oversized payload falls back to the static copy above.
+    (function () {
+      try {
+        var raw = window.localStorage && window.localStorage.getItem('varian-boot-snapshot-v1');
+        if (!raw) return;
+        var data = JSON.parse(raw);
+        if (!data || typeof data.title !== 'string' || typeof data.subtitle !== 'string') return;
+        if (data.title.length > 120 || data.subtitle.length > 200) return;
+        if (!Array.isArray(data.rows) || data.rows.length > 8) return;
+        var root = document.getElementById('varian-boot-snapshot');
+        if (!root) return;
+        var title = root.querySelector('.boot-title');
+        var subtitle = root.querySelector('.boot-subtitle');
+        var rows = root.querySelector('.boot-rows');
+        if (title) title.textContent = data.title;
+        if (subtitle) subtitle.textContent = data.subtitle;
+        if (rows) {
+          var lines = [];
+          for (var i = 0; i < data.rows.length; i++) {
+            if (typeof data.rows[i] !== 'string' || data.rows[i].length > 200) return;
+            lines.push(data.rows[i]);
+          }
+          if (lines.length > 0) {
+            rows.textContent = lines.join('\n');
+          }
+        }
+      } catch (_) {
+        // Malformed/private-mode storage: keep the static snapshot.
+      }
+    })();
+  </script>
   <script src="app_shell.js"></script>
 </body>
 </html>

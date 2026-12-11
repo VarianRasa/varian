@@ -39,21 +39,41 @@ enum PreviewFailureKind {
 
   /// The current platform does not support filesystem/process-backed
   /// features (used by the web stubs for scanning/scaffolding).
-  unsupportedPlatform;
+  unsupportedPlatform,
+
+  /// Stacki "out-of-step": the preview process reports itself alive but
+  /// its build/step counter no longer matches the expected one (e.g.
+  /// the preview server was restarted under a stale client). The
+  /// recovery is a restart of the preview, not a plain retry.
+  outOfStep,
+
+  /// Stacki "unmarked": content loaded but carries no origin marker,
+  /// so the preview layer cannot attribute it to a known source.
+  /// Recovery is to re-acquire through the marked path (or open the
+  /// source directly), never to silently trust the unmarked copy.
+  unmarked;
 
   /// Whether retrying the same load can plausibly succeed. Permanent
   /// policy rejections (`invalidUrl`, `blockedRedirect`,
   /// `blockedContent`) and `unsupportedPlatform` are not retryable.
+  /// `outOfStep` is not a plain retry either: it needs the preview
+  /// restarted so the counters re-sync (see [requiresRestart]).
   bool get isRetryable => switch (this) {
     PreviewFailureKind.httpStatus ||
     PreviewFailureKind.tooLarge ||
     PreviewFailureKind.fetchFailed ||
-    PreviewFailureKind.webViewUnavailable => true,
+    PreviewFailureKind.webViewUnavailable ||
+    PreviewFailureKind.unmarked => true,
     PreviewFailureKind.invalidUrl ||
     PreviewFailureKind.blockedRedirect ||
     PreviewFailureKind.blockedContent ||
-    PreviewFailureKind.unsupportedPlatform => false,
+    PreviewFailureKind.unsupportedPlatform ||
+    PreviewFailureKind.outOfStep => false,
   };
+
+  /// Whether recovery means restarting the preview process rather than
+  /// retrying the load (only `outOfStep`).
+  bool get requiresRestart => this == PreviewFailureKind.outOfStep;
 }
 
 /// A single named preview failure. Failures are data, never thrown across

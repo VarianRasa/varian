@@ -8,6 +8,7 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/data/canvas_style_mutation_adapter.dart';
+import 'package:varian/features/canvas/domain/stacki_effect_editors.dart';
 import 'package:varian/features/canvas/state/design_token_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/mutation_review/domain/mutation_plan.dart';
@@ -1826,14 +1827,12 @@ class _TypographySection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(textStrokeColor: v))
               : null,
         ),
-        StackiCssTextRow(
+        _ShadowEditor(
           label: 'Text shadow',
-          value: style.textShadowCss,
-          hint: '0px 1px 1px rgba(0, 0, 0, 0.2)',
-          fieldKey: 'stacki-text-shadow',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(textShadowCss: v))
-              : null,
+          css: style.textShadowCss,
+          isText: true,
+          editable: editable,
+          onChanged: (v) => upd((s) => s.copyWith(textShadowCss: v)),
         ),
       ],
     );
@@ -2177,27 +2176,20 @@ class _EffectsSection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(outlineColor: v))
               : null,
         ),
-        _EffectTextRow(
+        _ShadowEditor(
           label: 'Box shadow',
-          value: style.boxShadowCss,
-          hint: '0px 2px 5px 0px rgba(0, 0, 0, 0.2)',
-          addLabel: 'Add a box shadow',
+          css: style.boxShadowCss,
+          isText: false,
           editable: editable,
           onChanged: (v) => upd((s) => s.copyWith(boxShadowCss: v)),
         ),
-        _EffectTextRow(
-          label: 'Transform',
-          value: style.transformCss,
-          hint: 'translate3d(0rem, 0rem, 0rem)',
-          addLabel: 'Add a transform',
+        _TransformEditor(
+          css: style.transformCss,
           editable: editable,
           onChanged: (v) => upd((s) => s.copyWith(transformCss: v)),
         ),
-        _EffectTextRow(
-          label: 'Transition',
-          value: style.transitionCss,
-          hint: 'opacity 200ms ease',
-          addLabel: 'Add transition',
+        _TransitionEditor(
+          css: style.transitionCss,
           editable: editable,
           onChanged: (v) => upd((s) => s.copyWith(transitionCss: v)),
         ),
@@ -2244,54 +2236,424 @@ class _EffectsSection extends StatelessWidget {
   }
 }
 
-/// Effect add-row: `+` button writes the Stacki default declaration
-/// (study §5.13 incident defaults), then the CSS text is editable.
-class _EffectTextRow extends StatelessWidget {
+/// Structured shadow editor (box/text). Parses the stored CSS with
+/// [parseShadowCss], exposes per-layer offset/blur/spread/color
+/// fields, and rebuilds via [buildShadowCss]. Stacki's live inline
+/// shadow editor was never entered (§5.13/§5.15); fields follow CSS.
+class _ShadowEditor extends StatelessWidget {
   final String label;
-  final String? value;
-  final String hint;
-  final String addLabel;
+  final String? css;
+  final bool isText;
   final bool editable;
   final ValueChanged<String?> onChanged;
 
-  const _EffectTextRow({
+  const _ShadowEditor({
     required this.label,
-    required this.value,
-    required this.hint,
-    required this.addLabel,
+    required this.css,
+    required this.isText,
+    required this.editable,
+    required this.onChanged,
+  });
+
+  void _emit(List<StackiShadowLayer> layers) {
+    if (layers.isEmpty) {
+      onChanged(null);
+    } else {
+      onChanged(buildShadowCss(layers, isText: isText));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final layers = parseShadowCss(css, isText: isText);
+    final keyBase = isText ? 'text-shadow' : 'box-shadow';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: context.appTokens.textMuted,
+                  fontSize: AppTypography.labelSize,
+                ),
+              ),
+            ),
+            if (editable)
+              UiButton(
+                key: ValueKey('stacki-add-$keyBase'),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                prefix: const Icon(LucideIcons.plus, size: 14),
+                onPressed: () => _emit([
+                  ...layers,
+                  const StackiShadowLayer(
+                    offsetX: 0,
+                    offsetY: 2,
+                    blur: 5,
+                    spread: 0,
+                  ),
+                ]),
+                child: Text(isText ? 'Add text shadow' : 'Add a box shadow'),
+              ),
+          ],
+        ),
+        for (var i = 0; i < layers.length; i++) ...[
+          const SizedBox(height: AppSpacing.xxs),
+          Row(
+            key: ValueKey('stacki-$keyBase-layer-$i'),
+            children: [
+              Expanded(
+                child: StackiNumberRow(
+                  label: 'Offset X',
+                  value: layers[i].offsetX,
+                  fieldKey: 'stacki-$keyBase-x-$i',
+                  onChanged: editable
+                      ? (v) => _emit([
+                          for (var j = 0; j < layers.length; j++)
+                            j == i ? layers[j].copyWith(offsetX: v) : layers[j],
+                        ])
+                      : null,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+              Expanded(
+                child: StackiNumberRow(
+                  label: 'Offset Y',
+                  value: layers[i].offsetY,
+                  fieldKey: 'stacki-$keyBase-y-$i',
+                  onChanged: editable
+                      ? (v) => _emit([
+                          for (var j = 0; j < layers.length; j++)
+                            j == i ? layers[j].copyWith(offsetY: v) : layers[j],
+                        ])
+                      : null,
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: StackiNumberRow(
+                  label: 'Blur',
+                  value: layers[i].blur,
+                  fieldKey: 'stacki-$keyBase-blur-$i',
+                  onChanged: editable
+                      ? (v) => _emit([
+                          for (var j = 0; j < layers.length; j++)
+                            j == i
+                                ? layers[j].copyWith(blur: v < 0 ? 0 : v)
+                                : layers[j],
+                        ])
+                      : null,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+              if (!isText)
+                Expanded(
+                  child: StackiNumberRow(
+                    label: 'Spread',
+                    value: layers[i].spread,
+                    fieldKey: 'stacki-$keyBase-spread-$i',
+                    onChanged: editable
+                        ? (v) => _emit([
+                            for (var j = 0; j < layers.length; j++)
+                              j == i
+                                  ? layers[j].copyWith(spread: v)
+                                  : layers[j],
+                          ])
+                        : null,
+                  ),
+                )
+              else
+                const Spacer(),
+              const SizedBox(width: AppSpacing.xxs),
+              if (editable)
+                UiIconButton(
+                  key: ValueKey('stacki-$keyBase-remove-$i'),
+                  tooltip: 'Remove layer',
+                  icon: LucideIcons.trash2,
+                  onPressed: () => _emit([
+                    for (var j = 0; j < layers.length; j++)
+                      if (j != i) layers[j],
+                  ]),
+                ),
+            ],
+          ),
+          if (!isText)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Inset',
+                    style: TextStyle(
+                      color: context.appTokens.textMuted,
+                      fontSize: AppTypography.labelSize,
+                    ),
+                  ),
+                ),
+                Switch(
+                  key: ValueKey('stacki-$keyBase-inset-$i'),
+                  value: layers[i].inset,
+                  onChanged: editable
+                      ? (v) => _emit([
+                          for (var j = 0; j < layers.length; j++)
+                            j == i ? layers[j].copyWith(inset: v) : layers[j],
+                        ])
+                      : null,
+                ),
+              ],
+            ),
+          StackiCssTextRow(
+            label: 'Color',
+            value: layers[i].colorCss,
+            hint: 'rgba(0, 0, 0, 0.2)',
+            fieldKey: 'stacki-$keyBase-color-$i',
+            onChanged: editable
+                ? (v) => _emit([
+                    for (var j = 0; j < layers.length; j++)
+                      j == i
+                          ? layers[j].copyWith(colorCss: v ?? '')
+                          : layers[j],
+                  ])
+                : null,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Structured transform editor. Parses the stored CSS with
+/// [parseTransformCss]; functions outside the field grammar stay in
+/// the preserved extra text field. Stacki's live transform editor
+/// was never entered (§5.13/§5.15); fields follow CSS.
+class _TransformEditor extends StatelessWidget {
+  final String? css;
+  final bool editable;
+  final ValueChanged<String?> onChanged;
+
+  const _TransformEditor({
+    required this.css,
     required this.editable,
     required this.onChanged,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (value != null) {
-      return StackiCssTextRow(
-        label: label,
-        value: value,
-        hint: hint,
-        onChanged: editable ? onChanged : null,
-      );
+    final value = parseTransformCss(css);
+    void emit(StackiTransformValue next) {
+      final built = next.toCss();
+      onChanged(built.isEmpty ? null : built);
     }
-    return Row(
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          child: Text(
-            label,
-            style: TextStyle(
-              color: context.appTokens.textMuted,
-              fontSize: AppTypography.labelSize,
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Transform',
+                style: TextStyle(fontSize: AppTypography.labelSize),
+              ),
+            ),
+            if (editable && css == null)
+              UiButton(
+                key: const ValueKey('stacki-add-transform'),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                prefix: const Icon(LucideIcons.plus, size: 14),
+                onPressed: () => onChanged('translate3d(0rem, 0rem, 0rem)'),
+                child: const Text('Add a transform'),
+              ),
+          ],
+        ),
+        if (css != null) ...[
+          StackiCssTextRow(
+            label: 'Translate X',
+            value: value.translateXCss,
+            hint: '0px',
+            fieldKey: 'stacki-transform-tx',
+            onChanged: editable
+                ? (v) => emit(value.copyWith(translateXCss: v ?? '0px'))
+                : null,
+          ),
+          StackiCssTextRow(
+            label: 'Translate Y',
+            value: value.translateYCss,
+            hint: '0px',
+            fieldKey: 'stacki-transform-ty',
+            onChanged: editable
+                ? (v) => emit(value.copyWith(translateYCss: v ?? '0px'))
+                : null,
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: StackiNumberRow(
+                  label: 'Scale X',
+                  value: value.scaleX,
+                  fieldKey: 'stacki-transform-sx',
+                  onChanged: editable
+                      ? (v) => emit(value.copyWith(scaleX: v))
+                      : null,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+              Expanded(
+                child: StackiNumberRow(
+                  label: 'Scale Y',
+                  value: value.scaleY,
+                  fieldKey: 'stacki-transform-sy',
+                  onChanged: editable
+                      ? (v) => emit(value.copyWith(scaleY: v))
+                      : null,
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: StackiNumberRow(
+                  label: 'Rotate °',
+                  value: value.rotateDeg,
+                  fieldKey: 'stacki-transform-rotate',
+                  onChanged: editable
+                      ? (v) => emit(value.copyWith(rotateDeg: v))
+                      : null,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+              Expanded(
+                child: StackiNumberRow(
+                  label: 'Skew X °',
+                  value: value.skewXDeg,
+                  fieldKey: 'stacki-transform-skewx',
+                  onChanged: editable
+                      ? (v) => emit(value.copyWith(skewXDeg: v))
+                      : null,
+                ),
+              ),
+            ],
+          ),
+          StackiNumberRow(
+            label: 'Skew Y °',
+            value: value.skewYDeg,
+            fieldKey: 'stacki-transform-skewy',
+            onChanged: editable
+                ? (v) => emit(value.copyWith(skewYDeg: v))
+                : null,
+          ),
+          if (value.extraCss.isNotEmpty)
+            StackiCssTextRow(
+              label: 'Extra',
+              value: value.extraCss,
+              hint: '',
+              fieldKey: 'stacki-transform-extra',
+              onChanged: editable
+                  ? (v) => emit(value.copyWith(extraCss: v ?? ''))
+                  : null,
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Structured transition editor (property/duration/timing/delay).
+/// Stacki's live transition editor was never entered (§5.13/§5.15).
+class _TransitionEditor extends StatelessWidget {
+  final String? css;
+  final bool editable;
+  final ValueChanged<String?> onChanged;
+
+  const _TransitionEditor({
+    required this.css,
+    required this.editable,
+    required this.onChanged,
+  });
+
+  static const _timings = <String, String>{
+    'ease': 'ease',
+    'linear': 'linear',
+    'ease-in': 'ease-in',
+    'ease-out': 'ease-out',
+    'ease-in-out': 'ease-in-out',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final value = parseTransitionCss(css);
+    void emit(StackiTransitionValue next) => onChanged(next.toCss());
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Transition',
+                style: TextStyle(fontSize: AppTypography.labelSize),
+              ),
+            ),
+            if (editable && css == null)
+              UiButton(
+                key: const ValueKey('stacki-add-transition'),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                prefix: const Icon(LucideIcons.plus, size: 14),
+                onPressed: () => onChanged('opacity 200ms ease'),
+                child: const Text('Add transition'),
+              ),
+          ],
+        ),
+        if (css != null) ...[
+          StackiCssTextRow(
+            label: 'Property',
+            value: value.property,
+            hint: 'opacity',
+            fieldKey: 'stacki-transition-property',
+            onChanged: editable
+                ? (v) => emit(value.copyWith(property: v ?? 'opacity'))
+                : null,
+          ),
+          StackiNumberRow(
+            label: 'Duration ms',
+            value: value.durationMs,
+            fieldKey: 'stacki-transition-duration',
+            onChanged: editable
+                ? (v) => emit(value.copyWith(durationMs: v < 0 ? 0 : v))
+                : null,
+          ),
+          StackiFieldRow(
+            label: 'Timing',
+            child: UiSelect<String>(
+              key: const ValueKey('stacki-transition-timing'),
+              label: null,
+              value: _timings.containsKey(value.timingCss)
+                  ? value.timingCss
+                  : 'ease',
+              items: _timings,
+              enabled: editable,
+              onChanged: (next) {
+                if (next != null) emit(value.copyWith(timingCss: next));
+              },
             ),
           ),
-        ),
-        if (editable)
-          UiButton(
-            variant: UiButtonVariant.ghost,
-            size: UiButtonSize.sm,
-            prefix: const Icon(LucideIcons.plus, size: 14),
-            onPressed: () => onChanged(hint),
-            child: Text(addLabel),
+          StackiNumberRow(
+            label: 'Delay ms',
+            value: value.delayMs,
+            fieldKey: 'stacki-transition-delay',
+            onChanged: editable
+                ? (v) => emit(value.copyWith(delayMs: v))
+                : null,
           ),
+        ],
       ],
     );
   }

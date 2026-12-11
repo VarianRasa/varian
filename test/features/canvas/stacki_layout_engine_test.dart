@@ -557,5 +557,61 @@ void main() {
         isFalse,
       );
     });
+
+    test('matrix3d perspective inverts fully (not 2D part only)', () {
+      // 200x100 box at origin, center (100, 50). matrix3d with a
+      // y-perspective term m[11] = 0.01 (column-major): w = 1 + 0.01*y
+      // in matrix-local coords. Paint composition is
+      // T(center) · M · T(-center). Local point (150, 100):
+      //   q = p - center = (50, 50); M·(q,1): x=50, y=50, w=1+0.5=1.5
+      //   world = center + (50/1.5, 50/1.5) ≈ (133.3, 83.3) — inside.
+      // The old 2D-only inverse would test (133.3, 83.3) as local and
+      // still hit, so also assert the outside corner: local (10, 90)
+      // paints to q=(-90, 40), w=1.4, world=(100-64.3, 50+28.6)=
+      // (35.7, 78.6). World (10, 90) must NOT hit under the full
+      // inverse (it maps back outside y>100), while a 2D-only inverse
+      // would wrongly report exactly that point as inside.
+      final node = _text(
+        'a',
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 100,
+        style: const StackiStyle(
+          transformCss:
+              'matrix3d(1, 0, 0, 0, 0, 1, 0, 0.01, 0, 0, 1, 0, 0, 0, 0, 1)',
+        ),
+      );
+      expect(
+        CanvasNodeHitGeometry.contains(node, const Offset(133.3, 83.3)),
+        isTrue,
+      );
+      expect(
+        CanvasNodeHitGeometry.contains(node, const Offset(10, 90)),
+        isFalse,
+      );
+    });
+
+    test('matrix3d 2D translate behaves like matrix (regression)', () {
+      final node = _text(
+        'a',
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+        style: const StackiStyle(
+          transformCss:
+              'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 50, 0, 0, 1)',
+        ),
+      );
+      expect(
+        CanvasNodeHitGeometry.contains(node, const Offset(120, 20)),
+        isTrue,
+      );
+      expect(
+        CanvasNodeHitGeometry.contains(node, const Offset(10, 20)),
+        isFalse,
+      );
+    });
   });
 }

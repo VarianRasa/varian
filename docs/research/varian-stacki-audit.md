@@ -242,11 +242,86 @@ same raw `x`/`y`.
   Clip per-mode handles, and the filter function editor UI were not
   entered live in Stacki (§5.13/§5.15). Varian's editors (§2.4) follow
   CSS semantics; they are not claimed pixel-faithful to Stacki.
-  Transform/transition/shadow inline editors and Settings-tab
-  fx/data binding semantics are still stored-text only.
-- **Old panel**: `stacki_style_panel.dart` is unmounted but kept; its
-  tests still pass against it. Removal is a cleanup decision, not part
-  of this fix.
+  Transform/transition/shadow are now structured editors
+  (`stacki_effect_editors.dart` + panel widget tests); Settings-tab
+  fx/data binding semantics stay Varian-inferred (expression toggles
+  stored; Insert-data appends `${token}` from design tokens).
+- **Old panel — removed** (final phase): `stacki_style_panel.dart`
+  deleted together with its two test files. The mounted
+  `stacki_style_panel2.dart` is the only style panel; nothing in
+  `lib/` referenced the old widget.
+
+## 2.7 Final phase: complete the remaining features (2026-12-11)
+
+Scope: study §7 backlog items verified-or-implemented end to end.
+Existing infra was verified by running its suites (deep link parser,
+`.varian/*.json` strict files + service, i18n en/id, publishing
+destinations ≤10 invariant, roles `can(feature)` + `roles.json`
+mirror, CLI/MCP parity with frozen exit codes, settings
+plan→diff→Apply+undo, yielding project scan, templates). New this
+phase:
+
+- **Paired agent definitions** (`lib/features/ai/domain/agent_definitions.dart`):
+  one source definition renders `.claude/agents/<slug>.md` AND
+  `.codex/agents/<slug>.toml`; trust-before-run by canonical
+  fingerprint (an edit after trust refuses as `changedSinceTrust`),
+  blocklist, ask-mode default, and a decision ledger. Secrets are
+  refused by name via the shared project-file motif scan.
+- **Collections + media connections** (`lib/features/media/domain/content_collections.dart`):
+  one collection/entry contract for local/REST/feed/hosted sources,
+  draft-only writes, bounded reads; media connections (R2/Bunny/S3/
+  Supabase) with `VarianSecretRef` credentials — references only,
+  never values (value-shaped ref names refused; credential values in
+  metadata refused by the motif scan).
+- **Boot snapshot persisted** (`lib/app/boot_snapshot_writer.dart` +
+  web hydrator in `web/index.html`): after the first real frame the
+  Dart writer stores a bounded, secret-scanned payload in
+  `localStorage['varian-boot-snapshot-v1']`; the static snapshot
+  hydrates from it before `app_shell.js` boots Flutter, assigning via
+  `textContent` only. Bounds are pinned identical on both sides by
+  test.
+- **Preview failures**: `outOfStep` and `unmarked` kinds added next to
+  the existing named states (`tooLarge` etc.); `outOfStep` requires a
+  preview restart (Retry hidden in the widget), never a silent retry.
+- **Onboarding scaffolder** (`lib/features/templates/domain/onboarding_scaffold.dart`):
+  "start from template" materializes the real template generator
+  into a fresh-id project plan; empty/unknown templates refuse by
+  name.
+- **Plugin lockfile** (`lib/features/governance/domain/plugin_lockfile.dart`):
+  pinned id+version+digest+approved-permissions per plugin; `verify`
+  reports drift by name (missing/versionChanged/digestChanged/
+  permissionChanged/unexpected) against the live registry.
+- **Design-mode sandbox** (`lib/features/canvas/domain/design_mode_sandbox.dart`):
+  draft writes fenced into a `<sandboxId>:<surfaceId>` namespace,
+  publish maps back deterministically, discard drops the draft;
+  `sweepLeftovers` clears crashed-session artifacts and any
+  secret-shaped values at startup without touching active drafts.
+- **`matrix3d` hit inversion completed**: 4×4 Gauss–Jordan inverse
+  with perspective divide (was 2D affine only); singular fallback
+  stays 2D.
+- **Deploy guard** (`tool/deploy_firebase_hosting.ps1`): refuses to
+  deploy unless every boot-critical file exists non-empty and the
+  build has ≥100 files — the exact regression that caused the
+  build-3 permanent splash.
+
+### Verification (final phase)
+
+- `dart analyze lib` + all new/changed tests — no issues.
+- Targeted suites this phase: new files 127 passed (agent definitions,
+  content collections, plugin lockfile, onboarding scaffold, design
+  sandbox, effect editors, boot snapshot writer, layout engine incl.
+  matrix3d hit cases, panel2 incl. structured effect editors,
+  preview failure, boot snapshot contract+security).
+- Regression suites: 191 passed (style wiring 40-type sweep, CLI +
+  CLI security + MCP parity, settings mutation adapter (91),
+  repository + screen, project scan domain+IO, plugin
+  registry/runtime/compatibility, preview failure widget).
+- Honest residuals unchanged: roles server apply still routes
+  through the stub `ProjectPolicyClient` (refuses by name until the
+  server RPC lands — mirrored, never faked); Stacki Custom-position/
+  weight/grid-area/clip/filter internals remain unknown in the study
+  (Varian follows CSS semantics); subgrid without a laid-out parent
+  still falls back to equal tracks.
 
 ## 4. Verification
 

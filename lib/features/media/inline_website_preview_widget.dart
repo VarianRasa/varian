@@ -340,7 +340,12 @@ class _InlineWebsitePreviewWidgetState
                   // button was always present). A plain invalid URL has
                   // no meaningful retry — the same input fails again —
                   // so it is hidden there; Open External stays.
-                  if (failure.kind != PreviewFailureKind.invalidUrl) ...[
+                  // outOfStep is also hidden here: re-navigating cannot
+                  // re-sync the preview counters — recovery is a
+                  // preview restart (named on the failure), and the
+                  // honest action left is Open External.
+                  if (failure.kind != PreviewFailureKind.invalidUrl &&
+                      !failure.kind.requiresRestart) ...[
                     UiButton(
                       size: UiButtonSize.sm,
                       variant: UiButtonVariant.outline,
