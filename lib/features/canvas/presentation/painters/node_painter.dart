@@ -109,25 +109,40 @@ class NodePainter {
       canvas.restore();
       return;
     }
+    // display:contents generates no own box: skip transform/underlay/
+    // clip/blend/filter/opacity-on-this-node below (children paint
+    // through their own paint() calls). Falls through to the bare
+    // body switch with box effects disabled.
+    final isContents = StackiStylePainter.isContents(stackiStyle);
     final nodeBox = Size(node.width, node.height);
-    StackiStylePainter.applyTransform(
-      canvas,
-      stackiStyle.transformCss,
-      nodeBox,
-    );
-    final stackiClip = StackiStylePainter.clipPathFor(stackiStyle, nodeBox);
+    if (!isContents) {
+      StackiStylePainter.applyTransform(
+        canvas,
+        stackiStyle.transformCss,
+        nodeBox,
+      );
+    }
+    final stackiClip = isContents
+        ? null
+        : StackiStylePainter.clipPathFor(stackiStyle, nodeBox);
     if (stackiClip != null) {
       canvas.save();
       canvas.clipPath(stackiClip);
     }
-    StackiStylePainter.paintUnderlay(
-      canvas,
-      stackiStyle,
-      nodeBox,
-      imageCache: cache,
-    );
-    final stackiFilter = StackiStylePainter.filterFor(stackiStyle);
-    final stackiBlend = StackiStylePainter.blendModeFor(stackiStyle);
+    if (!isContents) {
+      StackiStylePainter.paintUnderlay(
+        canvas,
+        stackiStyle,
+        nodeBox,
+        imageCache: cache,
+      );
+    }
+    final stackiFilter = isContents
+        ? null
+        : StackiStylePainter.filterFor(stackiStyle);
+    final stackiBlend = isContents
+        ? null
+        : StackiStylePainter.blendModeFor(stackiStyle);
     var stackiFilterLayer = false;
     if (stackiFilter != null || stackiBlend != null) {
       canvas.saveLayer(
@@ -139,11 +154,12 @@ class NodePainter {
       stackiFilterLayer = true;
     }
 
-    final double effectiveOpacity =
-        (node.opacity * StackiStylePainter.opacityOf(stackiStyle)).clamp(
-          0.0,
-          1.0,
-        );
+    final double effectiveOpacity = isContents
+        ? 1.0
+        : (node.opacity * StackiStylePainter.opacityOf(stackiStyle)).clamp(
+            0.0,
+            1.0,
+          );
     if (effectiveOpacity < 1.0) {
       var layerRect = Rect.fromLTWH(0, 0, node.width, node.height);
       if (node.type == NodeType.drawing && node.payload is DrawingPayload) {

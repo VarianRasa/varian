@@ -51,6 +51,7 @@ final class StackiLayoutEngine {
   static List<CanvasNode> layoutFrame({
     required CanvasNode frame,
     required List<CanvasNode> children,
+    ({List<double> x, List<double> y})? parentTracks,
   }) {
     if (frame.type != NodeType.frame || children.isEmpty) return children;
     final style = frame.payload.effectiveStackiStyle;
@@ -68,7 +69,132 @@ final class StackiLayoutEngine {
     }
     return isFlex
         ? _layoutFlex(frame, children, style)
-        : _layoutGrid(frame, children, style);
+        : _layoutGrid(frame, children, style, parentTracks: parentTracks);
+  }
+
+  /// Lays out every frame in [nodes] top-down (parents before
+  /// children), so a subgrid frame inherits its parent grid's resolved
+  /// tracks instead of the equal-track fallback. Returns nodes with
+  /// flow positions written in; non-frame nodes pass through. Total.
+  static List<CanvasNode> layoutAll(List<CanvasNode> nodes) {
+    final working = {for (final n in nodes) n.id: n};
+    final order = <CanvasNode>[];
+    final seen = <String>{};
+    void visit(CanvasNode node) {
+      if (!seen.add(node.id)) return;
+      order.add(node);
+      for (final c in nodes) {
+        if (c.parentId == node.id) visit(c);
+      }
+    }
+
+    for (final n in nodes) {
+      if (n.parentId == null) visit(n);
+    }
+    for (final n in nodes) {
+      visit(n);
+    }
+
+    final tracksByFrameId = <String, ({List<double> x, List<double> y})>{};
+    for (final frame in order) {
+      if (frame.type != NodeType.frame) continue;
+      final current = working[frame.id] ?? frame;
+      final children = [
+        for (final n in nodes)
+          if (n.parentId == frame.id) working[n.id] ?? n,
+      ];
+      final parentTracks = frame.parentId == null
+          ? null
+          : tracksByFrameId[frame.parentId];
+      final laidOut = layoutFrame(
+        frame: current,
+        children: children,
+        parentTracks: parentTracks,
+      );
+      final style = current.payload.effectiveStackiStyle;
+      if (laidOut.isNotEmpty) {
+        tracksByFrameId[frame.id] = resolveFrameTracks(
+          frame: current,
+          style: style,
+          gap: _frameGap(current, style),
+          parentTracks: parentTracks,
+        );
+      }
+      for (final child in laidOut) {
+        working[child.id] = child;
+      }
+    }
+    return [for (final n in nodes) working[n.id] ?? n];
+  }
+
+  /// Resolved track sizes for [frame] under [style], exposed for
+  /// subgrid inheritance and tests. Subgrid inherits [parentTracks]
+  /// when given; without a parent it falls back to equal tracks.
+  static ({List<double> x, List<double> y}) resolveFrameTracks({
+    required CanvasNode frame,
+    required StackiStyle style,
+    required double gap,
+    ({List<double> x, List<double> y})? parentTracks,
+  }) {
+    final payload = frame.payload is FramePayload
+        ? frame.payload as FramePayload
+        : null;
+    final contentW =
+        frame.width -
+        (payload?.paddingLeft ?? 0) -
+        (payload?.paddingRight ?? 0);
+    final contentH =
+        frame.height -
+        (payload?.paddingTop ?? 0) -
+        (payload?.paddingBottom ?? 0);
+    return (
+      x: _resolveTracks(
+        mode: style.gridColumnsMode,
+        count: style.gridColumns ?? payload?.gridColumnCount ?? 1,
+        custom: style.gridColumnTracks,
+        contentSize: contentW,
+        gap: gap,
+        childSizes: const [],
+        parentSizes: parentTracks?.x,
+      ).sizes,
+      y: _resolveTracks(
+        mode: style.gridRowsMode,
+        count: style.gridRows ?? 1,
+        custom: style.gridRowTracks,
+        contentSize: contentH,
+        gap: gap,
+        childSizes: const [],
+        parentSizes: parentTracks?.y,
+      ).sizes,
+    );
+  }
+
+  static double _frameGap(CanvasNode frame, StackiStyle style) {
+    final payload = frame.payload is FramePayload
+        ? frame.payload as FramePayload
+        : null;
+    return style.gridGap ?? payload?.itemSpacing ?? 16.0;
+  }
+
+  /// Promoted children of a `display: contents` container: its
+  /// in-flow children that also participate in the outer frame's
+  /// flow. Used by [layoutAll] callers/tests; the paint/hit paths
+  /// keep the container box transparent (no own box at all).
+  static List<CanvasNode> contentsChildren(List<CanvasNode> siblings) {
+    final contentsIds = {
+      for (final n in siblings)
+        if (n.payload.effectiveStackiStyle.display == StackiDisplay.contents)
+          n.id,
+    };
+    return [
+      for (final n in siblings)
+        if (!contentsIds.contains(n.id) &&
+            (n.parentId == null ||
+                siblings.any(
+                  (p) => p.id == n.parentId && contentsIds.contains(p.id),
+                )))
+          n,
+    ];
   }
 
   /// Margin box of a child: border box plus CSS margins.
@@ -293,8 +419,9 @@ final class StackiLayoutEngine {
   static List<CanvasNode> _layoutGrid(
     CanvasNode frame,
     List<CanvasNode> children,
-    StackiStyle frameStyle,
-  ) {
+    StackiStyle frameStyle, {
+    ({List<double> x, List<double> y})? parentTracks,
+  }) {
     final payload = frame.payload is FramePayload
         ? frame.payload as FramePayload
         : null;
@@ -324,6 +451,7 @@ final class StackiLayoutEngine {
       contentSize: contentW,
       gap: gap,
       childSizes: [for (final c in inFlow) c.width],
+      parentSizes: parentTracks?.x,
     );
     final tracksY = _resolveTracks(
       mode: frameStyle.gridRowsMode,
@@ -332,6 +460,7 @@ final class StackiLayoutEngine {
       contentSize: contentH,
       gap: gap,
       childSizes: [for (final c in inFlow) c.height],
+      parentSizes: parentTracks?.y,
     );
     final areaRects = _areaRects(frameStyle, tracksX.sizes, tracksY.sizes, gap);
     final dense = frameStyle.gridDense;
@@ -356,16 +485,28 @@ final class StackiLayoutEngine {
       return pos;
     }
 
-    CanvasNode placeInCell(CanvasNode child, int row, int col) {
+    CanvasNode placeInCell(
+      CanvasNode child,
+      int row,
+      int col, {
+      int rowSpan = 1,
+      int colSpan = 1,
+    }) {
       final s = child.payload.effectiveStackiStyle;
       final cellX = frame.x + padL + trackStart(tracksX.sizes, col);
       final cellY = frame.y + padT + trackStart(tracksY.sizes, row);
-      final cellW = col < tracksX.sizes.length
-          ? tracksX.sizes[col]
-          : child.width;
-      final cellH = row < tracksY.sizes.length
-          ? tracksY.sizes[row]
-          : child.height;
+      double spanSize(List<double> sizes, int from, int span, double fallback) {
+        var total = 0.0;
+        var any = false;
+        for (var i = from; i < from + span && i < sizes.length; i++) {
+          total += sizes[i] + gap;
+          any = true;
+        }
+        return any ? total - gap : fallback;
+      }
+
+      final cellW = spanSize(tracksX.sizes, col, colSpan, child.width);
+      final cellH = spanSize(tracksY.sizes, row, rowSpan, child.height);
       final alignX = _alignInCell(
         content: _justifyToAlignContent(frameStyle.gridJustifyContent),
         alignSelf: null,
@@ -409,19 +550,44 @@ final class StackiLayoutEngine {
         continue;
       }
       if (startCol != null || startRow != null) {
+        final colSpan = _gridSpan(
+          s.columnStart,
+          s.columnEnd,
+          tracksX.sizes.length,
+        );
+        final rowSpan = _gridSpan(s.rowStart, s.rowEnd, tracksY.sizes.length);
         final col = startCol ?? firstFreeCell()?.$2 ?? 0;
         final row = startRow ?? firstFreeCell()?.$1 ?? 0;
         var r = row;
         var c = col;
-        if (occupied.contains((r, c))) {
+        bool spanFree(int rr, int cc) {
+          for (var dr = 0; dr < rowSpan; dr++) {
+            for (var dc = 0; dc < colSpan; dc++) {
+              if (occupied.contains((rr + dr, cc + dc))) return false;
+            }
+          }
+          return true;
+        }
+
+        if (!spanFree(r, c)) {
           final free = firstFreeCell();
           if (free != null) {
             r = free.$1;
             c = free.$2;
           }
         }
-        occupied.add((r, c));
-        resultById[child.id] = placeInCell(child, r, c);
+        for (var dr = 0; dr < rowSpan; dr++) {
+          for (var dc = 0; dc < colSpan; dc++) {
+            occupied.add((r + dr, c + dc));
+          }
+        }
+        resultById[child.id] = placeInCell(
+          child,
+          r,
+          c,
+          rowSpan: rowSpan,
+          colSpan: colSpan,
+        );
         continue;
       }
       final cell = dense
@@ -502,12 +668,12 @@ final class StackiLayoutEngine {
   /// into a 0-based track index.
   ///
   /// Accepts a bare line number (`"2"`), a `start / end` pair (only
-  /// the start is used; spans are ignored this phase), and a
+  /// the start is used here; span comes from [_gridSpan]), and a
   /// `span <n>` start (treated as an auto placement, i.e. null —
-  /// there is no cursor to span from in this pass). Negative lines
-  /// count from the end (`-1` is the last track). Returns null when
-  /// the value is empty, `auto`, `span ...`, or unparseable, so the
-  /// child falls back to auto placement instead of crashing.
+  /// [_gridSpan] still reads the span). Negative lines count from
+  /// the end (`-1` is the last track). Returns null when the value is
+  /// empty, `auto`, `span ...`, or unparseable, so the child falls
+  /// back to auto placement instead of crashing.
   static int? _gridLine(String? raw, int trackCount) {
     if (raw == null) return null;
     final first = raw.trim().split('/').first.trim().toLowerCase();
@@ -519,6 +685,29 @@ final class StackiLayoutEngine {
     // CSS grid lines are 1-based; -1 is the last line (last track).
     if (n < 0) return math.max(0, trackCount + n);
     return n - 1;
+  }
+
+  /// Resolves a track span (>= 1) from a start/end placement pair.
+  ///
+  /// CSS forms: `span <n>` on either side wins; an absolute end line
+  /// gives `end - start` tracks; a bare end line without a start
+  /// behaves as a span from the implicit start. Falls back to 1.
+  static int _gridSpan(String? startRaw, String? endRaw, int trackCount) {
+    int? spanOf(String? raw) {
+      if (raw == null) return null;
+      final text = raw.trim().toLowerCase();
+      final m = RegExp(r'span\s+(\d+)').firstMatch(text);
+      if (m == null) return null;
+      final n = int.tryParse(m.group(1)!);
+      return (n != null && n > 0) ? n : null;
+    }
+
+    final fromSpan = spanOf(startRaw) ?? spanOf(endRaw);
+    if (fromSpan != null) return fromSpan;
+    final start = _gridLine(startRaw, trackCount);
+    final end = _gridLine(endRaw, trackCount);
+    if (start != null && end != null && end > start) return end - start;
+    return 1;
   }
 
   /// Maps the container justify-content mode onto the align-content
@@ -603,12 +792,16 @@ final class StackiLayoutEngine {
     required double contentSize,
     required double gap,
     required List<double> childSizes,
+    List<double>? parentSizes,
   }) {
     final safeCount = math.max(1, count);
     switch (mode) {
       case StackiGridTrackMode.subgrid:
-        // Subgrid inherits parent tracks; without a parent context the
-        // frame grid falls back to equal count tracks.
+        // Inherit the parent grid's resolved tracks when a layoutAll
+        // pass supplied them; otherwise equal-track fallback.
+        if (parentSizes != null && parentSizes.isNotEmpty) {
+          return (sizes: List<double>.from(parentSizes), starts: const []);
+        }
         final each = (contentSize - gap * (safeCount - 1)) / safeCount;
         return (
           sizes: List.filled(safeCount, math.max(0.0, each)),

@@ -59,6 +59,131 @@ CanvasNode _byId(List<CanvasNode> nodes, String id) =>
     nodes.firstWhere((n) => n.id == id);
 
 void main() {
+  group('Span, subgrid, contents', () {
+    test('column span via span keyword occupies multiple tracks', () {
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.grid,
+          gridColumns: 3,
+          gridRows: 1,
+          gridGap: 0,
+        ),
+        width: 300,
+        height: 100,
+      );
+      final wide = _text(
+        'w',
+        style: const StackiStyle(columnStart: '1', columnEnd: 'span 2'),
+      );
+      final next = _text('n');
+      final out = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [wide, next],
+      );
+      expect(_byId(out, 'w').x, 0);
+      // Next auto child lands in track 3 (x=200), past the 2-track span.
+      expect(_byId(out, 'n').x, 200);
+    });
+
+    test('absolute end line gives span = end - start', () {
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.grid,
+          gridColumns: 3,
+          gridRows: 1,
+          gridGap: 0,
+          gridJustifyContent: StackiJustifyContentMode.end,
+        ),
+        width: 300,
+        height: 100,
+      );
+      // Child width 100, cell width 300 (span 3): justify end pushes
+      // it to x = 200 only when the span covers all three tracks.
+      final wide = _text(
+        'w',
+        style: const StackiStyle(columnStart: '1', columnEnd: '4'),
+      );
+      final out = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [wide],
+      );
+      expect(_byId(out, 'w').x, 200);
+    });
+
+    test('subgrid inherits parent tracks through layoutAll', () {
+      final parent = CanvasNode(
+        id: 'frame-1',
+        type: NodeType.frame,
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 100,
+        payload: FramePayload(
+          name: 'Parent',
+          paddingLeft: 0,
+          paddingTop: 0,
+          paddingRight: 0,
+          paddingBottom: 0,
+          itemSpacing: 0,
+          stackiStyle: const StackiStyle(
+            display: StackiDisplay.grid,
+            gridColumnsMode: StackiGridTrackMode.custom,
+            gridColumnTracks: ['1fr', '3fr'],
+            gridRows: 1,
+            gridGap: 0,
+          ),
+        ),
+      );
+      final sub = CanvasNode(
+        id: 'sub',
+        type: NodeType.frame,
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 100,
+        parentId: 'frame-1',
+        payload: FramePayload(
+          name: 'Sub',
+          paddingLeft: 0,
+          paddingTop: 0,
+          paddingRight: 0,
+          paddingBottom: 0,
+          itemSpacing: 0,
+          stackiStyle: const StackiStyle(
+            display: StackiDisplay.grid,
+            gridColumnsMode: StackiGridTrackMode.subgrid,
+            gridRows: 1,
+            gridGap: 0,
+          ),
+        ),
+      );
+      final a = _text('a', width: 100).copyWith(parentId: 'sub');
+      final b = _text('b', width: 100).copyWith(parentId: 'sub');
+      final out = StackiLayoutEngine.layoutAll([parent, sub, a, b]);
+      // Inherited 1fr/3fr of 400: second track starts at 100.
+      expect(_byId(out, 'a').x, 0);
+      expect(_byId(out, 'b').x, 100);
+    });
+
+    test('contentsChildren promotes children of contents containers', () {
+      final wrapper = _text(
+        'wrap',
+        style: const StackiStyle(display: StackiDisplay.contents),
+      );
+      final inner = _text('inner').copyWith(parentId: 'wrap');
+      // A child of a non-contents parent is not promoted.
+      final nested = _text('nested').copyWith(parentId: 'other-frame');
+      final promoted = StackiLayoutEngine.contentsChildren([
+        wrapper,
+        inner,
+        nested,
+      ]);
+      expect(promoted.map((n) => n.id), contains('inner'));
+      expect(promoted.map((n) => n.id), isNot(contains('wrap')));
+      expect(promoted.map((n) => n.id), isNot(contains('nested')));
+    });
+  });
+
   group('StackiLayoutEngine block flow', () {
     test('marginTop reflows later siblings (stored positions)', () {
       final frame = _frame(StackiStyle.empty);
@@ -362,6 +487,67 @@ void main() {
         style: const StackiStyle(transformCss: 'translateX(50px)'),
       );
       // Painted box spans x 50..150 in world space.
+      expect(
+        CanvasNodeHitGeometry.contains(node, const Offset(120, 20)),
+        isTrue,
+      );
+      expect(
+        CanvasNodeHitGeometry.contains(node, const Offset(10, 20)),
+        isFalse,
+      );
+    });
+
+    test('display:contents never hit-tests itself (children do)', () {
+      final node = _text(
+        'a',
+        x: 0,
+        y: 0,
+        style: const StackiStyle(display: StackiDisplay.contents),
+      );
+      expect(
+        CanvasNodeHitGeometry.contains(node, const Offset(50, 20)),
+        isFalse,
+      );
+    });
+
+    test('skewX transform inverts for hit-testing', () {
+      // 200x100 box at origin, center (100, 50). skewX(45deg) paints
+      // x' = x + (y - 50) * tan(45°) = x + (y - 50) about the center.
+      // Local point (10, 90) paints to world (10 + 40, 90) = (50, 90).
+      final node = _text(
+        'a',
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 100,
+        style: const StackiStyle(transformCss: 'skewX(45deg)'),
+      );
+      expect(
+        CanvasNodeHitGeometry.contains(node, const Offset(50, 90)),
+        isTrue,
+      );
+      // Unskewed corner (10, 90) is now outside the painted quad.
+      expect(
+        CanvasNodeHitGeometry.contains(node, const Offset(10, 90)),
+        isFalse,
+      );
+    });
+
+    test('matrix transform inverts for hit-testing', () {
+      // matrix(2,0,0,2,0,0) scales 2x about its own origin (0,0 in
+      // local space before the center translate composition in paint:
+      // paint does translate(center) then the matrix). The painted
+      // point for local (25, 10) with center (50, 20): center +
+      // 2*(p-center) = (0, 0)... use a pure translate matrix instead
+      // for an unambiguous expectation: matrix(1,0,0,1,50,0).
+      final node = _text(
+        'a',
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+        style: const StackiStyle(transformCss: 'matrix(1, 0, 0, 1, 50, 0)'),
+      );
       expect(
         CanvasNodeHitGeometry.contains(node, const Offset(120, 20)),
         isTrue,

@@ -7012,21 +7012,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (StackiStylePainter.hidesNode(stackiStyle)) {
       return const SizedBox.shrink();
     }
+    // display:contents: no own box — skip underlay/effects entirely;
+    // children are separate layers in _buildCanvasNodeLayers.
+    final isContents = StackiStylePainter.isContents(stackiStyle);
     final nodeBox = Size(node.width, node.height);
     const stackiOffset = Offset.zero;
     Widget styledChild = child;
-    final stackiPadding = StackiStylePainter.paddingInsets(stackiStyle);
+    final stackiPadding = isContents
+        ? EdgeInsets.zero
+        : StackiStylePainter.paddingInsets(stackiStyle);
     if (stackiPadding != EdgeInsets.zero) {
       styledChild = Padding(padding: stackiPadding, child: styledChild);
     }
-    final stackiFilter = StackiStylePainter.filterFor(stackiStyle);
+    final stackiFilter = isContents
+        ? null
+        : StackiStylePainter.filterFor(stackiStyle);
     if (stackiFilter != null) {
       styledChild = ImageFiltered(
         imageFilter: stackiFilter,
         child: styledChild,
       );
     }
-    final stackiBlend = StackiStylePainter.blendModeFor(stackiStyle);
+    final stackiBlend = isContents
+        ? null
+        : StackiStylePainter.blendModeFor(stackiStyle);
     if (stackiBlend != null) {
       styledChild = _StackiBlendChild(
         blendMode: stackiBlend,
@@ -7035,10 +7044,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         child: styledChild,
       );
     }
-    final stackiClip = StackiStylePainter.clipPathFor(
-      stackiStyle,
-      Size(node.width * viewport.zoom, node.height * viewport.zoom),
-    );
+    final stackiClip = isContents
+        ? null
+        : StackiStylePainter.clipPathFor(
+            stackiStyle,
+            Size(node.width * viewport.zoom, node.height * viewport.zoom),
+          );
     if (stackiClip != null) {
       styledChild = ClipPath(
         clipBehavior: Clip.antiAlias,
@@ -7046,13 +7057,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         child: styledChild,
       );
     }
-    if (stackiStyle.opacity < 1) {
+    if (!isContents && stackiStyle.opacity < 1) {
       styledChild = Opacity(
         opacity: stackiStyle.opacity.clamp(0.0, 1.0),
         child: styledChild,
       );
     }
-    if (stackiStyle.transformCss != null &&
+    if (!isContents &&
+        stackiStyle.transformCss != null &&
         stackiStyle.transformCss!.trim().isNotEmpty) {
       styledChild = _StackiTransformedChild(
         css: stackiStyle.transformCss!,
@@ -7061,21 +7073,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         child: styledChild,
       );
     }
-    child = Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Positioned.fill(
-          child: CustomPaint(
-            painter: _StackiUnderlayPainter(
-              style: stackiStyle,
-              box: nodeBox,
-              zoom: viewport.zoom,
-            ),
-          ),
-        ),
-        Positioned.fill(child: styledChild),
-      ],
-    );
+    child = isContents
+        ? styledChild
+        : Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _StackiUnderlayPainter(
+                    style: stackiStyle,
+                    box: nodeBox,
+                    zoom: viewport.zoom,
+                  ),
+                ),
+              ),
+              Positioned.fill(child: styledChild),
+            ],
+          );
     var clippedChild = child;
     for (final frame in clipFrames) {
       final framePayload = frame.payload as FramePayload;

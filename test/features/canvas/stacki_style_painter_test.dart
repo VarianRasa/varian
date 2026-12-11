@@ -157,7 +157,7 @@ void main() {
       expect(StackiStylePainter.parseCssColor('bogus'), isNull);
     });
 
-    test('hidesNode only for none/contents display', () {
+    test('hidesNode only for none; contents is separate', () {
       expect(
         StackiStylePainter.hidesNode(
           const StackiStyle(display: StackiDisplay.none),
@@ -168,6 +168,12 @@ void main() {
         StackiStylePainter.hidesNode(
           const StackiStyle(display: StackiDisplay.contents),
         ),
+        isFalse,
+      );
+      expect(
+        StackiStylePainter.isContents(
+          const StackiStyle(display: StackiDisplay.contents),
+        ),
         isTrue,
       );
       expect(
@@ -176,6 +182,36 @@ void main() {
         ),
         isFalse,
       );
+    });
+
+    test('cubicBezierEasing matches CSS reference values', () {
+      // CSS `ease` = cubic-bezier(0.25, 0.1, 0.25, 1.0): midpoint ~0.8024.
+      expect(
+        StackiStylePainter.cubicBezierEasing(0.25, 0.1, 0.25, 1.0, 0.5),
+        closeTo(0.8024, 0.005),
+      );
+      // ease-in-out (0.42, 0, 0.58, 1) is symmetric: midpoint exactly 0.5.
+      expect(
+        StackiStylePainter.cubicBezierEasing(0.42, 0, 0.58, 1, 0.5),
+        closeTo(0.5, 1e-6),
+      );
+      // Linear bezier (0,0,1,1) is the identity.
+      expect(
+        StackiStylePainter.cubicBezierEasing(0, 0, 1, 1, 0.37),
+        closeTo(0.37, 1e-6),
+      );
+      expect(StackiStylePainter.cubicBezierEasing(0.25, 0.1, 0.25, 1, 0), 0);
+      expect(StackiStylePainter.cubicBezierEasing(0.25, 0.1, 0.25, 1, 1), 1);
+    });
+
+    test('transitionedStyle uses cubic-bezier from transitionCss', () {
+      const from = StackiStyle(opacity: 0);
+      const to = StackiStyle(
+        opacity: 1,
+        transitionCss: 'opacity 200ms cubic-bezier(0.42, 0, 0.58, 1)',
+      );
+      final mid = StackiStylePainter.transitionedStyle(from, to, 0.5);
+      expect(mid.opacity, closeTo(0.5, 1e-6));
     });
   });
 
@@ -260,6 +296,44 @@ void main() {
         home: CustomPaint(
           size: const Size(300, 200),
           painter: _UnderlayPainter(style, cache),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('deg gradient and contents paint without throwing', (
+    tester,
+  ) async {
+    final node = _styledNode(
+      const StackiStyle(
+        backgroundLayers: [
+          StackiBackgroundLayer(
+            kind: 'gradient',
+            cssText: 'linear-gradient(45deg, #ff0000 0%, #0000ff 100%)',
+          ),
+        ],
+        transformCss: 'skewX(10deg) matrix(1, 0, 0, 1, 4, 0)',
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CustomPaint(
+          size: const Size(300, 200),
+          painter: _RecordingNodePainter(node),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+
+    final contents = _styledNode(
+      const StackiStyle(display: StackiDisplay.contents),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CustomPaint(
+          size: const Size(300, 200),
+          painter: _RecordingNodePainter(contents),
         ),
       ),
     );

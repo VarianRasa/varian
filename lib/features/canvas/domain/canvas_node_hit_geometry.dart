@@ -742,6 +742,10 @@ class CanvasNodeHitGeometry {
     // approximated by inverting the parsed transform in _toNodeLocal).
     final stacki = node.payload.effectiveStackiStyle;
     if (StackiStylePainter.hidesNode(stacki)) return false;
+    // display:contents generates no box of its own: the node itself
+    // never hit-tests, but its children do (each contains() call is
+    // per-node), so hits land on promoted children naturally.
+    if (StackiStylePainter.isContents(stacki)) return false;
     final stackiClip = StackiStylePainter.clipPathFor(
       stacki,
       Size(node.width, node.height),
@@ -1280,10 +1284,9 @@ class CanvasNodeHitGeometry {
           );
     }
     // CSS transform (Stacki store) is applied about the box center at
-    // paint time; invert translate/scale/rotate about the same center
-    // so hit-testing follows the painted geometry. Skew/matrix are
-    // not inverted (documented approximation) — those points fall
-    // back to the untransformed rect. Flow offsets (margin/position)
+    // paint time; invert the full supported subset (translate/scale/
+    // rotate/skew/matrix) about the same center so hit-testing
+    // follows the painted geometry. Flow offsets (margin/position)
     // are intentionally NOT subtracted: StackiLayoutEngine already
     // baked them into stored x/y.
     final css = node.payload.effectiveStackiStyle.transformCss;
@@ -1342,11 +1345,104 @@ class CanvasNodeHitGeometry {
           final c = math.cos(rad);
           final s = math.sin(rad);
           p = center + Offset(d.dx * c - d.dy * s, d.dx * s + d.dy * c);
+        case 'skew':
+          final ax = args.isNotEmpty ? _angleDeg(args[0]) : 0.0;
+          final ay = args.length > 1 ? _angleDeg(args[1]) : 0.0;
+          p = _apply2x3Inverse(
+            p,
+            center,
+            1,
+            math.tan(ay * math.pi / 180),
+            math.tan(ax * math.pi / 180),
+            1,
+          );
+        case 'skewx':
+          final ax = args.isNotEmpty ? _angleDeg(args[0]) : 0.0;
+          p = _apply2x3Inverse(
+            p,
+            center,
+            1,
+            0,
+            math.tan(ax * math.pi / 180),
+            1,
+          );
+        case 'skewy':
+          final ay = args.isNotEmpty ? _angleDeg(args[0]) : 0.0;
+          p = _apply2x3Inverse(
+            p,
+            center,
+            1,
+            math.tan(ay * math.pi / 180),
+            0,
+            1,
+          );
+        case 'matrix':
+          final m = _matrixArgs(args);
+          if (m != null && m.length >= 6) {
+            // CSS matrix(a,b,c,d,e,f) is column-major 2x3; the inverse
+            // is applied directly (translation included).
+            p = _applyAffineInverseRaw(p, m[0], m[1], m[2], m[3], m[4], m[5]);
+          }
+        case 'matrix3d':
+          final m = _matrixArgs(args);
+          if (m != null && m.length >= 16) {
+            p = _applyAffineInverseRaw(p, m[0], m[1], m[4], m[5], m[12], m[13]);
+          }
         default:
-          break; // skew/matrix: not inverted (see _toNodeLocal doc).
+          break;
       }
     }
     return p;
+  }
+
+  /// Applies the inverse of a linear map `[[a, c], [b, d]]` about
+  /// [center] (no translation). Singular maps return the point.
+  static Offset _apply2x3Inverse(
+    Offset point,
+    Offset center,
+    double a,
+    double b,
+    double c,
+    double d,
+  ) {
+    final det = a * d - b * c;
+    if (det.abs() < 1e-12 || !det.isFinite) return point;
+    final dx = point.dx - center.dx;
+    final dy = point.dy - center.dy;
+    return Offset(
+      center.dx + (d * dx - c * dy) / det,
+      center.dy + (-b * dx + a * dy) / det,
+    );
+  }
+
+  /// Applies the inverse of an affine map (linear `[[a, c], [b, d]]`
+  /// plus translation `(e, f)`) directly to [point]. Singular maps
+  /// return the point unchanged.
+  static Offset _applyAffineInverseRaw(
+    Offset point,
+    double a,
+    double b,
+    double c,
+    double d,
+    double e,
+    double f,
+  ) {
+    final det = a * d - b * c;
+    if (det.abs() < 1e-12 || !det.isFinite) return point;
+    final dx = point.dx - e;
+    final dy = point.dy - f;
+    return Offset((d * dx - c * dy) / det, (-b * dx + a * dy) / det);
+  }
+
+  static List<double>? _matrixArgs(List<String> args) {
+    if (args.isEmpty) return null;
+    final values = <double>[];
+    for (final a in args) {
+      final v = double.tryParse(a.trim());
+      if (v == null || !v.isFinite) return null;
+      values.add(v);
+    }
+    return values;
   }
 
   /// Divides the vector from [center] to [point] component-wise by

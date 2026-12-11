@@ -31,9 +31,15 @@ import '../../utils/canvas_image_cache.dart';
 final class StackiStylePainter {
   const StackiStylePainter._();
 
-  /// True when the store hides the node entirely.
+  /// True when the store hides the node entirely. `display: contents`
+  /// does NOT hide (see [isContents]) — the box generates no box of
+  /// its own but its content still paints and hit-tests.
   static bool hidesNode(StackiStyle style) =>
-      style.display == StackiDisplay.none ||
+      style.display == StackiDisplay.none;
+
+  /// `display: contents`: no own box (background/border/clip/transform
+  /// skipped) but children paint and hit-test normally.
+  static bool isContents(StackiStyle style) =>
       style.display == StackiDisplay.contents;
 
   /// Effective opacity multiplier (1 when the store sets no opacity).
@@ -539,7 +545,13 @@ final class StackiStylePainter {
   ) {
     if (imageCache == null) return null;
     final url = _backgroundImageUrl(layer);
-    return url == null ? null : imageCache.getImage(url);
+    if (url == null) return null;
+    final cached = imageCache.getImage(url);
+    if (cached != null) return cached;
+    // Decode-on-paint: kick the async load; the cache notifies its
+    // listeners, which repaint the canvas once the image lands.
+    imageCache.requestImage(url: url);
+    return null;
   }
 
   static String? _backgroundImageUrl(StackiBackgroundLayer layer) {
@@ -575,7 +587,7 @@ final class StackiStylePainter {
     if (first.startsWith('to ') || first.endsWith('deg') || first == 'to') {
       stopArgs = args.sublist(1);
       if (isLinear) {
-        (begin, end) = _linearGradientEnds(first);
+        (begin, end) = _linearGradientEnds(first, box);
       }
     }
     final colors = <Color>[];
@@ -600,8 +612,8 @@ final class StackiStylePainter {
     }
     final shader = isLinear
         ? ui.Gradient.linear(
-            Alignment(begin.x, begin.y).alongSize(box),
-            Alignment(end.x, end.y).alongSize(box),
+            begin.alongSize(box),
+            end.alongSize(box),
             colors,
             stops,
           )
@@ -614,7 +626,17 @@ final class StackiStylePainter {
     return Paint()..shader = shader;
   }
 
-  static (Alignment, Alignment) _linearGradientEnds(String direction) {
+  /// Exact CSS gradient-line endpoints for [box]: the line passes
+  /// through the center at angle `deg` (0 = up, clockwise), with
+  /// half-length `(|W·sin θ| + |H·cos θ|) / 2` so the 0%/100% stops
+  /// land on the box corners projected onto the line. The old
+  /// clamped-Alignment approximation is gone; [begin]/[end] are
+  /// already concrete offsets (via alongSize on a normalized pair
+  /// computed from the box), so keyword directions keep working.
+  static (Alignment, Alignment) _linearGradientEnds(
+    String direction,
+    Size box,
+  ) {
     final d = direction.trim().toLowerCase();
     const defaults = (Alignment(-1, 0), Alignment(1, 0));
     if (d.endsWith('deg')) {
@@ -622,15 +644,18 @@ final class StackiStylePainter {
       final rad = deg * math.pi / 180;
       final dx = math.sin(rad);
       final dy = -math.cos(rad);
+      final half =
+          (box.width.abs() * dx.abs() + box.height.abs() * dy.abs()) / 2;
+      final cx = box.width / 2;
+      final cy = box.height / 2;
+      // Convert absolute endpoints back to Alignment units.
+      Alignment toAlign(Offset p) => Alignment(
+        box.width == 0 ? 0 : (p.dx - cx) * 2 / box.width,
+        box.height == 0 ? 0 : (p.dy - cy) * 2 / box.height,
+      );
       return (
-        Alignment(
-          (dx * 2).clamp(-1, 1).toDouble(),
-          (dy * 2).clamp(-1, 1).toDouble(),
-        ),
-        Alignment(
-          (-dx * 2).clamp(-1, 1).toDouble(),
-          (-dy * 2).clamp(-1, 1).toDouble(),
-        ),
+        toAlign(Offset(cx - dx * half, cy - dy * half)),
+        toAlign(Offset(cx + dx * half, cy + dy * half)),
       );
     }
     return switch (d) {
@@ -736,23 +761,117 @@ final class StackiStylePainter {
 
   static double _easeTransition(String css, double t) {
     final lower = css.toLowerCase();
-    if (lower.contains('cubic-bezier')) {
-      // Approximate with ease-in-out (documented subset).
-      return _easeInOut(t);
+    final bezier = RegExp(
+      r'cubic-bezier\(\s*(-?[0-9]*\.?[0-9]+)\s*,\s*(-?[0-9]*\.?[0-9]+)\s*,\s*(-?[0-9]*\.?[0-9]+)\s*,\s*(-?[0-9]*\.?[0-9]+)\s*\)',
+    ).firstMatch(lower);
+    if (bezier != null) {
+      final x1 = double.tryParse(bezier.group(1)!) ?? 0.25;
+      final y1 = double.tryParse(bezier.group(2)!) ?? 0.1;
+      final x2 = double.tryParse(bezier.group(3)!) ?? 0.25;
+      final y2 = double.tryParse(bezier.group(4)!) ?? 1.0;
+      return cubicBezierEasing(x1, y1, x2, y2, t);
     }
-    if (lower.contains('ease-in-out')) return _easeInOut(t);
-    if (lower.contains('ease-out')) return _easeOut(t);
-    if (lower.contains('ease-in')) return _easeIn(t);
+    if (lower.contains('ease-in-out')) {
+      return cubicBezierEasing(0.42, 0, 0.58, 1, t);
+    }
+    if (lower.contains('ease-out')) return cubicBezierEasing(0, 0, 0.58, 1, t);
+    if (lower.contains('ease-in')) return cubicBezierEasing(0.42, 0, 1, 1, t);
     if (lower.contains('linear')) return t;
-    return _easeOut(t); // CSS default timing is `ease`.
+    return cubicBezierEasing(0.25, 0.1, 0.25, 1, t); // CSS default `ease`.
   }
 
-  static double _easeIn(double t) => t * t * t;
+  /// Evaluates a CSS `cubic-bezier(x1, y1, x2, y2)` timing function at
+  /// progress [t]: solves `x(u) = t` for the curve parameter `u`
+  /// (Newton iterations with a bisection fallback), then returns
+  /// `y(u)`. Endpoints are exact; `t` outside [0, 1] clamps.
+  static double cubicBezierEasing(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+    double t,
+  ) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    double xAt(double u) {
+      final v = 1 - u;
+      return 3 * v * v * u * x1 + 3 * v * u * u * x2 + u * u * u;
+    }
 
-  static double _easeOut(double t) => 1 - math.pow(1 - t, 3).toDouble();
+    double yAt(double u) {
+      final v = 1 - u;
+      return 3 * v * v * u * y1 + 3 * v * u * u * y2 + u * u * u;
+    }
 
-  static double _easeInOut(double t) =>
-      t < 0.5 ? 4 * t * t * t : 1 - math.pow(-2 * t + 2, 3) / 2;
+    double dxAt(double u) {
+      final v = 1 - u;
+      return 3 * v * v * x1 + 6 * v * u * (x2 - x1) + 3 * u * u * (1 - x2);
+    }
+
+    var u = t;
+    for (var i = 0; i < 8; i++) {
+      final err = xAt(u) - t;
+      if (err.abs() < 1e-7) return yAt(u);
+      final slope = dxAt(u);
+      if (slope.abs() < 1e-7) break;
+      u -= err / slope;
+      if (u < 0) u = 0;
+      if (u > 1) u = 1;
+    }
+    // Bisection fallback (x is monotonic for CSS control points).
+    var lo = 0.0;
+    var hi = 1.0;
+    u = t;
+    for (var i = 0; i < 32; i++) {
+      final x = xAt(u);
+      if ((x - t).abs() < 1e-7) break;
+      if (x < t) {
+        lo = u;
+      } else {
+        hi = u;
+      }
+      u = (lo + hi) / 2;
+    }
+    return yAt(u);
+  }
+
+  static Float64List _skewXList(double rad) => Float64List.fromList([
+    1,
+    0,
+    0,
+    0,
+    math.tan(rad),
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+  ]);
+
+  static Float64List _skewYList(double rad) => Float64List.fromList([
+    1,
+    math.tan(rad),
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+  ]);
 
   static ({double x, double y, double z, double w}) _cornerRadii(
     StackiStyle style,
@@ -974,11 +1093,63 @@ final class StackiStylePainter {
         case 'rotate':
           final deg = args.isNotEmpty ? _angleDeg(args[0]) : 0.0;
           canvas.rotate(deg * math.pi / 180);
+        case 'skew':
+          final ax = args.isNotEmpty ? _angleDeg(args[0]) : 0.0;
+          final ay = args.length > 1 ? _angleDeg(args[1]) : 0.0;
+          canvas.transform(_skewXList(ax * math.pi / 180));
+          canvas.transform(_skewYList(ay * math.pi / 180));
+        case 'skewx':
+          final ax = args.isNotEmpty ? _angleDeg(args[0]) : 0.0;
+          canvas.transform(_skewXList(ax * math.pi / 180));
+        case 'skewy':
+          final ay = args.isNotEmpty ? _angleDeg(args[0]) : 0.0;
+          canvas.transform(_skewYList(ay * math.pi / 180));
+        case 'matrix':
+          final m = _matrixArgs(args);
+          if (m != null && m.length >= 6) {
+            // CSS matrix(a,b,c,d,e,f) column-major 2x3.
+            canvas.transform(
+              Float64List.fromList([
+                m[0],
+                m[1],
+                0,
+                0,
+                m[2],
+                m[3],
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                m[4],
+                m[5],
+                0,
+                1,
+              ]),
+            );
+          }
+        case 'matrix3d':
+          final m = _matrixArgs(args);
+          if (m != null && m.length >= 16) {
+            canvas.transform(Float64List.fromList(m.sublist(0, 16)));
+          }
         default:
           break;
       }
     }
     canvas.translate(-box.width / 2, -box.height / 2);
+  }
+
+  static List<double>? _matrixArgs(List<String> args) {
+    if (args.isEmpty) return null;
+    final values = <double>[];
+    for (final a in args) {
+      final v = double.tryParse(a.trim());
+      if (v == null || !v.isFinite) return null;
+      values.add(v);
+    }
+    return values;
   }
 
   static double _angleDeg(String raw) {

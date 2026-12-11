@@ -168,27 +168,36 @@ same raw `x`/`y`.
   `order`, margins, gap, justify/align-content, align/justify-self,
   and `flexChildCustomize` grow shares; grid resolves count tracks
   (equal split), custom tracks (`fr`/`px`/`%`/`auto`, flex shares the
-  remainder), and subgrid (equal-track fallback — no parent context);
+  remainder), and subgrid (inherits the parent grid's resolved
+  tracks when laid out via `StackiLayoutEngine.layoutAll` top-down;
+  equal-track fallback only when no parent context exists);
   placement honors named areas (`data-area` attribute or first
-  `cssClass` token), explicit `columnStart`/`rowStart` (1-based CSS
-  lines, negative from the end, `span …` treated as auto), dense vs
-  sequential auto-placement, and per-cell align/justify-self.
+  `cssClass` token), explicit `columnStart`/`rowStart` plus
+  `columnEnd`/`rowEnd` spans (`span <n>` on either side or
+  `end - start` absolute lines; negative lines count from the end),
+  dense vs sequential auto-placement, and per-cell
+  align/justify-self.
   Absolute/fixed (incl. `positionCustomCss`) children leave the flow
   and are placed by inset offset against the frame origin. Hidden
-  (`display: none/contents`) children leave the flow too.
+  (`display: none`) children leave the flow; `display: contents`
+  containers generate no box and their children are promoted into
+  the outer flow (`contentsChildren`).
 - **Hit-testing** (`canvas_node_hit_geometry.dart`):
   `CanvasNodeHitGeometry.contains` returns false for hidden display,
   restricts hits to the clip path when one exists, and
   `_toNodeLocal` inverts the supported CSS transform subset
-  (translate/scale/rotate about the box center; skew/matrix are not
-  inverted — documented approximation). Flow offsets are not
+  (translate/scale/rotate/skew/matrix/matrix3d about the box center,
+  2x3 inverse with singular-map guard) and `applyTransform` paints
+  the same subset. Flow offsets are not
   subtracted: the engine already baked them into stored `x`/`y`, so
   marquee handles and `hitCandidates` follow automatically.
 - **Painting** (`stacki_style_painter.dart`): background layers paint
   in CSS order (first layer on top) — `color` via `parseCssColor`,
   `linear-gradient`/`radial-gradient` stops with `%` positions
-  (direction keywords and `deg` approximated), `image` via
-  `CanvasImageCache.getImage` with a missing image skipping the layer.
+  (`deg` uses the exact CSS gradient line:
+  center ± direction × (|W·sinθ| + |H·cosθ|)/2), `image` via
+  `CanvasImageCache` with decode-on-paint (`requestImage` on a cache
+  miss; the cache listener repaints when the image lands).
   `box-shadow` parses comma layers (`inset`, offsets, blur, spread,
   color) and draws outer shadows behind the box / inset shadows
   inside the rounded clip, radius grown by spread. `blend-mode` maps
@@ -196,7 +205,8 @@ same raw `x`/`y`.
   (widget path: `_StackiBlendChild`). `transition` replays: on a
   store change the surface captures the previous style and
   interpolates opacity/margins/paddings (`transitionedStyle`, eased
-  by the declared timing keyword, cubic-bezier approximated) over the
+  by the declared timing keyword; `cubic-bezier(...)` solved exactly
+  via Newton + bisection in `cubicBezierEasing`) over the
   parsed duration via a per-node `AnimationController`
   (`_transitionControllers`, disposed like the spinner controllers).
 
@@ -211,17 +221,18 @@ same raw `x`/`y`.
   an empty diff and rejects with `noChanges` instead of silently
   claiming success. Wiring these needs per-type copyWith parameters;
   deferred, not hidden.
-- **Canvas rendering limits (narrowed by §2.5)**: margin reflow,
-  flex/grid tracks+areas, clip-aware hit-testing, background
-  layers/box-shadow/blendMode painting, and transition replay are
-  implemented. Remaining approximations, kept honest: subgrid falls
-  back to equal tracks (no parent context); `span` grid placements
-  are treated as auto; `display: contents` still hides like `none`;
-  hit-test transform inversion covers translate/scale/rotate only
-  (skew/matrix fall back to the untransformed rect); gradient `deg`
-  directions and transition cubic-bezier curves are approximated;
-  background images paint only when already decoded in
-  `CanvasImageCache` (no async decode triggered by paint).
+- **Canvas rendering limits (narrowed by §2.5 + §2.6)**: margin
+  reflow, flex/grid tracks+areas+spans, subgrid inheritance via
+  `layoutAll`, `display: contents` promotion, clip-aware and
+  skew/matrix-aware hit-testing, exact gradient lines, exact
+  cubic-bezier easing, background decode-on-paint, box-shadow/
+  blendMode painting, and transition replay are implemented.
+  Remaining honest limits: subgrid without a laid-out parent still
+  falls back to equal tracks; `matrix3d` hit-inversion uses the 2D
+  affine part only; contents promotion in the surface relies on
+  children being separate layers (nested widget-path children of a
+  contents node paint bare, without the container's effects — which
+  is the CSS intent).
 - **Stacki unknowns remain unknown**: Position `Custom…`, Font weight
   `Custom…`, Grid Custom/Subgrid internals + area painting gestures,
   Clip per-mode handles, and the filter function editor UI were not
@@ -254,6 +265,18 @@ same raw `x`/`y`.
   (`a` stayed at y=0): the panel applies through the bare
   `executeCommand` seam, which never reflowed; `executeCommand` now
   reflows after every non-transaction command, and the test passes.
+- §2.6 suites: `stacki_layout_engine_test` extended (span keyword,
+  absolute end-line span with justify-end, subgrid inheritance via
+  `layoutAll`, contents promotion, contents/skewX/matrix hit-tests)
+  and `stacki_style_painter_test` extended (contents ≠ none,
+  cubic-bezier reference values incl. CSS `ease` midpoint 0.8024,
+  deg-gradient + skew/matrix paint smoke). Two regressions caught
+  and fixed during verification: skew/matrix `Float64List` needs 16
+  entries for `Canvas.transform` (was 12), and the first
+  `contentsChildren` test wrongly expected a root child to be
+  excluded (the helper returns flow participants; the test now
+  asserts promotion of contents children and exclusion of
+  non-contents parents).
 - Key regression found and fixed during verification:
   `TextPayload.clone()` (and 12 siblings) did not forward
   `stackiStyle`, so the mutation applier's typed-vs-JSON cross-check
