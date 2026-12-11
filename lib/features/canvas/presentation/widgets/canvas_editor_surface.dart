@@ -13991,6 +13991,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     CanvasEmptyContextAction choice,
     Offset worldPos,
   ) {
+    // Security review (batch 9, round 7): single inspect guard for
+    // every mutation case — menu and palette both inherit it
+    // regardless of UI state at open time (TOCTOU-safe). View
+    // actions (zoom/grid/search/select-all/AI prompt focus) fall
+    // through below.
+    if (_stackiInspectBlocksMutation) {
+      const mutationActions = {
+        CanvasEmptyContextAction.addDrawingPaper,
+        CanvasEmptyContextAction.addRectangle,
+        CanvasEmptyContextAction.addEllipse,
+        CanvasEmptyContextAction.addDiamond,
+        CanvasEmptyContextAction.addCylinder,
+        CanvasEmptyContextAction.addDiagramShape,
+        CanvasEmptyContextAction.addText,
+        CanvasEmptyContextAction.addStickyNote,
+        CanvasEmptyContextAction.addDocument,
+        CanvasEmptyContextAction.addCodeBlock,
+        CanvasEmptyContextAction.addMathNode,
+        CanvasEmptyContextAction.addFrame,
+        CanvasEmptyContextAction.addTodoList,
+        CanvasEmptyContextAction.addTableGrid,
+        CanvasEmptyContextAction.addColumnContainer,
+        CanvasEmptyContextAction.addChart,
+        CanvasEmptyContextAction.addColorSwatch,
+        CanvasEmptyContextAction.addFileCard,
+        CanvasEmptyContextAction.addLinkCard,
+        CanvasEmptyContextAction.insertFlowchartTemplate,
+        CanvasEmptyContextAction.insertSavedTemplate,
+        CanvasEmptyContextAction.pasteHere,
+        CanvasEmptyContextAction.undo,
+        CanvasEmptyContextAction.redo,
+      };
+      if (mutationActions.contains(choice)) return;
+    }
     switch (choice) {
       case CanvasEmptyContextAction.openAiPrompt:
         _focusAiComposer();
@@ -21793,6 +21827,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.stacki) {
       return false;
     }
+    // Security review (batch 9, round 7): clip/grip drags write the
+    // document — they must respect the inspect veto like every
+    // other mutation entry point (locked/readOnly checks below
+    // remain as-is).
+    if (_stackiInspectBlocksMutation) return false;
     if (_collaborationReadOnly) return false;
     final nodes = ref.read(documentNodesProvider);
     final selectedIds = ref.read(selectionProvider);
@@ -21907,6 +21946,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// Applies a Stacki handle drag frame (batch 9 completion).
   /// Returns true when the drag was consumed.
   bool _updateStackiHandleDrag(Offset worldPos) {
+    // Security review (batch 9, round 7): mode can flip to inspect
+    // mid-drag — re-check before every write frame. Returning true
+    // keeps the gesture consumed (no fallthrough move) while
+    // refusing the write.
+    if (_stackiInspectBlocksMutation) return _resizingNodeId != null;
     final handle = _activeResizeHandle;
     final nodeId = _resizingNodeId;
     if (handle == null || nodeId == null) return false;

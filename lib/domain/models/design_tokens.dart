@@ -1,3 +1,6 @@
+import 'stacki_style.dart'
+    show stackiCssNormalizeProbe, stackiCssProbeHasBreakout;
+
 enum DesignTokenType { color, number, string, boolean }
 
 class DesignToken {
@@ -446,30 +449,15 @@ bool _entryListEquals(
   return true;
 }
 
-/// Breakout probe for stylesheet values (batch 9 completion):
-/// declaration terminators, braces, script schemes, expression(),
-/// and unquoted url( are refused (same family as the stored-CSS
-/// probe in stacki_style.dart, re-implemented here to keep this
-/// model dependency-free).
+/// Breakout probe for stylesheet values (security review, batch 9
+/// round 7): delegates to the shared normalized probe in
+/// `stacki_style.dart` so the differential rules (comment/escape
+/// folding, terminators, script schemes, quoted-url policy) can
+/// never drift between the two models. A ';' anywhere in a single
+/// variable value is a breakout (values are single declarations).
 bool _hasStylesheetBreakout(String value) {
-  final v = value.toLowerCase();
-  if (v.contains('{') ||
-      v.contains('}') ||
-      v.contains('expression(') ||
-      v.contains('javascript:') ||
-      v.contains('vbscript:') ||
-      v.contains('@import') ||
-      v.contains('<')) {
-    return true;
-  }
-  // Unquoted url( is refused; url("...")/url('...') is allowed.
-  var idx = v.indexOf('url(');
-  while (idx >= 0) {
-    final rest = v.substring(idx + 4).trimLeft();
-    if (!rest.startsWith('"') && !rest.startsWith("'")) return true;
-    idx = v.indexOf('url(', idx + 4);
-  }
-  return false;
+  if (value.contains(';')) return true;
+  return stackiCssProbeHasBreakout(stackiCssNormalizeProbe(value));
 }
 
 /// Parses `--custom-property: value` declarations from `:root`

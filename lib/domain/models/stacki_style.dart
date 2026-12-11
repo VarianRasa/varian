@@ -677,13 +677,51 @@ String? _safeGridAreas(String? raw) {
   return null;
 }
 
-/// Allowlisted attribute name (security review, batch 9 round 5):
-/// HTML-ish identifier, 64 chars max, no breakout probe hits.
+/// Attribute names that must never be stored (security review,
+/// batch 9 round 7): event handlers (`on*`) and URL/style-bearing
+/// attributes are refused regardless of identifier shape, so a
+/// stored settings attribute can never become an XSS vector when
+/// exported as markup.
+const Set<String> _dangerousAttrNames = {
+  'href',
+  'xlink:href',
+  'src',
+  'srcdoc',
+  'formaction',
+  'action',
+  'style',
+  'xmlns',
+  'xmlns:xlink',
+};
+
+/// Allowlisted attribute name (security review, batch 9 rounds 5+7):
+/// HTML-ish identifier, 64 chars max, no breakout probe hits, and
+/// not an event-handler / URL-bearing attribute name.
 bool _isSafeAttrName(String raw) {
   final t = raw.trim();
   if (t.isEmpty || t.length > 64) return false;
   if (!RegExp(r'^[A-Za-z][A-Za-z0-9_\-.:]*$').hasMatch(t)) return false;
+  final lower = t.toLowerCase();
+  if (lower.startsWith('on')) return false;
+  if (_dangerousAttrNames.contains(lower)) return false;
+  if (lower.contains('xmlns')) return false;
   return !stackiCssProbeHasBreakout(stackiCssNormalizeProbe(t));
+}
+
+/// Plain-attribute value allowlist (security review, batch 9
+/// round 7): rejects the characters that break out of a quoted
+/// HTML attribute (`"`, `<`, `>`, backtick) plus the CSS probe
+/// breakouts. Returns '' (refused) for unsafe values.
+String _safeAttrValue(String raw) {
+  if (raw.length > 256) return '';
+  if (raw.contains('"') ||
+      raw.contains('<') ||
+      raw.contains('>') ||
+      raw.contains('`')) {
+    return '';
+  }
+  if (stackiCssProbeHasBreakout(stackiCssNormalizeProbe(raw))) return '';
+  return raw;
 }
 
 /// Stored-CSS normalization probe (security review, batch 9
@@ -714,6 +752,13 @@ String stackiCssNormalizeProbe(String text) {
 /// angle brackets, at-rule smuggling, script schemes, or a
 /// url() that is unquoted / scheme-bearing / protocol-relative.
 bool stackiCssProbeHasBreakout(String probe) {
+  // Declaration/rule terminators (security review, batch 9 round 7):
+  // a stored single-value field must never smuggle a second
+  // declaration or close/open a rule. Every consumer (safe value,
+  // path, selector, grid tracks, toCssText emission) inherits this.
+  if (probe.contains(';') || probe.contains('{') || probe.contains('}')) {
+    return true;
+  }
   if (probe.contains('<') || probe.contains('>')) return true;
   if (probe.contains('@import') ||
       probe.contains('@charset') ||
@@ -999,9 +1044,7 @@ class StackiSettingsAttributes {
         // allowlist (style-like) or a 256-char cap (plain attrs).
         if (!_isSafeAttrName(key) || attrs.length >= 32) continue;
         final rawValue = entry.value?.toString() ?? '';
-        final value = rawValue.length <= 256
-            ? (stackiSafeCssValue(rawValue, maxLength: 256) ?? '')
-            : '';
+        final value = _safeAttrValue(rawValue);
         attrs.add(MapEntry(key, value));
       }
     }
@@ -1039,13 +1082,32 @@ class StackiSettingsAttributes {
     bool? hasComment,
     String? comment,
   }) => StackiSettingsAttributes(
-    tag: tag ?? this.tag,
-    cssClass: cssClass ?? this.cssClass,
-    inlineStyle: inlineStyle ?? this.inlineStyle,
+    // Write-path sanitization (security review, batch 9 round 7):
+    // copyWith mirrors fromJson so panel edits can never store an
+    // attribute the restore path would refuse.
+    tag: tag == null
+        ? this.tag
+        : (RegExp(r'^[A-Za-z][A-Za-z0-9-]*$').hasMatch(tag.trim())
+              ? tag.trim()
+              : ''),
+    cssClass: cssClass == null
+        ? this.cssClass
+        : (stackiSafePathText(cssClass, maxLength: 256) ?? ''),
+    inlineStyle: inlineStyle == null
+        ? this.inlineStyle
+        : (stackiSafeCssValue(inlineStyle, maxLength: 2048) ?? ''),
     tagIsExpression: tagIsExpression ?? this.tagIsExpression,
     classIsExpression: classIsExpression ?? this.classIsExpression,
     styleIsExpression: styleIsExpression ?? this.styleIsExpression,
-    attributes: attributes ?? this.attributes,
+    attributes: attributes == null
+        ? this.attributes
+        : List<MapEntry<String, String>>.unmodifiable(
+            [
+              for (final e in attributes)
+                if (_isSafeAttrName(e.key))
+                  MapEntry(e.key.trim(), _safeAttrValue(e.value)),
+            ].take(32),
+          ),
     hasComment: hasComment ?? this.hasComment,
     comment: comment ?? this.comment,
   );
@@ -2864,7 +2926,15 @@ class StackiStyle {
         : stackiSafePathText(styleSourceCss as String?),
     variableBindings: variableBindings ?? this.variableBindings,
     contextOverrides: contextOverrides ?? this.contextOverrides,
-    settingsAttributes: settingsAttributes ?? this.settingsAttributes,
+    // Write-path parity (security review, batch 9 round 7): an
+    // incoming settings object is re-sanitized through its own
+    // copyWith so dangerous attributes never reach the store via
+    // EITHER copyWith — even when constructed directly.
+    settingsAttributes: settingsAttributes == null
+        ? this.settingsAttributes
+        : settingsAttributes.copyWith(
+            attributes: settingsAttributes.attributes,
+          ),
   );
 
   static const Object _unset = Object();
@@ -3383,10 +3453,12 @@ class StackiStyle {
       clipCustomCss: safeCssValue(json['clipCustomCss']),
       cursorCss: safeCssValue(json['cursorCss']),
       pointerEventsCss: safeCssValue(json['pointerEventsCss']),
+      // Security review (batch 9, round 7): drop refused rows
+      // (empty value after allowlist) so they never round-trip.
       customProperties: listOf(
         json['customProperties'],
         StackiCustomProperty.fromJson,
-      ),
+      ).where((p) => p.value.isNotEmpty).toList(growable: false),
       selectorCss: safeSelectorText(json['selectorCss']),
       // Security review (batch 9, round 2): mirror the layer
       // visibility rule — absent keeps the legacy default (active),

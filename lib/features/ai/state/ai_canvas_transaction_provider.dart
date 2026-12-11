@@ -51,28 +51,10 @@ class AICanvasTransactionNotifier
     LocalStorageService? storage,
   }) : _storage = storage ?? LocalStorageService(),
        super(const AICanvasTransactionState()) {
-    // Security review (batch 9, round 5): declare the Stacki
-    // inspect gate for the shared AI executor — AI mutations must
-    // cross the same veto the canvas surface applies while
-    // inspecting. Set once here; executor checks are re-evaluated
-    // per call, so mode changes apply immediately.
-    //
-    // Container-bound: the closure reads THIS notifier's Ref. If
-    // that ProviderContainer has been disposed (another container
-    // reusing the process-global), the read throws StateError and
-    // the gate reports "not inspecting" — a dead container cannot
-    // be inspect-guarding anything. A LIVE container in
-    // stacki+inspect still vetoes (see executor fail-closed catch
-    // for genuinely broken gates).
-    aiStackiInspectBlocksMutation = () {
-      try {
-        return _ref.read(workspaceStudioModeProvider) ==
-                WorkspaceStudioMode.stacki &&
-            !_ref.read(stackiInteractModeProvider);
-      } catch (_) {
-        return false;
-      }
-    };
+    // Security review (batch 9, round 7): the inspect gate is
+    // passed PER-EXECUTOR (see `_executor`), never written to a
+    // process-global. A disposed-container Ref throwing inside
+    // the gate fails CLOSED in the executor.
     ready = load();
   }
 
@@ -412,6 +394,11 @@ class AICanvasTransactionNotifier
         : null,
     projectId: projectId,
     canEditCanvas: canEditCanvas,
+    // Per-instance inspect gate (round 7): reads THIS notifier's
+    // Ref at call time; executor fails closed if it throws.
+    stackiInspectBlocksMutation: () =>
+        _ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki &&
+        !_ref.read(stackiInteractModeProvider),
   );
 
   Future<CanvasNode> _prepareGeneratedNode(CanvasNode node) async {

@@ -232,6 +232,71 @@ void main() {
       expect(legacy.textDecorationLines, [StackiTextDecorationLine.underline]);
     });
 
+    test('declaration terminators refused in single-value fields (r7)', () {
+      // A stored value must never smuggle a second declaration or
+      // close/open a rule (security review round 7).
+      for (final bad in <String>[
+        '1px; color: red',
+        'red; } .x { background: url(evil) }',
+        '4px; } <script>alert(1)</script>',
+      ]) {
+        final restored = StackiStyle.fromJson(<String, dynamic>{
+          'widthCss': bad,
+          'gridColumnTracks': <String>['1fr', bad],
+          'customProperties': <Map<String, dynamic>>[
+            {'name': '--x', 'value': bad},
+          ],
+        });
+        expect(restored.widthCss, isNull, reason: bad);
+        expect(restored.gridColumnTracks, ['1fr'], reason: bad);
+        expect(restored.customProperties, isEmpty, reason: bad);
+      }
+    });
+
+    test(
+      'dangerous settings attributes refused at restore + copyWith (r7)',
+      () {
+        final restored = StackiStyle.fromJson(<String, dynamic>{
+          'settingsAttributes': <String, dynamic>{
+            'attributes': <String, String>{
+              'onload': 'alert(1)',
+              'href': 'javascript:alert(1)',
+              'srcdoc': '<script>x</script>',
+              'data-x': 'clean',
+              'title': 'a "quoted" value',
+              'data-note': 'plain',
+            },
+          },
+        });
+        final keys = restored.settingsAttributes.attributes
+            .map((e) => e.key)
+            .toList();
+        // data-note (clean) survives; title's quoted value is refused
+        // to '' by _safeAttrValue — the NAME may remain with an empty
+        // value, but never carries the breakout text.
+        expect(keys, contains('data-x'));
+        expect(keys, contains('data-note'));
+        expect(
+          restored.settingsAttributes.attributes
+              .firstWhere((e) => e.key == 'title')
+              .value,
+          '',
+        );
+        // copyWith mirrors the restore rules (write-path parity).
+        final written = StackiStyle.empty.copyWith(
+          settingsAttributes: const StackiSettingsAttributes(
+            attributes: [
+              MapEntry('onclick', 'evil()'),
+              MapEntry('data-y', 'ok'),
+            ],
+          ),
+        );
+        expect(written.settingsAttributes.attributes.map((e) => e.key), [
+          'data-y',
+        ]);
+      },
+    );
+
     test('resetField clears per-axis overflow to follow unified', () {
       const style = StackiStyle(
         overflow: StackiOverflow.hidden,

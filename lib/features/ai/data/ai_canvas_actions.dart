@@ -16,6 +16,9 @@ import '../../../domain/models/model3d_payload.dart';
 import '../../canvas/commands/editor_commands.dart';
 import '../../canvas/state/document_edges_provider.dart';
 import '../../canvas/state/document_nodes_provider.dart';
+import '../../canvas/state/stacki_preview_provider.dart'
+    show stackiInteractModeProvider;
+import '../../canvas/state/workspace_studio_provider.dart';
 import '../../canvas/utils/align_engine.dart';
 import '../../canvas/domain/canvas_selection.dart';
 import '../data/ai_service.dart';
@@ -2052,13 +2055,13 @@ enum AICanvasActionStatus { completed, rejected, confirmationRequired, failed }
 /// The executor is intentionally UI-independent. Callers decide when an
 /// assistant proposal has been approved and pass [confirmed] only after that
 /// explicit user boundary.
-/// Stacki inspect-mode declaration hook (security review, batch 9
-/// round 5): hosts wire this to reject AI-driven mutations while the
-/// Stacki panel is in inspect mode (interact off), mirroring the
-/// canvas-surface vetoes (`_stackiInspectBlocksMutation`). Defaults
-/// to null (never blocks) so headless executors keep their existing
-/// readOnly/canEdit gating; the app-level transaction provider sets
-/// it from the live studio-mode/interact providers.
+/// Legacy process-global Stacki inspect hook (security review,
+/// batch 9 round 7): superseded by the per-executor
+/// `stackiInspectBlocksMutation` constructor parameter. Retained
+/// only so older hosts keep compiling; the app transaction
+/// provider no longer sets it, and `_isReadOnly` consults the
+/// per-instance gate FIRST. When both are present the stricter
+/// (either blocks) wins.
 bool Function()? aiStackiInspectBlocksMutation;
 
 class AICanvasActionExecutor {
@@ -2075,12 +2078,21 @@ class AICanvasActionExecutor {
   final bool readOnly;
   final bool Function()? canEditCanvas;
 
+  /// Per-executor Stacki inspect gate (security review, batch 9
+  /// round 7): when supplied, true = Stacki mode with interact off
+  /// = mutations rejected, mirroring the canvas-surface vetoes.
+  /// Fail-closed: a throwing gate blocks. Null = no inspect gate
+  /// from this host (headless executors rely on readOnly/canEdit
+  /// exactly as before).
+  final bool Function()? stackiInspectBlocksMutation;
+
   bool get _isReadOnly {
-    // Security review (batch 9, round 5): the AI path must honor the
-    // Stacki inspect gate exactly like the canvas surface does —
-    // a mutation proposed through this executor crosses the same
-    // veto when the host declares inspect mode.
-    final inspectGate = aiStackiInspectBlocksMutation;
+    // Security review (batch 9, rounds 5+7): the AI path must honor
+    // the Stacki inspect gate exactly like the canvas surface does.
+    // Per-instance gate wins; the legacy global is consulted only
+    // when no per-instance gate was supplied. Both fail closed.
+    final inspectGate =
+        stackiInspectBlocksMutation ?? aiStackiInspectBlocksMutation;
     if (inspectGate != null) {
       try {
         if (inspectGate()) return true;
@@ -2107,6 +2119,7 @@ class AICanvasActionExecutor {
     this.projectId = 'local-canvas',
     this.readOnly = false,
     this.canEditCanvas,
+    this.stackiInspectBlocksMutation,
   });
 
   Future<AICanvasActionResult> execute(
@@ -3676,6 +3689,12 @@ class AICanvasActionsNotifier extends StateNotifier<AICanvasActionState> {
       aiService: _ref.read(aiServiceProvider),
       projectId: projectId,
       readOnly: readOnly,
+      // Per-instance inspect gate (security review, round 7):
+      // this notifier's Ref; executor fails closed on throw.
+      stackiInspectBlocksMutation: () =>
+          _ref.read(workspaceStudioModeProvider) ==
+              WorkspaceStudioMode.stacki &&
+          !_ref.read(stackiInteractModeProvider),
     );
     final result = await executor.execute(action, confirmed: confirmed);
     final history = [result, ...state.history];

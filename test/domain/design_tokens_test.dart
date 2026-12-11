@@ -64,6 +64,20 @@ void main() {
       expect(restored.breakpointLabelOf('main'), isNull);
     });
 
+    test('stylesheet probe parity: terminators + quoted url policy (r7)', () {
+      final config = StackiProjectConfig.empty.importStylesheetVariables(
+        ':root { --a: 1px; color: red; --b: url(evil.png); '
+        '--c: url("https://x/y.png"); --d: 4px; }',
+      );
+      // ; inside a value refuses that declaration only.
+      expect(config.stylesheetVariables.containsKey('--a'), isTrue);
+      expect(config.stylesheetVariables['--a'], '1px');
+      // Unquoted url( refused; quoted scheme-bearing url refused.
+      expect(config.stylesheetVariables.containsKey('--b'), isFalse);
+      expect(config.stylesheetVariables.containsKey('--c'), isFalse);
+      expect(config.stylesheetVariables['--d'], '4px');
+    });
+
     test('keep-list + round trip through DesignTokenSet JSON', () {
       final set = DesignTokenSet(
         stackiProject: StackiProjectConfig(
