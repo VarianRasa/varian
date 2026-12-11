@@ -2265,6 +2265,15 @@ class StackiStyle {
     Color? colorOf(Object? raw) =>
         raw is num && raw.isFinite ? Color(raw.toInt()) : null;
     int? intOf(Object? raw) => raw is num && raw.isFinite ? raw.toInt() : null;
+
+    // Grid track counts are clamped at the JSON boundary (security
+    // review): 1–64, mirroring the engine's materialization budget.
+    int? trackCountOf(Object? raw) {
+      final value = intOf(raw);
+      if (value == null) return null;
+      return value.clamp(1, 64);
+    }
+
     double? dblOf(Object? raw) =>
         raw is num && raw.isFinite ? raw.toDouble() : null;
 
@@ -2352,8 +2361,8 @@ class StackiStyle {
       columnEnd: strOf(json['columnEnd']),
       rowStart: strOf(json['rowStart']),
       rowEnd: strOf(json['rowEnd']),
-      gridColumns: intOf(json['gridColumns']),
-      gridRows: intOf(json['gridRows']),
+      gridColumns: trackCountOf(json['gridColumns']),
+      gridRows: trackCountOf(json['gridRows']),
       gridDirection: enumOf(
         StackiGridDirectionMode.values,
         json['gridDirection'],

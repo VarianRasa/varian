@@ -1006,7 +1006,11 @@ final class StackiLayoutEngine {
     required List<double> childSizes,
     List<double>? parentSizes,
   }) {
-    final safeCount = math.max(1, count);
+    // One clamp for every mode (security review follow-up): hostile
+    // counts (e.g. gridColumns: 100000000 from JSON) can never
+    // materialize unbounded track lists via count/subgrid paths or
+    // the custom-mode fallback.
+    final safeCount = count.clamp(1, maxExpandedTracks).toInt();
     switch (mode) {
       case StackiGridTrackMode.subgrid:
         // Inherit the parent grid's resolved tracks when a layoutAll
@@ -1133,6 +1137,10 @@ final class StackiLayoutEngine {
       reps = (int.tryParse(countText) ?? 0).clamp(0, 64);
     }
     if (reps <= 0) return const [];
+    // Pre-materialization arithmetic check (security review): the
+    // product must fit the budget *before* the repeated list is
+    // built, not only after the caller measures it.
+    if (reps * patternTokens.length > maxExpandedTracks) return const [];
     return [for (var i = 0; i < reps; i++) ...patternTokens];
   }
 

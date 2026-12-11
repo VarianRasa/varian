@@ -105,15 +105,17 @@ class StackiCanvasToolbar extends ConsumerWidget {
 
   /// Edit permission for frame resizes (security review): false in
   /// collaboration read-only; locked frames refuse independently.
-  /// Defaults to true so standalone/test hosts stay editable.
+  /// Required (fail-closed at compile time): every host must thread
+  /// its predicate explicitly instead of relying on an editable
+  /// default.
   final bool canEdit;
 
   const StackiCanvasToolbar({
     super.key,
     required this.frameNode,
+    required this.canEdit,
     this.onFit,
     this.frameWidthPxOf,
-    this.canEdit = true,
   });
 
   @override
@@ -430,13 +432,14 @@ class _WidthField extends ConsumerStatefulWidget {
   final CanvasNode? frameNode;
   final double? frameWidth;
 
-  /// Edit permission threaded from the toolbar (security review).
+  /// Edit permission threaded from the toolbar (security review):
+  /// required, fail-closed.
   final bool canEdit;
 
   const _WidthField({
     required this.frameNode,
     required this.frameWidth,
-    this.canEdit = true,
+    required this.canEdit,
   });
 
   @override
@@ -509,7 +512,10 @@ class _WidthFieldState extends ConsumerState<_WidthField> {
         label: null,
         showVisibleLabel: false,
         hint: '1440',
-        enabled: widget.frameNode != null && widget.canEdit,
+        enabled:
+            widget.frameNode != null &&
+            widget.canEdit &&
+            !widget.frameNode!.locked,
         textAlign: TextAlign.end,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         onSubmitted: widget.frameNode == null ? null : _commit,

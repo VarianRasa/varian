@@ -502,6 +502,36 @@ void main() {
       expect(_byId(out, 'b').x, 200);
     });
 
+    test('hostile track counts stay bounded in count mode too', () {
+      // gridColumns far above the budget must clamp, not allocate.
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.grid,
+          gridColumns: 100000000,
+          gridRows: 1,
+          gridGap: 0,
+        ),
+        width: 640,
+        height: 100,
+      );
+      final out = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [_text('a'), _text('b')],
+      );
+      // Clamped to 64 tracks of 10px: b lands at x=10, not x=6.4.
+      expect(_byId(out, 'b').x, 10);
+    });
+
+    test('fromJson clamps grid track counts at the boundary', () {
+      final decoded = StackiStyle.fromJson({
+        'display': 'grid',
+        'gridColumns': 100000000,
+        'gridRows': 65,
+      });
+      expect(decoded.gridColumns, 64);
+      expect(decoded.gridRows, 64);
+    });
+
     test('auto track sizes to the largest child on the track', () {
       final frame = _frame(
         const StackiStyle(

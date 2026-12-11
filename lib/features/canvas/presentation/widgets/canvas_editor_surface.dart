@@ -1731,7 +1731,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final frame = _stackiFrameNode(nodes, selectedIds);
     if (frame == null || frame.locked) return;
     final preset = stackiDevicePresets[index];
-    resizeStackiFrame(ref, frame, preset.widthPx, canEdit: true);
+    // Actual predicate, not a literal: _collaborationReadOnly was
+    // already checked above, and resizeStackiFrame re-checks both
+    // canEdit and locked internally (fail-closed chain).
+    resizeStackiFrame(
+      ref,
+      frame,
+      preset.widthPx,
+      canEdit: !_collaborationReadOnly,
+    );
     ref.read(stackiContextWidthProvider.notifier).state = preset.widthPx;
   }
 
