@@ -1795,6 +1795,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// dispatch from any sibling site is vetoed at the handler top.
   bool _stackiBlocksCreation(CanvasTool tool) => _stackiGatedTool(tool) != tool;
 
+  /// Mode-level inspect veto (security review, batch 9 round 4):
+  /// true while Stacki mode is active with interact off. Creation
+  /// paths without a tool parameter (paste, duplicate, template
+  /// insert, comment replies) veto on this directly instead of
+  /// borrowing an arbitrary tool as the predicate.
+  bool get _stackiInspectBlocksMutation =>
+      ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki &&
+      !ref.read(stackiInteractModeProvider);
+
   /// Stacki `Fit`: zoom the canvas to the framed node.
   void _fitStackiFrame(List<CanvasNode> nodes, Set<String> selectedIds) {
     final frame = _stackiFrameNode(nodes, selectedIds);
@@ -5340,6 +5349,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   CanvasImageCache get debugImageCache => _imageCache;
 
   List<String> _duplicateNodesAndTrackUsage(List<String> ids) {
+    // Security review (batch 9, round 4): duplication is a mutation;
+    // veto while inspecting.
+    if (_stackiInspectBlocksMutation) return const [];
     if (ids.isEmpty || _collaborationReadOnly) return const [];
     final nodesById = {
       for (final node in ref.read(documentNodesProvider)) node.id: node,
@@ -19576,11 +19588,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   );
 
   void _addFeedbackReply(CanvasComment parent, String text) {
+    if (_stackiInspectBlocksMutation) return;
     if (!_collaborationCanComment || text.trim().isEmpty) return;
     _addCommentReply(parent, _createCommentReply(text));
   }
 
   void _addNewCommentToThread(CanvasComment anchor, String text) {
+    if (_stackiInspectBlocksMutation) return;
     final normalized = text.trim();
     if (!_collaborationCanComment || normalized.isEmpty) return;
     final comment = CanvasComment(
@@ -19962,6 +19976,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _pasteClipboard({Offset? targetWorldCenter}) {
+    if (_stackiInspectBlocksMutation) return;
     if (_collaborationReadOnly || _clipboardNodes.isEmpty) return;
 
     final Offset pasteDelta;
@@ -23637,6 +23652,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _insertFlowchartTemplate() {
+    if (_stackiInspectBlocksMutation) return;
     final (tplNodes, tplEdges) = DiagramTemplates.createFlowchart();
     for (final node in tplNodes) {
       ref.read(documentNodesProvider.notifier).addNode(node);
@@ -23743,6 +23759,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _insertSavedTemplateAt(Offset worldPosition) async {
+    if (_stackiInspectBlocksMutation) return;
     final catalog = await _loadProjectTemplateCatalog();
     if (!mounted) return;
     final template = await showUiDialog<ProjectTemplate>(

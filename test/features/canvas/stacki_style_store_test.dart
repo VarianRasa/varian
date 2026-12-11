@@ -99,6 +99,43 @@ void main() {
       expect(valid.overflowY, StackiOverflow.auto);
     });
 
+    test('markup in selector/embed is refused at restore (r4)', () {
+      // Legitimate values survive untouched.
+      final ok = StackiStyle.fromJson(const <String, dynamic>{
+        'selectorCss': '.hero-card:hover',
+        'embedCss': 'a.css',
+        'styleSourceCss': 'global',
+      });
+      expect(ok.selectorCss, '.hero-card:hover');
+      expect(ok.embedCss, 'a.css');
+      expect(ok.styleSourceCss, 'global');
+      // Markup / script smuggling reads as unset (null), never stored.
+      for (final bad in <String>[
+        '<script>alert(1)</script>',
+        '<link rel="stylesheet" href="a.css">',
+        '<style>body{}</style>',
+        '.a { color: red } <iframe src=x>',
+        'x" onerror="alert(1)',
+        'javascript:alert(1)',
+        '.a{background:url(http://evil/x)}',
+        '.a{background:url(//evil/x)}',
+      ]) {
+        final restored = StackiStyle.fromJson(<String, dynamic>{
+          'selectorCss': bad,
+          'embedCss': bad,
+          'styleSourceCss': bad,
+        });
+        expect(restored.selectorCss, isNull, reason: bad);
+        expect(restored.embedCss, isNull, reason: bad);
+        expect(restored.styleSourceCss, isNull, reason: bad);
+      }
+      // Quoted local/fragment urls survive.
+      final okUrl = StackiStyle.fromJson(const <String, dynamic>{
+        'embedCss': ".a{background:url('#brand')}",
+      });
+      expect(okUrl.embedCss, contains('#brand'));
+    });
+
     test('resetField clears per-axis overflow to follow unified', () {
       const style = StackiStyle(
         overflow: StackiOverflow.hidden,

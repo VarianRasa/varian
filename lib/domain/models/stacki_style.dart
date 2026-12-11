@@ -2605,6 +2605,59 @@ class StackiStyle {
       return text.isEmpty ? null : text;
     }
 
+    // Security review (batch 9, round 4): stored-markup boundary for
+    // the selector/embed/source text fields. These strings are
+    // persisted and synced verbatim, so anything that could smuggle
+    // markup/script into a published page is refused at restore:
+    // reject on tag openers, script/style/iframe/link tags, event
+    // handlers, javascript:/data: URLs, expression(), and url( with
+    // anything but a quoted local path/fragment. Length-capped.
+    // Total: malformed/oversized values read as null (unset).
+    String? safeCssText(Object? raw, {int maxLength = 512}) {
+      final text = strOf(raw);
+      if (text == null || text.length > maxLength) return null;
+      final lower = text.toLowerCase();
+      const banned = [
+        '<script',
+        '<style',
+        '<iframe',
+        '<link',
+        '<object',
+        '<embed',
+        '<svg',
+        '<math',
+        'javascript:',
+        'data:text/html',
+        'vbscript:',
+        'expression(',
+        'onerror',
+        'onclick',
+        'onload',
+        'onmouseover',
+      ];
+      for (final token in banned) {
+        if (lower.contains(token)) return null;
+      }
+      if (text.contains('<') || text.contains('>')) return null;
+      // url(...) only with a quoted fragment/local path, no schemes.
+      for (final m in RegExp(r'url\(\s*([^)]*)\)').allMatches(lower)) {
+        final inner = (m.group(1) ?? '').trim();
+        final quoted =
+            (inner.startsWith("'") && inner.endsWith("'")) ||
+            (inner.startsWith('"') && inner.endsWith('"'));
+        if (!quoted) return null;
+        final unquoted = inner.length >= 2
+            ? inner.substring(1, inner.length - 1)
+            : inner;
+        if (unquoted.contains(':') ||
+            unquoted.startsWith('//') ||
+            unquoted.contains('<')) {
+          return null;
+        }
+      }
+      return text;
+    }
+
     Color? colorOf(Object? raw) =>
         raw is num && raw.isFinite ? Color(raw.toInt()) : null;
     int? intOf(Object? raw) => raw is num && raw.isFinite ? raw.toInt() : null;
@@ -2945,7 +2998,7 @@ class StackiStyle {
         json['customProperties'],
         StackiCustomProperty.fromJson,
       ),
-      selectorCss: strOf(json['selectorCss']),
+      selectorCss: safeCssText(json['selectorCss']),
       // Security review (batch 9, round 2): mirror the layer
       // visibility rule — absent keeps the legacy default (active),
       // present-but-malformed deactivates instead of activating.
@@ -2955,8 +3008,8 @@ class StackiStyle {
           ? json['selectorActive'] as bool
           : false,
       selectorPinned: json['selectorPinned'] == true,
-      embedCss: strOf(json['embedCss']),
-      styleSourceCss: strOf(json['styleSourceCss']),
+      embedCss: safeCssText(json['embedCss'], maxLength: 1024),
+      styleSourceCss: safeCssText(json['styleSourceCss'], maxLength: 1024),
       variableBindings: Map<String, StackiVarBinding>.unmodifiable(bindings),
       contextOverrides: Map<String, StackiStyle>.unmodifiable(overrides),
       settingsAttributes: json['settingsAttributes'] is Map

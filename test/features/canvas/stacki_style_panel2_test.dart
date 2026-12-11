@@ -961,6 +961,85 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'background layer drag-reorder moves layer (batch 9 completion)',
+    (tester) async {
+      final node = _textNode().copyWith(
+        payload: TextPayload(
+          text: 'Halo Stacki',
+          stackiStyle: const StackiStyle(
+            backgroundLayers: [
+              StackiBackgroundLayer(
+                kind: 'gradient-linear',
+                cssText: 'linear-gradient(180deg, #111111, #222222)',
+              ),
+              StackiBackgroundLayer(
+                kind: 'gradient-radial',
+                cssText: 'radial-gradient(#333333, #444444)',
+              ),
+              StackiBackgroundLayer(kind: 'color', cssText: '#555555'),
+            ],
+          ),
+        ),
+      );
+      final container = _container(node);
+      await tester.pumpWidget(_app(container, node));
+      await tester.pumpAndSettle();
+
+      Future<void> applyPending() async {
+        final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+        expect(apply, findsOneWidget);
+        await tester.ensureVisible(apply);
+        await tester.pumpAndSettle();
+        await tester.tap(apply);
+        await tester.pumpAndSettle();
+        final applied = container.read(documentNodesProvider).single;
+        await tester.pumpWidget(_app(container, applied));
+        await tester.pumpAndSettle();
+      }
+
+      final handle0 = find.byKey(
+        const ValueKey('stacki-bg-layer-0-drag-handle'),
+      );
+      await tester.ensureVisible(handle0);
+      await tester.pumpAndSettle();
+      expect(handle0, findsOneWidget);
+
+      final target2 = find.byKey(const ValueKey('stacki-bg-layer-2-drop'));
+      await tester.ensureVisible(target2);
+      await tester.pumpAndSettle();
+
+      // The handle may sit off-screen after scrolling to the target;
+      // bring it back into the viewport before grabbing.
+      await tester.ensureVisible(handle0);
+      await tester.pumpAndSettle();
+
+      // Short drag: down, tiny move (starts the draggable), then
+      // move onto layer 2 and drop.
+      final gesture = await tester.startGesture(tester.getCenter(handle0));
+      await tester.pump(const Duration(milliseconds: 100));
+      await gesture.moveBy(const Offset(24, 8));
+      await tester.pump(const Duration(milliseconds: 100));
+      final toPoint = tester.getCenter(target2) + const Offset(0, -40);
+      await gesture.moveTo(toPoint);
+      await tester.pump(const Duration(milliseconds: 300));
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      await applyPending();
+      final layers = container
+          .read(documentNodesProvider)
+          .single
+          .payload
+          .effectiveStackiStyle
+          .backgroundLayers;
+      expect(layers, hasLength(3));
+      expect(layers[2].kind, 'gradient-linear');
+      expect(layers[0].kind, 'gradient-radial');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('selector chips + hide filters (batch 9)', (tester) async {
     final node = _textNode().copyWith(
       payload: TextPayload(
@@ -1119,7 +1198,7 @@ void main() {
       final embed = find.byKey(const ValueKey('stacki-selector-embed'));
       await tester.ensureVisible(embed);
       await tester.pumpAndSettle();
-      await tester.enterText(embed, '<link rel="stylesheet" href="a.css">');
+      await tester.enterText(embed, 'a.css');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       FocusManager.instance.primaryFocus?.unfocus();

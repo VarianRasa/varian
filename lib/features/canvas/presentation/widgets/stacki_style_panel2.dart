@@ -3310,59 +3310,99 @@ class _BackgroundsSection extends StatelessWidget {
       heading: 'Backgrounds',
       children: [
         for (var i = 0; i < style.backgroundLayers.length; i++)
-          _BackgroundLayerEditor(
-            key: ValueKey('stacki-bg-layer-$i'),
-            layer: style.backgroundLayers[i],
-            index: i,
-            editable: editable,
-            onChanged: (next) => upd(
-              (s) => s.copyWith(
-                backgroundLayers: [
-                  for (var j = 0; j < s.backgroundLayers.length; j++)
-                    j == i ? next : s.backgroundLayers[j],
-                ],
+          DragTarget<int>(
+            key: ValueKey('stacki-bg-layer-$i-drop'),
+            onWillAcceptWithDetails:
+                !editable ||
+                    style.backgroundLayers.length < 2 ||
+                    // A layer never accepts its own drag.
+                    false
+                ? null
+                : (_) => true,
+            onAcceptWithDetails: !editable || style.backgroundLayers.length < 2
+                ? null
+                : (details) {
+                    final from = details.data;
+                    if (from == i ||
+                        from < 0 ||
+                        from >= style.backgroundLayers.length) {
+                      return;
+                    }
+                    upd((s) {
+                      final layers = [...s.backgroundLayers];
+                      if (from < 0 || from >= layers.length || from == i) {
+                        return s;
+                      }
+                      final moved = layers.removeAt(from);
+                      layers.insert(i, moved);
+                      return s.copyWith(backgroundLayers: layers);
+                    });
+                  },
+            builder: (context, candidate, _) => Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                border: candidate.isNotEmpty
+                    ? Border.all(
+                        color: context.appTokens.accent,
+                        width: AppBorder.thin,
+                      )
+                    : null,
+              ),
+              child: _BackgroundLayerEditor(
+                key: ValueKey('stacki-bg-layer-$i'),
+                layer: style.backgroundLayers[i],
+                index: i,
+                editable: editable,
+                onChanged: (next) => upd(
+                  (s) => s.copyWith(
+                    backgroundLayers: [
+                      for (var j = 0; j < s.backgroundLayers.length; j++)
+                        j == i ? next : s.backgroundLayers[j],
+                    ],
+                  ),
+                ),
+                onRemove: () => upd(
+                  (s) => s.copyWith(
+                    backgroundLayers: [
+                      for (var j = 0; j < s.backgroundLayers.length; j++)
+                        if (j != i) s.backgroundLayers[j],
+                    ],
+                  ),
+                ),
+                // Reorder (batch 9): list order is stacking order (first
+                // on top); swap with the neighbor in the same plan path.
+                canMoveUp: i > 0,
+                canMoveDown: i < style.backgroundLayers.length - 1,
+                onMoveUp: i == 0
+                    ? null
+                    : () => upd(
+                        (s) => s.copyWith(
+                          backgroundLayers: [
+                            for (var j = 0; j < s.backgroundLayers.length; j++)
+                              j == i - 1
+                                  ? s.backgroundLayers[i]
+                                  : j == i
+                                  ? s.backgroundLayers[i - 1]
+                                  : s.backgroundLayers[j],
+                          ],
+                        ),
+                      ),
+                onMoveDown: i >= style.backgroundLayers.length - 1
+                    ? null
+                    : () => upd(
+                        (s) => s.copyWith(
+                          backgroundLayers: [
+                            for (var j = 0; j < s.backgroundLayers.length; j++)
+                              j == i + 1
+                                  ? s.backgroundLayers[i]
+                                  : j == i
+                                  ? s.backgroundLayers[i + 1]
+                                  : s.backgroundLayers[j],
+                          ],
+                        ),
+                      ),
               ),
             ),
-            onRemove: () => upd(
-              (s) => s.copyWith(
-                backgroundLayers: [
-                  for (var j = 0; j < s.backgroundLayers.length; j++)
-                    if (j != i) s.backgroundLayers[j],
-                ],
-              ),
-            ),
-            // Reorder (batch 9): list order is stacking order (first
-            // on top); swap with the neighbor in the same plan path.
-            canMoveUp: i > 0,
-            canMoveDown: i < style.backgroundLayers.length - 1,
-            onMoveUp: i == 0
-                ? null
-                : () => upd(
-                    (s) => s.copyWith(
-                      backgroundLayers: [
-                        for (var j = 0; j < s.backgroundLayers.length; j++)
-                          j == i - 1
-                              ? s.backgroundLayers[i]
-                              : j == i
-                              ? s.backgroundLayers[i - 1]
-                              : s.backgroundLayers[j],
-                      ],
-                    ),
-                  ),
-            onMoveDown: i >= style.backgroundLayers.length - 1
-                ? null
-                : () => upd(
-                    (s) => s.copyWith(
-                      backgroundLayers: [
-                        for (var j = 0; j < s.backgroundLayers.length; j++)
-                          j == i + 1
-                              ? s.backgroundLayers[i]
-                              : j == i
-                              ? s.backgroundLayers[i + 1]
-                              : s.backgroundLayers[j],
-                      ],
-                    ),
-                  ),
           ),
         if (editable)
           Align(
@@ -3593,6 +3633,43 @@ class _BackgroundLayerEditorState extends State<_BackgroundLayerEditor> {
         children: [
           Row(
             children: [
+              if (widget.editable)
+                Draggable<int>(
+                  data: widget.index,
+                  feedback: Material(
+                    color: Colors.transparent,
+                    child: SizedBox(
+                      width: 160,
+                      child: Text(
+                        'Layer ${widget.index + 1} · $_label',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.text,
+                          fontSize: AppTypography.labelSize,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                  childWhenDragging: const SizedBox(width: 20, height: 20),
+                  child: Tooltip(
+                    message: 'Drag to reorder',
+                    child: Container(
+                      key: ValueKey(
+                        'stacki-bg-layer-${widget.index}-drag-handle',
+                      ),
+                      width: AppControlSize.minimumHitTarget,
+                      height: AppControlSize.minimumHitTarget,
+                      alignment: Alignment.center,
+                      child: Icon(
+                        LucideIcons.gripVertical,
+                        size: AppIconSize.regular,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
               Expanded(
                 child: Text(
                   'Layer ${widget.index + 1} · $_label',
