@@ -43,6 +43,12 @@ import '../presentation/painters/stacki_style_painter.dart';
 final class StackiLayoutEngine {
   const StackiLayoutEngine._();
 
+  /// Cumulative track-expansion budget (security review): one
+  /// `_resolveTracks` call never materializes more than this many
+  /// tracks, however the custom list is authored (`repeat()` × many
+  /// tokens × wide patterns).
+  static const int maxExpandedTracks = 64;
+
   /// Lays out [children] inside [frame], writing final flow positions
   /// into each child's stored `x`/`y` (and `width`/`height` when
   /// flex-grow stretches them). Callers must not re-apply margin/
@@ -1018,9 +1024,28 @@ final class StackiLayoutEngine {
           // Track-list expansion (batch 7): repeat() expands its
           // pattern, minmax() clamps between bounds, auto sizes to
           // the largest placed child (childSizes, index-aligned).
+          // One cumulative budget across the whole list (security
+          // review): exceeding it falls back to count-mode tracks,
+          // so a hostile/oversized list can never blow up layout.
           final expanded = <String>[];
+          var overBudget = false;
           for (final t in custom) {
-            expanded.addAll(_expandTrackList(t, contentSize, gap));
+            final expansion = _expandTrackList(t, contentSize, gap);
+            if (expanded.length + expansion.length > maxExpandedTracks) {
+              overBudget = true;
+              break;
+            }
+            expanded.addAll(expansion);
+          }
+          if (overBudget || expanded.isEmpty) {
+            return _resolveTracks(
+              mode: StackiGridTrackMode.count,
+              count: safeCount,
+              custom: const [],
+              contentSize: contentSize,
+              gap: gap,
+              childSizes: childSizes,
+            );
           }
           final parsed = [
             for (var i = 0; i < expanded.length; i++)
@@ -1090,6 +1115,10 @@ final class StackiLayoutEngine {
     if (pattern.isEmpty) return const [];
     final patternTokens = _splitTopLevel(pattern);
     if (patternTokens.isEmpty) return const [];
+    // Per-pattern token cap: a single repeat() can emit at most
+    // reps × tokens, both bounded here and by the cumulative budget
+    // in the caller.
+    if (patternTokens.length > maxExpandedTracks) return const [];
     int reps;
     if (countText == 'auto-fill' || countText == 'auto-fit') {
       // As many min-sized tracks as fit (pattern's first track min).

@@ -159,8 +159,17 @@ final class StackiStylePainter {
         continue;
       }
       if (ch == '+' || ch == '-' || ch == '*' || ch == '/') {
-        if (expectOperand && ch == '-' && tokens.isEmpty) {
-          tokens.add(0.0);
+        // Strict alternation: an operator where an operand belongs
+        // is allowed only as a single leading unary minus (seeded
+        // as 0.0 - next). Anything else (calc(* 2px), calc(10px **
+        // 2px), calc(10px + + 2px)) refuses instead of corrupting
+        // the token stream into a cast crash downstream.
+        if (expectOperand) {
+          if (ch == '-' && tokens.isEmpty) {
+            tokens.add(0.0);
+          } else {
+            return null;
+          }
         }
         tokens.add(ch);
         expectOperand = true;
@@ -182,13 +191,30 @@ final class StackiStylePainter {
       expectOperand = false;
     }
     if (tokens.isEmpty || tokens.length.isEven) return null;
+    // Type-checked walks (defense in depth; tokenization already
+    // guarantees alternation, but a corrupted stream must return
+    // null, never throw).
+    bool isOperand(int index) =>
+        index >= 0 && index < tokens.length && tokens[index] is double;
+    bool isOperator(int index, Set<String> ops) =>
+        index >= 0 &&
+        index < tokens.length &&
+        tokens[index] is String &&
+        ops.contains(tokens[index]);
+    if (!isOperand(0)) return null;
+    for (var t = 1; t < tokens.length; t += 2) {
+      if (!isOperator(t, const {'+', '-', '*', '/'}) || !isOperand(t + 1)) {
+        return null;
+      }
+    }
     // First pass: * and / (left-associative).
     final collapsed = <Object?>[tokens.first];
     for (var t = 1; t < tokens.length; t += 2) {
       final op = tokens[t] as String;
       final operand = tokens[t + 1] as double;
       if (op == '*' || op == '/') {
-        final left = collapsed.removeLast() as double;
+        final left = collapsed.removeLast();
+        if (left is! double) return null;
         if (op == '/' && operand == 0) return null;
         collapsed.add(op == '*' ? left * operand : left / operand);
       } else {
@@ -197,10 +223,13 @@ final class StackiStylePainter {
           ..add(operand);
       }
     }
-    var result = collapsed.first as double;
+    final firstCollapsed = collapsed.first;
+    if (firstCollapsed is! double) return null;
+    var result = firstCollapsed;
     for (var t = 1; t < collapsed.length; t += 2) {
-      final op = collapsed[t] as String;
-      final operand = collapsed[t + 1] as double;
+      final op = collapsed[t];
+      final operand = collapsed[t + 1];
+      if (op is! String || operand is! double) return null;
       result = op == '+' ? result + operand : result - operand;
     }
     return result.isFinite ? result : null;
@@ -813,18 +842,26 @@ final class StackiStylePainter {
     final repeatY =
         style.backgroundRepeat != StackiBackgroundRepeatMode.noRepeat &&
         style.backgroundRepeat != StackiBackgroundRepeatMode.repeatX;
-    // Tile enumeration (bounded: at most ~4096 tiles).
+    // Hard bounds before enumeration (defense in depth — paint must
+    // stay total): positive finite steps and a clamped origin.
+    if (!size.width.isFinite ||
+        !size.height.isFinite ||
+        size.width <= 0 ||
+        size.height <= 0) {
+      return;
+    }
+    final startX = origin.dx.isFinite
+        ? origin.dx.clamp(rect.left - size.width, rect.right)
+        : rect.left;
+    final startY = origin.dy.isFinite
+        ? origin.dy.clamp(rect.top - size.height, rect.bottom)
+        : rect.top;
+    // Tile enumeration (bounded: at most ~4096 steps total, counting
+    // skipped/offscreen iterations too).
     var guard = 0;
-    for (
-      var ty = origin.dy;
-      ty < rect.bottom && guard < 4096;
-      ty += size.height
-    ) {
-      for (
-        var tx = origin.dx;
-        tx < rect.right && guard < 4096;
-        tx += size.width
-      ) {
+    for (var ty = startY; ty < rect.bottom && guard < 4096; ty += size.height) {
+      for (var tx = startX; tx < rect.right && guard < 4096; tx += size.width) {
+        guard++;
         final dst = Rect.fromLTWH(
           math.max(tx, rect.left),
           math.max(ty, rect.top),
@@ -838,12 +875,9 @@ final class StackiStylePainter {
         final sw = dst.width / size.width * src.width;
         final sh = dst.height / size.height * src.height;
         canvas.drawImageRect(image, Rect.fromLTWH(sx, sy, sw, sh), dst, paint);
-        guard++;
         if (!repeatX) break;
       }
       if (!repeatY) break;
-      // Start tiling from the first tile that intersects the box.
-      if (ty + size.height <= rect.top) continue;
     }
   }
 
@@ -869,6 +903,9 @@ final class StackiStylePainter {
     if (w == null && h == null) return box;
     w ??= h! * iw / ih;
     h ??= w * ih / iw;
+    // Degenerate sizes (0px, negative, non-finite from calc/%):
+    // fall back to the box so the tiling loop always advances.
+    if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) return box;
     return Size(w, h);
   }
 

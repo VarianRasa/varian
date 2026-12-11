@@ -1722,14 +1722,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   /// Applies a Stacki device preset (keys 1–5): resizes the framed
   /// node and pins the follow-canvas context width. No-op without a
-  /// frame.
+  /// frame, in collaboration read-only, or on a locked frame
+  /// (security review: same predicate as every other edit path).
   void _applyStackiDevice(int index) {
+    if (_collaborationReadOnly) return;
     final nodes = ref.read(documentNodesProvider);
     final selectedIds = ref.read(selectionProvider);
     final frame = _stackiFrameNode(nodes, selectedIds);
-    if (frame == null) return;
+    if (frame == null || frame.locked) return;
     final preset = stackiDevicePresets[index];
-    resizeStackiFrame(ref, frame, preset.widthPx);
+    resizeStackiFrame(ref, frame, preset.widthPx, canEdit: true);
     ref.read(stackiContextWidthProvider.notifier).state = preset.widthPx;
   }
 
@@ -10348,6 +10350,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                           nodes,
                                           selectedIds,
                                         ),
+                                        canEdit: !_collaborationReadOnly,
                                         onFit: () =>
                                             _fitStackiFrame(nodes, selectedIds),
                                       ),

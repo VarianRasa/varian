@@ -103,11 +103,17 @@ class StackiCanvasToolbar extends ConsumerWidget {
   /// toolbar stays testable without a full surface.
   final double? Function(CanvasNode node)? frameWidthPxOf;
 
+  /// Edit permission for frame resizes (security review): false in
+  /// collaboration read-only; locked frames refuse independently.
+  /// Defaults to true so standalone/test hosts stay editable.
+  final bool canEdit;
+
   const StackiCanvasToolbar({
     super.key,
     required this.frameNode,
     this.onFit,
     this.frameWidthPxOf,
+    this.canEdit = true,
   });
 
   @override
@@ -161,7 +167,7 @@ class StackiCanvasToolbar extends ConsumerWidget {
             _DeviceButton(
               preset: preset,
               active: activePreset == preset,
-              enabled: node != null,
+              enabled: node != null && canEdit && !node.locked,
               onPressed: node == null
                   ? null
                   : () => _applyDevice(ref, node, preset),
@@ -169,7 +175,11 @@ class StackiCanvasToolbar extends ConsumerWidget {
             const SizedBox(width: AppSpacing.xxs),
           ],
           const SizedBox(width: AppSpacing.sm),
-          _WidthField(frameNode: node, frameWidth: frameWidth),
+          _WidthField(
+            frameNode: node,
+            frameWidth: frameWidth,
+            canEdit: canEdit,
+          ),
           const SizedBox(width: AppSpacing.sm),
           Text(
             scaleLabel,
@@ -193,24 +203,31 @@ class StackiCanvasToolbar extends ConsumerWidget {
   }
 
   void _applyDevice(WidgetRef ref, CanvasNode node, StackiDevicePreset preset) {
-    _resizeFrame(ref, node, preset.widthPx);
-    ref.read(stackiContextWidthProvider.notifier).state = preset.widthPx;
+    // Gated centrally in resizeStackiFrame (canEdit + locked); the
+    // context pin only follows a resize that was allowed to land.
+    resizeStackiFrame(ref, node, preset.widthPx, canEdit: canEdit);
+    if (canEdit && !node.locked) {
+      ref.read(stackiContextWidthProvider.notifier).state = preset.widthPx;
+    }
   }
-
-  /// Shared frame-resize path (undoable node update, height kept).
-  /// Exposed for the surface resize handles too via [resizeStackiFrame].
-  static void resizeFrame(WidgetRef ref, CanvasNode node, double widthPx) =>
-      resizeStackiFrame(ref, node, widthPx);
-
-  static void _resizeFrame(WidgetRef ref, CanvasNode node, double widthPx) =>
-      resizeStackiFrame(ref, node, widthPx);
 }
 
 /// Resizes [node]'s width to [widthPx] through the undoable node
 /// update path (height unchanged), clamped to Stacki's 280–7680 field
-/// bounds. Used by the device switches, the width field, and the
-/// frame resize handles.
-void resizeStackiFrame(WidgetRef ref, CanvasNode node, double widthPx) {
+/// bounds.
+///
+/// Authorization (security review): [canEdit] is the single gate for
+/// every entry point (device buttons, width field, digit keys,
+/// surface handles). Callers thread the same predicate used
+/// elsewhere — collaboration read-only or a locked frame refuses the
+/// resize before any write, whatever the gesture source.
+void resizeStackiFrame(
+  WidgetRef ref,
+  CanvasNode node,
+  double widthPx, {
+  required bool canEdit,
+}) {
+  if (!canEdit || node.locked) return;
   final clamped = widthPx.clamp(stackiMinCanvasWidthPx, stackiMaxCanvasWidthPx);
   if ((clamped - node.width).abs() < 0.5) return;
   ref
@@ -413,7 +430,14 @@ class _WidthField extends ConsumerStatefulWidget {
   final CanvasNode? frameNode;
   final double? frameWidth;
 
-  const _WidthField({required this.frameNode, required this.frameWidth});
+  /// Edit permission threaded from the toolbar (security review).
+  final bool canEdit;
+
+  const _WidthField({
+    required this.frameNode,
+    required this.frameWidth,
+    this.canEdit = true,
+  });
 
   @override
   ConsumerState<_WidthField> createState() => _WidthFieldState();
@@ -461,7 +485,7 @@ class _WidthFieldState extends ConsumerState<_WidthField> {
 
   void _commit(String raw) {
     final node = widget.frameNode;
-    if (node == null) return;
+    if (node == null || !widget.canEdit || node.locked) return;
     final parsed = double.tryParse(
       raw.trim().replaceAll(RegExp(r'[^0-9.\-]'), ''),
     );
@@ -471,7 +495,7 @@ class _WidthFieldState extends ConsumerState<_WidthField> {
       stackiMaxCanvasWidthPx,
     );
     ref.read(stackiContextWidthProvider.notifier).state = clamped;
-    resizeStackiFrame(ref, node, clamped);
+    resizeStackiFrame(ref, node, clamped, canEdit: widget.canEdit);
   }
 
   @override
@@ -485,7 +509,7 @@ class _WidthFieldState extends ConsumerState<_WidthField> {
         label: null,
         showVisibleLabel: false,
         hint: '1440',
-        enabled: widget.frameNode != null,
+        enabled: widget.frameNode != null && widget.canEdit,
         textAlign: TextAlign.end,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         onSubmitted: widget.frameNode == null ? null : _commit,

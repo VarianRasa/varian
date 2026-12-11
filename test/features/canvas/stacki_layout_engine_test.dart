@@ -479,6 +479,29 @@ void main() {
       expect(_byId(out, 'c').x, 400);
     });
 
+    test('repeat expansion respects the cumulative track budget', () {
+      // 40 tokens × repeat(4, 1fr) = 160 tracks requested; the budget
+      // (64) refuses the whole list and falls back to count tracks,
+      // so layout stays bounded instead of materializing 160 cells.
+      final frame = _frame(
+        StackiStyle(
+          display: StackiDisplay.grid,
+          gridColumnsMode: StackiGridTrackMode.custom,
+          gridColumnTracks: List.filled(40, 'repeat(4, 1fr)'),
+          gridColumns: 2,
+          gridRows: 1,
+          gridGap: 0,
+        ),
+        width: 400,
+        height: 100,
+      );
+      final out = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [_text('a'), _text('b')],
+      );
+      expect(_byId(out, 'b').x, 200);
+    });
+
     test('auto track sizes to the largest child on the track', () {
       final frame = _frame(
         const StackiStyle(

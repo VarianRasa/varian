@@ -62,6 +62,15 @@ void main() {
       expect(StackiStylePainter.parseLength('calc(10px + 2px * 3)', 100), 16);
       expect(StackiStylePainter.parseLength('calc(bogus)', 100), isNull);
       expect(StackiStylePainter.parseLength('calc(10px / 0)', 100), isNull);
+      // Malformed operator sequences refuse (never throw) — security
+      // review regression set.
+      expect(StackiStylePainter.parseLength('calc(* 2px)', 100), isNull);
+      expect(StackiStylePainter.parseLength('calc(2px *)', 100), isNull);
+      expect(StackiStylePainter.parseLength('calc(10px ** 2px)', 100), isNull);
+      expect(StackiStylePainter.parseLength('calc(10px + + 2px)', 100), isNull);
+      expect(StackiStylePainter.parseLength('calc(10px - - 2px)', 100), isNull);
+      // Leading unary minus still works.
+      expect(StackiStylePainter.parseLength('calc(-10px + 30px)', 100), 20);
     });
 
     test('parseDropShadows parses filter drop-shadow layers', () {
