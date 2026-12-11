@@ -3,7 +3,9 @@ import 'dart:ui';
 
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../../domain/models/stacki_style.dart';
 import '../domain/canvas_precision.dart';
+import '../domain/stacki_layout_engine.dart';
 
 class AutoLayoutDropZone {
   final String frameId;
@@ -302,7 +304,31 @@ class AutoLayoutEngine {
             AutoLayoutDirection.horizontal => FrameFlow.horizontal,
             AutoLayoutDirection.vertical => FrameFlow.vertical,
           };
-    if (flow == FrameFlow.freeform || children.isEmpty) {
+    if (children.isEmpty) {
+      return (frameNode, children);
+    }
+
+    // Stacki CSS store routing (single owner of flow geometry): when
+    // the frame or any child carries Stacki style, the CSS engine
+    // owns layout — margins reserve space, flex/grid follows tracks
+    // and named areas, absolute children leave the flow. Native
+    // frames without any Stacki style keep the legacy native layout
+    // below. Never run both: the engine writes final x/y, so a
+    // second pass would double-count margins.
+    final stacki = payload.effectiveStackiStyle;
+    final hasStackiStyle =
+        stacki != StackiStyle.empty ||
+        children.any(
+          (child) => child.payload.effectiveStackiStyle != StackiStyle.empty,
+        );
+    if (hasStackiStyle) {
+      return (
+        frameNode,
+        StackiLayoutEngine.layoutFrame(frame: frameNode, children: children),
+      );
+    }
+
+    if (flow == FrameFlow.freeform) {
       return (frameNode, children);
     }
 

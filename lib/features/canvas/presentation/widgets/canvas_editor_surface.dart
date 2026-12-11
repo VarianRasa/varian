@@ -254,6 +254,7 @@ import 'package:varian/features/templates/presentation/project_template_save_dia
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/stacki_style_panel2.dart';
 import 'package:varian/features/canvas/presentation/painters/stacki_style_painter.dart';
+import 'package:varian/features/canvas/domain/stacki_layout_engine.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/auth/presentation/auth_screen.dart';
@@ -335,6 +336,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   final GlobalKey _canvasKey = GlobalKey();
   final Map<String, AnimationController> _spinnerControllers = {};
   Map<String, double> _spinnerAnimatedAngles = const {};
+  // CSS `transition` replay (Step 4): per-node baseline style captured
+  // when an edit lands, interpolated toward the target over the
+  // declared duration. Keyed by node id; removed on completion.
+  final Map<String, AnimationController> _transitionControllers = {};
+  final Map<String, StackiStyle> _transitionFrom = {};
+  Map<String, double> _transitionT = const {};
   final GlobalKey _repaintBoundaryKey = GlobalKey();
   CollaborationSessionController? _collaborationSession;
   final String _localUserId = const Uuid().v4();
@@ -5322,6 +5329,125 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     unawaited(controller.forward());
   }
 
+  /// Starts (or restarts) a CSS `transition` replay for [nodeId] from
+  /// [from] toward the node's current store when its `transitionCss`
+  /// declares a positive duration. No-op when nothing animates.
+  void _startTransitionReplay(String nodeId, StackiStyle from, StackiStyle to) {
+    final duration = _transitionDuration(to.transitionCss);
+    if (duration == null || duration <= Duration.zero) return;
+    _transitionControllers.remove(nodeId)?.dispose();
+    _transitionFrom[nodeId] = from;
+    final controller = AnimationController(vsync: this, duration: duration);
+    _transitionControllers[nodeId] = controller;
+    controller.addListener(() {
+      if (!mounted) return;
+      setState(() {
+        _transitionT = {..._transitionT, nodeId: controller.value};
+      });
+    });
+    controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed ||
+          status == AnimationStatus.dismissed) {
+        if (_transitionControllers[nodeId] == controller) {
+          _transitionControllers.remove(nodeId);
+        }
+        controller.dispose();
+        if (!mounted) return;
+        final next = Map<String, double>.from(_transitionT)..remove(nodeId);
+        final fromNext = Map<String, StackiStyle>.from(_transitionFrom)
+          ..remove(nodeId);
+        setState(() {
+          _transitionT = next;
+          _transitionFrom.clear();
+          _transitionFrom.addAll(fromNext);
+        });
+      }
+    });
+    unawaited(controller.forward());
+  }
+
+  void _replayTransitions(List<CanvasNode> previous, List<CanvasNode> next) {
+    final prevById = {for (final n in previous) n.id: n};
+    for (final node in next) {
+      final prev = prevById[node.id];
+      if (prev == null) continue;
+      final from = prev.payload.effectiveStackiStyle;
+      final to = node.payload.effectiveStackiStyle;
+      if (from == to) continue;
+      final duration = _transitionDuration(to.transitionCss);
+      if (duration == null || duration <= Duration.zero) continue;
+      // Don't restart a replay for the same edit (our own setState
+      // rebuilds don't change the store, so this fires once per edit).
+      if (_transitionControllers.containsKey(node.id) &&
+          _transitionFrom[node.id] == from) {
+        continue;
+      }
+      _startTransitionReplay(node.id, from, to);
+    }
+  }
+
+  /// Parses the first duration token (`200ms`, `0.2s`, `1.5s`) from a
+  /// CSS `transition` shorthand. Null when absent or zero.
+  static Duration? _transitionDuration(String? css) {
+    if (css == null || css.trim().isEmpty) return null;
+    final m = RegExp(r'([0-9]*\.?[0-9]+)\s*(ms|s)\b').firstMatch(css);
+    if (m == null) return null;
+    final value = double.tryParse(m.group(1)!);
+    if (value == null || value <= 0 || !value.isFinite) return null;
+    return m.group(2) == 'ms'
+        ? Duration(milliseconds: value.round())
+        : Duration(milliseconds: (value * 1000).round());
+  }
+
+  /// Ephemeral flow layout for display: frames carrying Stacki style
+  /// (or with styled children) get their children positioned by
+  /// [StackiLayoutEngine]; native frames pass through untouched (their
+  /// stored positions already reflect the native reflow). Total:
+  /// malformed stores fall back to stored positions.
+  List<CanvasNode> _layoutStyledFrames(List<CanvasNode> nodes) {
+    final byId = {for (final n in nodes) n.id: n};
+    final out = <String, CanvasNode>{for (final n in nodes) n.id: n};
+    for (final frame in nodes) {
+      if (frame.type != NodeType.frame || frame.payload is! FramePayload) {
+        continue;
+      }
+      final payload = frame.payload as FramePayload;
+      final style = payload.effectiveStackiStyle;
+      final display = style.display;
+      final isFlexOrGrid =
+          display == StackiDisplay.flex ||
+          display == StackiDisplay.inlineFlex ||
+          display == StackiDisplay.grid ||
+          display == StackiDisplay.inlineGrid;
+      final children = [
+        for (final n in nodes)
+          if (n.parentId == frame.id) n,
+      ];
+      final hasStyledChild = children.any(
+        (c) => c.payload.effectiveStackiStyle != StackiStyle.empty,
+      );
+      if (!isFlexOrGrid && !hasStyledChild) continue;
+      final laidOut = StackiLayoutEngine.layoutFrame(
+        frame: byId[frame.id] ?? frame,
+        children: children,
+      );
+      for (final child in laidOut) {
+        out[child.id] = child;
+      }
+    }
+    return [for (final n in nodes) out[n.id] ?? n];
+  }
+
+  /// The style to paint for [node]: its store, interpolated from the
+  /// transition baseline while a `transition` replay is running.
+  StackiStyle _effectivePaintStyle(CanvasNode node) {
+    final to = node.payload.effectiveStackiStyle;
+    final from = _transitionFrom[node.id];
+    final t = _transitionT[node.id];
+    if (from == null || t == null) return to;
+    return StackiStylePainter.transitionedStyle(from, to, t);
+  }
+
   @override
   void dispose() {
     _laserPruneTimer?.cancel();
@@ -5335,6 +5461,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       controller.dispose();
     }
     _spinnerControllers.clear();
+    for (final controller in _transitionControllers.values) {
+      controller.dispose();
+    }
+    _transitionControllers.clear();
+    _transitionFrom.clear();
     _artifactOperationGeneration++;
     if (!_collaborationReadOnly && widget.services.enableAutosave) {
       final autosaveController = _autosaveController;
@@ -6873,16 +7004,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     // Stacki CSS store consumption (widget path): the direct-paint path
     // consumes the same store inside NodePainter.paint. Widget-path
-    // nodes (link/audio/video/chart/…) get hide/opacity/offset/clip/
-    // filter/transform/underlay here so both renderers agree.
-    final stackiStyle = node.payload.effectiveStackiStyle;
+    // nodes (link/audio/video/chart/…) get hide/opacity/clip/filter/
+    // transform/underlay here so both renderers agree. Flow geometry
+    // (margin/position offsets) is owned by StackiLayoutEngine at edit
+    // time — not re-applied here, or it would double-count.
+    final stackiStyle = _effectivePaintStyle(node);
     if (StackiStylePainter.hidesNode(stackiStyle)) {
       return const SizedBox.shrink();
     }
     final nodeBox = Size(node.width, node.height);
-    final stackiOffset =
-        StackiStylePainter.positionOffset(stackiStyle, nodeBox) +
-        StackiStylePainter.marginOffset(stackiStyle);
+    const stackiOffset = Offset.zero;
     Widget styledChild = child;
     final stackiPadding = StackiStylePainter.paddingInsets(stackiStyle);
     if (stackiPadding != EdgeInsets.zero) {
@@ -6892,6 +7023,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (stackiFilter != null) {
       styledChild = ImageFiltered(
         imageFilter: stackiFilter,
+        child: styledChild,
+      );
+    }
+    final stackiBlend = StackiStylePainter.blendModeFor(stackiStyle);
+    if (stackiBlend != null) {
+      styledChild = _StackiBlendChild(
+        blendMode: stackiBlend,
+        box: nodeBox,
+        zoom: viewport.zoom,
         child: styledChild,
       );
     }
@@ -6974,6 +7114,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
     ref.listen<List<CanvasNode>>(documentNodesProvider, (previous, next) {
       if (previous == null || previous.isEmpty) return;
+      _replayTransitions(previous, next);
       final prevAngles = <String, double>{
         for (final n in previous)
           if (n.type == NodeType.spinnerWheel &&
@@ -8263,6 +8404,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   brushConfig,
                                                 )
                                               : brushConfig;
+                                          // CSS flow positions are written to
+                                          // stored x/y by the provider reflow
+                                          // (StackiLayoutEngine via
+                                          // AutoLayoutEngine). The surface only
+                                          // re-derives them ephemerally here —
+                                          // never persisted — so a frame whose
+                                          // store changed but whose reflow has
+                                          // not landed still paints at the flow
+                                          // position, and both render paths read
+                                          // the same raw x/y.
+                                          final laidOutNodes =
+                                              _layoutStyledFrames(nodes);
                                           final displayNodes =
                                               studioMode ==
                                                       WorkspaceStudioMode
@@ -8274,10 +8427,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           .isRecording &&
                                                       _isDraggingNodes)
                                               ? MotionTimelineEngine.evaluateNodes(
-                                                  nodes,
+                                                  laidOutNodes,
                                                   motionTimelineState,
                                                 )
-                                              : nodes;
+                                              : laidOutNodes;
                                           CanvasPainter buildCanvasPainter({
                                             required bool renderEdges,
                                             required bool renderNodes,
@@ -23462,7 +23615,8 @@ class _StackiClipCustomClipper extends CustomClipper<Path> {
       oldClipper.path != path;
 }
 
-/// Paints the Stacki background/border/outline underlay in screen space.
+/// Paints the Stacki background layers/box-shadow/border/outline
+/// underlay in screen space.
 class _StackiUnderlayPainter extends CustomPainter {
   final StackiStyle style;
   final Size box;
@@ -23485,6 +23639,58 @@ class _StackiUnderlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _StackiUnderlayPainter oldDelegate) =>
       oldDelegate.style != style ||
+      oldDelegate.box != box ||
+      oldDelegate.zoom != zoom;
+}
+
+/// Composites [child] with a CSS `blend-mode` via a saveLayer.
+/// The layer bounds cover the node box in screen space; the blend
+/// applies against whatever is beneath the node on the canvas.
+class _StackiBlendChild extends StatelessWidget {
+  final BlendMode blendMode;
+  final Size box;
+  final double zoom;
+  final Widget child;
+
+  const _StackiBlendChild({
+    required this.blendMode,
+    required this.box,
+    required this.zoom,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _StackiBlendPainter(blendMode: blendMode, box: box, zoom: zoom),
+      child: child,
+    );
+  }
+}
+
+class _StackiBlendPainter extends CustomPainter {
+  final BlendMode blendMode;
+  final Size box;
+  final double zoom;
+
+  const _StackiBlendPainter({
+    required this.blendMode,
+    required this.box,
+    required this.zoom,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.saveLayer(
+      Rect.fromLTWH(0, 0, box.width * zoom, box.height * zoom),
+      Paint()..blendMode = blendMode,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StackiBlendPainter oldDelegate) =>
+      oldDelegate.blendMode != blendMode ||
       oldDelegate.box != box ||
       oldDelegate.zoom != zoom;
 }

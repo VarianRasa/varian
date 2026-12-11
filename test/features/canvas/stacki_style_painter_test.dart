@@ -5,6 +5,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/stacki_style_painter.dart';
+import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 
 CanvasNode _styledNode(StackiStyle style) => CanvasNode(
   id: 'styled-1',
@@ -95,6 +96,67 @@ void main() {
       expect(StackiStylePainter.filterFor(blurred), isNotNull);
     });
 
+    test('blendModeFor maps CSS keywords, normal/unknown are null', () {
+      expect(
+        StackiStylePainter.blendModeFor(
+          const StackiStyle(blendModeCss: 'multiply'),
+        ),
+        BlendMode.multiply,
+      );
+      expect(
+        StackiStylePainter.blendModeFor(
+          const StackiStyle(blendModeCss: 'screen'),
+        ),
+        BlendMode.screen,
+      );
+      expect(
+        StackiStylePainter.blendModeFor(
+          const StackiStyle(blendModeCss: 'normal'),
+        ),
+        isNull,
+      );
+      expect(
+        StackiStylePainter.blendModeFor(
+          const StackiStyle(blendModeCss: 'bogus'),
+        ),
+        isNull,
+      );
+      expect(StackiStylePainter.blendModeFor(StackiStyle.empty), isNull);
+    });
+
+    test('transitionedStyle interpolates opacity and margins', () {
+      const from = StackiStyle(opacity: 0, marginTop: 0);
+      const to = StackiStyle(
+        opacity: 1,
+        marginTop: 40,
+        transitionCss: 'opacity 200ms linear',
+      );
+      final mid = StackiStylePainter.transitionedStyle(from, to, 0.5);
+      expect(mid.opacity, closeTo(0.5, 1e-9));
+      expect(mid.marginTop, closeTo(20, 1e-9));
+      expect(StackiStylePainter.transitionedStyle(from, to, 0).opacity, 0);
+      expect(StackiStylePainter.transitionedStyle(from, to, 1).opacity, 1);
+      // No transition declared: target wins immediately.
+      const instant = StackiStyle(opacity: 1);
+      expect(
+        StackiStylePainter.transitionedStyle(from, instant, 0.5).opacity,
+        1,
+      );
+    });
+
+    test('parseCssColor handles hex/rgb/keywords', () {
+      expect(
+        StackiStylePainter.parseCssColor('#ff0000'),
+        const Color(0xFFFF0000),
+      );
+      expect(
+        StackiStylePainter.parseCssColor('rgb(0, 128, 255)'),
+        const Color(0xFF0080FF),
+      );
+      expect(StackiStylePainter.parseCssColor('red'), const Color(0xFFFF0000));
+      expect(StackiStylePainter.parseCssColor('bogus'), isNull);
+    });
+
     test('hidesNode only for none/contents display', () {
       expect(
         StackiStylePainter.hidesNode(
@@ -151,6 +213,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('NodePainter paints shadow/gradient/blend without throwing', (
+    tester,
+  ) async {
+    final node = _styledNode(
+      const StackiStyle(
+        backgroundLayers: [
+          StackiBackgroundLayer(
+            kind: 'gradient',
+            cssText: 'linear-gradient(to right, #ff0000, #0000ff)',
+          ),
+        ],
+        boxShadowCss: '0px 4px 12px 0px rgba(0,0,0,0.5)',
+        blendModeCss: 'multiply',
+        transitionCss: 'opacity 200ms ease',
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CustomPaint(
+          size: const Size(300, 200),
+          painter: _RecordingNodePainter(node),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('paintUnderlay with image cache paints without throwing', (
+    tester,
+  ) async {
+    final cache = CanvasImageCache();
+    addTearDown(cache.dispose);
+    const style = StackiStyle(
+      backgroundLayers: [
+        StackiBackgroundLayer(kind: 'image', imageUrl: 'missing.png'),
+        StackiBackgroundLayer(
+          kind: 'gradient',
+          cssText: 'radial-gradient(circle, #ffffff, #000000)',
+        ),
+      ],
+      boxShadowCss: 'inset 0px 2px 4px #000000',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CustomPaint(
+          size: const Size(300, 200),
+          painter: _UnderlayPainter(style, cache),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('NodePainter hidden display paints nothing', (tester) async {
     final node = _styledNode(const StackiStyle(display: StackiDisplay.none));
     await tester.pumpWidget(
@@ -163,6 +278,27 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+}
+
+class _UnderlayPainter extends CustomPainter {
+  final StackiStyle style;
+  final CanvasImageCache cache;
+
+  const _UnderlayPainter(this.style, this.cache);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    StackiStylePainter.paintUnderlay(
+      canvas,
+      style,
+      const Size(200, 100),
+      imageCache: cache,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _UnderlayPainter oldDelegate) =>
+      oldDelegate.style != style;
 }
 
 class _RecordingNodePainter extends CustomPainter {

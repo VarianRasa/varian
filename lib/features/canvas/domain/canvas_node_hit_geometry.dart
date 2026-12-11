@@ -9,6 +9,7 @@ import '../../../domain/models/node_payload.dart';
 import '../../../domain/models/vector_path_payload.dart';
 import '../../diagrams/domain/diagram_shape_catalog.dart';
 import '../utils/brush_path_smoother.dart';
+import '../presentation/painters/stacki_style_painter.dart';
 import 'frame_projection.dart';
 
 class CanvasPathProjection {
@@ -736,6 +737,23 @@ class CanvasNodeHitGeometry {
     double zoom = 1.0,
     List<CanvasNode> ancestors = const [],
   }) {
+    // Stacki store: hidden display never hit-tests; a clip path
+    // restricts hits to the clipped region (transform/padding are
+    // approximated by inverting the parsed transform in _toNodeLocal).
+    final stacki = node.payload.effectiveStackiStyle;
+    if (StackiStylePainter.hidesNode(stacki)) return false;
+    final stackiClip = StackiStylePainter.clipPathFor(
+      stacki,
+      Size(node.width, node.height),
+    );
+    final stackiLocal = stackiClip == null
+        ? null
+        : _toNodeLocal(node, worldPoint);
+    if (stackiLocal != null &&
+        stackiClip != null &&
+        !stackiClip.contains(stackiLocal)) {
+      return false;
+    }
     final hasOwnSpatialTransform =
         node.type == NodeType.frame &&
         node.payload is FramePayload &&
@@ -1247,19 +1265,112 @@ class CanvasNodeHitGeometry {
   }
 
   static Offset _toNodeLocal(CanvasNode node, Offset worldPoint) {
-    final local = worldPoint - Offset(node.x, node.y);
+    var local = worldPoint - Offset(node.x, node.y);
     final rotation = node.rotation;
-    if (!rotation.isFinite || rotation == 0) return local;
+    if (rotation.isFinite && rotation != 0) {
+      final center = Offset(node.width / 2, node.height / 2);
+      final offset = local - center;
+      final cosine = math.cos(rotation);
+      final sine = math.sin(rotation);
+      local =
+          center +
+          Offset(
+            offset.dx * cosine + offset.dy * sine,
+            -offset.dx * sine + offset.dy * cosine,
+          );
+    }
+    // CSS transform (Stacki store) is applied about the box center at
+    // paint time; invert translate/scale/rotate about the same center
+    // so hit-testing follows the painted geometry. Skew/matrix are
+    // not inverted (documented approximation) — those points fall
+    // back to the untransformed rect. Flow offsets (margin/position)
+    // are intentionally NOT subtracted: StackiLayoutEngine already
+    // baked them into stored x/y.
+    final css = node.payload.effectiveStackiStyle.transformCss;
+    if (css != null && css.trim().isNotEmpty) {
+      local = _invertCssTransform(css, Size(node.width, node.height), local);
+    }
+    return local;
+  }
 
-    final center = Offset(node.width / 2, node.height / 2);
-    final offset = local - center;
-    final cosine = math.cos(rotation);
-    final sine = math.sin(rotation);
-    return center +
-        Offset(
-          offset.dx * cosine + offset.dy * sine,
-          -offset.dx * sine + offset.dy * cosine,
-        );
+  /// Inverts the supported CSS transform subset (translate/scale/
+  /// rotate about the box center) for a node-local point. Functions
+  /// compose in document order at paint time, so the inverse applies
+  /// them in reverse order about the center. Failures are total:
+  /// unparseable tokens are skipped, never thrown.
+  static Offset _invertCssTransform(String css, Size box, Offset point) {
+    final center = Offset(box.width / 2, box.height / 2);
+    var p = point;
+    final matches = RegExp(r'(\w+)\(([^)]*)\)').allMatches(css).toList();
+    for (final match in matches.reversed) {
+      final fn = match.group(1)!.toLowerCase();
+      final args = match
+          .group(2)!
+          .split(',')
+          .map((a) => a.trim())
+          .where((a) => a.isNotEmpty)
+          .toList();
+      double len(String raw, double basis) =>
+          StackiStylePainter.parseLength(raw, basis) ?? 0;
+      switch (fn) {
+        case 'translate':
+          final x = args.isNotEmpty ? len(args[0], box.width) : 0.0;
+          final y = args.length > 1 ? len(args[1], box.height) : 0.0;
+          p -= Offset(x, y);
+        case 'translatex':
+          p -= Offset(args.isNotEmpty ? len(args[0], box.width) : 0, 0);
+        case 'translatey':
+          p -= Offset(0, args.isNotEmpty ? len(args[1], box.height) : 0);
+        case 'translate3d':
+          final x = args.isNotEmpty ? len(args[0], box.width) : 0.0;
+          final y = args.length > 1 ? len(args[1], box.height) : 0.0;
+          p -= Offset(x, y);
+        case 'scale':
+          final sx = args.isNotEmpty ? (double.tryParse(args[0]) ?? 1) : 1.0;
+          final sy = args.length > 1 ? (double.tryParse(args[1]) ?? sx) : sx;
+          p = _divideAboutCenter(p, center, sx == 0 ? 1 : sx, sy == 0 ? 1 : sy);
+        case 'scalex':
+          final sx = args.isNotEmpty ? (double.tryParse(args[0]) ?? 1) : 1.0;
+          p = _divideAboutCenter(p, center, sx == 0 ? 1 : sx, 1);
+        case 'scaley':
+          final sy = args.isNotEmpty ? (double.tryParse(args[0]) ?? 1) : 1.0;
+          p = _divideAboutCenter(p, center, 1, sy == 0 ? 1 : sy);
+        case 'rotate':
+          final deg = args.isNotEmpty ? _angleDeg(args[0]) : 0.0;
+          final rad = -deg * math.pi / 180;
+          final d = p - center;
+          final c = math.cos(rad);
+          final s = math.sin(rad);
+          p = center + Offset(d.dx * c - d.dy * s, d.dx * s + d.dy * c);
+        default:
+          break; // skew/matrix: not inverted (see _toNodeLocal doc).
+      }
+    }
+    return p;
+  }
+
+  /// Divides the vector from [center] to [point] component-wise by
+  /// ([sx], [sy]) — the inverse of a CSS `scale()` about the center.
+  static Offset _divideAboutCenter(
+    Offset point,
+    Offset center,
+    double sx,
+    double sy,
+  ) => Offset(
+    center.dx + (point.dx - center.dx) / sx,
+    center.dy + (point.dy - center.dy) / sy,
+  );
+
+  static double _angleDeg(String raw) {
+    final text = raw.trim().toLowerCase();
+    if (text.endsWith('deg')) {
+      return double.tryParse(text.substring(0, text.length - 3)) ?? 0;
+    }
+    if (text.endsWith('rad')) {
+      final v = double.tryParse(text.substring(0, text.length - 3)) ?? 0;
+      return v * 180 / math.pi;
+    }
+    return double.tryParse(text) ?? 0;
   }
 
   static double _brushRadius(DrawingPayload payload) {

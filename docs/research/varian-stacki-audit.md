@@ -137,12 +137,68 @@ Implemented in the follow-up pass (2026-12-11):
 - **Canvas consumption** (`stacki_style_painter.dart` +
   `node_painter.dart` + `canvas_editor_surface.dart`): both render
   paths consume the store. `NodePainter.paint` applies display-hide,
-  margin/position offsets, CSS transform (translate/scale/rotate),
-  clip path, background/border/outline underlay, filter saveLayer,
-  and store-multiplied opacity. The widget layer
+  CSS transform (translate/scale/rotate), clip path,
+  background/border/outline underlay, filter saveLayer, and
+  store-multiplied opacity. The widget layer
   (`_buildCanvasNodeLayer`) applies the same set (hide → empty box,
   padding inset, `ImageFiltered`, `ClipPath`, opacity, transform
-  painter, underlay painter, positioned offset).
+  painter, underlay painter). Flow offsets are no longer applied at
+  paint time (§2.5).
+
+### 2.5 CSS engine: layout, hit-testing, painting (2026-12-11)
+
+The visual-subset consumption above is now a layout engine. One
+owner of flow geometry: `StackiLayoutEngine`
+(`lib/features/canvas/domain/stacki_layout_engine.dart`), routed from
+`AutoLayoutEngine.applyLayout` whenever the frame or any child carries
+Stacki style (native frames keep the legacy native layout — never
+both, so margins cannot double-count). The provider reflow now also
+covers freeform frames with styled children, and `executeCommand`
+reflows after every command (plus after transaction commit), so a
+panel Apply pushes siblings in the same edit — persisted into stored
+`x`/`y` through the existing `ReplaceNodesCommand` path. Painters no
+longer add margin/position offsets (removed from `NodePainter` and
+the widget layer); the surface re-derives flow positions ephemerally
+for display (`_layoutStyledFrames`) so both render paths read the
+same raw `x`/`y`.
+
+- **Layout** (`stacki_layout_engine.dart`): block flow stacks by
+  margin box (marginTop + height + marginBottom + frame gap), so a
+  margin edit reflows every later sibling; flex row/column honors
+  `order`, margins, gap, justify/align-content, align/justify-self,
+  and `flexChildCustomize` grow shares; grid resolves count tracks
+  (equal split), custom tracks (`fr`/`px`/`%`/`auto`, flex shares the
+  remainder), and subgrid (equal-track fallback — no parent context);
+  placement honors named areas (`data-area` attribute or first
+  `cssClass` token), explicit `columnStart`/`rowStart` (1-based CSS
+  lines, negative from the end, `span …` treated as auto), dense vs
+  sequential auto-placement, and per-cell align/justify-self.
+  Absolute/fixed (incl. `positionCustomCss`) children leave the flow
+  and are placed by inset offset against the frame origin. Hidden
+  (`display: none/contents`) children leave the flow too.
+- **Hit-testing** (`canvas_node_hit_geometry.dart`):
+  `CanvasNodeHitGeometry.contains` returns false for hidden display,
+  restricts hits to the clip path when one exists, and
+  `_toNodeLocal` inverts the supported CSS transform subset
+  (translate/scale/rotate about the box center; skew/matrix are not
+  inverted — documented approximation). Flow offsets are not
+  subtracted: the engine already baked them into stored `x`/`y`, so
+  marquee handles and `hitCandidates` follow automatically.
+- **Painting** (`stacki_style_painter.dart`): background layers paint
+  in CSS order (first layer on top) — `color` via `parseCssColor`,
+  `linear-gradient`/`radial-gradient` stops with `%` positions
+  (direction keywords and `deg` approximated), `image` via
+  `CanvasImageCache.getImage` with a missing image skipping the layer.
+  `box-shadow` parses comma layers (`inset`, offsets, blur, spread,
+  color) and draws outer shadows behind the box / inset shadows
+  inside the rounded clip, radius grown by spread. `blend-mode` maps
+  to `BlendMode` and composites via saveLayer in both render paths
+  (widget path: `_StackiBlendChild`). `transition` replays: on a
+  store change the surface captures the previous style and
+  interpolates opacity/margins/paddings (`transitionedStyle`, eased
+  by the declared timing keyword, cubic-bezier approximated) over the
+  parsed duration via a per-node `AnimationController`
+  (`_transitionControllers`, disposed like the spinner controllers).
 
 ## 3. Remaining gaps (honest list)
 
@@ -155,14 +211,17 @@ Implemented in the follow-up pass (2026-12-11):
   an empty diff and rejects with `noChanges` instead of silently
   claiming success. Wiring these needs per-type copyWith parameters;
   deferred, not hidden.
-- **Canvas rendering limits**: both render paths consume the store
-  (§2.4), but consumption is a visual subset, not a CSS engine:
-  margin offsets the box (it does not reflow siblings), padding insets
-  widget-path content, flex/grid child layout and frame auto-layout
-  ignore track/area edits, `display: contents` hides like `none`,
-  background layers/gradients and box-shadow/transition/blendMode
-  are stored but not painted, and hit-testing still uses the raw
-  node rect (offsets/clips do not move hit bounds).
+- **Canvas rendering limits (narrowed by §2.5)**: margin reflow,
+  flex/grid tracks+areas, clip-aware hit-testing, background
+  layers/box-shadow/blendMode painting, and transition replay are
+  implemented. Remaining approximations, kept honest: subgrid falls
+  back to equal tracks (no parent context); `span` grid placements
+  are treated as auto; `display: contents` still hides like `none`;
+  hit-test transform inversion covers translate/scale/rotate only
+  (skew/matrix fall back to the untransformed rect); gradient `deg`
+  directions and transition cubic-bezier curves are approximated;
+  background images paint only when already decoded in
+  `CanvasImageCache` (no async decode triggered by paint).
 - **Stacki unknowns remain unknown**: Position `Custom…`, Font weight
   `Custom…`, Grid Custom/Subgrid internals + area painting gestures,
   Clip per-mode handles, and the filter function editor UI were not
@@ -178,12 +237,23 @@ Implemented in the follow-up pass (2026-12-11):
 
 - `dart analyze lib` — no issues.
 - `flutter test` targeted suites — all passed:
-  `stacki_style_store_test` (9), `stacki_style_painter_test` (7),
+  `stacki_style_store_test` (9), `stacki_style_painter_test` (7 + 5
+  new: blendMode, transition interpolation, CSS colors, shadow/
+  gradient/blend paint, image-cache underlay),
   `stacki_style_panel2_test` (11 incl. typography bridge, custom
   entries, clip/filter/grid editors), `stacki_style_panel_test` +
   `stacki_review_before_write_test` (old panel, unchanged),
   `canvas_style_mutation_adapter_test`, `inspector_panel_test`, and
   `coverage_inspector_*` suites (146 tests in the final targeted run).
+- §2.5 engine suites: `stacki_layout_engine_test` (12: block margin
+  reflow, flex order/gap, grid count/custom-fr tracks, named areas,
+  explicit line placement, panel-Apply provider reflow, hit-test
+  hidden/clip/translate) plus `auto_layout_engine_test`,
+  `hit_test_test`, and `coverage_hit_geometry2_test` regression
+  suites — all passed. The provider-reflow test initially failed
+  (`a` stayed at y=0): the panel applies through the bare
+  `executeCommand` seam, which never reflowed; `executeCommand` now
+  reflows after every non-transaction command, and the test passes.
 - Key regression found and fixed during verification:
   `TextPayload.clone()` (and 12 siblings) did not forward
   `stackiStyle`, so the mutation applier's typed-vs-JSON cross-check

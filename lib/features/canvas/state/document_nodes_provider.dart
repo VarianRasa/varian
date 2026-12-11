@@ -25,6 +25,7 @@ import '../domain/canvas_precision.dart';
 import '../domain/canvas_selection.dart';
 import '../../collaboration/state/collaboration_provider.dart';
 import 'selection_provider.dart';
+import '../../../domain/models/stacki_style.dart';
 
 class HistoryState {
   final List<EditorCommand> undoStack;
@@ -183,6 +184,9 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
             commands: commands,
           ),
         );
+    // Reflow runs as its own command after the composite lands, so a
+    // transaction's style edits still push siblings (see executeCommand).
+    _reflowAutoLayoutFrames();
   }
 
   void cancelTransaction() {
@@ -235,6 +239,15 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
       transaction.add(command);
     } else {
       _ref.read(historyProvider.notifier).pushCommand(command);
+    }
+    // CSS flow reflow: a style edit (margin/track/area) must push
+    // siblings in the same undo step. The panel applies through the
+    // bare executeCommand seam, so hook here — reflow runs as its own
+    // command immediately after, and inside the same transaction
+    // when one is active. _reflowAutoLayoutFrames is a no-op when
+    // nothing moved, so native commands pay only a scan.
+    if (_transactionCommands == null) {
+      _reflowAutoLayoutFrames();
     }
   }
 
@@ -1438,9 +1451,26 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
       final byId = Map<String, CanvasNode>.from(working);
       final frames = working.values.where((node) {
         final payload = node.payload;
-        return node.type == NodeType.frame &&
-            payload is FramePayload &&
-            payload.effectiveFlow != FrameFlow.freeform;
+        if (node.type != NodeType.frame || payload is! FramePayload) {
+          return false;
+        }
+        if (payload.effectiveFlow != FrameFlow.freeform) return true;
+        // A freeform frame still reflows when the CSS store drives it:
+        // any Stacki-styled child (margin/flex/grid edits) or a
+        // flex/grid display on the frame itself.
+        final style = payload.effectiveStackiStyle;
+        final display = style.display;
+        if (display == StackiDisplay.flex ||
+            display == StackiDisplay.inlineFlex ||
+            display == StackiDisplay.grid ||
+            display == StackiDisplay.inlineGrid) {
+          return true;
+        }
+        return working.values.any(
+          (child) =>
+              child.parentId == node.id &&
+              child.payload.effectiveStackiStyle != StackiStyle.empty,
+        );
       }).toList();
       frames.sort(
         (a, b) => CanvasSelectionMath.depthOf(

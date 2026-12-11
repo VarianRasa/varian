@@ -1,0 +1,795 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
+import '../../../domain/models/node.dart';
+import '../../../domain/models/node_payload.dart';
+import '../../../domain/models/stacki_style.dart';
+import '../presentation/painters/stacki_style_painter.dart';
+
+/// CSS-like layout for frame children driven by the Stacki store.
+///
+/// Varian frames already reflow children through [AutoLayoutEngine]
+/// using native [FramePayload] fields (flow, padding, spacing,
+/// align, gridColumnCount). This engine layers the Stacki store on
+/// top, in CSS order:
+///
+/// 1. The frame's own Stacki display decides the container mode:
+///    flex/inline-flex runs the flex row/column algorithm with the
+///    frame gap (`gridGap`/`itemSpacing`) and justify/align content;
+///    grid/inline-grid runs track placement (count/custom/subgrid)
+///    with optional named-area placement; block stacks children
+///    vertically by flow position (stored positions are replaced).
+///
+/// Double-offset contract: this engine is the single owner of flow
+/// geometry. It writes final positions into stored `x`/`y`, so
+/// painters must not add margin/position offsets again for children
+/// of a laid-out frame. `AutoLayoutEngine.applyLayout` reconciles by
+/// routing styled frames here and native frames there — never both.
+/// 2. Each child contributes its CSS margins to the flow: margins
+///    reserve space in flex/grid/block layout exactly as in CSS, so
+///    sibling positions reflow when a margin changes.
+/// 3. Absolutely positioned children (and fixed) are removed from
+///    flow and placed by their parent's pin/insets instead.
+/// 4. Child `order`, `alignSelf`/`justifySelf`, and flex sizing
+///    (`flexChildSizing` grow factor under `flexChildCustomize`) are
+///    honored in flex mode; `columnStart`/`rowStart` and named grid
+///    areas are honored in grid mode.
+///
+/// The engine is pure and total: malformed CSS falls back to the
+/// native frame layout so styling can never break the document.
+/// It returns child nodes with updated `x`/`y` (and `width`/`height`
+/// when flex-grow stretches them); callers persist the result through
+/// the existing document command path (undoable).
+final class StackiLayoutEngine {
+  const StackiLayoutEngine._();
+
+  /// Lays out [children] inside [frame], writing final flow positions
+  /// into each child's stored `x`/`y` (and `width`/`height` when
+  /// flex-grow stretches them). Callers must not re-apply margin/
+  /// position offsets at paint time for laid-out children (see the
+  /// double-offset note on the class).
+  static List<CanvasNode> layoutFrame({
+    required CanvasNode frame,
+    required List<CanvasNode> children,
+  }) {
+    if (frame.type != NodeType.frame || children.isEmpty) return children;
+    final style = frame.payload.effectiveStackiStyle;
+    final isFlex =
+        style.display == StackiDisplay.flex ||
+        style.display == StackiDisplay.inlineFlex;
+    final isGrid =
+        style.display == StackiDisplay.grid ||
+        style.display == StackiDisplay.inlineGrid;
+    if (!isFlex && !isGrid) {
+      // Block flow: children stack vertically; each child's stored
+      // position is replaced by the flow position (margin reserves
+      // space, siblings reflow).
+      return _layoutBlock(frame, children, style);
+    }
+    return isFlex
+        ? _layoutFlex(frame, children, style)
+        : _layoutGrid(frame, children, style);
+  }
+
+  /// Margin box of a child: border box plus CSS margins.
+  static Rect marginBox(CanvasNode child) {
+    final s = child.payload.effectiveStackiStyle;
+    return Rect.fromLTWH(
+      child.x - s.marginLeft,
+      child.y - s.marginTop,
+      child.width + s.marginLeft + s.marginRight,
+      child.height + s.marginTop + s.marginBottom,
+    );
+  }
+
+  static bool _isOutOfFlow(CanvasNode child) {
+    final mode = StackiStylePainter.effectivePositionMode(
+      child.payload.effectiveStackiStyle,
+    );
+    return mode == StackiPositionMode.absolute ||
+        mode == StackiPositionMode.fixed;
+  }
+
+  static List<CanvasNode> _sortedByOrder(List<CanvasNode> children) {
+    int rank(CanvasNode c) => switch (c.payload.effectiveStackiStyle.order) {
+      StackiOrderMode.first => -1,
+      StackiOrderMode.last => 1,
+      StackiOrderMode.defaultOrder => 0,
+    };
+    final indexed = children.indexed.toList();
+    indexed.sort((a, b) {
+      final byRank = rank(a.$2).compareTo(rank(b.$2));
+      return byRank != 0 ? byRank : a.$1.compareTo(b.$1);
+    });
+    return [for (final e in indexed) e.$2];
+  }
+
+  static List<CanvasNode> _layoutBlock(
+    CanvasNode frame,
+    List<CanvasNode> children,
+    StackiStyle frameStyle,
+  ) {
+    final payload = frame.payload;
+    final padL = payload is FramePayload ? payload.paddingLeft : 0.0;
+    final padT = payload is FramePayload ? payload.paddingTop : 0.0;
+    final padR = payload is FramePayload ? payload.paddingRight : 0.0;
+    final gap =
+        frameStyle.gridGap ??
+        (payload is FramePayload ? payload.itemSpacing : 0.0);
+    var cursorY = frame.y + padT;
+    final result = <CanvasNode>[];
+    for (final child in _sortedByOrder(children)) {
+      final s = child.payload.effectiveStackiStyle;
+      if (_isOutOfFlow(child) || StackiStylePainter.hidesNode(s)) {
+        result.add(_placeOutOfFlow(frame, child, s));
+        continue;
+      }
+      // Block children stack by flow: the cursor starts at the frame
+      // content edge, each child occupies marginTop + height +
+      // marginBottom (+ frame gap between siblings), so a margin edit
+      // reflows every later sibling. Stored x/y are replaced; the
+      // stored x is only honored when the frame is not centered.
+      final top = cursorY + s.marginTop;
+      final marginBoxW = child.width + s.marginLeft + s.marginRight;
+      final centerX =
+          frame.x + padL + (frame.width - padL - padR - marginBoxW) / 2;
+      final left = frameStyle.centerHorizontally
+          ? centerX + s.marginLeft
+          : child.x;
+      result.add(child.copyWith(x: left, y: top));
+      cursorY = top + child.height + s.marginBottom + gap;
+    }
+    return result;
+  }
+
+  static List<CanvasNode> _layoutFlex(
+    CanvasNode frame,
+    List<CanvasNode> children,
+    StackiStyle frameStyle,
+  ) {
+    final payload = frame.payload is FramePayload
+        ? frame.payload as FramePayload
+        : null;
+    final padL = payload?.paddingLeft ?? 0.0;
+    final padT = payload?.paddingTop ?? 0.0;
+    final padR = payload?.paddingRight ?? 0.0;
+    final padB = payload?.paddingBottom ?? 0.0;
+    final gap = frameStyle.gridGap ?? payload?.itemSpacing ?? 0.0;
+    final horizontal =
+        frameStyle.gridDirection != StackiGridDirectionMode.vertical;
+    final ordered = _sortedByOrder(children);
+    final inFlow = <CanvasNode>[];
+    final outOfFlow = <CanvasNode>[];
+    for (final c in ordered) {
+      final s = c.payload.effectiveStackiStyle;
+      if (_isOutOfFlow(c) || StackiStylePainter.hidesNode(s)) {
+        outOfFlow.add(c);
+      } else {
+        inFlow.add(c);
+      }
+    }
+
+    final contentMain = horizontal
+        ? frame.width - padL - padR
+        : frame.height - padT - padB;
+    var totalMain = 0.0;
+    var growTotal = 0.0;
+    for (final c in inFlow) {
+      final s = c.payload.effectiveStackiStyle;
+      totalMain +=
+          (horizontal
+              ? c.width + s.marginLeft + s.marginRight
+              : c.height + s.marginTop + s.marginBottom) +
+          gap;
+      if (s.flexChildCustomize &&
+          s.flexChildSizing == StackiFlexSizingMode.growIfPossible) {
+        growTotal += 1;
+      }
+    }
+    if (inFlow.isNotEmpty) totalMain -= gap;
+    final freeMain = math.max(0.0, contentMain - totalMain);
+
+    var cursor = horizontal ? frame.x + padL : frame.y + padT;
+    final justify = frameStyle.gridJustifyContent;
+    var spacingExtra = 0.0;
+    switch (justify) {
+      case StackiJustifyContentMode.center:
+        cursor += freeMain / 2;
+      case StackiJustifyContentMode.end:
+        cursor += freeMain;
+      case StackiJustifyContentMode.spaceBetween:
+        if (inFlow.length > 1) spacingExtra = freeMain / (inFlow.length - 1);
+      case StackiJustifyContentMode.spaceAround:
+        if (inFlow.isNotEmpty) {
+          final unit = freeMain / inFlow.length;
+          cursor += unit / 2;
+          spacingExtra = unit;
+        }
+      case StackiJustifyContentMode.spaceEvenly:
+        if (inFlow.isNotEmpty) {
+          final unit = freeMain / (inFlow.length + 1);
+          cursor += unit;
+          spacingExtra = unit;
+        }
+      case StackiJustifyContentMode.start:
+      case StackiJustifyContentMode.stretch:
+        break;
+    }
+
+    final result = <CanvasNode>[];
+    for (final child in inFlow) {
+      final s = child.payload.effectiveStackiStyle;
+      var w = child.width;
+      var h = child.height;
+      if (s.flexChildCustomize &&
+          s.flexChildSizing == StackiFlexSizingMode.growIfPossible &&
+          growTotal > 0) {
+        final share = freeMain / growTotal;
+        if (horizontal) {
+          w += share;
+        } else {
+          h += share;
+        }
+      }
+      final mainStart = cursor + (horizontal ? s.marginLeft : s.marginTop);
+      final crossContentStart = horizontal ? frame.y + padT : frame.x + padL;
+      final crossContentSize = horizontal
+          ? frame.height - padT - padB
+          : frame.width - padL - padR;
+      final childCross = horizontal
+          ? h + s.marginTop + s.marginBottom
+          : w + s.marginLeft + s.marginRight;
+      final crossMargin = horizontal ? s.marginTop : s.marginLeft;
+      final crossPos =
+          _crossPosition(
+            frameStyle.gridAlignContent,
+            s.alignSelf,
+            crossContentStart,
+            crossContentSize,
+            childCross,
+          ) +
+          crossMargin;
+      final x = horizontal ? mainStart : crossPos;
+      final y = horizontal ? crossPos : mainStart;
+      result.add(child.copyWith(x: x, y: y, width: w, height: h));
+      final mainSize = horizontal
+          ? w + s.marginLeft + s.marginRight
+          : h + s.marginTop + s.marginBottom;
+      cursor += mainSize + gap + spacingExtra;
+    }
+    for (final child in outOfFlow) {
+      result.add(
+        _placeOutOfFlow(frame, child, child.payload.effectiveStackiStyle),
+      );
+    }
+    return result;
+  }
+
+  static double _crossPosition(
+    StackiAlignContentMode contentMode,
+    StackiAlignSelfMode selfMode,
+    double start,
+    double size,
+    double childSize,
+  ) {
+    final self = selfMode == StackiAlignSelfMode.auto
+        ? switch (contentMode) {
+            StackiAlignContentMode.start ||
+            StackiAlignContentMode.spaceBetween ||
+            StackiAlignContentMode.spaceAround ||
+            StackiAlignContentMode.spaceEvenly => StackiAlignSelfMode.start,
+            StackiAlignContentMode.center => StackiAlignSelfMode.center,
+            StackiAlignContentMode.end => StackiAlignSelfMode.end,
+            StackiAlignContentMode.stretch => StackiAlignSelfMode.stretch,
+          }
+        : selfMode;
+    return switch (self) {
+      StackiAlignSelfMode.center => start + (size - childSize) / 2,
+      StackiAlignSelfMode.end => start + size - childSize,
+      _ => start,
+    };
+  }
+
+  static List<CanvasNode> _layoutGrid(
+    CanvasNode frame,
+    List<CanvasNode> children,
+    StackiStyle frameStyle,
+  ) {
+    final payload = frame.payload is FramePayload
+        ? frame.payload as FramePayload
+        : null;
+    final padL = payload?.paddingLeft ?? 0.0;
+    final padT = payload?.paddingTop ?? 0.0;
+    final padR = payload?.paddingRight ?? 0.0;
+    final padB = payload?.paddingBottom ?? 0.0;
+    final gap = frameStyle.gridGap ?? payload?.itemSpacing ?? 16.0;
+    final ordered = _sortedByOrder(children);
+    final inFlow = <CanvasNode>[];
+    final outOfFlow = <CanvasNode>[];
+    for (final c in ordered) {
+      final s = c.payload.effectiveStackiStyle;
+      if (_isOutOfFlow(c) || StackiStylePainter.hidesNode(s)) {
+        outOfFlow.add(c);
+      } else {
+        inFlow.add(c);
+      }
+    }
+
+    final contentW = frame.width - padL - padR;
+    final contentH = frame.height - padT - padB;
+    final tracksX = _resolveTracks(
+      mode: frameStyle.gridColumnsMode,
+      count: frameStyle.gridColumns ?? payload?.gridColumnCount ?? 1,
+      custom: frameStyle.gridColumnTracks,
+      contentSize: contentW,
+      gap: gap,
+      childSizes: [for (final c in inFlow) c.width],
+    );
+    final tracksY = _resolveTracks(
+      mode: frameStyle.gridRowsMode,
+      count: frameStyle.gridRows ?? 1,
+      custom: frameStyle.gridRowTracks,
+      contentSize: contentH,
+      gap: gap,
+      childSizes: [for (final c in inFlow) c.height],
+    );
+    final areaRects = _areaRects(frameStyle, tracksX.sizes, tracksY.sizes, gap);
+    final dense = frameStyle.gridDense;
+
+    final occupied = <(int, int)>{};
+    final resultById = <String, CanvasNode>{};
+
+    (int, int)? firstFreeCell() {
+      for (var r = 0; r < math.max(1, tracksY.sizes.length); r++) {
+        for (var c = 0; c < math.max(1, tracksX.sizes.length); c++) {
+          if (!occupied.contains((r, c))) return (r, c);
+        }
+      }
+      return (tracksY.sizes.length, 0);
+    }
+
+    double trackStart(List<double> sizes, int index) {
+      var pos = 0.0;
+      for (var i = 0; i < index && i < sizes.length; i++) {
+        pos += sizes[i] + gap;
+      }
+      return pos;
+    }
+
+    CanvasNode placeInCell(CanvasNode child, int row, int col) {
+      final s = child.payload.effectiveStackiStyle;
+      final cellX = frame.x + padL + trackStart(tracksX.sizes, col);
+      final cellY = frame.y + padT + trackStart(tracksY.sizes, row);
+      final cellW = col < tracksX.sizes.length
+          ? tracksX.sizes[col]
+          : child.width;
+      final cellH = row < tracksY.sizes.length
+          ? tracksY.sizes[row]
+          : child.height;
+      final alignX = _alignInCell(
+        content: _justifyToAlignContent(frameStyle.gridJustifyContent),
+        alignSelf: null,
+        justifySelf: s.justifySelf,
+        cell: cellW,
+        child: child.width + s.marginLeft + s.marginRight,
+      );
+      final alignY = _alignInCell(
+        content: frameStyle.gridAlignContent,
+        alignSelf: s.alignSelf,
+        justifySelf: null,
+        cell: cellH,
+        child: child.height + s.marginTop + s.marginBottom,
+      );
+      return child.copyWith(
+        x: cellX + alignX + s.marginLeft,
+        y: cellY + alignY + s.marginTop,
+      );
+    }
+
+    for (final child in inFlow) {
+      final s = child.payload.effectiveStackiStyle;
+      final startCol = _gridLine(s.columnStart, tracksX.sizes.length);
+      final startRow = _gridLine(s.rowStart, tracksY.sizes.length);
+      final area = _childAreaName(child);
+      final areaRect = area == null ? null : areaRects[area];
+      if (areaRect != null) {
+        resultById[child.id] = _placeInArea(
+          frame,
+          child,
+          areaRect,
+          padL,
+          padT,
+          frameStyle: frameStyle,
+        );
+        for (var r = areaRect.row; r < areaRect.row + areaRect.rowSpan; r++) {
+          for (var c = areaRect.col; c < areaRect.col + areaRect.colSpan; c++) {
+            occupied.add((r, c));
+          }
+        }
+        continue;
+      }
+      if (startCol != null || startRow != null) {
+        final col = startCol ?? firstFreeCell()?.$2 ?? 0;
+        final row = startRow ?? firstFreeCell()?.$1 ?? 0;
+        var r = row;
+        var c = col;
+        if (occupied.contains((r, c))) {
+          final free = firstFreeCell();
+          if (free != null) {
+            r = free.$1;
+            c = free.$2;
+          }
+        }
+        occupied.add((r, c));
+        resultById[child.id] = placeInCell(child, r, c);
+        continue;
+      }
+      final cell = dense
+          ? (firstFreeCell() ?? (tracksY.sizes.length, 0))
+          : _nextSequentialCell(occupied, tracksX.sizes.length);
+      final r = cell.$1;
+      final c = cell.$2;
+      occupied.add((r, c));
+      resultById[child.id] = placeInCell(child, r, c);
+    }
+    for (final child in outOfFlow) {
+      resultById[child.id] = _placeOutOfFlow(
+        frame,
+        child,
+        child.payload.effectiveStackiStyle,
+      );
+    }
+    return [for (final c in children) resultById[c.id] ?? c];
+  }
+
+  static (int, int) _nextSequentialCell(Set<(int, int)> occupied, int cols) {
+    var r = 0;
+    while (true) {
+      for (var c = 0; c < math.max(1, cols); c++) {
+        if (!occupied.contains((r, c))) return (r, c);
+      }
+      r++;
+    }
+  }
+
+  /// Places [child] inside its named [area] rect, honoring the
+  /// container justify/align-content (via the child's self modes) and
+  /// the child's margins, exactly like [placeInCell].
+  static CanvasNode _placeInArea(
+    CanvasNode frame,
+    CanvasNode child,
+    _AreaRect area,
+    double padL,
+    double padT, {
+    required StackiStyle frameStyle,
+  }) {
+    final s = child.payload.effectiveStackiStyle;
+    final alignX = _alignInCell(
+      content: _justifyToAlignContent(frameStyle.gridJustifyContent),
+      alignSelf: null,
+      justifySelf: s.justifySelf,
+      cell: area.width,
+      child: child.width + s.marginLeft + s.marginRight,
+    );
+    final alignY = _alignInCell(
+      content: frameStyle.gridAlignContent,
+      alignSelf: s.alignSelf,
+      justifySelf: null,
+      cell: area.height,
+      child: child.height + s.marginTop + s.marginBottom,
+    );
+    return child.copyWith(
+      x: frame.x + padL + area.x + alignX + s.marginLeft,
+      y: frame.y + padT + area.y + alignY + s.marginTop,
+    );
+  }
+
+  static String? _childAreaName(CanvasNode child) {
+    final s = child.payload.effectiveStackiStyle;
+    for (final entry in s.settingsAttributes.attributes) {
+      if (entry.key.trim().toLowerCase() == 'data-area' &&
+          entry.value.trim().isNotEmpty) {
+        return entry.value.trim();
+      }
+    }
+    for (final part in s.settingsAttributes.cssClass.split(RegExp(r'\s+'))) {
+      if (part.isNotEmpty) return part;
+    }
+    return null;
+  }
+
+  /// Parses a CSS grid line placement (`column-start`/`row-start`)
+  /// into a 0-based track index.
+  ///
+  /// Accepts a bare line number (`"2"`), a `start / end` pair (only
+  /// the start is used; spans are ignored this phase), and a
+  /// `span <n>` start (treated as an auto placement, i.e. null —
+  /// there is no cursor to span from in this pass). Negative lines
+  /// count from the end (`-1` is the last track). Returns null when
+  /// the value is empty, `auto`, `span ...`, or unparseable, so the
+  /// child falls back to auto placement instead of crashing.
+  static int? _gridLine(String? raw, int trackCount) {
+    if (raw == null) return null;
+    final first = raw.trim().split('/').first.trim().toLowerCase();
+    if (first.isEmpty || first == 'auto' || first.startsWith('span')) {
+      return null;
+    }
+    final n = int.tryParse(first.split(RegExp(r'\s+')).first);
+    if (n == null || n == 0) return null;
+    // CSS grid lines are 1-based; -1 is the last line (last track).
+    if (n < 0) return math.max(0, trackCount + n);
+    return n - 1;
+  }
+
+  /// Maps the container justify-content mode onto the align-content
+  /// mode space for the shared [_alignInCell] resolver (grid columns
+  /// are justified, rows are aligned).
+  static StackiAlignContentMode _justifyToAlignContent(
+    StackiJustifyContentMode mode,
+  ) => switch (mode) {
+    StackiJustifyContentMode.start => StackiAlignContentMode.start,
+    StackiJustifyContentMode.center => StackiAlignContentMode.center,
+    StackiJustifyContentMode.end => StackiAlignContentMode.end,
+    StackiJustifyContentMode.stretch => StackiAlignContentMode.stretch,
+    StackiJustifyContentMode.spaceBetween =>
+      StackiAlignContentMode.spaceBetween,
+    StackiJustifyContentMode.spaceAround => StackiAlignContentMode.spaceAround,
+    StackiJustifyContentMode.spaceEvenly => StackiAlignContentMode.spaceEvenly,
+  };
+
+  /// Alignment offset of a [child] (its margin box size) inside a
+  /// grid cell. [self] is the child's own align/justify-self mode with
+  /// `auto` resolved by the container [contentMode]; both are the
+  /// typed Stacki enums, never string matching. Stretch/baseline and
+  /// the space-* distribution modes behave as start (cell origin).
+  /// Normalized self-alignment used by [_alignInCell] for both axes.
+  /// Exactly one pattern per axis: [StackiAlignSelfMode] for the block
+  /// axis, [StackiJustifySelfMode] for the inline axis — both resolve
+  /// `auto` through the container content mode, `baseline` as start.
+  static double _alignInCell({
+    required double cell,
+    required double child,
+    required StackiAlignSelfMode? alignSelf,
+    required StackiJustifySelfMode? justifySelf,
+    required StackiAlignContentMode content,
+  }) {
+    final mode = alignSelf != null
+        ? switch (alignSelf) {
+            StackiAlignSelfMode.auto => switch (content) {
+              StackiAlignContentMode.center => StackiAlignSelfMode.center,
+              StackiAlignContentMode.end => StackiAlignSelfMode.end,
+              StackiAlignContentMode.start => StackiAlignSelfMode.start,
+              StackiAlignContentMode.stretch => StackiAlignSelfMode.stretch,
+              StackiAlignContentMode.spaceBetween => StackiAlignSelfMode.start,
+              StackiAlignContentMode.spaceAround => StackiAlignSelfMode.start,
+              StackiAlignContentMode.spaceEvenly => StackiAlignSelfMode.start,
+            },
+            StackiAlignSelfMode.start => StackiAlignSelfMode.start,
+            StackiAlignSelfMode.center => StackiAlignSelfMode.center,
+            StackiAlignSelfMode.end => StackiAlignSelfMode.end,
+            StackiAlignSelfMode.stretch => StackiAlignSelfMode.stretch,
+            StackiAlignSelfMode.baseline => StackiAlignSelfMode.start,
+          }
+        : switch (justifySelf!) {
+            StackiJustifySelfMode.auto => switch (content) {
+              StackiAlignContentMode.center => StackiAlignSelfMode.center,
+              StackiAlignContentMode.end => StackiAlignSelfMode.end,
+              StackiAlignContentMode.start => StackiAlignSelfMode.start,
+              StackiAlignContentMode.stretch => StackiAlignSelfMode.stretch,
+              StackiAlignContentMode.spaceBetween => StackiAlignSelfMode.start,
+              StackiAlignContentMode.spaceAround => StackiAlignSelfMode.start,
+              StackiAlignContentMode.spaceEvenly => StackiAlignSelfMode.start,
+            },
+            StackiJustifySelfMode.start => StackiAlignSelfMode.start,
+            StackiJustifySelfMode.center => StackiAlignSelfMode.center,
+            StackiJustifySelfMode.end => StackiAlignSelfMode.end,
+            StackiJustifySelfMode.stretch => StackiAlignSelfMode.stretch,
+            StackiJustifySelfMode.baseline => StackiAlignSelfMode.start,
+          };
+    return switch (mode) {
+      StackiAlignSelfMode.center => math.max(0.0, (cell - child) / 2),
+      StackiAlignSelfMode.end => math.max(0.0, cell - child),
+      StackiAlignSelfMode.start ||
+      StackiAlignSelfMode.stretch ||
+      StackiAlignSelfMode.auto ||
+      StackiAlignSelfMode.baseline => 0.0,
+    };
+  }
+
+  static ({List<double> sizes, List<double> starts}) _resolveTracks({
+    required StackiGridTrackMode mode,
+    required int count,
+    required List<String> custom,
+    required double contentSize,
+    required double gap,
+    required List<double> childSizes,
+  }) {
+    final safeCount = math.max(1, count);
+    switch (mode) {
+      case StackiGridTrackMode.subgrid:
+        // Subgrid inherits parent tracks; without a parent context the
+        // frame grid falls back to equal count tracks.
+        final each = (contentSize - gap * (safeCount - 1)) / safeCount;
+        return (
+          sizes: List.filled(safeCount, math.max(0.0, each)),
+          starts: const [],
+        );
+      case StackiGridTrackMode.custom:
+        if (custom.isNotEmpty) {
+          final parsed = [for (final t in custom) _parseTrack(t, contentSize)];
+          var fixed = 0.0;
+          var frTotal = 0.0;
+          for (final p in parsed) {
+            if (p.flex > 0) {
+              frTotal += p.flex;
+            } else {
+              fixed += p.size;
+            }
+          }
+          final remaining = math.max(
+            0.0,
+            contentSize - gap * (parsed.length - 1) - fixed,
+          );
+          return (
+            sizes: [
+              for (final p in parsed)
+                p.flex > 0 && frTotal > 0
+                    ? remaining * p.flex / frTotal
+                    : p.size,
+            ],
+            starts: const [],
+          );
+        }
+        return _resolveTracks(
+          mode: StackiGridTrackMode.count,
+          count: safeCount,
+          custom: const [],
+          contentSize: contentSize,
+          gap: gap,
+          childSizes: childSizes,
+        );
+      case StackiGridTrackMode.count:
+        final each = (contentSize - gap * (safeCount - 1)) / safeCount;
+        return (
+          sizes: List.filled(safeCount, math.max(0.0, each)),
+          starts: const [],
+        );
+    }
+  }
+
+  static ({double size, double flex}) _parseTrack(String raw, double basis) {
+    final text = raw.trim().toLowerCase();
+    if (text.isEmpty) return (size: 0, flex: 0);
+    if (text.endsWith('fr')) {
+      final f = double.tryParse(text.substring(0, text.length - 2)) ?? 1;
+      return (size: 0, flex: f > 0 ? f : 1);
+    }
+    if (text == 'auto') return (size: 0, flex: 0);
+    final v = StackiStylePainter.parseLength(text, basis);
+    return (size: v ?? 0, flex: 0);
+  }
+
+  static Map<String, _AreaRect> _areaRects(
+    StackiStyle frameStyle,
+    List<double> cols,
+    List<double> rows,
+    double gap,
+  ) {
+    final result = <String, _AreaRect>{};
+    final cellGrid = <List<String>>[];
+    final css = frameStyle.gridTemplateAreasCss;
+    if (css != null && css.isNotEmpty) {
+      for (final match in RegExp(r'"([^"]*)"').allMatches(css)) {
+        final rowText = match.group(1) ?? '';
+        cellGrid.add(
+          rowText.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList(),
+        );
+      }
+    }
+    if (cellGrid.isEmpty && frameStyle.gridAreaCells.isNotEmpty) {
+      final colCount = frameStyle.gridColumns ?? cols.length;
+      if (colCount > 0) {
+        for (var r = 0; r * colCount < frameStyle.gridAreaCells.length; r++) {
+          final row = <String>[];
+          for (var c = 0; c < colCount; c++) {
+            final idx = r * colCount + c;
+            row.add(
+              idx < frameStyle.gridAreaCells.length
+                  ? frameStyle.gridAreaCells[idx].name
+                  : '.',
+            );
+          }
+          cellGrid.add(row);
+        }
+      }
+    }
+    if (cellGrid.isEmpty) return result;
+
+    double startOf(List<double> sizes, int index) {
+      var pos = 0.0;
+      for (var i = 0; i < index && i < sizes.length; i++) {
+        pos += sizes[i] + gap;
+      }
+      return pos;
+    }
+
+    double spanSize(List<double> sizes, int from, int span) {
+      var total = 0.0;
+      for (var i = from; i < from + span && i < sizes.length; i++) {
+        total += sizes[i] + gap;
+      }
+      return total == 0 ? 0 : total - gap;
+    }
+
+    for (var r = 0; r < cellGrid.length; r++) {
+      for (var c = 0; c < cellGrid[r].length; c++) {
+        final name = cellGrid[r][c];
+        if (name.isEmpty || name == '.') continue;
+        final existing = result[name];
+        if (existing == null) {
+          result[name] = _AreaRect(
+            row: r,
+            col: c,
+            x: startOf(cols, c),
+            y: startOf(rows, r),
+            width: spanSize(cols, c, 1),
+            height: spanSize(rows, r, 1),
+            rowSpan: 1,
+            colSpan: 1,
+          );
+        } else {
+          final minRow = math.min(existing.row, r);
+          final minCol = math.min(existing.col, c);
+          final maxRow = math.max(existing.row + existing.rowSpan - 1, r);
+          final maxCol = math.max(existing.col + existing.colSpan - 1, c);
+          final rowSpan = maxRow - minRow + 1;
+          final colSpan = maxCol - minCol + 1;
+          result[name] = _AreaRect(
+            row: minRow,
+            col: minCol,
+            x: startOf(cols, minCol),
+            y: startOf(rows, minRow),
+            width: spanSize(cols, minCol, colSpan),
+            height: spanSize(rows, minRow, rowSpan),
+            rowSpan: rowSpan,
+            colSpan: colSpan,
+          );
+        }
+      }
+    }
+    return result;
+  }
+
+  static CanvasNode _placeOutOfFlow(
+    CanvasNode frame,
+    CanvasNode child,
+    StackiStyle childStyle,
+  ) {
+    final box = Size(child.width, child.height);
+    final offset = StackiStylePainter.positionOffset(childStyle, box);
+    return child.copyWith(x: frame.x + offset.dx, y: frame.y + offset.dy);
+  }
+}
+
+/// Rectangular cell span for a named grid area.
+final class _AreaRect {
+  final int row;
+  final int col;
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+  final int rowSpan;
+  final int colSpan;
+
+  const _AreaRect({
+    required this.row,
+    required this.col,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.rowSpan,
+    required this.colSpan,
+  });
+}

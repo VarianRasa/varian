@@ -99,7 +99,10 @@ class NodePainter {
     }
 
     // Stacki CSS store consumption (direct-paint path): display hide,
-    // margin/position offsets, transform, underlay, clip, filter layer.
+    // transform, underlay, clip, filter layer. Flow geometry (margin
+    // reflow, flex/grid placement, absolute placement) is owned by
+    // StackiLayoutEngine, which writes final x/y at edit time — so
+    // paint must NOT add margin/position offsets again (double-offset).
     // Widget-path nodes get the same treatment in _buildCanvasNodeLayer.
     final stackiStyle = StackiStylePainter.styleOf(node);
     if (StackiStylePainter.hidesNode(stackiStyle)) {
@@ -107,14 +110,6 @@ class NodePainter {
       return;
     }
     final nodeBox = Size(node.width, node.height);
-    final posOffset = StackiStylePainter.positionOffset(stackiStyle, nodeBox);
-    final marginOffset = StackiStylePainter.marginOffset(stackiStyle);
-    if (posOffset != Offset.zero || marginOffset != Offset.zero) {
-      canvas.translate(
-        posOffset.dx + marginOffset.dx,
-        posOffset.dy + marginOffset.dy,
-      );
-    }
     StackiStylePainter.applyTransform(
       canvas,
       stackiStyle.transformCss,
@@ -125,13 +120,21 @@ class NodePainter {
       canvas.save();
       canvas.clipPath(stackiClip);
     }
-    StackiStylePainter.paintUnderlay(canvas, stackiStyle, nodeBox);
+    StackiStylePainter.paintUnderlay(
+      canvas,
+      stackiStyle,
+      nodeBox,
+      imageCache: cache,
+    );
     final stackiFilter = StackiStylePainter.filterFor(stackiStyle);
+    final stackiBlend = StackiStylePainter.blendModeFor(stackiStyle);
     var stackiFilterLayer = false;
-    if (stackiFilter != null) {
+    if (stackiFilter != null || stackiBlend != null) {
       canvas.saveLayer(
         Rect.fromLTWH(0, 0, node.width, node.height),
-        Paint()..imageFilter = stackiFilter,
+        Paint()
+          ..imageFilter = stackiFilter
+          ..blendMode = stackiBlend ?? BlendMode.srcOver,
       );
       stackiFilterLayer = true;
     }
