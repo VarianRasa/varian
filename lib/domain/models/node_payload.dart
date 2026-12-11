@@ -9,6 +9,7 @@ import 'model3d_payload.dart';
 import 'media_timeline.dart';
 import 'mermaid_payload.dart';
 import 'node.dart';
+import 'stacki_style.dart';
 import 'pdf_annotation.dart';
 import 'rich_text.dart';
 import 'vector_path_payload.dart';
@@ -73,7 +74,27 @@ enum NodeType {
 abstract class NodePayload {
   final String? hotspotTargetFrameId;
 
-  NodePayload({this.hotspotTargetFrameId});
+  /// Durable Stacki-style CSS store (right panel, study §5.12.3).
+  /// Null means the node was never styled in Stacki mode; the panel
+  /// reads [StackiStyle.empty] in that case.
+  final StackiStyle? stackiStyle;
+
+  NodePayload({this.hotspotTargetFrameId, this.stackiStyle});
+
+  /// The node's style store, or the live-seen defaults when unset.
+  StackiStyle get effectiveStackiStyle => stackiStyle ?? StackiStyle.empty;
+
+  /// Returns a copy of this payload with a new style store.
+  /// The base implementation returns this payload unchanged;
+  /// subclasses override it (see the per-subclass overrides below)
+  /// so the style store survives copyWith/clone round-trips.
+  NodePayload withStackiStyle(StackiStyle style) => this;
+
+  /// Decodes the stackiStyle JSON slice, total over malformed input.
+  static StackiStyle? readStackiStyle(Object? raw) {
+    if (raw is! Map) return null;
+    return StackiStyle.fromJson(Map<String, dynamic>.from(raw));
+  }
 
   Map<String, dynamic> toJson();
 
@@ -266,6 +287,7 @@ class TextPayload extends NodePayload {
     this.backgroundColor,
     this.backgroundRadius = 4.0,
     this.backgroundPadding = 8.0,
+    super.stackiStyle,
   }) : textPathNormalOffset = textPathNormalOffset.isFinite
            ? textPathNormalOffset.clamp(-10000.0, 10000.0).toDouble()
            : 12.0,
@@ -356,6 +378,7 @@ class TextPayload extends NodePayload {
           : null,
       backgroundRadius: (json['backgroundRadius'] as num?)?.toDouble() ?? 4.0,
       backgroundPadding: (json['backgroundPadding'] as num?)?.toDouble() ?? 8.0,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -412,6 +435,7 @@ class TextPayload extends NodePayload {
     'backgroundColor': backgroundColor?.toARGB32(),
     'backgroundRadius': backgroundRadius,
     'backgroundPadding': backgroundPadding,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -457,7 +481,13 @@ class TextPayload extends NodePayload {
     backgroundColor: backgroundColor,
     backgroundRadius: backgroundRadius,
     backgroundPadding: backgroundPadding,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  TextPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   TextPayload copyWith({
     String? text,
@@ -496,8 +526,10 @@ class TextPayload extends NodePayload {
     bool clearBackgroundColor = false,
     double? backgroundRadius,
     double? backgroundPadding,
+    StackiStyle? stackiStyle,
   }) {
     return TextPayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       text: text ?? this.text,
       fontSize: fontSize ?? this.fontSize,
       fontWeight: fontWeight ?? this.fontWeight,
@@ -558,6 +590,7 @@ class StickyNotePayload extends NodePayload {
     this.fontFamily = 'Inter',
     this.textAlign = TextAlign.left,
     this.blocks,
+    super.stackiStyle,
   });
 
   factory StickyNotePayload.fromJson(Map<String, dynamic> json) {
@@ -576,6 +609,7 @@ class StickyNotePayload extends NodePayload {
       blocks: (json['blocks'] as List<dynamic>?)
           ?.map((b) => RichTextBlock.fromJson(b as Map<String, dynamic>))
           .toList(),
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -588,6 +622,7 @@ class StickyNotePayload extends NodePayload {
     'fontFamily': fontFamily,
     'textAlign': textAlign.name,
     'blocks': blocks?.map((b) => b.toJson()).toList(),
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -599,7 +634,13 @@ class StickyNotePayload extends NodePayload {
     fontFamily: fontFamily,
     textAlign: textAlign,
     blocks: blocks == null ? null : List<RichTextBlock>.from(blocks!),
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  StickyNotePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   StickyNotePayload copyWith({
     String? text,
@@ -609,8 +650,10 @@ class StickyNotePayload extends NodePayload {
     String? fontFamily,
     TextAlign? textAlign,
     List<RichTextBlock>? blocks,
+    StackiStyle? stackiStyle,
   }) {
     return StickyNotePayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       text: text ?? this.text,
       backgroundColor: backgroundColor ?? this.backgroundColor,
       textColor: textColor ?? this.textColor,
@@ -751,6 +794,7 @@ class ShapePayload extends NodePayload {
     this.diagramShapeId,
     this.rawDrawioStyle,
     this.rawDrawioCellXml,
+    super.stackiStyle,
   }) : orthogonalWaypoints = List<Offset>.unmodifiable(orthogonalWaypoints),
        labelPosition = _normalizeLabelPosition(labelPosition),
        labelOffset = _normalizeLabelOffset(labelOffset),
@@ -858,6 +902,7 @@ class ShapePayload extends NodePayload {
       diagramShapeId: json['diagramShapeId'] as String?,
       rawDrawioStyle: json['rawDrawioStyle'] as String?,
       rawDrawioCellXml: json['rawDrawioCellXml'] as String?,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -937,6 +982,7 @@ class ShapePayload extends NodePayload {
     if (diagramShapeId != null) 'diagramShapeId': diagramShapeId,
     if (rawDrawioStyle != null) 'rawDrawioStyle': rawDrawioStyle,
     if (rawDrawioCellXml != null) 'rawDrawioCellXml': rawDrawioCellXml,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -997,7 +1043,13 @@ class ShapePayload extends NodePayload {
     diagramShapeId: diagramShapeId,
     rawDrawioStyle: rawDrawioStyle,
     rawDrawioCellXml: rawDrawioCellXml,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  ShapePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   ShapePayload copyWith({
     Color? fill,
@@ -1056,9 +1108,11 @@ class ShapePayload extends NodePayload {
     String? diagramShapeId,
     String? rawDrawioStyle,
     String? rawDrawioCellXml,
+    StackiStyle? stackiStyle,
   }) {
     final nextCornerRadius = cornerRadius ?? this.cornerRadius;
     return ShapePayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       fill: fill ?? this.fill,
       fillGradientEnd: fillGradientEnd ?? this.fillGradientEnd,
       fillType: fillType ?? this.fillType,
@@ -1240,6 +1294,7 @@ class ImagePayload extends NodePayload {
     this.focalPointY = 0.5,
     this.adjustments = const [],
     this.backgroundMask,
+    super.stackiStyle,
   }) : topLeftRadius = topLeftRadius ?? cornerRadius,
        topRightRadius = topRightRadius ?? cornerRadius,
        bottomRightRadius = bottomRightRadius ?? cornerRadius,
@@ -1320,6 +1375,7 @@ class ImagePayload extends NodePayload {
               Map<String, dynamic>.from(json['backgroundMask'] as Map),
             )
           : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -1371,6 +1427,7 @@ class ImagePayload extends NodePayload {
         .map((adjustment) => adjustment.toJson())
         .toList(),
     'backgroundMask': backgroundMask?.toJson(),
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -1420,7 +1477,13 @@ class ImagePayload extends NodePayload {
         .map((adjustment) => adjustment.copyWith())
         .toList(growable: false),
     backgroundMask: backgroundMask?.copyWith(),
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  ImagePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   ImagePayload copyWith({
     String? assetId,
@@ -1473,9 +1536,11 @@ class ImagePayload extends NodePayload {
     bool clearLocalPath = false,
     bool clearUrl = false,
     bool clearBackgroundMask = false,
+    StackiStyle? stackiStyle,
   }) {
     final nextCornerRadius = cornerRadius ?? this.cornerRadius;
     return ImagePayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       assetId: assetId ?? this.assetId,
       imageArtifactReference: clearImageArtifactReference
           ? null
@@ -2082,6 +2147,7 @@ class FramePayload extends NodePayload {
     this.layoutGuides,
     this.exportSettings,
     bool? hasExplicitFlow,
+    super.stackiStyle,
   }) : flow =
            flow ??
            switch (layoutDirection) {
@@ -2253,6 +2319,7 @@ class FramePayload extends NodePayload {
         'exportSettings',
         FrameExportSettings.fromJson,
       ),
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -2305,6 +2372,7 @@ class FramePayload extends NodePayload {
       'layoutGuides': layoutGuides!.map((value) => value.toJson()).toList(),
     if (exportSettings != null)
       'exportSettings': exportSettings!.map((value) => value.toJson()).toList(),
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -2352,7 +2420,13 @@ class FramePayload extends NodePayload {
     layoutGuides: _copyFramePaintList(layoutGuides),
     exportSettings: _copyFramePaintList(exportSettings),
     hasExplicitFlow: hasExplicitFlow,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  FramePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   FramePayload copyWith({
     String? name,
@@ -2404,6 +2478,7 @@ class FramePayload extends NodePayload {
     bool clearLayoutGuides = false,
     bool clearExportSettings = false,
     bool? hasExplicitFlow,
+    StackiStyle? stackiStyle,
   }) {
     final nextFills = clearFills ? const <FrameFill>[] : (fills ?? this.fills);
     final fillsEdited = clearFills || fills != null;
@@ -2416,6 +2491,7 @@ class FramePayload extends NodePayload {
         : (effects ?? this.effects);
     final effectsEdited = clearEffects || effects != null;
     return FramePayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       name: name ?? this.name,
       background: fillsEdited
           ? (nextFills!.isEmpty
@@ -2570,6 +2646,7 @@ class GroupPayload extends NodePayload {
     this.childNodeIds = const [],
     this.rawDrawioStyle,
     this.rawDrawioCellXml,
+    super.stackiStyle,
   });
 
   factory GroupPayload.fromJson(Map<String, dynamic> json) {
@@ -2582,6 +2659,7 @@ class GroupPayload extends NodePayload {
           const [],
       rawDrawioStyle: json['rawDrawioStyle'] as String?,
       rawDrawioCellXml: json['rawDrawioCellXml'] as String?,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -2591,6 +2669,7 @@ class GroupPayload extends NodePayload {
     'childNodeIds': childNodeIds,
     if (rawDrawioStyle != null) 'rawDrawioStyle': rawDrawioStyle,
     if (rawDrawioCellXml != null) 'rawDrawioCellXml': rawDrawioCellXml,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -2599,15 +2678,23 @@ class GroupPayload extends NodePayload {
     childNodeIds: List<String>.from(childNodeIds),
     rawDrawioStyle: rawDrawioStyle,
     rawDrawioCellXml: rawDrawioCellXml,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  GroupPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   GroupPayload copyWith({
     String? name,
     List<String>? childNodeIds,
     String? rawDrawioStyle,
     String? rawDrawioCellXml,
+    StackiStyle? stackiStyle,
   }) {
     return GroupPayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       name: name ?? this.name,
       childNodeIds: childNodeIds ?? this.childNodeIds,
       rawDrawioStyle: rawDrawioStyle ?? this.rawDrawioStyle,
@@ -2672,6 +2759,7 @@ class FilePayload extends NodePayload {
     this.shadowBlur = 8.0,
     this.pdfAnnotations = const PdfAnnotationData(),
     this.isPinned = false,
+    super.stackiStyle,
   });
 
   factory FilePayload.fromJson(Map<String, dynamic> json) => FilePayload(
@@ -2713,6 +2801,7 @@ class FilePayload extends NodePayload {
       json['pdfAnnotations'] as Map<String, dynamic>?,
     ),
     isPinned: json['isPinned'] as bool? ?? false,
+    stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
   @override
@@ -2738,6 +2827,7 @@ class FilePayload extends NodePayload {
     'shadowBlur': shadowBlur,
     'pdfAnnotations': pdfAnnotations.toJson(),
     'isPinned': isPinned,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -2764,7 +2854,13 @@ class FilePayload extends NodePayload {
     shadowBlur: shadowBlur,
     pdfAnnotations: pdfAnnotations,
     isPinned: isPinned,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  FilePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   FilePayload copyWith({
     String? fileName,
@@ -2797,8 +2893,10 @@ class FilePayload extends NodePayload {
     bool clearLocalPath = false,
     bool clearBase64Data = false,
     bool clearRemoteUrl = false,
+    StackiStyle? stackiStyle,
   }) {
     return FilePayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       fileName: fileName ?? this.fileName,
       fileExtension: fileExtension ?? this.fileExtension,
       fileSizeText: fileSizeText ?? this.fileSizeText,
@@ -2867,6 +2965,7 @@ class DocumentPayload extends NodePayload {
     this.cornerRadius = 6.0,
     this.hasShadow = true,
     this.showHeaderBar = false,
+    super.stackiStyle,
   }) : blocks =
            blocks ??
            [
@@ -2898,6 +2997,7 @@ class DocumentPayload extends NodePayload {
         cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 6.0,
         hasShadow: json['hasShadow'] as bool? ?? true,
         showHeaderBar: json['showHeaderBar'] as bool? ?? false,
+        stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
 
   @override
@@ -2917,6 +3017,7 @@ class DocumentPayload extends NodePayload {
     'cornerRadius': cornerRadius,
     'hasShadow': hasShadow,
     'showHeaderBar': showHeaderBar,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -2936,7 +3037,13 @@ class DocumentPayload extends NodePayload {
     cornerRadius: cornerRadius,
     hasShadow: hasShadow,
     showHeaderBar: showHeaderBar,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  DocumentPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   DocumentPayload copyWith({
     String? title,
@@ -2954,8 +3061,10 @@ class DocumentPayload extends NodePayload {
     double? cornerRadius,
     bool? hasShadow,
     bool? showHeaderBar,
+    StackiStyle? stackiStyle,
   }) {
     return DocumentPayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       title: title ?? this.title,
       blocks: blocks ?? this.blocks,
       deltaJson: deltaJson ?? this.deltaJson,
@@ -2992,6 +3101,7 @@ class EmbedPayload extends NodePayload {
     this.showDescription = false,
     this.descriptionPlacement = 'outside',
     this.thumbnailUrl,
+    super.stackiStyle,
   });
 
   factory EmbedPayload.fromJson(Map<String, dynamic> json) => EmbedPayload(
@@ -3004,6 +3114,7 @@ class EmbedPayload extends NodePayload {
         ? 'inside'
         : 'outside',
     thumbnailUrl: json['thumbnailUrl'] as String?,
+    stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
   @override
@@ -3016,6 +3127,7 @@ class EmbedPayload extends NodePayload {
     if (descriptionPlacement != 'outside')
       'descriptionPlacement': descriptionPlacement,
     'thumbnailUrl': thumbnailUrl,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -3027,7 +3139,13 @@ class EmbedPayload extends NodePayload {
     showDescription: showDescription,
     descriptionPlacement: descriptionPlacement,
     thumbnailUrl: thumbnailUrl,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  EmbedPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   EmbedPayload copyWith({
     String? provider,
@@ -3038,8 +3156,10 @@ class EmbedPayload extends NodePayload {
     bool? showDescription,
     String? descriptionPlacement,
     String? thumbnailUrl,
+    StackiStyle? stackiStyle,
   }) {
     return EmbedPayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       provider: provider ?? this.provider,
       url: url ?? this.url,
       title: title ?? this.title,
@@ -3087,6 +3207,7 @@ class MermaidPayload extends NodePayload {
     this.rendererVersion,
     this.lastError,
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   });
 
   factory MermaidPayload.fromJson(Map<String, dynamic> json) {
@@ -3127,6 +3248,7 @@ class MermaidPayload extends NodePayload {
             )
           : null,
       hotspotTargetFrameId: json['hotspotTargetFrameId'] as String?,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -3156,6 +3278,7 @@ class MermaidPayload extends NodePayload {
     ),
     'lastError': lastError?.toJson(),
     'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -3176,6 +3299,7 @@ class MermaidPayload extends NodePayload {
     rendererVersion: rendererVersion,
     lastError: lastError,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   MermaidPayload copyWith({
@@ -3285,6 +3409,7 @@ class LinkPayload extends NodePayload {
     this.previewError,
     this.mediaType = 'webpage',
     this.isLooping = true,
+    super.stackiStyle,
   });
 
   factory LinkPayload.fromJson(Map<String, dynamic> json) {
@@ -3312,6 +3437,7 @@ class LinkPayload extends NodePayload {
       previewError: json['previewError'] as String?,
       mediaType: json['mediaType'] as String? ?? 'webpage',
       isLooping: json['isLooping'] as bool? ?? true,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -3332,7 +3458,12 @@ class LinkPayload extends NodePayload {
     'previewError': previewError,
     'mediaType': mediaType,
     'isLooping': isLooping,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
+
+  @override
+  LinkPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   LinkPayload copyWith({
     String? title,
@@ -3356,7 +3487,9 @@ class LinkPayload extends NodePayload {
     bool clearSiteName = false,
     bool clearFetchedAt = false,
     bool clearPreviewError = false,
+    StackiStyle? stackiStyle,
   }) => LinkPayload(
+    stackiStyle: stackiStyle ?? this.stackiStyle,
     title: title ?? this.title,
     url: url ?? this.url,
     description: clearDescription ? null : description ?? this.description,
@@ -3449,6 +3582,7 @@ class VideoPayload extends NodePayload {
     this.sourceError,
     this.isTemporary = false,
     this.mediaTimeline,
+    super.stackiStyle,
   });
 
   factory VideoPayload.fromJson(Map<String, dynamic> json) => VideoPayload(
@@ -3489,6 +3623,7 @@ class VideoPayload extends NodePayload {
             Map<String, dynamic>.from(json['mediaTimeline'] as Map),
           )
         : null,
+    stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
   @override
@@ -3515,6 +3650,7 @@ class VideoPayload extends NodePayload {
     'videoWidth': videoWidth,
     'videoHeight': videoHeight,
     'mediaTimeline': mediaTimeline?.toPersistenceJson(),
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -3542,7 +3678,13 @@ class VideoPayload extends NodePayload {
     sourceError: sourceError,
     isTemporary: isTemporary,
     mediaTimeline: mediaTimeline,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  VideoPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   VideoPayload copyWith({
     String? title,
@@ -3571,8 +3713,10 @@ class VideoPayload extends NodePayload {
     String? sourceError,
     bool? isTemporary,
     Object? mediaTimeline = _sentinel,
+    StackiStyle? stackiStyle,
   }) {
     return VideoPayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       title: title ?? this.title,
       durationText: durationText ?? this.durationText,
       assetId: assetId ?? this.assetId,
@@ -3656,6 +3800,7 @@ class AudioPayload extends NodePayload {
     this.isLooping = false,
     this.playbackSpeed = 1.0,
     this.mediaTimeline,
+    super.stackiStyle,
   });
 
   static bool isRemoteSource(String source) {
@@ -3693,6 +3838,7 @@ class AudioPayload extends NodePayload {
             Map<String, dynamic>.from(json['mediaTimeline'] as Map),
           )
         : null,
+    stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
   @override
@@ -3714,6 +3860,7 @@ class AudioPayload extends NodePayload {
     'playbackSpeed': playbackSpeed,
     // Audio paths, playback state, and signed/runtime URLs are transient.
     'mediaTimeline': mediaTimeline?.toPersistenceJson(),
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -3734,7 +3881,13 @@ class AudioPayload extends NodePayload {
     isLooping: isLooping,
     playbackSpeed: playbackSpeed,
     mediaTimeline: mediaTimeline,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  AudioPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   AudioPayload copyWith({
     String? trackName,
@@ -3753,8 +3906,10 @@ class AudioPayload extends NodePayload {
     bool? isLooping,
     double? playbackSpeed,
     Object? mediaTimeline = _sentinel,
+    StackiStyle? stackiStyle,
   }) {
     return AudioPayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       trackName: trackName ?? this.trackName,
       durationText: durationText ?? this.durationText,
       artist: artist ?? this.artist,
@@ -3802,6 +3957,8 @@ class MapPayload extends NodePayload {
     this.mapStyle = 'street',
     this.description,
     this.showDescription = false,
+
+    super.stackiStyle,
   }) : latitude = isValidLatitude(latitude) ? latitude : 0.0,
        longitude = isValidLongitude(longitude) ? longitude : 0.0,
        zoomLevel = isValidZoom(zoomLevel) ? zoomLevel : 12.0;
@@ -3824,6 +3981,8 @@ class MapPayload extends NodePayload {
     mapStyle: json['mapStyle'] as String? ?? 'street',
     description: json['description'] as String?,
     showDescription: json['showDescription'] as bool? ?? false,
+
+    stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
   @override
@@ -3836,6 +3995,8 @@ class MapPayload extends NodePayload {
     if (mapStyle != 'street') 'mapStyle': mapStyle,
     if (description != null) 'description': description,
     if (showDescription) 'showDescription': showDescription,
+
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -3848,6 +4009,8 @@ class MapPayload extends NodePayload {
     mapStyle: mapStyle,
     description: description,
     showDescription: showDescription,
+
+    stackiStyle: stackiStyle,
   );
 
   MapPayload copyWith({
@@ -3860,6 +4023,8 @@ class MapPayload extends NodePayload {
     String? description,
     bool? showDescription,
     bool clearDescription = false,
+
+    StackiStyle? stackiStyle,
   }) => MapPayload(
     locationTitle: locationTitle ?? this.locationTitle,
     address: address ?? this.address,
@@ -3869,7 +4034,12 @@ class MapPayload extends NodePayload {
     mapStyle: mapStyle ?? this.mapStyle,
     description: clearDescription ? null : (description ?? this.description),
     showDescription: showDescription ?? this.showDescription,
+
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
+
+  @override
+  MapPayload withStackiStyle(StackiStyle style) => copyWith(stackiStyle: style);
 }
 
 class ColorSwatchPayload extends NodePayload {
@@ -3881,6 +4051,7 @@ class ColorSwatchPayload extends NodePayload {
     this.label = 'Brand Accent',
     this.color = const Color(0xFFF97316),
     this.colorHex = '#F97316',
+    super.stackiStyle,
   });
 
   factory ColorSwatchPayload.fromJson(Map<String, dynamic> json) =>
@@ -3888,6 +4059,7 @@ class ColorSwatchPayload extends NodePayload {
         label: json['label'] as String? ?? 'Color Swatch',
         color: Color((json['color'] as num?)?.toInt() ?? 0xFFF97316),
         colorHex: json['colorHex'] as String? ?? '#F97316',
+        stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
 
   @override
@@ -3895,11 +4067,24 @@ class ColorSwatchPayload extends NodePayload {
     'label': label,
     'color': color.toARGB32(),
     'colorHex': colorHex,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
-  ColorSwatchPayload clone() =>
-      ColorSwatchPayload(label: label, color: color, colorHex: colorHex);
+  ColorSwatchPayload clone() => ColorSwatchPayload(
+    label: label,
+    color: color,
+    colorHex: colorHex,
+    stackiStyle: stackiStyle,
+  );
+
+  @override
+  ColorSwatchPayload withStackiStyle(StackiStyle style) => ColorSwatchPayload(
+    label: label,
+    color: color,
+    colorHex: colorHex,
+    stackiStyle: style,
+  );
 }
 
 // -------------------------------------------------------------
@@ -3923,6 +4108,7 @@ class SketchCardPayload extends NodePayload {
     this.backgroundColor = const Color(0xFF1E2028),
     this.cardPattern = 'dots',
     this.smoothCurves = true,
+    super.stackiStyle,
   });
 
   factory SketchCardPayload.fromJson(Map<String, dynamic> json) {
@@ -3965,6 +4151,7 @@ class SketchCardPayload extends NodePayload {
           : const Color(0xFF1E2028),
       cardPattern: json['cardPattern'] as String? ?? 'dots',
       smoothCurves: json['smoothCurves'] as bool? ?? true,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -3979,6 +4166,7 @@ class SketchCardPayload extends NodePayload {
     'backgroundColor': backgroundColor.toARGB32(),
     'cardPattern': cardPattern,
     'smoothCurves': smoothCurves,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -3990,7 +4178,13 @@ class SketchCardPayload extends NodePayload {
     backgroundColor: backgroundColor,
     cardPattern: cardPattern,
     smoothCurves: smoothCurves,
+
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  SketchCardPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   SketchCardPayload copyWith({
     String? title,
@@ -4000,8 +4194,10 @@ class SketchCardPayload extends NodePayload {
     Color? backgroundColor,
     String? cardPattern,
     bool? smoothCurves,
+    StackiStyle? stackiStyle,
   }) {
     return SketchCardPayload(
+      stackiStyle: stackiStyle ?? this.stackiStyle,
       title: title ?? this.title,
       strokes: strokes ?? this.strokes,
       strokeColor: strokeColor ?? this.strokeColor,
@@ -4109,6 +4305,8 @@ class AnnotatedImagePayload extends NodePayload {
     this.pins = const [],
     this.showCornerBadge = true,
     this.showLeaderLines = true,
+
+    super.stackiStyle,
   });
 
   AnnotatedImagePayload copyWith({
@@ -4118,6 +4316,8 @@ class AnnotatedImagePayload extends NodePayload {
     List<ImageAnnotationPin>? pins,
     bool? showCornerBadge,
     bool? showLeaderLines,
+
+    StackiStyle? stackiStyle,
   }) {
     return AnnotatedImagePayload(
       assetId: assetId ?? this.assetId,
@@ -4127,8 +4327,14 @@ class AnnotatedImagePayload extends NodePayload {
       pins: pins ?? this.pins,
       showCornerBadge: showCornerBadge ?? this.showCornerBadge,
       showLeaderLines: showLeaderLines ?? this.showLeaderLines,
+
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
+
+  @override
+  AnnotatedImagePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   factory AnnotatedImagePayload.fromJson(Map<String, dynamic> json) =>
       AnnotatedImagePayload(
@@ -4148,6 +4354,8 @@ class AnnotatedImagePayload extends NodePayload {
             const [],
         showCornerBadge: json['showCornerBadge'] as bool? ?? true,
         showLeaderLines: json['showLeaderLines'] as bool? ?? true,
+
+        stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
 
   @override
@@ -4160,6 +4368,8 @@ class AnnotatedImagePayload extends NodePayload {
     'pins': pins.map((p) => p.toJson()).toList(),
     'showCornerBadge': showCornerBadge,
     'showLeaderLines': showLeaderLines,
+
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -4181,6 +4391,8 @@ class AnnotatedImagePayload extends NodePayload {
     pins: List<ImageAnnotationPin>.from(pins),
     showCornerBadge: showCornerBadge,
     showLeaderLines: showLeaderLines,
+
+    stackiStyle: stackiStyle,
   );
 }
 
@@ -4348,6 +4560,8 @@ class ColumnPayload extends NodePayload {
     this.hasShadow = true,
     this.showProgressBar = false,
     this.filterMode = 'all',
+
+    super.stackiStyle,
   }) : cards =
            cards ??
            (itemTitles != null
@@ -4416,6 +4630,8 @@ class ColumnPayload extends NodePayload {
       hasShadow: json['hasShadow'] as bool? ?? true,
       showProgressBar: json['showProgressBar'] as bool? ?? false,
       filterMode: json['filterMode'] as String? ?? 'all',
+
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -4434,6 +4650,8 @@ class ColumnPayload extends NodePayload {
     'hasShadow': hasShadow,
     'showProgressBar': showProgressBar,
     'filterMode': filterMode,
+
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -4450,6 +4668,8 @@ class ColumnPayload extends NodePayload {
     hasShadow: hasShadow,
     showProgressBar: showProgressBar,
     filterMode: filterMode,
+
+    stackiStyle: stackiStyle,
   );
 
   ColumnPayload copyWith({
@@ -4465,6 +4685,8 @@ class ColumnPayload extends NodePayload {
     bool? hasShadow,
     bool? showProgressBar,
     String? filterMode,
+
+    StackiStyle? stackiStyle,
   }) {
     return ColumnPayload(
       headerTitle: headerTitle ?? this.headerTitle,
@@ -4479,8 +4701,14 @@ class ColumnPayload extends NodePayload {
       hasShadow: hasShadow ?? this.hasShadow,
       showProgressBar: showProgressBar ?? this.showProgressBar,
       filterMode: filterMode ?? this.filterMode,
+
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
+
+  @override
+  ColumnPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 }
 
 class NestedBoardPayload extends NodePayload {
@@ -4516,6 +4744,8 @@ class NestedBoardPayload extends NodePayload {
     this.hasShadow = true,
     this.showGridPreview = true,
     this.iconEmoji = '🗂',
+
+    super.stackiStyle,
   }) : childNodeCount = childNodeCount ?? subNodes.length;
 
   factory NestedBoardPayload.fromJson(Map<String, dynamic> json) {
@@ -4563,6 +4793,8 @@ class NestedBoardPayload extends NodePayload {
       hasShadow: json['hasShadow'] as bool? ?? true,
       showGridPreview: json['showGridPreview'] as bool? ?? true,
       iconEmoji: json['iconEmoji'] as String? ?? '🗂',
+
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -4583,6 +4815,8 @@ class NestedBoardPayload extends NodePayload {
     'hasShadow': hasShadow,
     'showGridPreview': showGridPreview,
     'iconEmoji': iconEmoji,
+
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -4625,6 +4859,8 @@ class NestedBoardPayload extends NodePayload {
     hasShadow: hasShadow,
     showGridPreview: showGridPreview,
     iconEmoji: iconEmoji,
+
+    stackiStyle: stackiStyle,
   );
 
   NestedBoardPayload copyWith({
@@ -4643,6 +4879,8 @@ class NestedBoardPayload extends NodePayload {
     bool? hasShadow,
     bool? showGridPreview,
     String? iconEmoji,
+
+    StackiStyle? stackiStyle,
   }) {
     final newSubNodes = subNodes ?? this.subNodes;
     return NestedBoardPayload(
@@ -4663,8 +4901,14 @@ class NestedBoardPayload extends NodePayload {
       hasShadow: hasShadow ?? this.hasShadow,
       showGridPreview: showGridPreview ?? this.showGridPreview,
       iconEmoji: iconEmoji ?? this.iconEmoji,
+
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
+
+  @override
+  NestedBoardPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 }
 
 const _maxChartSeries = 12;
@@ -4828,6 +5072,8 @@ class ChartPayload extends NodePayload {
     List<String> databaseValueColumns = const [],
     int databaseRowLimit = 100,
     int dataRefreshRevision = 0,
+
+    super.stackiStyle,
   }) : title = _chartText(title, maxLength: 160, fallback: 'Chart'),
        categoryFilter =
            _optionalChartText(
@@ -4948,6 +5194,8 @@ class ChartPayload extends NodePayload {
           const [],
       databaseRowLimit: (json['databaseRowLimit'] as num?)?.toInt() ?? 100,
       dataRefreshRevision: (json['dataRefreshRevision'] as num?)?.toInt() ?? 0,
+
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -4979,6 +5227,8 @@ class ChartPayload extends NodePayload {
     'databaseValueColumns': databaseValueColumns,
     'databaseRowLimit': databaseRowLimit,
     'dataRefreshRevision': dataRefreshRevision,
+
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   ChartPayload resolvedFromTable(TablePayload table) {
@@ -5092,6 +5342,8 @@ class ChartPayload extends NodePayload {
     databaseValueColumns: List<String>.from(databaseValueColumns),
     databaseRowLimit: databaseRowLimit,
     dataRefreshRevision: dataRefreshRevision,
+
+    stackiStyle: stackiStyle,
   );
 
   ChartPayload copyWith({
@@ -5126,6 +5378,8 @@ class ChartPayload extends NodePayload {
     List<String>? databaseValueColumns,
     int? databaseRowLimit,
     int? dataRefreshRevision,
+
+    StackiStyle? stackiStyle,
   }) => ChartPayload(
     title: title ?? this.title,
     chartType: chartType ?? this.chartType,
@@ -5160,7 +5414,13 @@ class ChartPayload extends NodePayload {
     databaseValueColumns: databaseValueColumns ?? this.databaseValueColumns,
     databaseRowLimit: databaseRowLimit ?? this.databaseRowLimit,
     dataRefreshRevision: dataRefreshRevision ?? this.dataRefreshRevision,
+
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
+
+  @override
+  ChartPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 }
 
 List<String> _jsonChartLabels(Object? raw) {
@@ -5304,6 +5564,8 @@ class TablePayload extends NodePayload {
     this.hasShadow = true,
     this.showSummaryRow = false,
     this.summaryAggregates = const {},
+
+    super.stackiStyle,
   }) : columnTypes = columnTypes ?? const [];
 
   TableCellType typeForColumn(int index) =>
@@ -5353,6 +5615,8 @@ class TablePayload extends NodePayload {
           (k, v) => MapEntry(int.tryParse(k) ?? 0, v.toString()),
         ) ??
         const {},
+
+    stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
   @override
@@ -5373,6 +5637,8 @@ class TablePayload extends NodePayload {
     'summaryAggregates': summaryAggregates.map(
       (k, v) => MapEntry(k.toString(), v),
     ),
+
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -5391,6 +5657,8 @@ class TablePayload extends NodePayload {
     hasShadow: hasShadow,
     showSummaryRow: showSummaryRow,
     summaryAggregates: Map<int, String>.from(summaryAggregates),
+
+    stackiStyle: stackiStyle,
   );
 
   TablePayload copyWith({
@@ -5408,6 +5676,8 @@ class TablePayload extends NodePayload {
     bool? hasShadow,
     bool? showSummaryRow,
     Map<int, String>? summaryAggregates,
+
+    StackiStyle? stackiStyle,
   }) {
     return TablePayload(
       name: name ?? this.name,
@@ -5424,8 +5694,14 @@ class TablePayload extends NodePayload {
       hasShadow: hasShadow ?? this.hasShadow,
       showSummaryRow: showSummaryRow ?? this.showSummaryRow,
       summaryAggregates: summaryAggregates ?? this.summaryAggregates,
+
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
+
+  @override
+  TablePayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 }
 
 enum TodoPriority {
@@ -5539,6 +5815,8 @@ class TodoListPayload extends NodePayload {
     this.hasShadow = true,
     this.filterMode = 'all',
     this.showProgressBar = true,
+
+    super.stackiStyle,
   });
 
   factory TodoListPayload.fromJson(Map<String, dynamic> json) =>
@@ -5563,6 +5841,8 @@ class TodoListPayload extends NodePayload {
         hasShadow: json['hasShadow'] as bool? ?? true,
         filterMode: json['filterMode'] as String? ?? 'all',
         showProgressBar: json['showProgressBar'] as bool? ?? true,
+
+        stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
 
   @override
@@ -5577,6 +5857,8 @@ class TodoListPayload extends NodePayload {
     'hasShadow': hasShadow,
     'filterMode': filterMode,
     'showProgressBar': showProgressBar,
+
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -5591,6 +5873,8 @@ class TodoListPayload extends NodePayload {
     hasShadow: hasShadow,
     filterMode: filterMode,
     showProgressBar: showProgressBar,
+
+    stackiStyle: stackiStyle,
   );
 
   TodoListPayload copyWith({
@@ -5604,6 +5888,8 @@ class TodoListPayload extends NodePayload {
     bool? hasShadow,
     String? filterMode,
     bool? showProgressBar,
+
+    StackiStyle? stackiStyle,
   }) {
     return TodoListPayload(
       title: title ?? this.title,
@@ -5616,8 +5902,14 @@ class TodoListPayload extends NodePayload {
       hasShadow: hasShadow ?? this.hasShadow,
       filterMode: filterMode ?? this.filterMode,
       showProgressBar: showProgressBar ?? this.showProgressBar,
+
+      stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
+
+  @override
+  TodoListPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 }
 
 /// Persisted content and tree position for a native mind-map node.
@@ -5631,6 +5923,7 @@ class MindMapPayload extends NodePayload {
     this.parentNodeId,
     this.order = 0,
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   });
 
   factory MindMapPayload.fromJson(Map<String, dynamic> json) {
@@ -5645,6 +5938,7 @@ class MindMapPayload extends NodePayload {
       hotspotTargetFrameId: hotspotTargetFrameId is String
           ? hotspotTargetFrameId
           : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -5655,6 +5949,7 @@ class MindMapPayload extends NodePayload {
     'order': order,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -5663,6 +5958,7 @@ class MindMapPayload extends NodePayload {
     parentNodeId: parentNodeId,
     order: order,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   MindMapPayload copyWith({String? text}) => MindMapPayload(
@@ -5670,6 +5966,7 @@ class MindMapPayload extends NodePayload {
     parentNodeId: parentNodeId,
     order: order,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 }
 
@@ -5697,6 +5994,7 @@ class MindMapNodePayload extends NodePayload {
     this.parentMindMapNodeId,
     this.rootMindMapNodeId,
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   });
 
   factory MindMapNodePayload.fromJson(Map<String, dynamic> json) {
@@ -5724,6 +6022,7 @@ class MindMapNodePayload extends NodePayload {
       hotspotTargetFrameId: hotspotTargetFrameId is String
           ? hotspotTargetFrameId
           : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -5738,6 +6037,7 @@ class MindMapNodePayload extends NodePayload {
     if (rootMindMapNodeId != null) 'rootMindMapNodeId': rootMindMapNodeId,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -5750,6 +6050,7 @@ class MindMapNodePayload extends NodePayload {
     parentMindMapNodeId: parentMindMapNodeId,
     rootMindMapNodeId: rootMindMapNodeId,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   MindMapNodePayload copyWith({
@@ -5840,6 +6141,7 @@ class StickyStackPayload extends NodePayload {
     this.label = 'Sticky Stack',
     this.spawnCount = 0,
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   }) : items = _boundedItems(items);
 
   final List<StickyStackItem> items;
@@ -5878,6 +6180,7 @@ class StickyStackPayload extends NodePayload {
       hotspotTargetFrameId: hotspotTargetFrameId is String
           ? hotspotTargetFrameId
           : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -5892,6 +6195,7 @@ class StickyStackPayload extends NodePayload {
     'spawnCount': spawnCount,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -5901,6 +6205,7 @@ class StickyStackPayload extends NodePayload {
     label: label,
     spawnCount: spawnCount,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   StickyStackPayload copyWith({
@@ -5940,6 +6245,7 @@ class CodeBlockPayload extends NodePayload {
     this.title = 'Code Block',
     this.showLineNumbers = true,
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   });
 
   factory CodeBlockPayload.fromJson(Map<String, dynamic> json) {
@@ -5956,6 +6262,7 @@ class CodeBlockPayload extends NodePayload {
       title: rawTitle is String ? rawTitle : 'Code Block',
       showLineNumbers: rawShowLineNumbers is bool ? rawShowLineNumbers : true,
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -5967,6 +6274,7 @@ class CodeBlockPayload extends NodePayload {
     'showLineNumbers': showLineNumbers,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -5976,7 +6284,12 @@ class CodeBlockPayload extends NodePayload {
     title: title,
     showLineNumbers: showLineNumbers,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
+
+  @override
+  CodeBlockPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 
   CodeBlockPayload copyWith({
     String? code,
@@ -5984,7 +6297,9 @@ class CodeBlockPayload extends NodePayload {
     String? title,
     bool? showLineNumbers,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) => CodeBlockPayload(
+    stackiStyle: stackiStyle ?? this.stackiStyle,
     code: code ?? this.code,
     language: language ?? this.language,
     title: title ?? this.title,
@@ -6007,6 +6322,7 @@ class FlipCardPayload extends NodePayload {
     this.frontColor = const Color(0xFFFEF08A),
     this.backColor = const Color(0xFFDBEAFE),
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   });
 
   factory FlipCardPayload.fromJson(Map<String, dynamic> json) {
@@ -6027,6 +6343,7 @@ class FlipCardPayload extends NodePayload {
           ? Color(rawBackColor.toInt())
           : const Color(0xFFDBEAFE),
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -6039,6 +6356,7 @@ class FlipCardPayload extends NodePayload {
     'backColor': backColor.toARGB32(),
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -6049,6 +6367,7 @@ class FlipCardPayload extends NodePayload {
     frontColor: frontColor,
     backColor: backColor,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   FlipCardPayload copyWith({
@@ -6129,6 +6448,7 @@ class ActionButtonPayload extends NodePayload {
     this.accentColor = const Color(0xFF2563EB),
     List<ActionButtonStep> additionalActions = const [],
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   }) : additionalActions = List.unmodifiable(
          additionalActions.take(maxActionCount - 1),
        );
@@ -6163,6 +6483,7 @@ class ActionButtonPayload extends NodePayload {
                 .toList(growable: false)
           : const [],
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -6178,6 +6499,7 @@ class ActionButtonPayload extends NodePayload {
           .toList(growable: false),
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -6190,6 +6512,7 @@ class ActionButtonPayload extends NodePayload {
         .map((action) => action.clone())
         .toList(growable: false),
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   ActionButtonPayload copyWith({
@@ -6237,6 +6560,7 @@ class Matrix2x2Payload extends NodePayload {
     List<String>? quadrantLabels,
     List<Color>? quadrantColors,
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   }) : quadrantLabels = List<String>.unmodifiable(
          _normalizeQuadrantLabels(quadrantLabels),
        ),
@@ -6308,6 +6632,7 @@ class Matrix2x2Payload extends NodePayload {
       quadrantLabels: parsedLabels,
       quadrantColors: parsedColors,
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -6320,6 +6645,7 @@ class Matrix2x2Payload extends NodePayload {
     'quadrantColors': [for (final color in quadrantColors) color.toARGB32()],
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -6330,6 +6656,7 @@ class Matrix2x2Payload extends NodePayload {
     quadrantLabels: List<String>.from(quadrantLabels),
     quadrantColors: List<Color>.from(quadrantColors),
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   Matrix2x2Payload copyWith({
@@ -6502,6 +6829,7 @@ class TimelinePayload extends NodePayload {
     List<String>? periodLabels,
     List<TimelineItem>? items,
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   }) : periodLabels = (periodLabels == null || periodLabels.isEmpty)
            ? List<String>.unmodifiable(defaultPeriodLabels)
            : List<String>.unmodifiable(periodLabels),
@@ -6533,6 +6861,7 @@ class TimelinePayload extends NodePayload {
       periodLabels: parsedPeriods.isEmpty ? null : parsedPeriods,
       items: parsedItems,
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -6543,6 +6872,7 @@ class TimelinePayload extends NodePayload {
     'items': [for (final item in items) item.toJson()],
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -6551,6 +6881,7 @@ class TimelinePayload extends NodePayload {
     periodLabels: List<String>.from(periodLabels),
     items: [for (final item in items) item.clone()],
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   TimelinePayload copyWith({
@@ -6630,6 +6961,7 @@ class PollPayload extends NodePayload {
     this.isAnonymous = false,
     this.allowMultiple = false,
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   }) : options = List<PollOption>.unmodifiable(
          options == null || options.isEmpty ? defaultOptions() : options,
        );
@@ -6697,6 +7029,7 @@ class PollPayload extends NodePayload {
       isAnonymous: rawAnonymous is bool ? rawAnonymous : false,
       allowMultiple: rawAllowMultiple is bool ? rawAllowMultiple : false,
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -6708,6 +7041,7 @@ class PollPayload extends NodePayload {
     'allowMultiple': allowMultiple,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -6717,6 +7051,7 @@ class PollPayload extends NodePayload {
     isAnonymous: isAnonymous,
     allowMultiple: allowMultiple,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   PollPayload copyWith({
@@ -6841,6 +7176,7 @@ class AlignmentScalePayload extends NodePayload {
     List<AlignmentScaleQuestion>? questions,
     String? activeQuestionId,
     String? hotspotTargetFrameId,
+    StackiStyle? stackiStyle,
   }) : this._fromNormalized(
          normalizedQuestions: _normalizeQuestions(
            questions,
@@ -6852,6 +7188,7 @@ class AlignmentScalePayload extends NodePayload {
          activeQuestionId: activeQuestionId,
          title: title,
          hotspotTargetFrameId: hotspotTargetFrameId,
+         stackiStyle: stackiStyle,
        );
 
   AlignmentScalePayload._fromNormalized({
@@ -6859,6 +7196,7 @@ class AlignmentScalePayload extends NodePayload {
     required String? activeQuestionId,
     required this.title,
     required super.hotspotTargetFrameId,
+    super.stackiStyle,
   }) : questions = List.unmodifiable(normalizedQuestions),
        activeQuestionId = _resolveActiveId(
          normalizedQuestions,
@@ -7024,6 +7362,7 @@ class AlignmentScalePayload extends NodePayload {
       hotspotTargetFrameId: json['hotspotTargetFrameId'] is String
           ? json['hotspotTargetFrameId'] as String
           : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -7038,6 +7377,7 @@ class AlignmentScalePayload extends NodePayload {
     'title': title,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -7046,6 +7386,7 @@ class AlignmentScalePayload extends NodePayload {
     activeQuestionId: activeQuestionId,
     title: title,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   AlignmentScalePayload copyWith({
@@ -7113,6 +7454,7 @@ class SpinnerWheelPayload extends NodePayload {
     int spinTurns = 5,
     String spinEasing = 'decelerate',
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   }) : segments = List<String>.unmodifiable(
          segments == null || segments.isEmpty ? defaultSegments : segments,
        ),
@@ -7185,6 +7527,7 @@ class SpinnerWheelPayload extends NodePayload {
       spinTurns: rawTurns is num && rawTurns.isFinite ? rawTurns.toInt() : 5,
       spinEasing: rawEasing is String ? rawEasing : 'decelerate',
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -7199,6 +7542,7 @@ class SpinnerWheelPayload extends NodePayload {
     'spinEasing': spinEasing,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -7211,6 +7555,7 @@ class SpinnerWheelPayload extends NodePayload {
     spinTurns: spinTurns,
     spinEasing: spinEasing,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   SpinnerWheelPayload copyWith({
@@ -7268,6 +7613,7 @@ class AiFlowNodePayload extends NodePayload {
     this.lastRunSummary,
     List<String> lastOutputNodeIds = const [],
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   }) : outputFormat = supportedOutputFormats.contains(outputFormat)
            ? outputFormat
            : 'stickyNotes',
@@ -7299,6 +7645,7 @@ class AiFlowNodePayload extends NodePayload {
       lastRunSummary: rawLastRunSummary is String ? rawLastRunSummary : null,
       lastOutputNodeIds: parsedOutputIds,
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -7312,6 +7659,7 @@ class AiFlowNodePayload extends NodePayload {
     'lastOutputNodeIds': List<String>.from(lastOutputNodeIds),
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -7323,6 +7671,7 @@ class AiFlowNodePayload extends NodePayload {
     lastRunSummary: lastRunSummary,
     lastOutputNodeIds: List<String>.from(lastOutputNodeIds),
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   AiFlowNodePayload copyWith({
@@ -7418,6 +7767,7 @@ class MathNodePayload extends NodePayload {
     this.hasRun = false,
     this.conditionOperator = '>',
     super.hotspotTargetFrameId,
+    super.stackiStyle,
   }) : fontSize = fontSize.clamp(12.0, 64.0).toDouble(),
        inputs = List<double>.unmodifiable(
          inputs == null || inputs.isEmpty
@@ -7520,6 +7870,7 @@ class MathNodePayload extends NodePayload {
       hotspotTargetFrameId: json['hotspotTargetFrameId'] is String
           ? json['hotspotTargetFrameId'] as String
           : null,
+      stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
 
@@ -7543,6 +7894,7 @@ class MathNodePayload extends NodePayload {
     'conditionOperator': conditionOperator,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
+    if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
@@ -7562,6 +7914,7 @@ class MathNodePayload extends NodePayload {
     hasRun: hasRun,
     conditionOperator: conditionOperator,
     hotspotTargetFrameId: hotspotTargetFrameId,
+    stackiStyle: stackiStyle,
   );
 
   MathNodePayload copyWith({

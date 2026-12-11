@@ -252,7 +252,9 @@ import 'package:varian/features/templates/presentation/project_template_wizard_d
 import 'package:varian/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:varian/features/templates/presentation/project_template_save_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
-import 'package:varian/features/canvas/presentation/widgets/stacki_style_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/stacki_style_panel2.dart';
+import 'package:varian/features/canvas/presentation/painters/stacki_style_painter.dart';
+import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/auth/presentation/auth_screen.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
@@ -6439,7 +6441,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     } else {
       nodeToPaint = renderNode;
     }
-    late final Widget child;
+    late Widget child;
 
     if (node.type == NodeType.linkCard && payload is LinkPayload) {
       child = IgnorePointer(
@@ -6869,6 +6871,71 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ),
       );
     }
+    // Stacki CSS store consumption (widget path): the direct-paint path
+    // consumes the same store inside NodePainter.paint. Widget-path
+    // nodes (link/audio/video/chart/…) get hide/opacity/offset/clip/
+    // filter/transform/underlay here so both renderers agree.
+    final stackiStyle = node.payload.effectiveStackiStyle;
+    if (StackiStylePainter.hidesNode(stackiStyle)) {
+      return const SizedBox.shrink();
+    }
+    final nodeBox = Size(node.width, node.height);
+    final stackiOffset =
+        StackiStylePainter.positionOffset(stackiStyle, nodeBox) +
+        StackiStylePainter.marginOffset(stackiStyle);
+    Widget styledChild = child;
+    final stackiPadding = StackiStylePainter.paddingInsets(stackiStyle);
+    if (stackiPadding != EdgeInsets.zero) {
+      styledChild = Padding(padding: stackiPadding, child: styledChild);
+    }
+    final stackiFilter = StackiStylePainter.filterFor(stackiStyle);
+    if (stackiFilter != null) {
+      styledChild = ImageFiltered(
+        imageFilter: stackiFilter,
+        child: styledChild,
+      );
+    }
+    final stackiClip = StackiStylePainter.clipPathFor(
+      stackiStyle,
+      Size(node.width * viewport.zoom, node.height * viewport.zoom),
+    );
+    if (stackiClip != null) {
+      styledChild = ClipPath(
+        clipBehavior: Clip.antiAlias,
+        clipper: _StackiClipCustomClipper(stackiClip),
+        child: styledChild,
+      );
+    }
+    if (stackiStyle.opacity < 1) {
+      styledChild = Opacity(
+        opacity: stackiStyle.opacity.clamp(0.0, 1.0),
+        child: styledChild,
+      );
+    }
+    if (stackiStyle.transformCss != null &&
+        stackiStyle.transformCss!.trim().isNotEmpty) {
+      styledChild = _StackiTransformedChild(
+        css: stackiStyle.transformCss!,
+        box: nodeBox,
+        zoom: viewport.zoom,
+        child: styledChild,
+      );
+    }
+    child = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          child: CustomPaint(
+            painter: _StackiUnderlayPainter(
+              style: stackiStyle,
+              box: nodeBox,
+              zoom: viewport.zoom,
+            ),
+          ),
+        ),
+        Positioned.fill(child: styledChild),
+      ],
+    );
     var clippedChild = child;
     for (final frame in clipFrames) {
       final framePayload = frame.payload as FramePayload;
@@ -6890,8 +6957,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     return Positioned(
       key: ValueKey('canvas-node-layer-${node.id}'),
-      left: screenPos.dx,
-      top: screenPos.dy,
+      left: screenPos.dx + stackiOffset.dx * viewport.zoom,
+      top: screenPos.dy + stackiOffset.dy * viewport.zoom,
       width: node.width * viewport.zoom,
       height: node.height * viewport.zoom,
       child: clippedChild,
@@ -9786,7 +9853,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                               _AnimatedEditorPanelRail(
                                 visible: showStackiRightRail,
                                 collapseImmediately: compactPanels,
-                                width: 280,
+                                width: 322,
                                 alignment: AlignmentDirectional.centerEnd,
                                 child: Padding(
                                   padding: EdgeInsets.only(
@@ -9794,7 +9861,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                   ),
                                   child: Theme(
                                     data: blueprintChromeTheme,
-                                    child: StackiStylePanel(
+                                    child: StackiStylePanel2(
                                       selectedNode: stackiSelectedNode,
                                       readOnly: _collaborationReadOnly,
                                     ),
@@ -23379,6 +23446,96 @@ class _CanvasNodeLayerPainter extends CustomPainter {
         oldDelegate.zoom != zoom ||
         !identical(oldDelegate.imageCache, imageCache);
   }
+}
+
+/// Fixed-path clipper for a precomputed Stacki clip path (screen space).
+class _StackiClipCustomClipper extends CustomClipper<Path> {
+  final Path path;
+
+  const _StackiClipCustomClipper(this.path);
+
+  @override
+  Path getClip(Size size) => path;
+
+  @override
+  bool shouldReclip(covariant _StackiClipCustomClipper oldClipper) =>
+      oldClipper.path != path;
+}
+
+/// Paints the Stacki background/border/outline underlay in screen space.
+class _StackiUnderlayPainter extends CustomPainter {
+  final StackiStyle style;
+  final Size box;
+  final double zoom;
+
+  const _StackiUnderlayPainter({
+    required this.style,
+    required this.box,
+    required this.zoom,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(zoom, zoom);
+    StackiStylePainter.paintUnderlay(canvas, style, box);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StackiUnderlayPainter oldDelegate) =>
+      oldDelegate.style != style ||
+      oldDelegate.box != box ||
+      oldDelegate.zoom != zoom;
+}
+
+/// Applies parsed CSS transform functions around the node center.
+class _StackiTransformedChild extends StatelessWidget {
+  final String css;
+  final Size box;
+  final double zoom;
+  final Widget child;
+
+  const _StackiTransformedChild({
+    required this.css,
+    required this.box,
+    required this.zoom,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _StackiTransformPainter(css: css, box: box, zoom: zoom),
+      child: child,
+    );
+  }
+}
+
+class _StackiTransformPainter extends CustomPainter {
+  final String css;
+  final Size box;
+  final double zoom;
+
+  const _StackiTransformPainter({
+    required this.css,
+    required this.box,
+    required this.zoom,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(zoom, zoom);
+    StackiStylePainter.applyTransform(canvas, css, box);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StackiTransformPainter oldDelegate) =>
+      oldDelegate.css != css ||
+      oldDelegate.box != box ||
+      oldDelegate.zoom != zoom;
 }
 
 class _CanvasNodeFrameClipper extends CustomClipper<Path> {

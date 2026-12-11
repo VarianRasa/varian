@@ -1,0 +1,194 @@
+# Varian vs Stacki — Audit and Fix Log
+
+> Companion to [`stacki-feature-study.md`](stacki-feature-study.md).
+> This document records the feature-by-feature audit of the Varian canvas
+> editor against the live-seen Stacki right panel (§5.12.3 / §5.13 / §5.15
+> of the study), the fixes implemented for the agreed scope
+> ("Panel + full CSS store"), and what remains open.
+> Evidence screenshots: [`varian-audit-01.png`](varian-audit-01.png)
+> (before: narrow right rail, "Pilih node…", sections Base/Typography/
+> Spacing/Size only) and [`varian-audit-02.png`](varian-audit-02.png)
+> (before: Base Type/Name, Typography Size/Weight/Color, read-only
+> Spacing/Size).
+
+## 1. Audit verdict (before fix)
+
+| Area | Before | Target (Stacki live) | Verdict |
+|---|---|---|---|
+| Right rail width | 280px | 322px | Mismatch |
+| Tabs | none | Style / Settings | Missing |
+| Sections | Base, Typography, Spacing (Frame padding, read-only), Size (geometry, read-only) | Base, CSS Code, Flex/Grid Child, Layout, Spacing, Size, Position, Typography, Backgrounds, Borders, Effects, Other properties | Partial / missing |
+| Typography | Size/Weight(Regular/Medium/Bold)/Color for Text/Sticky/Shape only, review-before-write | Full field grammar incl. 100–900 weight stops, connect-to-variable | Partial |
+| Spacing / Size | Read-only display | Editable margin×4 + padding×4 diagram; W/H/Min/Max/Overflow/Ratio/Box-sizing/Object fit | Missing (editable) |
+| CSS store | None; scattered payload fields | One durable per-node style store | Missing |
+| Write discipline | Review-before-write plan (§7 item 2) | Instant writes | Deliberately different (kept) |
+
+Matches kept: plan-then-apply discipline, single undoable command per
+edit, token-based styling, `InspectorPanel` as the separate rich
+per-payload editor (left untouched).
+
+## 2. Fixes implemented (scope: Panel + full CSS store)
+
+### 2.1 Durable CSS store
+
+- New `lib/domain/models/stacki_style.dart`: `StackiStyle` with layout
+  (display, flex-child, grid), spacing (center-horizontally,
+  margin×4, padding×4), size (W/H/Min/Max, overflow, aspect ratio,
+  box-sizing, object fit/position), position (mode, pin-to, insets,
+  z-index, float/clear), typography (family, weight, size, height,
+  color, align, decor, spacing, indent, columns, style, transform,
+  direction, breaking/wrap, truncate, stroke, shadow), backgrounds
+  (layers, color, clip), borders (radius + corners, side, style,
+  width, color), effects (blend, opacity, outline, shadow, transform,
+  transition, filter/backdrop, clip, cursor, pointer events), other
+  (custom properties, selector, style source), variable bindings and
+  Settings-tab attributes. Enums mirror the live-seen option lists.
+  `toJson`/`fromJson` is total (malformed input falls back to Stacki
+  defaults; opacity clamped 0–1). `toCssText()` renders declarations
+  for the CSS Code section.
+- Wired into `lib/domain/models/node_payload.dart` as `stackiStyle`
+  (nullable; null = unstyled) on the base `NodePayload` plus 22 payload
+  types: Text, StickyNote, Shape, Image, Frame, Group, File, Document,
+  Embed, Link, Video, Audio, Map, ColorSwatch, SketchCard,
+  AnnotatedImage, Column, NestedBoard, Chart, Table, TodoList,
+  CodeBlock. Each wired type forwards the field through constructor,
+  `fromJson`/`toJson`, `copyWith`, `clone()`, and a `withStackiStyle`
+  override. Hotspot-family payloads (Mermaid, MindMap, MindMapNode,
+  StickyStack, FlipCard, ActionButton, Matrix2x2, Timeline, Poll,
+  AlignmentScale, SpinnerWheel, AiFlowNode, MathNode) accept the field
+  in constructor/JSON but do not yet expose `copyWith`/`clone`
+  forwarding edits through the panel (see §3).
+
+### 2.2 New panel
+
+- New `stacki_style_panel2.dart` (`StackiStylePanel2`) mounted in
+  `canvas_editor_surface.dart` at **322px** (Stacki right-panel width).
+  The old `stacki_style_panel.dart` remains in the repo for its tests
+  but is no longer mounted.
+- Tabs: **Style** and **Settings**.
+  - Style sections in Stacki order: Base (Type/Name, selector switch +
+    combobox field, style source), CSS Code (read-only `toCssText()`
+    or "No matching CSS rules."), Flex/Grid Child (sizing, customize,
+    column/row start-end, align/justify self, order), Layout (Display
+    Block/Flex/Grid/None + More-display variants; Flex settings; Grid
+    settings with columns/rows, direction, dense, align pictograms
+    represented as selects, gap; Configure grid sheet with Count mode
+    + Areas list; Inline settings), Spacing (center-horizontally
+    switch + margin/padding box diagram), Size (W/H/Min/Max,
+    Overflow, Ratio presets, Box-sizing, Object fit/position),
+    Position (Static/Relative/Absolute/Fixed/Sticky, Pin-to 9
+    pictograms as select, insets, z-index, Float, Clear),
+    Typography (below), Backgrounds (layer add/remove, color, clip),
+    Borders (radius summary + corners, side, style, width, color),
+    Effects (blend, opacity, outline, add box-shadow/transform/
+    transition/filter/backdrop with Stacki default hints, Clip
+    select None/Polygon/Inset/Circle/Ellipse/Shape/Custom token only,
+    cursor, pointer events), Other properties (add-property row with
+    9 suggestion chips).
+  - Settings tab: globe header, Tag/class/style rows with
+    "Write an expression" toggle and Insert-data button, Attributes
+    list, Comment switch + note field.
+- Every edit goes through the existing review-before-write path
+  (`CanvasStyleMutationPlanner` → inline diff → Apply/Cancel, one
+  undoable command). Stacki's instant-write behavior is intentionally
+  not copied (study §7 item 2).
+
+### 2.3 Typography bridge
+
+The new panel's Typography section writes **both** the CSS store and
+the payload-native fields in one plan closure (one Apply, one undo
+step):
+
+- Text: fontFamily, fontWeight (100–900 stops), fontSize, lineHeight,
+  Color.
+- StickyNote: fontFamily, fontSize, textColor.
+- Shape: labelFontFamily, labelFontSize, labelColor.
+
+Display precedence: CSS store value first, then the native payload
+value, then the Stacki default hint (Size 16, Height 1.5, Color
+`currentColor`). The old panel's native-only edits are superseded by
+this bridge; `InspectorPanel` remains the deep per-payload editor.
+
+### 2.4 Follow-up: complete editors + canvas consumption
+
+Implemented in the follow-up pass (2026-12-11):
+
+- **Store extensions** (`stacki_style.dart`): `positionCustomCss`,
+  `fontWeightCustomCss`, grid `gridColumnsMode`/`gridRowsMode`
+  (count/custom/subgrid) with per-track CSS lists (`gridColumnTracks`/
+  `gridRowTracks`), painted area cells (`gridAreaCells` →
+  `gridTemplateAreasCss`), typed clip params (`clipMode`,
+  `clipPolygonPoints`, inset values, `clipRadius`, ellipse radii,
+  `clipShapeCss`, `clipCustomCss` → `computedClipCss`), and typed
+  filter functions (`filterFunctions`/`backdropFilterFunctions` of
+  [StackiFilterFunction]; `toCss()` feeds `toCssText()`).
+- **Panel editors** (`stacki_style_panel2.dart`): Custom position and
+  Custom weight free-text entries write the custom CSS fields (custom
+  wins in `toCssText()` and canvas position resolution). Configure
+  grid sheet now edits both track lists plus a tappable area-painting
+  grid (paint-name field, Add an area, cycle cells). Clip row is a
+  per-mode editor (polygon vertex X/Y list with add/remove, inset %,
+  circle radius, ellipse radii, shape/custom CSS text, live
+  `computedClipCss` preview). Filter rows are function editors
+  (function catalog + amount, add/remove) for both Filter and
+  Backdrop filter. Stacki's live internals for these were not
+  entered (§5.13/§5.15 unknowns); semantics follow CSS and are
+  labeled as such in code comments.
+- **Canvas consumption** (`stacki_style_painter.dart` +
+  `node_painter.dart` + `canvas_editor_surface.dart`): both render
+  paths consume the store. `NodePainter.paint` applies display-hide,
+  margin/position offsets, CSS transform (translate/scale/rotate),
+  clip path, background/border/outline underlay, filter saveLayer,
+  and store-multiplied opacity. The widget layer
+  (`_buildCanvasNodeLayer`) applies the same set (hide → empty box,
+  padding inset, `ImageFiltered`, `ClipPath`, opacity, transform
+  painter, underlay painter, positioned offset).
+
+## 3. Remaining gaps (honest list)
+
+- **Hotspot payloads** (Mermaid, MindMap, MindMapNode, StickyStack,
+  FlipCard, ActionButton, Matrix2x2, Timeline, Poll, AlignmentScale,
+  SpinnerWheel, AiFlowNode, MathNode): constructor/JSON accept
+  `stackiStyle`, but the panel cannot edit them yet because they lack
+  `copyWith`/`clone` forwarding plus a `withStackiStyle` override.
+  Base behavior returns the payload unchanged, so the planner derives
+  an empty diff and rejects with `noChanges` instead of silently
+  claiming success. Wiring these needs per-type copyWith parameters;
+  deferred, not hidden.
+- **Canvas rendering limits**: both render paths consume the store
+  (§2.4), but consumption is a visual subset, not a CSS engine:
+  margin offsets the box (it does not reflow siblings), padding insets
+  widget-path content, flex/grid child layout and frame auto-layout
+  ignore track/area edits, `display: contents` hides like `none`,
+  background layers/gradients and box-shadow/transition/blendMode
+  are stored but not painted, and hit-testing still uses the raw
+  node rect (offsets/clips do not move hit bounds).
+- **Stacki unknowns remain unknown**: Position `Custom…`, Font weight
+  `Custom…`, Grid Custom/Subgrid internals + area painting gestures,
+  Clip per-mode handles, and the filter function editor UI were not
+  entered live in Stacki (§5.13/§5.15). Varian's editors (§2.4) follow
+  CSS semantics; they are not claimed pixel-faithful to Stacki.
+  Transform/transition/shadow inline editors and Settings-tab
+  fx/data binding semantics are still stored-text only.
+- **Old panel**: `stacki_style_panel.dart` is unmounted but kept; its
+  tests still pass against it. Removal is a cleanup decision, not part
+  of this fix.
+
+## 4. Verification
+
+- `dart analyze lib` — no issues.
+- `flutter test` targeted suites — all passed:
+  `stacki_style_store_test` (9), `stacki_style_painter_test` (7),
+  `stacki_style_panel2_test` (11 incl. typography bridge, custom
+  entries, clip/filter/grid editors), `stacki_style_panel_test` +
+  `stacki_review_before_write_test` (old panel, unchanged),
+  `canvas_style_mutation_adapter_test`, `inspector_panel_test`, and
+  `coverage_inspector_*` suites (146 tests in the final targeted run).
+- Key regression found and fixed during verification:
+  `TextPayload.clone()` (and 12 siblings) did not forward
+  `stackiStyle`, so the mutation applier's typed-vs-JSON cross-check
+  rejected style plans as `invalidPlanInput`. Clones now forward the
+  field; verified by the margin-edit Apply test and a planner/applier
+  round-trip probe.
+- Markdown links in this file and the study checked with
+  `python tool/check_markdown_links.py`.

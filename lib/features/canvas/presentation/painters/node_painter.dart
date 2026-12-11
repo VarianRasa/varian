@@ -26,6 +26,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import '../../utils/brush_path_smoother.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'arrowhead_painter.dart';
+import 'stacki_style_painter.dart';
 
 class NodePainter {
   static final Expando<Map<String, String>> _workspacePreviewReferences =
@@ -97,7 +98,49 @@ class NodePainter {
       }
     }
 
-    final double effectiveOpacity = node.opacity.clamp(0.0, 1.0);
+    // Stacki CSS store consumption (direct-paint path): display hide,
+    // margin/position offsets, transform, underlay, clip, filter layer.
+    // Widget-path nodes get the same treatment in _buildCanvasNodeLayer.
+    final stackiStyle = StackiStylePainter.styleOf(node);
+    if (StackiStylePainter.hidesNode(stackiStyle)) {
+      canvas.restore();
+      return;
+    }
+    final nodeBox = Size(node.width, node.height);
+    final posOffset = StackiStylePainter.positionOffset(stackiStyle, nodeBox);
+    final marginOffset = StackiStylePainter.marginOffset(stackiStyle);
+    if (posOffset != Offset.zero || marginOffset != Offset.zero) {
+      canvas.translate(
+        posOffset.dx + marginOffset.dx,
+        posOffset.dy + marginOffset.dy,
+      );
+    }
+    StackiStylePainter.applyTransform(
+      canvas,
+      stackiStyle.transformCss,
+      nodeBox,
+    );
+    final stackiClip = StackiStylePainter.clipPathFor(stackiStyle, nodeBox);
+    if (stackiClip != null) {
+      canvas.save();
+      canvas.clipPath(stackiClip);
+    }
+    StackiStylePainter.paintUnderlay(canvas, stackiStyle, nodeBox);
+    final stackiFilter = StackiStylePainter.filterFor(stackiStyle);
+    var stackiFilterLayer = false;
+    if (stackiFilter != null) {
+      canvas.saveLayer(
+        Rect.fromLTWH(0, 0, node.width, node.height),
+        Paint()..imageFilter = stackiFilter,
+      );
+      stackiFilterLayer = true;
+    }
+
+    final double effectiveOpacity =
+        (node.opacity * StackiStylePainter.opacityOf(stackiStyle)).clamp(
+          0.0,
+          1.0,
+        );
     if (effectiveOpacity < 1.0) {
       var layerRect = Rect.fromLTWH(0, 0, node.width, node.height);
       if (node.type == NodeType.drawing && node.payload is DrawingPayload) {
@@ -274,6 +317,12 @@ class NodePainter {
     }
 
     if (effectiveOpacity < 1.0) {
+      canvas.restore();
+    }
+    if (stackiFilterLayer) {
+      canvas.restore();
+    }
+    if (stackiClip != null) {
       canvas.restore();
     }
     canvas.restore();

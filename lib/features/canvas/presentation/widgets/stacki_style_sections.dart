@@ -1,0 +1,729 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/stacki_style.dart';
+import 'package:varian/features/canvas/state/design_token_provider.dart';
+import 'color_picker_dialog.dart';
+
+/// One editable style field key. The [key] is the binding key used in
+/// [StackiStyle.variableBindings] and the connect-to-variable picker.
+typedef StackiStyleUpdate = void Function(StackiStyle next);
+
+/// Combined update carrying a CSS store change plus an optional native
+/// payload transform, applied inside one review-plan closure.
+typedef StackiCombinedUpdate =
+    void Function(
+      StackiStyle next,
+      NodePayload Function(NodePayload payload) native,
+    );
+
+/// Section shell shared by every Stacki style section: muted bold
+/// heading, then stacked field rows.
+class StackiSectionShell extends StatelessWidget {
+  final String heading;
+  final List<Widget> children;
+
+  const StackiSectionShell({
+    super.key,
+    required this.heading,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          heading,
+          style: TextStyle(
+            color: tokens.textMuted,
+            fontSize: AppTypography.metadataSize,
+            fontWeight: FontWeight.bold,
+            letterSpacing: AppTypography.inspectorSectionLabelTracking,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        for (var index = 0; index < children.length; index++) ...[
+          if (index > 0) const SizedBox(height: AppSpacing.xs),
+          children[index],
+        ],
+      ],
+    );
+  }
+}
+
+/// Label + value + connect/more affordances (study §5.12.3 field grammar).
+/// [child] is the value editor; [trailing] carries the connect-to-variable
+/// and more-options menubuttons when provided.
+class StackiFieldRow extends StatelessWidget {
+  final String label;
+  final Widget child;
+  final Widget? trailing;
+
+  const StackiFieldRow({
+    super.key,
+    required this.label,
+    required this.child,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(
+              color: tokens.textMuted,
+              fontSize: AppTypography.labelSize,
+              letterSpacing: AppTypography.labelTracking,
+            ),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.md),
+        SizedBox(width: 132, child: child),
+        if (trailing != null) ...[
+          const SizedBox(width: AppSpacing.xxs),
+          trailing!,
+        ],
+      ],
+    );
+  }
+}
+
+/// Connect-to-variable menubutton for one field (study §5.13 picker:
+/// "Search variables, functions" + "No variables found" empty state).
+/// Selecting a token binds it under [fieldKey] on the current style;
+/// "Remove binding" clears the key.
+class StackiConnectButton extends ConsumerWidget {
+  final String fieldKey;
+  final StackiStyle current;
+  final StackiStyleUpdate onUpdate;
+
+  const StackiConnectButton({
+    super.key,
+    required this.fieldKey,
+    required this.current,
+    required this.onUpdate,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appTokens = context.appTokens;
+    final tokenSet = ref.watch(designTokenSetProvider);
+    return PopupMenuButton<String>(
+      key: ValueKey('stacki-connect-$fieldKey'),
+      tooltip: 'Connect $fieldKey to a variable',
+      icon: Icon(
+        LucideIcons.link2,
+        size: AppIconSize.compact,
+        color: appTokens.textMuted,
+      ),
+      itemBuilder: (context) {
+        final entries = tokenSet.entries.values.toList(growable: false);
+        if (entries.isEmpty) {
+          return [
+            const PopupMenuItem<String>(
+              enabled: false,
+              child: Text('No variables found'),
+            ),
+          ];
+        }
+        return [
+          for (final token in entries)
+            PopupMenuItem<String>(value: token.id, child: Text(token.name)),
+          const PopupMenuItem<String>(
+            value: '__unbind__',
+            child: Text('Remove binding'),
+          ),
+        ];
+      },
+      onSelected: (value) {
+        final next = Map<String, StackiVarBinding>.from(
+          current.variableBindings,
+        );
+        if (value == '__unbind__') {
+          next.remove(fieldKey);
+        } else {
+          next[fieldKey] = StackiVarBinding(tokenId: value);
+        }
+        onUpdate(
+          current.copyWith(
+            variableBindings: Map<String, StackiVarBinding>.unmodifiable(next),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Text field for CSS keyword values (width/height/insets/z-index…).
+/// Commits on submit/focus-loss only, mirroring the existing size field.
+class StackiCssTextRow extends StatefulWidget {
+  final String label;
+  final String? value;
+  final String hint;
+  final ValueChanged<String?>? onChanged;
+  final String? fieldKey;
+
+  const StackiCssTextRow({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.hint,
+    required this.onChanged,
+    this.fieldKey,
+  });
+
+  @override
+  State<StackiCssTextRow> createState() => _StackiCssTextRowState();
+}
+
+class _StackiCssTextRowState extends State<StackiCssTextRow> {
+  late final TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
+  bool _editing = false;
+  String? _lastCommitted;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastCommitted = widget.value;
+    _controller = TextEditingController(text: widget.value ?? '');
+    _focusNode.addListener(_handleFocus);
+  }
+
+  @override
+  void didUpdateWidget(covariant StackiCssTextRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.value != widget.value) {
+      _lastCommitted = widget.value;
+      _controller.text = widget.value ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_handleFocus);
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _handleFocus() {
+    final has = _focusNode.hasFocus;
+    if (_editing == has) return;
+    setState(() => _editing = has);
+    if (!has) _commit(_controller.text);
+  }
+
+  void _commit(String raw) {
+    final trimmed = raw.trim();
+    final next = trimmed.isEmpty ? null : trimmed;
+    if (next == _lastCommitted) return;
+    _lastCommitted = next;
+    widget.onChanged?.call(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StackiFieldRow(
+      label: widget.label,
+      child: UiTextField(
+        key: widget.fieldKey != null ? ValueKey(widget.fieldKey!) : null,
+        controller: _controller,
+        focusNode: _focusNode,
+        label: null,
+        showVisibleLabel: false,
+        hint: widget.hint,
+        enabled: widget.onChanged != null,
+        textAlign: TextAlign.end,
+        onSubmitted: widget.onChanged != null ? _commit : null,
+      ),
+    );
+  }
+}
+
+/// Numeric stepper field (spacing sides, radius corners, stroke/outline
+/// widths). Commits on submit/focus-loss; invalid input never writes.
+class StackiNumberRow extends StatefulWidget {
+  final String label;
+  final double value;
+  final ValueChanged<double>? onChanged;
+  final String? hint;
+  final String? fieldKey;
+
+  const StackiNumberRow({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.hint = '0',
+    this.fieldKey,
+  });
+
+  @override
+  State<StackiNumberRow> createState() => _StackiNumberRowState();
+}
+
+class _StackiNumberRowState extends State<StackiNumberRow> {
+  late final TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
+  bool _editing = false;
+  bool _invalid = false;
+  double? _lastCommitted;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastCommitted = widget.value;
+    _controller = TextEditingController(text: _fmt(widget.value));
+    _focusNode.addListener(_handleFocus);
+  }
+
+  @override
+  void didUpdateWidget(covariant StackiNumberRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.value != widget.value) {
+      _lastCommitted = widget.value;
+      _controller.text = _fmt(widget.value);
+      _invalid = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_handleFocus);
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _handleFocus() {
+    final has = _focusNode.hasFocus;
+    if (_editing == has) return;
+    setState(() => _editing = has);
+    if (!has) _commit(_controller.text);
+  }
+
+  static String _fmt(double v) =>
+      v == v.truncateToDouble() ? '${v.toInt()}' : '$v';
+
+  void _commit(String raw) {
+    final parsed = double.tryParse(raw.trim());
+    if (parsed == null || !parsed.isFinite) {
+      setState(() => _invalid = true);
+      return;
+    }
+    setState(() => _invalid = false);
+    if (parsed == _lastCommitted) return;
+    _lastCommitted = parsed;
+    widget.onChanged?.call(parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StackiFieldRow(
+          label: widget.label,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: _invalid
+                  ? Border.all(color: tokens.danger, width: AppBorder.thin)
+                  : null,
+            ),
+            child: UiTextField(
+              key: widget.fieldKey != null ? ValueKey(widget.fieldKey!) : null,
+              controller: _controller,
+              focusNode: _focusNode,
+              label: null,
+              showVisibleLabel: false,
+              hint: widget.hint,
+              enabled: widget.onChanged != null,
+              textAlign: TextAlign.end,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+                signed: true,
+              ),
+              onChanged: widget.onChanged != null
+                  ? (v) {
+                      final ok = double.tryParse(v.trim())?.isFinite ?? false;
+                      if (ok == _invalid) setState(() => _invalid = !ok);
+                    }
+                  : null,
+              onSubmitted: widget.onChanged != null ? _commit : null,
+            ),
+          ),
+        ),
+        if (_invalid)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xxs),
+            child: Text(
+              'Enter a valid number.',
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                color: tokens.danger,
+                fontSize: AppTypography.metadataSize,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Segmented icon/text row for enum fields (display, overflow, align…).
+class StackiSegmentedRow<T extends Enum> extends StatelessWidget {
+  final String label;
+  final T value;
+  final Map<String, T> options;
+  final ValueChanged<T>? onChanged;
+
+  const StackiSegmentedRow({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return StackiFieldRow(
+      label: label,
+      child: UiSelect<T>(
+        label: null,
+        value: value,
+        items: options,
+        enabled: onChanged != null,
+        onChanged: (next) {
+          if (next != null) onChanged?.call(next);
+        },
+      ),
+    );
+  }
+}
+
+/// Color swatch + value field with the shared color picker (study §5.13:
+/// SV square, hue/alpha sliders, HEX/RGBA fields, eyedropper).
+class StackiColorRow extends StatelessWidget {
+  final String label;
+  final Color? color;
+  final String emptyText;
+  final ValueChanged<Color?>? onChanged;
+
+  const StackiColorRow({
+    super.key,
+    required this.label,
+    required this.color,
+    this.emptyText = 'transparent',
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final editable = onChanged != null;
+    final current = color;
+    return StackiFieldRow(
+      label: label,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
+            label: 'Pick $label color',
+            button: editable,
+            enabled: editable,
+            child: ExcludeSemantics(
+              child: GestureDetector(
+                onTap: editable
+                    ? () => _pick(context, current ?? const Color(0x00000000))
+                    : null,
+                child: Container(
+                  width: 32,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: current ?? const Color(0x00000000),
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Flexible(
+            child: Text(
+              current == null
+                  ? emptyText
+                  : '#${current.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                color: tokens.text,
+                fontSize: AppTypography.labelSize,
+                fontWeight: FontWeight.w500,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pick(BuildContext context, Color initial) async {
+    await showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => ColorPickerDialog(
+        dialogContext: dialogContext,
+        dialogLabel: 'Pick $label color',
+        title: '$label color',
+        currentColor: initial,
+        onColorChanged: (picked) => onChanged?.call(picked),
+      ),
+    );
+  }
+}
+
+/// Disclosure row (Layout sub-blocks, Flex/Grid Child, CSS Code).
+class StackiDisclosure extends StatefulWidget {
+  final String title;
+  final Widget child;
+  final bool initiallyExpanded;
+
+  const StackiDisclosure({
+    super.key,
+    required this.title,
+    required this.child,
+    this.initiallyExpanded = false,
+  });
+
+  @override
+  State<StackiDisclosure> createState() => _StackiDisclosureState();
+}
+
+class _StackiDisclosureState extends State<StackiDisclosure> {
+  late bool _expanded = widget.initiallyExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          key: ValueKey('stacki-disclosure-${widget.title}'),
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+            child: Row(
+              children: [
+                Icon(
+                  _expanded
+                      ? LucideIcons.chevronDown
+                      : LucideIcons.chevronRight,
+                  size: AppIconSize.compact,
+                  color: tokens.textMuted,
+                ),
+                const SizedBox(width: AppSpacing.xxs),
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    style: TextStyle(
+                      color: tokens.text,
+                      fontSize: AppTypography.labelSize,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_expanded) ...[const SizedBox(height: AppSpacing.xs), widget.child],
+      ],
+    );
+  }
+}
+
+/// Spacing box diagram (study §5.13 photo: outer MARGIN triangle handles,
+/// inner PADDING corners, center content box) with eight stepper fields
+/// and the center-horizontally switch.
+class StackiSpacingDiagram extends StatelessWidget {
+  final StackiStyle style;
+  final StackiStyleUpdate? onUpdate;
+
+  const StackiSpacingDiagram({
+    super.key,
+    required this.style,
+    required this.onUpdate,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return StackiSectionShell(
+      heading: 'Spacing',
+      children: [
+        if (onUpdate != null)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Center horizontally',
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.labelSize,
+                  ),
+                ),
+              ),
+              UiSwitch(
+                key: const ValueKey('stacki-center-horizontal'),
+                value: style.centerHorizontally,
+                semanticsLabel:
+                    'Center horizontally (margin left and right auto)',
+                onChange: (v) =>
+                    onUpdate?.call(style.copyWith(centerHorizontally: v)),
+              ),
+            ],
+          ),
+        Container(
+          key: const ValueKey('stacki-spacing-diagram'),
+          padding: const EdgeInsets.all(AppSpacing.md),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'MARGIN',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: AppTypography.inspectorSectionLabelTracking,
+                ),
+              ),
+              StackiNumberRow(
+                label: 'Margin top',
+                value: style.marginTop,
+                fieldKey: 'stacki-margin-top',
+                onChanged: onUpdate == null
+                    ? null
+                    : (v) => onUpdate!(style.copyWith(marginTop: v)),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: StackiNumberRow(
+                      label: 'Margin left',
+                      value: style.marginLeft,
+                      fieldKey: 'stacki-margin-left',
+                      onChanged: onUpdate == null
+                          ? null
+                          : (v) => onUpdate!(style.copyWith(marginLeft: v)),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: StackiNumberRow(
+                      label: 'Margin right',
+                      value: style.marginRight,
+                      fieldKey: 'stacki-margin-right',
+                      onChanged: onUpdate == null
+                          ? null
+                          : (v) => onUpdate!(style.copyWith(marginRight: v)),
+                    ),
+                  ),
+                ],
+              ),
+              StackiNumberRow(
+                label: 'Margin bottom',
+                value: style.marginBottom,
+                fieldKey: 'stacki-margin-bottom',
+                onChanged: onUpdate == null
+                    ? null
+                    : (v) => onUpdate!(style.copyWith(marginBottom: v)),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                'PADDING',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: AppTypography.inspectorSectionLabelTracking,
+                ),
+              ),
+              StackiNumberRow(
+                label: 'Padding top',
+                value: style.paddingTop,
+                fieldKey: 'stacki-padding-top',
+                onChanged: onUpdate == null
+                    ? null
+                    : (v) => onUpdate!(style.copyWith(paddingTop: v)),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: StackiNumberRow(
+                      label: 'Padding left',
+                      value: style.paddingLeft,
+                      fieldKey: 'stacki-padding-left',
+                      onChanged: onUpdate == null
+                          ? null
+                          : (v) => onUpdate!(style.copyWith(paddingLeft: v)),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: StackiNumberRow(
+                      label: 'Padding right',
+                      value: style.paddingRight,
+                      fieldKey: 'stacki-padding-right',
+                      onChanged: onUpdate == null
+                          ? null
+                          : (v) => onUpdate!(style.copyWith(paddingRight: v)),
+                    ),
+                  ),
+                ],
+              ),
+              StackiNumberRow(
+                label: 'Padding bottom',
+                value: style.paddingBottom,
+                fieldKey: 'stacki-padding-bottom',
+                onChanged: onUpdate == null
+                    ? null
+                    : (v) => onUpdate!(style.copyWith(paddingBottom: v)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
