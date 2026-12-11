@@ -262,8 +262,55 @@ enum StackiProvenance {
   unset,
 }
 
+/// One contributing layer to a field's effective value (batch 9
+/// completion): the base row, each applying context-override layer
+/// (in cascade order), and the token binding when bound. [value] is
+/// the formatted field value at that layer (`'16px'`, `'#3366FF'`,
+/// `'flex'`); null means the layer does not set the field (shown as
+/// a strikethrough row in Stacki's cascade list). [isWinning] marks
+/// the layer whose value the effective style actually uses.
+final class StackiFieldContributor {
+  final StackiProvenance source;
+
+  /// Layer label: `'Base'`, a breakpoint name (`'large'`),
+  /// `'main|hover'`, or `'Token --brand'`.
+  final String layerLabel;
+
+  /// Formatted value at this layer, or null when unset there.
+  final String? value;
+
+  final bool isWinning;
+
+  /// Token id when [source] is bound (else null).
+  final String? tokenId;
+
+  const StackiFieldContributor({
+    required this.source,
+    required this.layerLabel,
+    required this.value,
+    required this.isWinning,
+    this.tokenId,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is StackiFieldContributor &&
+      other.source == source &&
+      other.layerLabel == layerLabel &&
+      other.value == value &&
+      other.isWinning == isWinning &&
+      other.tokenId == tokenId;
+
+  @override
+  int get hashCode =>
+      Object.hash(source, layerLabel, value, isWinning, tokenId);
+}
+
 /// Provenance snapshot for one field key at ([width], [pseudo]).
 /// Pure data: the panel renders dot color + reset affordance from it.
+/// [contributors] (batch 9 completion) enumerates every layer that
+/// sets the field, in cascade order with the winner flagged — the
+/// data behind the contributors popover.
 final class StackiFieldProvenance {
   final String fieldKey;
   final StackiProvenance source;
@@ -271,10 +318,16 @@ final class StackiFieldProvenance {
   /// Human-readable origin for tooltips/popovers.
   final String detail;
 
+  /// Every contributing layer (base first, then breakpoint/pseudo
+  /// layers in cascade order, token binding last). Empty for fields
+  /// outside the tracked set.
+  final List<StackiFieldContributor> contributors;
+
   const StackiFieldProvenance({
     required this.fieldKey,
     required this.source,
     required this.detail,
+    this.contributors = const [],
   });
 
   bool get isOwn => source == StackiProvenance.own;
@@ -877,6 +930,12 @@ class StackiStyle {
   final String? selectorCss;
   final bool selectorActive;
   final String? styleSourceCss;
+  // Selector chrome (batch 9 completion): pin keeps the selector in
+  // the Base chips row even when hide-global is on; embedCss is the
+  // embed/link row text (copied alongside the selector, e.g. an
+  // `<link>`/`<style>` snippet) persisted with the style.
+  final bool selectorPinned;
+  final String? embedCss;
 
   // Connect-to-variable bindings keyed by field key (see
   // `StackiStyleField` constants in the panel).
@@ -1023,6 +1082,8 @@ class StackiStyle {
     this.selectorCss,
     this.selectorActive = true,
     this.styleSourceCss,
+    this.selectorPinned = false,
+    this.embedCss,
     this.variableBindings = const {},
     this.contextOverrides = const {},
     this.settingsAttributes = const StackiSettingsAttributes(),
@@ -1277,6 +1338,10 @@ class StackiStyle {
           : const [],
       selectorCss: fields.contains('selectorCss') ? selectorCss : null,
       selectorActive: fields.contains('selectorActive') ? selectorActive : true,
+      selectorPinned: fields.contains('selectorPinned')
+          ? selectorPinned
+          : false,
+      embedCss: fields.contains('embedCss') ? embedCss : null,
       styleSourceCss: fields.contains('styleSourceCss') ? styleSourceCss : null,
       variableBindings: fields.contains('variableBindings')
           ? variableBindings
@@ -1524,6 +1589,8 @@ class StackiStyle {
           : null,
       selectorCss: o.selectorCss,
       selectorActive: o.selectorActive ? null : false,
+      selectorPinned: o.selectorPinned ? true : null,
+      embedCss: o.embedCss,
       styleSourceCss: o.styleSourceCss,
       variableBindings: o.variableBindings.isNotEmpty
           ? o.variableBindings
@@ -1749,11 +1816,14 @@ class StackiStyle {
     required double width,
     StackiPseudoState pseudo = StackiPseudoState.none,
   }) {
+    final contributors = contributorsOf(fieldKey, width: width, pseudo: pseudo);
+    final winner = contributors.where((c) => c.isWinning).firstOrNull;
     if (variableBindings.containsKey(fieldKey)) {
       return StackiFieldProvenance(
         fieldKey: fieldKey,
         source: StackiProvenance.bound,
-        detail: 'Bound to a design token',
+        detail: 'Bound to ${variableBindings[fieldKey]!.tokenId}',
+        contributors: contributors,
       );
     }
     // Base value (this style's own fields) vs effective layer.
@@ -1805,21 +1875,207 @@ class StackiStyle {
       return StackiFieldProvenance(
         fieldKey: fieldKey,
         source: StackiProvenance.own,
-        detail: 'Set on this element',
+        detail: winner == null
+            ? 'Set on this element'
+            : 'Set on this element (${winner.layerLabel})',
+        contributors: contributors,
       );
     }
     if (differsFromDefault(effective)) {
+      final layer = winner?.layerLabel ?? 'context';
       return StackiFieldProvenance(
         fieldKey: fieldKey,
         source: StackiProvenance.inherited,
-        detail: 'From a breakpoint or state context',
+        detail: 'From $layer',
+        contributors: contributors,
       );
     }
     return StackiFieldProvenance(
       fieldKey: fieldKey,
       source: StackiProvenance.unset,
       detail: 'Default',
+      contributors: contributors,
     );
+  }
+
+  /// Every layer contributing to [fieldKey] at ([width], [pseudo]),
+  /// in cascade order (base, then xxl→tiny breakpoint layers with
+  /// their pseudo variants, then `main|<pseudo>`), with the winning
+  /// layer flagged. A layer contributes a row whenever it *sets* the
+  /// field (non-default value for tracked fields); layers that do
+  /// not set it are omitted except the base row, which always shows
+  /// (value null = unset). The token binding, when present, is the
+  /// final row and always wins (mirrors [provenanceOf] precedence).
+  /// Total: unknown fields yield a single unset base row.
+  List<StackiFieldContributor> contributorsOf(
+    String fieldKey, {
+    required double width,
+    StackiPseudoState pseudo = StackiPseudoState.none,
+  }) {
+    String? fmt(StackiStyle s) => switch (fieldKey) {
+      'marginTop' => s.marginTop != 0 ? '${_num(s.marginTop)}px' : null,
+      'marginRight' => s.marginRight != 0 ? '${_num(s.marginRight)}px' : null,
+      'marginBottom' =>
+        s.marginBottom != 0 ? '${_num(s.marginBottom)}px' : null,
+      'marginLeft' => s.marginLeft != 0 ? '${_num(s.marginLeft)}px' : null,
+      'paddingTop' => s.paddingTop != 0 ? '${_num(s.paddingTop)}px' : null,
+      'paddingRight' =>
+        s.paddingRight != 0 ? '${_num(s.paddingRight)}px' : null,
+      'paddingBottom' =>
+        s.paddingBottom != 0 ? '${_num(s.paddingBottom)}px' : null,
+      'paddingLeft' => s.paddingLeft != 0 ? '${_num(s.paddingLeft)}px' : null,
+      'opacity' => s.opacity != 1 ? _num(s.opacity) : null,
+      'gridGapX' => s.gridGapX == null ? null : '${_num(s.gridGapX!)}px',
+      'gridGapY' => s.gridGapY == null ? null : '${_num(s.gridGapY!)}px',
+      'overflowX' => s.overflowX?.name,
+      'overflowY' => s.overflowY?.name,
+      'borderRadius' =>
+        s.borderRadius != 0 ? '${_num(s.borderRadius)}px' : null,
+      'borderWidthAll' =>
+        s.borderWidthAll != 0 ? '${_num(s.borderWidthAll)}px' : null,
+      'display' => s.display != StackiDisplay.block ? s.display.name : null,
+      'widthCss' => s.widthCss,
+      'heightCss' => s.heightCss,
+      'minWidthCss' => s.minWidthCss,
+      'minHeightCss' => s.minHeightCss,
+      'maxWidthCss' => s.maxWidthCss,
+      'maxHeightCss' => s.maxHeightCss,
+      'fontFamilyCss' => s.fontFamilyCss,
+      'fontWeight' => s.fontWeight?.toString(),
+      'fontSizeCss' =>
+        s.fontSizeCss == null ? null : '${_num(s.fontSizeCss!)}px',
+      'lineHeightCss' =>
+        s.lineHeightCss == null ? null : _num(s.lineHeightCss!),
+      'textColor' => s.textColor == null ? null : _colorCss(s.textColor!),
+      'letterSpacingCss' =>
+        s.letterSpacingCss == null ? null : '${_num(s.letterSpacingCss!)}px',
+      'textIndentCss' =>
+        s.textIndentCss == null ? null : '${_num(s.textIndentCss!)}px',
+      'borderColor' => s.borderColor == null ? null : _colorCss(s.borderColor!),
+      'backgroundColor' =>
+        s.backgroundColor == null ? null : _colorCss(s.backgroundColor!),
+      'boxShadowCss' => s.boxShadowCss,
+      'transformCss' => s.transformCss,
+      'transitionCss' => s.transitionCss,
+      'filterCss' => s.filterCss,
+      'insetTopCss' => s.insetTopCss,
+      'insetRightCss' => s.insetRightCss,
+      'insetBottomCss' => s.insetBottomCss,
+      'insetLeftCss' => s.insetLeftCss,
+      'zIndexCss' => s.zIndexCss,
+      _ => null,
+    };
+    if (fmt(this) == null && contextOverrides.isEmpty) {
+      // Fast path for untracked/default fields: still one base row so
+      // the popover never renders empty.
+      final binding = variableBindings[fieldKey];
+      return [
+        StackiFieldContributor(
+          source: StackiProvenance.unset,
+          layerLabel: 'Base',
+          value: null,
+          isWinning: binding == null,
+        ),
+        if (binding != null)
+          StackiFieldContributor(
+            source: StackiProvenance.bound,
+            layerLabel: 'Token ${binding.tokenId}',
+            value: binding.tokenId,
+            isWinning: true,
+            tokenId: binding.tokenId,
+          ),
+      ];
+    }
+    final rows = <StackiFieldContributor>[];
+    // Base row (always present; wins unless a layer/binding overrides).
+    rows.add(
+      StackiFieldContributor(
+        source: fmt(this) == null
+            ? StackiProvenance.unset
+            : StackiProvenance.own,
+        layerLabel: 'Base',
+        value: fmt(this),
+        isWinning: false,
+      ),
+    );
+    const order = [
+      StackiBreakpointContext.xxl,
+      StackiBreakpointContext.xl,
+      StackiBreakpointContext.large,
+      StackiBreakpointContext.medium,
+      StackiBreakpointContext.small,
+      StackiBreakpointContext.tiny,
+    ];
+    for (final bp in order) {
+      if (!bp.appliesAtWidth(width)) continue;
+      final layer = contextOverrides[bp.name];
+      if (layer != null && fmt(layer) != null) {
+        rows.add(
+          StackiFieldContributor(
+            source: StackiProvenance.inherited,
+            layerLabel: bp.name,
+            value: fmt(layer),
+            isWinning: false,
+          ),
+        );
+      }
+      if (pseudo != StackiPseudoState.none) {
+        final pseudoLayer = contextOverrides['${bp.name}|${pseudo.name}'];
+        if (pseudoLayer != null && fmt(pseudoLayer) != null) {
+          rows.add(
+            StackiFieldContributor(
+              source: StackiProvenance.inherited,
+              layerLabel: '${bp.name}|${pseudo.name}',
+              value: fmt(pseudoLayer),
+              isWinning: false,
+            ),
+          );
+        }
+      }
+    }
+    if (pseudo != StackiPseudoState.none) {
+      final basePseudo = contextOverrides['main|${pseudo.name}'];
+      if (basePseudo != null && fmt(basePseudo) != null) {
+        rows.add(
+          StackiFieldContributor(
+            source: StackiProvenance.inherited,
+            layerLabel: 'main|${pseudo.name}',
+            value: fmt(basePseudo),
+            isWinning: false,
+          ),
+        );
+      }
+    }
+    final binding = variableBindings[fieldKey];
+    if (binding != null) {
+      rows.add(
+        StackiFieldContributor(
+          source: StackiProvenance.bound,
+          layerLabel: 'Token ${binding.tokenId}',
+          value: binding.tokenId,
+          isWinning: false,
+          tokenId: binding.tokenId,
+        ),
+      );
+    }
+    // Winner = last row with a value (cascade order), else base.
+    var winnerIndex = 0;
+    for (var i = rows.length - 1; i >= 0; i--) {
+      if (rows[i].value != null) {
+        winnerIndex = i;
+        break;
+      }
+    }
+    return [
+      for (var i = 0; i < rows.length; i++)
+        StackiFieldContributor(
+          source: rows[i].source,
+          layerLabel: rows[i].layerLabel,
+          value: rows[i].value,
+          isWinning: i == winnerIndex,
+          tokenId: rows[i].tokenId,
+        ),
+    ];
   }
 
   StackiStyle copyWith({
@@ -1952,6 +2208,8 @@ class StackiStyle {
     Object? selectorCss = _unset,
     bool? selectorActive,
     Object? styleSourceCss = _unset,
+    bool? selectorPinned,
+    Object? embedCss = _unset,
     Map<String, StackiVarBinding>? variableBindings,
     Map<String, StackiStyle>? contextOverrides,
     StackiSettingsAttributes? settingsAttributes,
@@ -2175,6 +2433,8 @@ class StackiStyle {
         ? this.selectorCss
         : selectorCss as String?,
     selectorActive: selectorActive ?? this.selectorActive,
+    selectorPinned: selectorPinned ?? this.selectorPinned,
+    embedCss: embedCss == _unset ? this.embedCss : embedCss as String?,
     styleSourceCss: styleSourceCss == _unset
         ? this.styleSourceCss
         : styleSourceCss as String?,
@@ -2321,6 +2581,8 @@ class StackiStyle {
     'customProperties': customProperties.map((p) => p.toJson()).toList(),
     'selectorCss': ?selectorCss,
     'selectorActive': selectorActive,
+    'selectorPinned': selectorPinned,
+    'embedCss': ?embedCss,
     'styleSourceCss': ?styleSourceCss,
     'variableBindings': {
       for (final entry in variableBindings.entries)
@@ -2684,7 +2946,16 @@ class StackiStyle {
         StackiCustomProperty.fromJson,
       ),
       selectorCss: strOf(json['selectorCss']),
-      selectorActive: json['selectorActive'] != false,
+      // Security review (batch 9, round 2): mirror the layer
+      // visibility rule — absent keeps the legacy default (active),
+      // present-but-malformed deactivates instead of activating.
+      selectorActive: json['selectorActive'] == null
+          ? true
+          : json['selectorActive'] is bool
+          ? json['selectorActive'] as bool
+          : false,
+      selectorPinned: json['selectorPinned'] == true,
+      embedCss: strOf(json['embedCss']),
       styleSourceCss: strOf(json['styleSourceCss']),
       variableBindings: Map<String, StackiVarBinding>.unmodifiable(bindings),
       contextOverrides: Map<String, StackiStyle>.unmodifiable(overrides),
@@ -3637,6 +3908,8 @@ class StackiStyle {
       other.cursorCss == cursorCss &&
       other.pointerEventsCss == pointerEventsCss &&
       other.selectorCss == selectorCss &&
+      other.selectorPinned == selectorPinned &&
+      other.embedCss == embedCss &&
       other.selectorActive == selectorActive &&
       other.styleSourceCss == styleSourceCss &&
       other.settingsAttributes == settingsAttributes &&
@@ -3782,6 +4055,8 @@ class StackiStyle {
     cursorCss,
     pointerEventsCss,
     selectorCss,
+    selectorPinned,
+    embedCss,
     selectorActive,
     styleSourceCss,
     settingsAttributes,

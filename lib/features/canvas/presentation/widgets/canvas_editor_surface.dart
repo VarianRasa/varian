@@ -7411,7 +7411,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         if (currentTool != CanvasTool.brush &&
             currentTool != CanvasTool.highlight &&
             currentTool != CanvasTool.pen &&
-            currentTool != CanvasTool.eraser) {
+            currentTool != CanvasTool.eraser &&
+            // Security review (batch 9, round 2): never smuggle the
+            // brush in while the interact gate would veto it.
+            !_stackiBlocksCreation(CanvasTool.brush)) {
           ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
         }
       } else if (prev == WorkspaceStudioMode.drawing &&
@@ -11049,6 +11052,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasObjectDrop(DragTargetDetails<Object> details) {
+    // Security review (batch 9, round 2): drops that create nodes
+    // (shape/chart/tool/comment/paper) are vetoed while inspecting;
+    // _spawnNodeAt re-checks at its choke point as well.
+    final droppedTool = details.data is CanvasTool
+        ? details.data as CanvasTool
+        : details.data is DiagramShapeDefinition
+        ? CanvasTool.diagramShape
+        : details.data is ChartType
+        ? CanvasTool.chart
+        : null;
+    if (droppedTool != null && _stackiBlocksCreation(droppedTool)) {
+      return;
+    }
     final renderObject = _canvasKey.currentContext?.findRenderObject();
     final localPosition = renderObject is RenderBox
         ? renderObject.globalToLocal(details.offset)
@@ -13040,6 +13056,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return;
     }
     if (activeTool == CanvasTool.pen || _activePenPoints.isNotEmpty) {
+      // Security review (batch 9, round 2): while inspecting, a
+      // secondary tap discards the in-progress path instead of
+      // committing it as a document node.
+      if (_stackiBlocksCreation(activeTool) || activeTool == CanvasTool.hand) {
+        if (_activePenPoints.isNotEmpty) {
+          setState(() => _activePenPoints = []);
+        }
+        return;
+      }
       _finalizePenPath(isClosed: false);
       return;
     }
@@ -19034,16 +19059,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         .read(viewportProvider.notifier)
         .toWorld(details.localPosition);
 
-    // The pen-tool check below reads `activeTool`; switch it to the
-    // gated value so a gated-to-hand dispatch never enters pen logic.
+    // Security review (batch 9, round 2): a gated pen tap must
+    // DISCARD any half-drawn path, never finalize it into a node.
+    // Then reassign so EVERY branch below reads the gated tool —
+    // a raw dispatch (semantics, future callers) cannot reach
+    // creation branches (drawingPaper/comment/annotate/spawn/
+    // connector/eraser/zoom) with the ungated tool.
     if (gatedTool == CanvasTool.hand && activeTool == CanvasTool.pen) {
-      // Never leave a half-drawn path behind an inspect-mode tap:
-      // the gate only runs here on the raw-tool path; call-site gating
-      // already finalizes via the secondary-tap branch.
-      if (_activePenPoints.isNotEmpty) _finalizePenPath(isClosed: false);
+      if (_activePenPoints.isNotEmpty) {
+        setState(() => _activePenPoints = []);
+      }
       return;
     }
-    if (gatedTool == CanvasTool.pen) {
+    activeTool = gatedTool;
+    if (activeTool == CanvasTool.pen) {
       final isShiftPressed =
           HardwareKeyboard.instance.logicalKeysPressed.contains(
             LogicalKeyboardKey.shiftLeft,
@@ -20068,6 +20097,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _spawnNodeAt(CanvasTool tool, Offset pos) async {
+    // Security review (batch 9, round 2): single choke point for all
+    // spawn paths (tap, quick-create, drag-drop, pan-end, toolbar).
+    // In Stacki inspect mode creation tools are vetoed here.
+    if (_stackiBlocksCreation(tool)) return;
     final id = const Uuid().v4();
     CanvasNode? newNode;
     DocumentAsset? pendingAsset;
@@ -22800,6 +22833,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handlePanEnd(DragEndDetails details, CanvasTool activeTool) {
+    // Security review (batch 9, round 2): a creation-tool pan end
+    // while inspecting must CANCEL, never commit — no brush stroke,
+    // shape, eraser deletion, or spawn may land from a raw dispatch.
+    if (_stackiBlocksCreation(activeTool)) {
+      ref.read(documentNodesProvider.notifier).cancelTransaction();
+      _drawingOnSketchCardId = null;
+      _shapeDragStart = null;
+      _activeBrushStroke = [];
+      _eraserMarkedNodeIds.clear();
+      _eraserTrail.clear();
+      _creationPreviewRect = null;
+      _creationPreviewLine = null;
+      _zoomDragStart = null;
+      _zoomMarqueeRect = null;
+      _lastEraserWorldPos = null;
+      if (mounted) setState(() {});
+      return;
+    }
     ref.read(documentNodesProvider.notifier).commitTransaction();
     if (_stickyStackDragNodeId != null) {
       _completeStickyStackDrag();
