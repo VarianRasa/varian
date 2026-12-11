@@ -87,6 +87,7 @@ import 'package:varian/features/canvas/data/canvas_file_source.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/domain/canvas_precision.dart';
 import 'package:varian/features/canvas/domain/document_asset_registry.dart';
+import 'package:varian/features/presentation/prototype_interaction_editor_dialog.dart';
 import 'package:varian/features/canvas/domain/canvas_selection.dart';
 import 'package:varian/features/canvas/domain/input_behavior_matrix.dart';
 import 'package:varian/features/canvas/domain/rich_text_editing.dart';
@@ -7569,6 +7570,37 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ref.read(selectionProvider.notifier).select(instance.id);
       },
     );
+    // Atelier Assets panel (merge plan, batch 5): consume asset
+    // insert requests with the same consume-time vetoes. Library
+    // items run the existing spawn+BIND sequence; document assets
+    // clone the manifest entry into a fresh stable id.
+    ref.listen<AtelierAssetInsertRequest?>(atelierAssetInsertRequestProvider, (
+      previous,
+      next,
+    ) {
+      if (next == null || next == previous) return;
+      ref.read(atelierAssetInsertRequestProvider.notifier).state = null;
+      if (!mounted) return;
+      if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+      if (next.fromDocument) {
+        _insertDocumentAssetClone(next.itemId);
+        return;
+      }
+      unawaited(_insertCatalogItemForAtelier(next.itemId));
+    });
+    // Atelier Interactions panel (merge plan, batch 5): consume
+    // interaction-edit requests with the same vetoes, then open the
+    // existing prototype editor dialog.
+    ref.listen<AtelierInteractionEditRequest?>(
+      atelierInteractionEditRequestProvider,
+      (previous, next) {
+        if (next == null || next == previous) return;
+        ref.read(atelierInteractionEditRequestProvider.notifier).state = null;
+        if (!mounted) return;
+        if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+        unawaited(_openPrototypeEditorForNode(next.nodeId));
+      },
+    );
     ref.listen<List<CanvasNode>>(documentNodesProvider, (previous, next) {
       if (previous == null || previous.isEmpty) return;
       _replayTransitions(previous, next);
@@ -8667,7 +8699,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       : _openOrCreateDrawingPaperStudio,
                   // Atelier Variables: same dialog as the existing
                   // entry point (readOnly fix itself lands in batch 4).
-                  onAtelierVariablesPressed: _openDesignTokenManager,
+                  onAtelierVariablesPressed: () {
+                    // Batch 5: the dialog itself gates reads and
+                    // writes on inspect||collab (see
+                    // _openDesignTokenManager); opening browse is
+                    // always allowed.
+                    _openDesignTokenManager();
+                  },
                   // Atelier Insert tile: publish a mediated request; the
                   // surface listener above consumes it with vetoes.
                   onAtelierInsertRequested: (actionName) {
@@ -8778,6 +8816,56 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   atelierPanelReadOnly:
                       _collaborationReadOnly || _stackiInspectBlocksMutation,
                   atelierNavigation: _navigationState,
+                  // Atelier secondary panels (merge plan, batch 5).
+                  // All callbacks are surface-mediated; the toolbar
+                  // only forwards intents and closes the follower
+                  // before any dialog opens.
+                  onAtelierInsertAsset: (itemId, fromDocument) {
+                    final current = ref.read(atelierAssetInsertRequestProvider);
+                    ref
+                        .read(atelierAssetInsertRequestProvider.notifier)
+                        .state = AtelierAssetInsertRequest(
+                      itemId,
+                      fromDocument,
+                      (current?.seq ?? 0) + 1,
+                    );
+                  },
+                  atelierProjectId: widget.projectId,
+                  atelierAiEnabled: widget.services.enableAiStudio,
+                  onAtelierOpenAiPanel: () {
+                    _focusAiComposer();
+                  },
+                  onAtelierEditInteractions: (nodeId) {
+                    final current = ref.read(
+                      atelierInteractionEditRequestProvider,
+                    );
+                    ref
+                        .read(atelierInteractionEditRequestProvider.notifier)
+                        .state = AtelierInteractionEditRequest(
+                      nodeId,
+                      (current?.seq ?? 0) + 1,
+                    );
+                  },
+                  onAtelierOpenShortcutHelp: _openShortcutHelp,
+                  onAtelierFocusIssueNode: (nodeId) {
+                    ref.read(selectionProvider.notifier).select(nodeId);
+                    final nodes = ref.read(documentNodesProvider);
+                    for (final node in nodes) {
+                      if (node.id == nodeId) {
+                        final canvasSize = _canvasKey.currentContext?.size;
+                        if (canvasSize != null && !canvasSize.isEmpty) {
+                          ref
+                              .read(viewportProvider.notifier)
+                              .zoomToNode(node.bounds, canvasSize);
+                        }
+                        break;
+                      }
+                    }
+                  },
+                  onAtelierOpenStyleSettings: () {
+                    ref.read(stackiPanelTabProvider.notifier).state = 1;
+                  },
+                  onAtelierOpenFullLibrary: _openAssetLibrary,
                 ),
               );
               final Widget? compactPanelContent = aiInCompactPanel
@@ -15852,7 +15940,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         )
         .toList(growable: false);
-    return [...commands, ...toolCommands];
+    // Atelier dock panels (merge plan, batch 5): opening a follower
+    // is a view action, so every panel command stays enabled under
+    // inspect/collab; the panels' own mutating controls gate.
+    final atelierCommands =
+        ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier
+        ? [
+            for (final panel in AtelierPanel.values)
+              CanvasCommandDescriptor(
+                id: 'atelier.${panel.name}',
+                title: 'Open ${panel.label} panel',
+                description: 'Atelier dock panel.',
+                category: CanvasCommandCategory.view,
+                keywords: ['atelier', panel.name, panel.label],
+              ),
+          ]
+        : const <CanvasCommandDescriptor>[];
+    return [...commands, ...toolCommands, ...atelierCommands];
   }
 
   String _toolCommandLabel(CanvasTool tool) {
@@ -15870,6 +15974,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasCommand(String commandId) {
+    if (commandId.startsWith('atelier.')) {
+      final panelName = commandId.substring('atelier.'.length);
+      for (final panel in AtelierPanel.values) {
+        if (panel.name == panelName) {
+          ref.read(atelierPanelProvider.notifier).state = panel;
+          break;
+        }
+      }
+      return;
+    }
     if (commandId.startsWith('tool.')) {
       final toolName = commandId.substring('tool.'.length);
       final tool = CanvasTool.values
@@ -17353,6 +17467,228 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         onInsertAsset: insertAssetLibraryItem,
       ),
     );
+  }
+
+  /// Inserts a clone of a manifest entry (merge plan, batch 5):
+  /// the This-document tab of the Assets follower. Reuses the same
+  /// stable-id + publish contract as the catalog path so a clone
+  /// never shares an entry another node still renders. Only called
+  /// after the consume-time veto in the insert listener.
+  void _insertDocumentAssetClone(String sourceAssetId) {
+    final manifest = ref.read(documentAssetsProvider);
+    final source = manifest[sourceAssetId];
+    if (source == null || !source.hasDurableReference) return;
+    final nodes = ref.read(documentNodesProvider);
+    final generatedIdentity = const Uuid().v4();
+    final assetId = stableDocumentAssetId(
+      candidate: null,
+      manifest: manifest,
+      nodes: nodes,
+      ownerNodeId: generatedIdentity,
+      fallback: generatedIdentity,
+    );
+    final position = _assetLibraryInsertionPosition();
+    final node = _nodeForDocumentAssetClone(
+      source: source,
+      nodeId: assetId,
+      assetId: assetId,
+      position: position,
+    );
+    if (node == null) return;
+    final clone = source.copyWith(
+      id: assetId,
+      createdAt: DateTime.now().toUtc(),
+    );
+    publishDocumentAssetAndNode(
+      originalManifest: manifest,
+      committedManifest: manifest.upsert(clone),
+      setManifest: (next) =>
+          ref.read(documentAssetsProvider.notifier).setManifest(next),
+      publishNode: () {
+        ref.read(documentNodesProvider.notifier).addNode(node);
+      },
+    );
+    ref.read(selectionProvider.notifier).select(node.id);
+  }
+
+  CanvasNode? _nodeForDocumentAssetClone({
+    required DocumentAsset source,
+    required String nodeId,
+    required String assetId,
+    required Offset position,
+  }) {
+    final reference = source.durableReference ?? source.remoteUrl;
+    if (reference == null) return null;
+    switch (source.kind) {
+      case DocumentAssetKind.image:
+        return CanvasNode(
+          id: nodeId,
+          type: NodeType.image,
+          x: position.dx - 140,
+          y: position.dy - 100,
+          width: 280,
+          height: 200,
+          name: source.name,
+          payload: ImagePayload(
+            assetId: assetId,
+            imageArtifactReference: validImageArtifactReference(reference),
+            storagePath: durableAssetReference(reference),
+            caption: source.name,
+          ),
+        );
+      case DocumentAssetKind.video:
+        return CanvasNode(
+          id: nodeId,
+          type: NodeType.videoCard,
+          x: position.dx - 160,
+          y: position.dy - 90,
+          width: 320,
+          height: 180,
+          name: source.name,
+          payload: VideoPayload(
+            title: source.name,
+            assetId: assetId,
+            storagePath: durableAssetReference(reference),
+            videoArtifactReference: validVideoArtifactReference(reference),
+          ),
+        );
+      case DocumentAssetKind.audio:
+        return CanvasNode(
+          id: nodeId,
+          type: NodeType.audioCard,
+          x: position.dx - 160,
+          y: position.dy - 55,
+          width: 320,
+          height: 110,
+          name: source.name,
+          payload: AudioPayload(
+            trackName: source.name,
+            assetId: assetId,
+            storagePath: durableAssetReference(reference),
+            audioArtifactReference: validMediaArtifactReference(reference),
+          ),
+        );
+      case DocumentAssetKind.model3d:
+        return CanvasNode(
+          id: nodeId,
+          type: NodeType.model3d,
+          x: position.dx - 150,
+          y: position.dy - 150,
+          width: 300,
+          height: 300,
+          name: source.name,
+          payload: Model3DPayload(
+            fileName: source.name,
+            fileSizeText: 'Unknown size',
+            assetId: assetId,
+            storagePath: durableAssetReference(reference),
+            artifactReference: validModel3DArtifactReference(reference),
+          ),
+        );
+      case DocumentAssetKind.document:
+        return CanvasNode(
+          id: nodeId,
+          type: NodeType.fileCard,
+          x: position.dx - 140,
+          y: position.dy - 90,
+          width: 280,
+          height: 180,
+          name: source.name,
+          payload: FilePayload(
+            fileName: source.name,
+            assetId: assetId,
+            storagePath: durableAssetReference(reference),
+            artifactReference: validFileArtifactReference(reference),
+          ),
+        );
+      case DocumentAssetKind.drawing:
+      case DocumentAssetKind.font:
+      case DocumentAssetKind.other:
+        return null;
+    }
+  }
+
+  /// Resolves a catalog item by id and runs the existing
+  /// spawn+BIND sequence (merge plan, batch 5). Provider items are
+  /// persisted to the catalog first, mirroring the dialog path.
+  Future<void> _insertCatalogItemForAtelier(String itemId) async {
+    final repository = ref.read(
+      assetLibraryRepositoryProvider(widget.projectId),
+    );
+    AssetLibraryItem? item;
+    try {
+      final page = await repository.search(
+        AssetLibraryQuery(scopeId: widget.projectId, pageSize: 100),
+      );
+      for (final candidate in page.items) {
+        if (candidate.id == itemId) item = candidate;
+      }
+    } catch (_) {
+      return;
+    }
+    if (item == null || !mounted) return;
+    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    try {
+      final AssetLibraryItem saved;
+      if (item.source == AssetLibrarySource.bundled) {
+        saved = item;
+      } else {
+        saved = await repository.saveProviderItem(item);
+      }
+      if (!mounted) return;
+      if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+      if (!saved.isInsertable) return;
+      await insertAssetLibraryItem(saved);
+    } catch (_) {
+      // insertAssetLibraryItem reports failures via toast; catalog
+      // persistence failures surface the same way here.
+      if (mounted) {
+        showUiToast(
+          context,
+          'Asset could not be inserted.',
+          variant: UiToastVariant.error,
+        );
+      }
+    }
+  }
+
+  /// Opens the existing prototype interaction editor for [nodeId]
+  /// (merge plan, batch 5). Re-checks the mutation gate after the
+  /// dialog returns, mirroring the inspector entry (Batch 5 fix).
+  Future<void> _openPrototypeEditorForNode(String nodeId) async {
+    final nodes = ref.read(documentNodesProvider);
+    CanvasNode? node;
+    for (final candidate in nodes) {
+      if (candidate.id == nodeId) node = candidate;
+    }
+    if (node == null || node.locked) return;
+    final edited = await PrototypeInteractionEditorDialog.show(
+      context,
+      sourceNodeId: node.id,
+      sourceNodeLabel: node.name ?? node.id,
+      initialInteractions: node.prototypeInteractions,
+      initialStateId: node.prototypeStateId,
+      nodes: nodes,
+    );
+    if (edited == null || !mounted) return;
+    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    final current = ref.read(documentNodesProvider);
+    CanvasNode? latest;
+    for (final candidate in current) {
+      if (candidate.id == node.id && !candidate.locked) {
+        latest = candidate;
+        break;
+      }
+    }
+    if (latest == null) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(
+          latest.copyWith(
+            prototypeInteractions: edited.interactions,
+            prototypeStateId: edited.stateId,
+          ),
+        );
   }
 
   @visibleForTesting

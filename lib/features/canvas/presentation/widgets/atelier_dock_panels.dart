@@ -6,10 +6,19 @@ import '../../../../app/theme.dart';
 import '../../../../app/widgets/ui_primitives.dart';
 import '../../../../domain/models/component_payload.dart';
 import '../../../../domain/models/design_tokens.dart';
+import '../../../../domain/models/document_asset.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart' show NodeType;
+import '../../../../domain/models/prototype_interaction.dart';
+import '../../../../domain/models/stacki_style.dart'
+    show StackiBreakpointContext;
+import '../../../assets/domain/asset_library.dart';
+import '../../../assets/presentation/asset_library_catalog_panel.dart';
+import '../../../assets/state/asset_library_provider.dart';
 import '../../../canvas/domain/canvas_navigation.dart';
+import '../../../canvas/domain/page_audit.dart';
 import '../../../canvas/state/design_token_provider.dart';
+import '../../../canvas/state/document_assets_provider.dart';
 import '../../../canvas/state/document_nodes_provider.dart';
 import '../../../canvas/state/open_document_tabs_provider.dart';
 import '../../../canvas/state/selection_provider.dart';
@@ -30,9 +39,22 @@ import '../../../canvas/state/stacki_preview_provider.dart';
 ///   styles aggregated from node payloads with usage counts and
 ///   keep-list pins. Pin writes are sanitized + gated by the caller.
 ///
+/// Merge plan, batch 5 adds the secondary followers:
+/// [AtelierAssetsPanel] (document manifest + reusable-library
+/// catalog), [AtelierInteractionsPanel] (selection prototype
+/// interactions, list-only), [AtelierCodeAttributesPanel] (AI /
+/// code block / custom attributes), [AtelierProjectSettingsPanel]
+/// (stylesheet variables, breakpoint display config, keep-list,
+/// canvas chrome toggles), [AtelierAuditPanel] (read-only
+/// [PageAudit]), and [AtelierHelpPanel] (shortcuts + onboarding).
+///
 /// Mutations are classified by the host: [readOnly] disables every
 /// mutating control; browse/list rows stay available. The widgets
-/// themselves never write document state directly.
+/// themselves never write document state directly — except the
+/// Project-settings chrome toggles and keep-list/import writes,
+/// which go through the existing `designTokenSetProvider`
+/// notifier / chrome providers with the same host gate (the
+/// Variables dialog remains the primary variables surface).
 
 /// One row in the AtelierPagesPanel documents section.
 class AtelierDocumentRowData {
@@ -55,12 +77,14 @@ class AtelierPageRowData {
   final String name;
   final bool isActive;
   final int nodeCount;
+  final double width;
 
   const AtelierPageRowData({
     required this.id,
     required this.name,
     required this.isActive,
     required this.nodeCount,
+    this.width = 0,
   });
 }
 
@@ -119,6 +143,7 @@ class AtelierPagesPanel extends ConsumerWidget {
           name: node.name ?? 'Frame',
           isActive: false,
           nodeCount: 0,
+          width: node.width,
         ),
     ];
 
@@ -179,7 +204,7 @@ class AtelierPagesPanel extends ConsumerWidget {
               keyId: 'atelier-pages-frame-${frame.id}',
               icon: LucideIcons.focus,
               label: frame.name,
-              trailing: const _WidthBadge(),
+              trailing: _WidthBadge(width: frame.width),
               onTap: () => onFocusFrame(frame.id),
             ),
       ],
@@ -187,15 +212,29 @@ class AtelierPagesPanel extends ConsumerWidget {
   }
 }
 
-/// Width readout for a frame row (tabular figures per the readout rule).
-class _WidthBadge extends ConsumerWidget {
-  const _WidthBadge();
+/// Width readout for a frame row (tabular figures per the readout
+/// rule): the frame's on-canvas width in px, e.g. `1440`.
+class _WidthBadge extends StatelessWidget {
+  final double width;
+
+  const _WidthBadge({required this.width});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // The row's width is rendered by the parent via label suffix when
-    // known; this badge is a placeholder-free trailing affordance.
-    return const SizedBox.shrink();
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    if (!width.isFinite || width <= 0) return const SizedBox.shrink();
+    return Semantics(
+      label: 'Frame width ${width.round()} pixels',
+      child: Text(
+        '${width.round()}px',
+        style: TextStyle(
+          color: tokens.textMuted,
+          fontSize: AppTypography.metadataSize,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
   }
 }
 
@@ -788,6 +827,1152 @@ class _PanelRow extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Assets follower (merge plan, batch 5): two tabs.
+///
+/// - **This document** — the durable manifest (`documentAssetsProvider`)
+///   with usage counts derived from node references; rows insert a
+///   clone via the mediated [AtelierAssetInsertRequest] door.
+/// - **Library** — the reusable catalog hosted by the existing
+///   [AssetLibraryCatalogPanel] dumb widget; insert/favorite/edit/
+///   load-more go through the repository + the same mediated door.
+///
+/// Browse is always allowed; insert/favorite/edit/upload are
+/// disabled under [readOnly]. No drag phase-1 (plan).
+class AtelierAssetsPanel extends ConsumerStatefulWidget {
+  /// True when mutations are blocked (inspect || collaboration).
+  final bool readOnly;
+
+  /// Project scope id for catalog queries.
+  final String projectId;
+
+  /// Mediated insert request (`itemId`, `fromDocument`).
+  final void Function(String itemId, bool fromDocument) onInsertAsset;
+
+  /// Uploads files to the catalog (surface-owned picker, gated).
+  final VoidCallback onUpload;
+
+  /// Opens the full asset-library dialog (surface-owned).
+  final VoidCallback onOpenFullLibrary;
+
+  const AtelierAssetsPanel({
+    super.key,
+    required this.readOnly,
+    required this.projectId,
+    required this.onInsertAsset,
+    required this.onUpload,
+    required this.onOpenFullLibrary,
+  });
+
+  @override
+  ConsumerState<AtelierAssetsPanel> createState() => _AtelierAssetsPanelState();
+}
+
+class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
+  bool _libraryTab = false;
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+  int _catalogRequest = 0;
+  List<AssetLibraryItem> _catalogItems = const [];
+  String? _catalogCursor;
+  String? _catalogError;
+  bool _catalogLoading = false;
+  bool _catalogOffline = false;
+  bool _favoritesOnly = false;
+  AssetLibrarySort _catalogSort = AssetLibrarySort.recent;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleCatalogLoad();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _scheduleCatalogLoad() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadCatalog());
+  }
+
+  Future<void> _loadCatalog({bool append = false}) async {
+    final projectId = widget.projectId.trim();
+    if (projectId.isEmpty) return;
+    final repository = ref.read(assetLibraryRepositoryProvider(projectId));
+    final request = ++_catalogRequest;
+    if (append) {
+      if (mounted) setState(() => _catalogLoading = true);
+    } else {
+      _catalogCursor = null;
+      if (mounted) {
+        setState(() {
+          _catalogLoading = true;
+          _catalogError = null;
+        });
+      }
+    }
+    try {
+      final page = await repository.search(
+        AssetLibraryQuery(
+          scopeId: projectId,
+          query: _query,
+          favoritesOnly: _favoritesOnly,
+          sort: _catalogSort,
+          cursor: append ? _catalogCursor : null,
+        ),
+      );
+      if (!mounted || request != _catalogRequest) return;
+      setState(() {
+        _catalogItems = append ? [..._catalogItems, ...page.items] : page.items;
+        _catalogCursor = page.nextCursor;
+        _catalogLoading = false;
+        _catalogOffline = page.isOffline;
+        _catalogError = null;
+      });
+    } catch (_) {
+      if (!mounted || request != _catalogRequest) return;
+      setState(() {
+        _catalogLoading = false;
+        _catalogOffline = false;
+        _catalogError = 'Library could not be loaded.';
+      });
+    }
+  }
+
+  Future<void> _insertCatalogItem(AssetLibraryItem item) async {
+    if (widget.readOnly) return;
+    widget.onInsertAsset(item.id, false);
+  }
+
+  Future<void> _toggleCatalogFavorite(AssetLibraryItem item) async {
+    if (widget.readOnly || item.source == AssetLibrarySource.bundled) {
+      return;
+    }
+    final projectId = widget.projectId.trim();
+    if (projectId.isEmpty) return;
+    try {
+      await ref
+          .read(assetLibraryRepositoryProvider(projectId))
+          .setFavorite(item.id, !item.favorite);
+      await _loadCatalog();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _catalogError = 'Favorite could not be saved.');
+      }
+    }
+  }
+
+  void _editCatalogItem(AssetLibraryItem item) {
+    // Renaming lives in the full asset library dialog; the
+    // follower offers browse + insert + favorite only.
+    if (widget.readOnly) return;
+    widget.onOpenFullLibrary();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-assets-tab-document'),
+                  onPressed: () => setState(() => _libraryTab = false),
+                  variant: _libraryTab
+                      ? UiButtonVariant.ghost
+                      : UiButtonVariant.primary,
+                  size: UiButtonSize.sm,
+                  child: const Text('This document'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-assets-tab-library'),
+                  onPressed: () => setState(() => _libraryTab = true),
+                  variant: _libraryTab
+                      ? UiButtonVariant.primary
+                      : UiButtonVariant.ghost,
+                  size: UiButtonSize.sm,
+                  child: const Text('Library'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          if (!_libraryTab)
+            _buildDocumentTab(context)
+          else
+            _buildLibraryTab(context),
+          const Divider(height: AppSpacing.lg),
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-assets-upload'),
+                  onPressed: widget.readOnly ? null : widget.onUpload,
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.upload, size: 16),
+                  child: const Text('Upload'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-assets-open-full'),
+                  onPressed: widget.onOpenFullLibrary,
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  child: const Text('Open full library'),
+                ),
+              ),
+            ],
+          ),
+          if (widget.readOnly)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                'Inspecting — inserting and editing are disabled. '
+                'Browsing stays available.',
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDocumentTab(BuildContext context) {
+    final manifest = ref.watch(documentAssetsProvider);
+    final nodes = ref.watch(documentNodesProvider);
+    final usage = <String, int>{};
+    for (final node in nodes) {
+      final assetId = _assetIdOf(node);
+      if (assetId != null) {
+        usage[assetId] = (usage[assetId] ?? 0) + 1;
+      }
+    }
+    final entries = manifest.entries.values.toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    if (entries.isEmpty) {
+      return const _PanelEmptyState(
+        icon: LucideIcons.image,
+        message:
+            'No assets in this document yet. Insert from the Library '
+            'tab or upload one below.',
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final asset in entries)
+          _PanelRow(
+            keyId: 'atelier-assets-doc-${asset.id}',
+            icon: _iconForDocumentKind(asset.kind),
+            label: asset.name,
+            trailing: _CountBadge(count: usage[asset.id] ?? 0),
+            enabled: !widget.readOnly && asset.hasDurableReference,
+            trailingAction: _PanelRowAction(
+              keyId: 'atelier-assets-doc-insert-${asset.id}',
+              icon: LucideIcons.plus,
+              tooltip: asset.hasDurableReference
+                  ? 'Insert a copy'
+                  : 'Asset has no durable reference',
+              enabled: !widget.readOnly && asset.hasDurableReference,
+              onTap: () => widget.onInsertAsset(asset.id, true),
+            ),
+            onTap: (!widget.readOnly && asset.hasDurableReference)
+                ? () => widget.onInsertAsset(asset.id, true)
+                : null,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildLibraryTab(BuildContext context) {
+    return AssetLibraryCatalogPanel(
+      items: _catalogItems,
+      actions: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: const ValueKey('atelier-assets-search'),
+            controller: _searchController,
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'Search library assets',
+              prefixIcon: Icon(LucideIcons.search, size: 16),
+            ),
+            onChanged: (v) {
+              setState(() => _query = v.trim());
+              _scheduleCatalogLoad();
+            },
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-assets-favorites'),
+                  onPressed: () {
+                    setState(() => _favoritesOnly = !_favoritesOnly);
+                    _scheduleCatalogLoad();
+                  },
+                  variant: _favoritesOnly
+                      ? UiButtonVariant.primary
+                      : UiButtonVariant.ghost,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.star, size: 16),
+                  child: const Text('Favorites'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: UiSelect<AssetLibrarySort>(
+                  label: 'Sort',
+                  items: const {
+                    'Recent': AssetLibrarySort.recent,
+                    'Name': AssetLibrarySort.name,
+                    'Most used': AssetLibrarySort.mostUsed,
+                  },
+                  value: _catalogSort,
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _catalogSort = value);
+                    _scheduleCatalogLoad();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      loading: _catalogLoading,
+      offline: _catalogOffline,
+      error: _catalogError,
+      nextCursor: _catalogCursor,
+      canInsert: !widget.readOnly,
+      onInsert: _insertCatalogItem,
+      onFavorite: (item) =>
+          () => _toggleCatalogFavorite(item),
+      onEdit: (item) =>
+          () => _editCatalogItem(item),
+      onLoadMore: () => _loadCatalog(append: true),
+    );
+  }
+
+  static String? _assetIdOf(CanvasNode node) {
+    final payload = node.payload;
+    // Document-asset identity lives on the media payloads.
+    final dynamic p = payload;
+    try {
+      final id = p.assetId;
+      if (id is String && id.isNotEmpty) return id;
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  static IconData _iconForDocumentKind(DocumentAssetKind kind) =>
+      switch (kind) {
+        DocumentAssetKind.image => LucideIcons.image,
+        DocumentAssetKind.video => LucideIcons.video,
+        DocumentAssetKind.audio => LucideIcons.audioLines,
+        DocumentAssetKind.model3d => LucideIcons.box,
+        DocumentAssetKind.document => LucideIcons.fileText,
+        DocumentAssetKind.drawing => LucideIcons.pencil,
+        DocumentAssetKind.font => LucideIcons.type,
+        DocumentAssetKind.other => LucideIcons.file,
+      };
+}
+
+/// Interactions follower (merge plan, batch 5): list-only view of
+/// the selection's [PrototypeInteraction]s. Editing opens the
+/// existing `PrototypeInteractionEditorDialog` through the surface
+/// (mediated, gated); this panel never writes nodes itself.
+///
+/// Honest scope header: only tap/hover/press/drag triggers exist —
+/// no GSAP-grade page-load/scroll/mouse-move/custom-event/modal/
+/// popover triggers are claimed.
+class AtelierInteractionsPanel extends ConsumerWidget {
+  /// True when mutations are blocked (inspect || collaboration).
+  final bool readOnly;
+
+  /// Opens the prototype editor for [nodeId] (surface-mediated).
+  final ValueChanged<String> onEditInteractions;
+
+  const AtelierInteractionsPanel({
+    super.key,
+    required this.readOnly,
+    required this.onEditInteractions,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    final nodes = ref.watch(documentNodesProvider);
+    final selected = ref.watch(selectionProvider);
+    final selectedNode = _singleSelected(selected, nodes);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PanelSectionLabel('Selection'),
+        if (selectedNode == null)
+          const _PanelEmptyState(
+            icon: LucideIcons.mousePointerClick,
+            message: 'Select one element to see its prototype interactions.',
+          )
+        else ...[
+          _PanelRow(
+            keyId: 'atelier-interactions-node-${selectedNode.id}',
+            icon: LucideIcons.zap,
+            label: selectedNode.name ?? 'Element',
+            enabled: !readOnly && !selectedNode.locked,
+            trailing: _CountBadge(
+              count: selectedNode.prototypeInteractions.length,
+            ),
+            onTap: (!readOnly && !selectedNode.locked)
+                ? () => onEditInteractions(selectedNode.id)
+                : null,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          const _PanelSectionLabel('Triggers'),
+          if (selectedNode.prototypeInteractions.isEmpty)
+            const _PanelEmptyState(
+              icon: LucideIcons.zap,
+              message:
+                  'No triggers configured. Tap the element above to '
+                  'open the interaction editor.',
+            )
+          else
+            for (var i = 0; i < selectedNode.prototypeInteractions.length; i++)
+              _interactionRow(selectedNode.prototypeInteractions[i], i),
+        ],
+        const Divider(height: AppSpacing.lg),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+          child: Text(
+            'Triggers: tap, hover, press and drag. Actions: navigate, '
+            'overlay, set state, open URL and back. Page-load, scroll '
+            'and mouse-move animation triggers are not supported.',
+            style: TextStyle(
+              color: tokens.textMuted,
+              fontSize: AppTypography.metadataSize,
+              height: 1.35,
+            ),
+          ),
+        ),
+        if (readOnly)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              'Inspecting — editing is disabled.',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _interactionRow(PrototypeInteraction interaction, int index) {
+    final valid = interaction.isValid;
+    return _PanelRow(
+      keyId: 'atelier-interactions-item-$index',
+      icon: interaction.enabled ? LucideIcons.zap : LucideIcons.zapOff,
+      label:
+          '${interaction.trigger.name} → ${interaction.action.name}'
+          '${valid ? '' : ' · incomplete'}',
+      enabled: interaction.enabled,
+    );
+  }
+
+  static CanvasNode? _singleSelected(
+    Set<String> selected,
+    List<CanvasNode> nodes,
+  ) {
+    if (selected.length != 1) return null;
+    final id = selected.first;
+    for (final node in nodes) {
+      if (node.id == id) return node;
+    }
+    return null;
+  }
+}
+
+/// Code & attributes follower (merge plan, batch 5): cross-links to
+/// the AI panel and the inspector Settings tab, plus a mediated
+/// inert code-block insert. No instruction textarea, no fake chat.
+class AtelierCodeAttributesPanel extends ConsumerWidget {
+  /// True when mutations are blocked (inspect || collaboration).
+  final bool readOnly;
+
+  /// Whether the AI studio feature is enabled for this surface.
+  final bool aiEnabled;
+
+  /// Opens/focuses the AI composer (surface; honors enableAiStudio
+  /// and the collaboration gate inside the surface).
+  final VoidCallback onOpenAiPanel;
+
+  /// Inserts an inert code block at the viewport centre (mediated).
+  final VoidCallback onInsertCodeBlock;
+
+  /// Reveals the inspector Style panel's Settings tab.
+  final VoidCallback onOpenStyleSettings;
+
+  const AtelierCodeAttributesPanel({
+    super.key,
+    required this.readOnly,
+    required this.aiEnabled,
+    required this.onOpenAiPanel,
+    required this.onInsertCodeBlock,
+    required this.onOpenStyleSettings,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    final nodes = ref.watch(documentNodesProvider);
+    final selected = ref.watch(selectionProvider);
+    final selectedNode = AtelierInteractionsPanel._singleSelected(
+      selected,
+      nodes,
+    );
+    final attrs = selectedNode?.payload.effectiveStackiStyle.settingsAttributes;
+
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelSectionLabel('Ask'),
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-code-open-ai'),
+                  onPressed: aiEnabled ? onOpenAiPanel : null,
+                  variant: UiButtonVariant.primary,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.sparkles, size: 16),
+                  child: const Text('Open AI panel'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-code-insert-block'),
+                  onPressed: readOnly ? null : onInsertCodeBlock,
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.code, size: 16),
+                  child: const Text('Insert code block'),
+                ),
+              ),
+            ],
+          ),
+          if (!aiEnabled)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                'The AI panel is unavailable on this surface.',
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+            ),
+          const Divider(height: AppSpacing.lg),
+          _PanelSectionLabel('Custom attributes'),
+          if (selectedNode == null)
+            const _PanelEmptyState(
+              icon: LucideIcons.code,
+              message:
+                  'Select one element to review its tag, class and '
+                  'attributes.',
+            )
+          else if (attrs == null ||
+              (attrs.tag.isEmpty &&
+                  attrs.cssClass.isEmpty &&
+                  attrs.attributes.isEmpty &&
+                  attrs.inlineStyle.isEmpty))
+            const _PanelEmptyState(
+              icon: LucideIcons.code,
+              message:
+                  'No custom attributes yet. Edit them in the Style '
+                  'panel Settings tab.',
+            )
+          else ...[
+            if (attrs.tag.isNotEmpty)
+              _PanelRow(
+                keyId: 'atelier-code-tag',
+                icon: LucideIcons.tag,
+                label: '<${attrs.tag}>',
+                monospace: true,
+              ),
+            if (attrs.cssClass.isNotEmpty)
+              _PanelRow(
+                keyId: 'atelier-code-class',
+                icon: LucideIcons.hash,
+                label: attrs.cssClass,
+                monospace: true,
+              ),
+            for (var i = 0; i < attrs.attributes.length; i++)
+              _PanelRow(
+                keyId: 'atelier-code-attr-$i',
+                icon: LucideIcons.listTree,
+                label:
+                    '${attrs.attributes[i].key}="${attrs.attributes[i].value}"',
+                monospace: true,
+              ),
+          ],
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-code-open-settings'),
+                  onPressed: onOpenStyleSettings,
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  child: const Text('Edit in Style panel'),
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: AppSpacing.lg),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+            child: Text(
+              'Code blocks are inserted as inert text — they do not '
+              'execute. Custom attributes edit through the Style '
+              'panel plan → Apply path.',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Project settings follower (merge plan, batch 5): stylesheet
+/// variable import, breakpoint display config, selector keep-list,
+/// and canvas chrome toggles.
+///
+/// Honest semantics: keep-list/import/breakpoint writes are direct
+/// (same as the Variables dialog — global project config, not
+/// document node edits, so there is no plan → Apply to preview).
+/// Chrome toggles are ephemeral view state. Config writes disable
+/// under [readOnly]; chrome toggles always work.
+class AtelierProjectSettingsPanel extends ConsumerStatefulWidget {
+  /// True when config writes are blocked (inspect || collaboration).
+  final bool readOnly;
+
+  const AtelierProjectSettingsPanel({super.key, required this.readOnly});
+
+  @override
+  ConsumerState<AtelierProjectSettingsPanel> createState() =>
+      _AtelierProjectSettingsPanelState();
+}
+
+class _AtelierProjectSettingsPanelState
+    extends ConsumerState<AtelierProjectSettingsPanel> {
+  final TextEditingController _cssController = TextEditingController();
+  final TextEditingController _labelController = TextEditingController();
+  final TextEditingController _minController = TextEditingController();
+  final TextEditingController _maxController = TextEditingController();
+  StackiBreakpointContext _breakpoint = StackiBreakpointContext.large;
+  String? _importMessage;
+
+  @override
+  void dispose() {
+    _cssController.dispose();
+    _labelController.dispose();
+    _minController.dispose();
+    _maxController.dispose();
+    super.dispose();
+  }
+
+  void _import() {
+    if (widget.readOnly) return;
+    final css = _cssController.text;
+    final before = ref
+        .read(designTokenSetProvider)
+        .stackiProject
+        .stylesheetVariables
+        .length;
+    ref.read(designTokenSetProvider.notifier).importStylesheetVariables(css);
+    final after = ref
+        .read(designTokenSetProvider)
+        .stackiProject
+        .stylesheetVariables
+        .length;
+    setState(() {
+      _importMessage = after > before
+          ? 'Imported ${after - before} variable(s).'
+          : 'No new variables found in :root blocks.';
+    });
+  }
+
+  void _saveBreakpoint() {
+    if (widget.readOnly) return;
+    final label = _labelController.text.trim();
+    final min = double.tryParse(_minController.text.trim());
+    final max = double.tryParse(_maxController.text.trim());
+    ref
+        .read(designTokenSetProvider.notifier)
+        .upsertBreakpointConfig(
+          StackiBreakpointConfigEntry(
+            key: _breakpoint.name,
+            label: label.isEmpty ? null : label,
+            minWidthPx: min == null || !min.isFinite || min < 0 || min > 100000
+                ? null
+                : min,
+            maxWidthPx: max == null || !max.isFinite || max < 0 || max > 100000
+                ? null
+                : max,
+          ),
+        );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final tokenSet = ref.watch(designTokenSetProvider);
+    final project = tokenSet.stackiProject;
+    final notifier = ref.read(designTokenSetProvider.notifier);
+    final guides = ref.watch(stackiGuidesVisibleProvider);
+    final multiFrame = ref.watch(stackiMultiFrameProvider);
+
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelSectionLabel('Stylesheet variables'),
+          TextField(
+            key: const ValueKey('atelier-project-css-import'),
+            controller: _cssController,
+            enabled: !widget.readOnly,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: ':root { --brand: #3366FF; }',
+              alignLabelWithHint: true,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-project-import'),
+                  onPressed: widget.readOnly ? null : _import,
+                  variant: UiButtonVariant.primary,
+                  size: UiButtonSize.sm,
+                  child: const Text('Import variables'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              _CountBadge(count: project.stylesheetVariables.length),
+            ],
+          ),
+          if (_importMessage != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                _importMessage!,
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+            ),
+          if (project.stylesheetVariables.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            for (final entry in project.stylesheetVariables.entries.take(8))
+              _PanelRow(
+                keyId: 'atelier-project-var-${entry.key}',
+                icon: LucideIcons.variable,
+                label: '${entry.key}: ${entry.value}',
+                monospace: true,
+              ),
+            if (project.stylesheetVariables.length > 8)
+              Padding(
+                padding: const EdgeInsets.only(
+                  top: AppSpacing.xxs,
+                  left: AppSpacing.xs,
+                ),
+                child: Text(
+                  '+ ${project.stylesheetVariables.length - 8} more in Variables.',
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                  ),
+                ),
+              ),
+          ],
+          const Divider(height: AppSpacing.lg),
+          _PanelSectionLabel('Breakpoints'),
+          UiSelect<StackiBreakpointContext>(
+            label: 'Breakpoint',
+            items: {
+              for (final bp in StackiBreakpointContext.values) bp.label: bp,
+            },
+            value: _breakpoint,
+            onChanged: (value) {
+              if (value == null) return;
+              setState(() => _breakpoint = value);
+              final existing = project.breakpointLabelOf(value.name);
+              _labelController.text = existing ?? '';
+              if (value.minWidthPx != null) {
+                _minController.text = '${value.minWidthPx!.round()}';
+              }
+              if (value.maxWidthPx != null) {
+                _maxController.text = '${value.maxWidthPx!.round()}';
+              }
+            },
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          TextField(
+            key: const ValueKey('atelier-project-bp-label'),
+            controller: _labelController,
+            enabled: !widget.readOnly,
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'Display label (optional)',
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('atelier-project-bp-min'),
+                  controller: _minController,
+                  enabled: !widget.readOnly,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: 'Min px',
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('atelier-project-bp-max'),
+                  controller: _maxController,
+                  enabled: !widget.readOnly,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: 'Max px',
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-project-bp-save'),
+                  onPressed: widget.readOnly ? null : _saveBreakpoint,
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  child: const Text('Save breakpoint display'),
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: AppSpacing.lg),
+          _PanelSectionLabel('Kept selectors'),
+          if (project.selectorKeepList.isEmpty)
+            const _PanelEmptyState(
+              icon: LucideIcons.pin,
+              message:
+                  'No selectors pinned yet. Pin them from the '
+                  'Selectors panel.',
+            )
+          else
+            for (final selector in project.selectorKeepList.take(12))
+              _PanelRow(
+                keyId: 'atelier-project-keep-$selector',
+                icon: LucideIcons.pin,
+                label: selector,
+                monospace: true,
+                trailingAction: _PanelRowAction(
+                  keyId: 'atelier-project-unkeep-$selector',
+                  icon: LucideIcons.pinOff,
+                  tooltip: 'Unpin selector',
+                  enabled: !widget.readOnly,
+                  onTap: () => notifier.unkeepSelector(selector),
+                ),
+              ),
+          const Divider(height: AppSpacing.lg),
+          _PanelSectionLabel('Canvas chrome'),
+          UiSwitch(
+            key: const ValueKey('atelier-project-guides'),
+            value: guides,
+            enabled: true,
+            semanticsLabel: 'Show column guides',
+            label: const Text('Column guides'),
+            onChange: (v) =>
+                ref.read(stackiGuidesVisibleProvider.notifier).state = v,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          UiSwitch(
+            key: const ValueKey('atelier-project-multi-frame'),
+            value: multiFrame,
+            enabled: true,
+            semanticsLabel: 'Multi-frame outlines',
+            label: const Text('Multi-frame outlines'),
+            onChange: (v) =>
+                ref.read(stackiMultiFrameProvider.notifier).state = v,
+          ),
+          if (widget.readOnly)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                'Inspecting — project config writes are disabled; '
+                'chrome toggles still work.',
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Audit follower (merge plan, batch 5): strictly read-only
+/// [PageAudit] findings grouped by severity, then rule. Row tap on
+/// a node-bound issue selects + zooms (surface callback).
+class AtelierAuditPanel extends ConsumerWidget {
+  /// Focuses the issue's node (surface: select + zoomToNode).
+  final ValueChanged<String> onFocusNode;
+
+  const AtelierAuditPanel({super.key, required this.onFocusNode});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    final nodes = ref.watch(documentNodesProvider);
+    final tokenSet = ref.watch(designTokenSetProvider);
+    final manifest = ref.watch(documentAssetsProvider);
+    final issues = PageAudit.audit(
+      nodes: nodes,
+      tokenSet: tokenSet,
+      manifest: manifest,
+    );
+
+    final errors = issues
+        .where((i) => i.severity == PageAuditSeverity.error)
+        .toList();
+    final warnings = issues
+        .where((i) => i.severity == PageAuditSeverity.warning)
+        .toList();
+    final infos = issues
+        .where((i) => i.severity == PageAuditSeverity.info)
+        .toList();
+
+    Widget group(String title, List<PageAuditIssue> items) {
+      if (items.isEmpty) return const SizedBox.shrink();
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelSectionLabel('$title (${items.length})'),
+          for (final issue in items)
+            _PanelRow(
+              keyId: 'atelier-audit-${issue.id}',
+              icon: _iconForIssue(issue),
+              label: issue.message,
+              enabled: issue.nodeId != null,
+              onTap: issue.nodeId == null
+                  ? null
+                  : () => onFocusNode(issue.nodeId!),
+            ),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+      );
+    }
+
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${issues.length} finding(s)',
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: AppTypography.bodySmallSize,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          if (issues.isEmpty)
+            const _PanelEmptyState(
+              icon: LucideIcons.shieldCheck,
+              message: 'No findings. This page passes the audit checks.',
+            )
+          else ...[
+            group('Errors', errors),
+            group('Warnings', warnings),
+            group('Info', infos),
+          ],
+          const Divider(height: AppSpacing.lg),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+            child: Text(
+              'Accessibility checks run on the same engine as the '
+              'board checker. Tap a finding to select the element.',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static IconData _iconForIssue(PageAuditIssue issue) =>
+      switch (issue.severity) {
+        PageAuditSeverity.error => LucideIcons.circleAlert,
+        PageAuditSeverity.warning => LucideIcons.triangleAlert,
+        PageAuditSeverity.info => LucideIcons.info,
+      };
+}
+
+/// Help follower (merge plan, batch 5): Atelier shortcuts from the
+/// command catalog (no fake chat) + the full shortcut dialog.
+class AtelierHelpPanel extends ConsumerWidget {
+  /// Opens the full keyboard-shortcut dialog (surface).
+  final VoidCallback onOpenShortcutHelp;
+
+  const AtelierHelpPanel({super.key, required this.onOpenShortcutHelp});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    const rows = <({String label, String keys})>[
+      (label: 'Open Insert panel', keys: '+'),
+      (label: 'Open feature panel', keys: 'Dock buttons'),
+      (label: 'Close panel', keys: 'Esc'),
+      (label: 'Command palette', keys: 'F2 / Ctrl+E'),
+      (label: 'Style tab', keys: 'S'),
+      (label: 'Settings tab', keys: 'D'),
+      (label: 'Focus style panel', keys: 'Ctrl/Cmd+Enter'),
+      (label: 'Device contexts', keys: '1–5'),
+      (label: 'Toggle guides', keys: 'Shift+G'),
+      (label: 'Reveal section', keys: 'Shift+Click element'),
+    ];
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelSectionLabel('Atelier shortcuts'),
+          for (final row in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.xs,
+                vertical: AppSpacing.xxs,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      row.label,
+                      style: TextStyle(
+                        color: tokens.text,
+                        fontSize: AppTypography.bodySmallSize,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    row.keys,
+                    style: TextStyle(
+                      color: tokens.textMuted,
+                      fontSize: AppTypography.metadataSize,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const Divider(height: AppSpacing.lg),
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-help-open-shortcuts'),
+                  onPressed: onOpenShortcutHelp,
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  child: const Text('All keyboard shortcuts'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+            child: Text(
+              'Shortcuts work while the canvas has focus. Text '
+              'fields keep their own keys.',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

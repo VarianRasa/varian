@@ -159,7 +159,7 @@ StackiStyle effectiveAtNode(
 /// `CompositedTransformFollower` stack, and the surface's Escape
 /// handler closes it before clearing the selection.
 enum AtelierPanel {
-  /// Element insert palette (`Add element`).
+  /// Element insert palette.
   insert('Insert element'),
 
   /// Project documents + frames/pages list.
@@ -253,3 +253,62 @@ final class AtelierComponentSpawnRequest {
 
 final atelierComponentSpawnRequestProvider =
     StateProvider<AtelierComponentSpawnRequest?>((ref) => null);
+
+/// Mediated asset-insert request (merge plan, batch 5): the Assets
+/// follower publishes a request here naming a catalog item (or a
+/// document-asset id for the This-document tab); the surface is the
+/// ONLY consumer — it re-vetoes the inspect/collaboration gates,
+/// runs the existing spawn+BIND sequence (`insertAssetLibraryItem`
+/// for catalog items; manifest-clone insert for document assets),
+/// and selects the created node. The Int payload is a monotonic
+/// sequence so repeats still trigger consumption.
+final class AtelierAssetInsertRequest {
+  /// Catalog item id (Library tab) or manifest entry id (document tab).
+  final String itemId;
+
+  /// True when [itemId] names a manifest entry (This-document tab).
+  final bool fromDocument;
+
+  final int seq;
+
+  const AtelierAssetInsertRequest(this.itemId, this.fromDocument, this.seq);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AtelierAssetInsertRequest &&
+      other.itemId == itemId &&
+      other.fromDocument == fromDocument &&
+      other.seq == seq;
+
+  @override
+  int get hashCode => Object.hash(itemId, fromDocument, seq);
+}
+
+final atelierAssetInsertRequestProvider =
+    StateProvider<AtelierAssetInsertRequest?>((ref) => null);
+
+/// Mediated interaction-edit request (merge plan, batch 5): the
+/// Interactions follower publishes a node id; the surface is the
+/// ONLY consumer — it re-vetoes the inspect/collaboration gates,
+/// verifies the node is unlocked, opens the existing
+/// `PrototypeInteractionEditorDialog`, and applies the result.
+/// (The inspector's Prototype Configure entry now shares the same
+/// gate.) Payload is `(nodeId, seq)` so repeats still trigger.
+final class AtelierInteractionEditRequest {
+  final String nodeId;
+  final int seq;
+
+  const AtelierInteractionEditRequest(this.nodeId, this.seq);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AtelierInteractionEditRequest &&
+      other.nodeId == nodeId &&
+      other.seq == seq;
+
+  @override
+  int get hashCode => Object.hash(nodeId, seq);
+}
+
+final atelierInteractionEditRequestProvider =
+    StateProvider<AtelierInteractionEditRequest?>((ref) => null);

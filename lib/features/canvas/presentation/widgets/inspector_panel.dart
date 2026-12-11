@@ -1285,25 +1285,34 @@ class InspectorPanel extends ConsumerWidget {
               variant: UiButtonVariant.outline,
               size: UiButtonSize.sm,
               prefix: const Icon(LucideIcons.gitBranch, size: 13),
-              onPressed: () async {
-                final edited = await PrototypeInteractionEditorDialog.show(
-                  context,
-                  sourceNodeId: node.id,
-                  sourceNodeLabel: node.name ?? node.id,
-                  initialInteractions: interactions,
-                  initialStateId: node.prototypeStateId,
-                  nodes: nodes,
-                );
-                if (edited == null || !context.mounted) return;
-                ref
-                    .read(documentNodesProvider.notifier)
-                    .updateNode(
-                      node.copyWith(
-                        prototypeInteractions: edited.interactions,
-                        prototypeStateId: edited.stateId,
-                      ),
-                    );
-              },
+              // Security review (Batch 5): this Configuration entry
+              // writes node prototype state — disabled whenever the
+              // inspector is read-only or the node is locked, and
+              // re-checked again after the dialog returns (read-only
+              // can flip while the dialog is open).
+              onPressed: (readOnly || node.locked)
+                  ? null
+                  : () async {
+                      final edited =
+                          await PrototypeInteractionEditorDialog.show(
+                            context,
+                            sourceNodeId: node.id,
+                            sourceNodeLabel: node.name ?? node.id,
+                            initialInteractions: interactions,
+                            initialStateId: node.prototypeStateId,
+                            nodes: nodes,
+                          );
+                      if (edited == null || !context.mounted) return;
+                      if (readOnly || node.locked) return;
+                      ref
+                          .read(documentNodesProvider.notifier)
+                          .updateNode(
+                            node.copyWith(
+                              prototypeInteractions: edited.interactions,
+                              prototypeStateId: edited.stateId,
+                            ),
+                          );
+                    },
               child: const Text('Configure'),
             ),
           ],

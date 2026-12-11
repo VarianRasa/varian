@@ -471,6 +471,18 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final ValueChanged<String>? onAtelierInsertComponent;
   final ValueChanged<String>? onAtelierSelectSelector;
 
+  /// Atelier secondary-panel callbacks (merge plan, batch 5). All
+  /// surface-mediated; the toolbar only forwards intents.
+  final void Function(String itemId, bool fromDocument)? onAtelierInsertAsset;
+  final String atelierProjectId;
+  final bool atelierAiEnabled;
+  final VoidCallback? onAtelierOpenAiPanel;
+  final ValueChanged<String>? onAtelierEditInteractions;
+  final VoidCallback? onAtelierOpenShortcutHelp;
+  final ValueChanged<String>? onAtelierFocusIssueNode;
+  final VoidCallback? onAtelierOpenStyleSettings;
+  final VoidCallback? onAtelierOpenFullLibrary;
+
   /// Mutation gate for Atelier panels (inspect || collaboration).
   /// Browse/list rows stay available; mutating controls disable.
   final bool atelierPanelReadOnly;
@@ -499,6 +511,15 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.onAtelierOpenComponentLibrary,
     this.onAtelierInsertComponent,
     this.onAtelierSelectSelector,
+    this.onAtelierInsertAsset,
+    this.atelierProjectId = '',
+    this.atelierAiEnabled = false,
+    this.onAtelierOpenAiPanel,
+    this.onAtelierEditInteractions,
+    this.onAtelierOpenShortcutHelp,
+    this.onAtelierFocusIssueNode,
+    this.onAtelierOpenStyleSettings,
+    this.onAtelierOpenFullLibrary,
     this.atelierPanelReadOnly = false,
     this.atelierNavigation,
   });
@@ -2152,6 +2173,87 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                             onNewSelector: () {
                                               _closeAtelierPanel();
                                               _revealAtelierStylePanel(context);
+                                            },
+                                          )
+                                        : atelierPanel == AtelierPanel.assets
+                                        ? AtelierAssetsPanel(
+                                            readOnly:
+                                                widget.atelierPanelReadOnly,
+                                            projectId: widget.atelierProjectId,
+                                            onInsertAsset: (itemId, fromDoc) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierInsertAsset?.call(
+                                                itemId,
+                                                fromDoc,
+                                              );
+                                            },
+                                            onUpload: () {
+                                              _closeAtelierPanel();
+                                              // Upload lives in the full
+                                              // library dialog (picker +
+                                              // progress); open it.
+                                              widget.onAtelierOpenFullLibrary
+                                                  ?.call();
+                                            },
+                                            onOpenFullLibrary: () {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierOpenFullLibrary
+                                                  ?.call();
+                                            },
+                                          )
+                                        : atelierPanel ==
+                                              AtelierPanel.interactions
+                                        ? AtelierInteractionsPanel(
+                                            readOnly:
+                                                widget.atelierPanelReadOnly,
+                                            onEditInteractions: (nodeId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierEditInteractions
+                                                  ?.call(nodeId);
+                                            },
+                                          )
+                                        : atelierPanel ==
+                                              AtelierPanel.codeAttributes
+                                        ? AtelierCodeAttributesPanel(
+                                            readOnly:
+                                                widget.atelierPanelReadOnly,
+                                            aiEnabled: widget.atelierAiEnabled,
+                                            onOpenAiPanel: () {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierOpenAiPanel
+                                                  ?.call();
+                                            },
+                                            onInsertCodeBlock: () {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierInsertRequested
+                                                  ?.call('addCodeBlock');
+                                            },
+                                            onOpenStyleSettings: () {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierOpenStyleSettings
+                                                  ?.call();
+                                            },
+                                          )
+                                        : atelierPanel ==
+                                              AtelierPanel.projectSettings
+                                        ? AtelierProjectSettingsPanel(
+                                            readOnly:
+                                                widget.atelierPanelReadOnly,
+                                          )
+                                        : atelierPanel == AtelierPanel.audit
+                                        ? AtelierAuditPanel(
+                                            onFocusNode: (nodeId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierFocusIssueNode
+                                                  ?.call(nodeId);
+                                            },
+                                          )
+                                        : atelierPanel == AtelierPanel.help
+                                        ? AtelierHelpPanel(
+                                            onOpenShortcutHelp: () {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierOpenShortcutHelp
+                                                  ?.call();
                                             },
                                           )
                                         : atelierPanel == AtelierPanel.insert

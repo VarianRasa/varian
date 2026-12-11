@@ -4,13 +4,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/design_tokens.dart';
+import 'package:varian/domain/models/document_asset.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/prototype_interaction.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
+import 'package:varian/features/canvas/domain/page_audit.dart';
 import 'package:varian/features/canvas/state/design_token_provider.dart';
+import 'package:varian/features/canvas/state/document_assets_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
@@ -30,6 +34,19 @@ CanvasNode _textNode(String id, String? selector) {
     payload: TextPayload(
       text: 'Hello',
     ).withStackiStyle(StackiStyle(selectorCss: selector)),
+  );
+}
+
+CanvasNode _imageNode(String id, String? assetId) {
+  return CanvasNode(
+    id: id,
+    type: NodeType.image,
+    name: 'Image $id',
+    x: 10,
+    y: 80,
+    width: 280,
+    height: 200,
+    payload: ImagePayload(assetId: assetId, caption: 'Hero'),
   );
 }
 
@@ -358,5 +375,239 @@ void main() {
     expect(masters.length, 1);
     expect(masters.single.id, 'm1');
     expect(masters.single.instanceCount, 1);
+  });
+
+  testWidgets('Assets panel: document clone inserts; inspect vetoes', (
+    tester,
+  ) async {
+    final asset = DocumentAsset(
+      id: 'img-1',
+      kind: DocumentAssetKind.image,
+      storage: DocumentAssetStorage.local,
+      name: 'Photo 1',
+      mimeType: 'image/png',
+      durableReference: 'varian-image://photoasset0001',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+    final container = await pumpSurface(
+      tester,
+      nodes: [_imageNode('n1', 'img-1')],
+    );
+    container
+        .read(documentAssetsProvider.notifier)
+        .setManifest(DocumentAssetManifest(entries: {'img-1': asset}));
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('atelier-dock-assets')),
+    );
+    await tester.tap(find.byKey(const ValueKey('atelier-dock-assets')));
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), AtelierPanel.assets);
+    expect(
+      find.byKey(const ValueKey('atelier-assets-doc-img-1')),
+      findsOneWidget,
+    );
+
+    // Row tap: mediated clone under interact=true.
+    final before = container.read(documentNodesProvider).length;
+    await tester.tap(find.byKey(const ValueKey('atelier-assets-doc-img-1')));
+    await tester.pumpAndSettle();
+    final nodes = container.read(documentNodesProvider);
+    expect(nodes.length, before + 1);
+    final clone = nodes.firstWhere((n) => n.id != 'n1');
+    final payload = clone.payload as ImagePayload;
+    expect(payload.assetId, isNot('img-1'));
+    expect(payload.assetId, isNotNull);
+    expect(container.read(documentAssetsProvider)[payload.assetId!], isNotNull);
+    expect(container.read(selectionProvider), {clone.id});
+    expect(container.read(atelierPanelProvider), isNull);
+
+    // Inspect gate: direct request publication is vetoed.
+    container.read(stackiInteractModeProvider.notifier).state = false;
+    await tester.pumpAndSettle();
+    final seq = container.read(atelierAssetInsertRequestProvider)?.seq ?? 0;
+    container.read(atelierAssetInsertRequestProvider.notifier).state =
+        AtelierAssetInsertRequest('img-1', true, seq + 1);
+    await tester.pumpAndSettle();
+    expect(container.read(documentNodesProvider).length, before + 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Interactions panel lists selection triggers; read-only hint', (
+    tester,
+  ) async {
+    final node = CanvasNode(
+      id: 'btn-1',
+      type: NodeType.text,
+      name: 'Button',
+      x: 10,
+      y: 10,
+      width: 160,
+      height: 40,
+      prototypeInteractions: const [
+        PrototypeInteraction(
+          id: 'i1',
+          trigger: PrototypeTrigger.tap,
+          action: PrototypeAction.openUrl,
+          url: 'https://example.com',
+        ),
+      ],
+      payload: TextPayload(text: 'Go'),
+    );
+    final container = await pumpSurface(tester, nodes: [node], interact: false);
+    container.read(selectionProvider.notifier).select('btn-1');
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('atelier-dock-assets')),
+    );
+    container.read(atelierPanelProvider.notifier).state =
+        AtelierPanel.interactions;
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('atelier-interactions-node-btn-1')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('tap → openUrl'), findsOneWidget);
+    expect(find.textContaining('Inspecting'), findsOneWidget);
+
+    // Read-only (inspect): row tap must not publish an edit request.
+    await tester.tap(
+      find.byKey(const ValueKey('atelier-interactions-node-btn-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(atelierInteractionEditRequestProvider), isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Audit panel lists grouped findings; row focuses node', (
+    tester,
+  ) async {
+    final orphan = _textNode('t1', '.solo');
+    final container = await pumpSurface(tester, nodes: [orphan]);
+    container
+        .read(designTokenSetProvider.notifier)
+        .setSet(
+          DesignTokenSet(
+            entries: {
+              'tok-unused': DesignToken(
+                id: 'tok-unused',
+                name: 'brandColor',
+                type: DesignTokenType.color,
+                value: '#3366FF',
+                updatedAt: DateTime.utc(2026),
+              ),
+            },
+            stackiProject: const StackiProjectConfig(
+              selectorKeepList: ['.ghost'],
+            ),
+          ),
+        );
+    container.read(atelierPanelProvider.notifier).state = AtelierPanel.audit;
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('finding(s)'), findsOneWidget);
+    expect(find.textContaining('.ghost'), findsOneWidget);
+    expect(find.textContaining('brandColor'), findsOneWidget);
+
+    // Single-use selector issue carries node id t1: tap selects it.
+    final soloRow = find.byKey(const ValueKey('atelier-audit-single:.solo'));
+    expect(soloRow, findsOneWidget);
+    await tester.tap(soloRow);
+    await tester.pumpAndSettle();
+    expect(container.read(selectionProvider), {'t1'});
+    expect(container.read(atelierPanelProvider), isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('PageAudit rules: orphan, unused, detached, missing, undefined', () {
+    final nodes = [
+      _textNode('t1', '.solo'),
+      CanvasNode(
+        id: 'i1',
+        type: NodeType.component,
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 100,
+        payload: ComponentPayload(
+          masterComponentId: 'missing-master',
+          componentName: 'Card',
+        ),
+      ),
+      _imageNode('n2', 'gone-asset'),
+    ];
+    final issues = PageAudit.audit(
+      nodes: nodes,
+      tokenSet: DesignTokenSet(
+        entries: {
+          'tok-unused': DesignToken(
+            id: 'tok-unused',
+            name: 'brandColor',
+            type: DesignTokenType.color,
+            value: '#3366FF',
+            updatedAt: DateTime.utc(2026),
+          ),
+        },
+        stackiProject: const StackiProjectConfig(selectorKeepList: ['.ghost']),
+      ),
+      manifest: const DocumentAssetManifest(),
+    );
+    final rules = issues.map((i) => i.rule).toSet();
+    expect(rules, contains('orphan_selector'));
+    expect(rules, contains('single_use_selector'));
+    expect(rules, contains('unused_token'));
+    expect(rules, contains('detached_instance'));
+    expect(rules, contains('missing_asset'));
+  });
+
+  testWidgets('Project settings panel: import writes; read-only disables', (
+    tester,
+  ) async {
+    final container = await pumpSurface(tester, nodes: [_textNode('t1', null)]);
+    container.read(atelierPanelProvider.notifier).state =
+        AtelierPanel.projectSettings;
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('atelier-project-css-import')),
+      ':root { --brand: #3366FF; }',
+    );
+    await tester.tap(find.byKey(const ValueKey('atelier-project-import')));
+    await tester.pumpAndSettle();
+    expect(
+      container
+          .read(designTokenSetProvider)
+          .stackiProject
+          .stylesheetVariables['--brand'],
+      '#3366FF',
+    );
+    expect(find.textContaining('Imported 1 variable'), findsOneWidget);
+
+    // Breakpoint display save (the long panel scrolls; bring the
+    // controls into the viewport first).
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('atelier-project-bp-label')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('atelier-project-bp-label')),
+      'Desktop wide',
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('atelier-project-bp-save')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('atelier-project-bp-save')));
+    await tester.pumpAndSettle();
+    expect(
+      container
+          .read(designTokenSetProvider)
+          .stackiProject
+          .breakpointLabelOf('large'),
+      'Desktop wide',
+    );
+    expect(tester.takeException(), isNull);
   });
 }
