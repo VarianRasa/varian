@@ -422,7 +422,7 @@ class _DesignTokenManagerDialogState
         ),
         const SizedBox(height: AppSpacing.lg),
         Text(
-          'Stylesheet variables (Stacki project)',
+          'Stylesheet variables (Atelier project)',
           style: Theme.of(
             context,
           ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w700),

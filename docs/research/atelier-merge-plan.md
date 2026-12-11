@@ -170,7 +170,22 @@ rename, GSAP-grade triggers, page slug/SEO settings.
   beyond W1 #1; W2/W3 items remain product decisions.
 - **Batch 7 — validation:** format/analyze/full tests + user-visible string
   grep audit (zero "Stacki"/"Webflow" in UI copy; internal hits listed
-  exempt).
+  exempt). Done with the string audit and the Batch 5/6 security
+  follow-ups; the full-suite gate is re-run before the final commit
+  (see below).
+
+## 7. Batch 7 string audit (user-visible brand leakage)
+
+Sweep over `lib/` for "Stacki"/"Webflow" in display copy (Text, tooltips,
+labels, semantics, dialog headings). Result: clean after one fix —
+`design_token_manager_dialog.dart` heading "Stylesheet variables
+(Stacki project)" → "(Atelier project)". Mode title/shortLabel/description
+are Atelier-only; feature buttons/panels carry own names.
+
+Exempt internal hits (not user-visible, kept by design): `Stacki*`
+type/file names, `'stackiStyle'` / `'stackiProject'` JSON keys,
+`stacki-*` widget `ValueKey`s and `debugLabel`s, provenance layer
+labels, and source comments.
 
 ## 6. Open decisions for the user
 
