@@ -229,6 +229,11 @@ jobs:
               "63e5b29044913b6ff47c890add8370436197effc:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62",
               "ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/index_test.ts:generic-api-key:20",
               "ad1c03549770553085f5208647c79d11fa463e90:supabase/functions/notes-attachment-rehome/helpers_test.ts:generic-api-key:62",
+              "e7ce6ba13d815adedf1478a8abdd5bf6c3a4d5c8:test/web/boot_snapshot_security_test.dart:jwt:65",
+              "6ff4ff01efa0417e992039c18d551ad8e758f6cd:test/features/project_files/varian_cli_security_test.dart:generic-api-key:289",
+              "2ec8137f214da578e23178e3af4b43335cbf62e3:test/features/project_files/phase3_final_regression_test.dart:generic-api-key:471",
+              "2ec8137f214da578e23178e3af4b43335cbf62e3:test/features/project_files/phase3_final_regression_test.dart:generic-api-key:703",
+              "d227e18caa9053a1883736fe45b565c8fe617a08:test/features/settings/settings_mutation_adapter_test.dart:generic-api-key:2471",
           }
 
           def fail(msg):
