@@ -452,6 +452,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
           style: scopedStyle,
           upd: upd,
           fullStyle: style,
+          hasPendingChanges: _pendingPlan != null,
         ),
         const SizedBox(height: AppSpacing.lg),
         _CssCodeSection(style: scopedStyle, upd: upd, update: scopedUpdate),
@@ -702,6 +703,8 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     diff('selectorCss', base.selectorCss, next.selectorCss);
     diff('selectorActive', base.selectorActive, next.selectorActive);
     diff('styleSourceCss', base.styleSourceCss, next.styleSourceCss);
+    diff('selectorPinned', base.selectorPinned, next.selectorPinned);
+    diff('embedCss', base.embedCss, next.embedCss);
     diff('variableBindings', base.variableBindings, next.variableBindings);
     diff(
       'settingsAttributes',
@@ -963,11 +966,18 @@ class _BaseSection extends ConsumerWidget {
   /// filters (batch 9). Falls back to [style] when omitted.
   final StackiStyle? fullStyle;
 
+  /// Pending-review flag (batch 9 completion): when the panel holds
+  /// an unapplied plan, the selector row shows a dirty dot; with no
+  /// plan it shows the saved state. Driven by the panel's
+  /// `_pendingPlan != null`, not by the document store.
+  final bool hasPendingChanges;
+
   const _BaseSection({
     required this.node,
     required this.style,
     required this.upd,
     this.fullStyle,
+    this.hasPendingChanges = false,
   });
 
   @override
@@ -979,7 +989,11 @@ class _BaseSection extends ConsumerWidget {
     final hideInherited = ref.watch(stackiHideInheritedStylesProvider);
     final globalCount = stackiGlobalSelectorCount(effective);
     final inheritedCount = stackiInheritedLayerCount(effective);
-    final chips = hideGlobals ? const <String>[] : stackiSelectorChips(style);
+    // Pinned selectors stay visible even under hide-globals (batch 9
+    // completion): the pin is the escape hatch from the filter.
+    final chips = hideGlobals && !style.selectorPinned
+        ? const <String>[]
+        : stackiSelectorChips(style);
     final showInheritedRow = !hideInherited || inheritedCount == 0;
     return StackiSectionShell(
       heading: 'Base',
@@ -1012,12 +1026,54 @@ class _BaseSection extends ConsumerWidget {
         ),
         Row(
           children: [
+            // Save-status dot (batch 9 completion): warning while a
+            // review plan is pending, success when saved/clean.
+            Tooltip(
+              message: hasPendingChanges
+                  ? 'Unsaved changes — review pending'
+                  : 'Saved',
+              child: Container(
+                key: const ValueKey('stacki-selector-save-status'),
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: hasPendingChanges ? tokens.warning : tokens.success,
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
             Expanded(
               child: Text(
                 'Selector',
                 style: TextStyle(
                   color: tokens.textMuted,
                   fontSize: AppTypography.labelSize,
+                ),
+              ),
+            ),
+            // Pin toggle (batch 9 completion): keeps the selector chip
+            // visible even when hide-global-selectors is on.
+            Tooltip(
+              message: style.selectorPinned ? 'Unpin selector' : 'Pin selector',
+              child: InkWell(
+                key: const ValueKey('stacki-selector-pin'),
+                onTap: () =>
+                    upd((s) => s.copyWith(selectorPinned: !s.selectorPinned)),
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                child: Container(
+                  width: AppControlSize.minimumHitTarget,
+                  height: AppControlSize.minimumHitTarget,
+                  alignment: Alignment.center,
+                  child: Icon(
+                    style.selectorPinned
+                        ? Icons.push_pin
+                        : Icons.push_pin_outlined,
+                    size: AppIconSize.regular,
+                    color: style.selectorPinned
+                        ? tokens.accent
+                        : tokens.textMuted,
+                  ),
                 ),
               ),
             ),
@@ -1042,6 +1098,15 @@ class _BaseSection extends ConsumerWidget {
           hint: '<style is:global>',
           fieldKey: 'stacki-style-source',
           onChanged: (v) => upd((s) => s.copyWith(styleSourceCss: v)),
+        ),
+        // Embed row (batch 9 completion): snippet persisted with the
+        // selector (e.g. a <link> to a shared stylesheet).
+        StackiCssTextRow(
+          label: 'Embed',
+          value: style.embedCss,
+          hint: '<link rel="stylesheet" ...>',
+          fieldKey: 'stacki-selector-embed',
+          onChanged: (v) => upd((s) => s.copyWith(embedCss: v)),
         ),
         // Selector chips (batch 9): the active selector renders as a
         // removable chip; hiding globals collapses the row.

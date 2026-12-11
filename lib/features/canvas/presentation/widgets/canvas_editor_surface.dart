@@ -11099,6 +11099,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _handleFileDrop(detail);
 
   Future<void> _handleFileDrop(DropDoneDetails detail) async {
+    // Security review (batch 9, round 3): OS drops create file-card
+    // nodes; veto while Stacki inspect gate is active (creation-capable
+    // tool as predicate, mirroring _handleCanvasObjectDrop).
+    if (_stackiBlocksCreation(CanvasTool.fileCard)) return;
     if (_collaborationReadOnly || detail.files.isEmpty) return;
 
     final operationGeneration = ++_artifactOperationGeneration;
@@ -19507,6 +19511,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _finalizePenPath({bool isClosed = false}) {
+    // Security review (batch 9, round 3): choke point mirroring
+    // _spawnNodeAt — keyboard Enter/Escape, tap, and secondary-tap
+    // finalizers all funnel here; while inspecting, discard instead
+    // of committing a vector path.
+    if (_stackiBlocksCreation(CanvasTool.pen)) {
+      setState(() {
+        _activePenPoints = [];
+      });
+      return;
+    }
     if (_activePenPoints.length < 2) {
       setState(() {
         _activePenPoints = [];
@@ -19850,6 +19864,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _showAddCommentEditor(Offset worldPos, String? nodeId) {
+    // Security review (batch 9, round 3): every comment entry (tap
+    // tool, context menu, drop) funnels here — veto in inspect mode.
+    if (_stackiBlocksCreation(CanvasTool.comment)) return;
     final anchorNode = nodeId == null
         ? null
         : ref

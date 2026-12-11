@@ -1049,6 +1049,133 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'selector pin survives hide-globals + embed persists (batch 9 completion)',
+    (tester) async {
+      final node = _textNode().copyWith(
+        payload: TextPayload(
+          text: 'Halo Stacki',
+          stackiStyle: const StackiStyle(
+            selectorCss: '.hero-card',
+            selectorActive: true,
+            selectorPinned: true,
+          ),
+        ),
+      );
+      final container = _container(node);
+      await tester.pumpWidget(_app(container, node));
+      await tester.pumpAndSettle();
+
+      // Save-status dot renders clean (no pending plan yet).
+      expect(
+        find.byKey(const ValueKey('stacki-selector-save-status')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('stacki-selector-pin')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('stacki-selector-embed')),
+        findsOneWidget,
+      );
+
+      // Hide-globals ON: pinned selector chip STAYS visible.
+      final hideGlobals = find.byKey(
+        const ValueKey('stacki-hide-global-selectors'),
+      );
+      await tester.ensureVisible(hideGlobals);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: hideGlobals, matching: find.byType(UiSwitch)),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('stacki-selector-chips')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stacki-selector-chips')), findsWidgets);
+
+      // Unpin -> committed style flips after Apply; THEN the chip
+      // collapses under hide-globals (review-before-write: the tap
+      // only stages the plan, the panel still renders the committed
+      // pinned style until Apply).
+      final pin = find.byKey(const ValueKey('stacki-selector-pin'));
+      await tester.ensureVisible(pin);
+      await tester.pumpAndSettle();
+      await tester.tap(pin);
+      await tester.pumpAndSettle();
+      final applyPin = find.byKey(const ValueKey('stacki2-review-apply'));
+      expect(applyPin, findsOneWidget);
+      await tester.ensureVisible(applyPin);
+      await tester.pumpAndSettle();
+      await tester.tap(applyPin);
+      await tester.pumpAndSettle();
+      final afterUnpin = container.read(documentNodesProvider).single;
+      await tester.pumpWidget(_app(container, afterUnpin));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stacki-selector-chips')), findsNothing);
+
+      // Embed text round-trips through Apply.
+      final embed = find.byKey(const ValueKey('stacki-selector-embed'));
+      await tester.ensureVisible(embed);
+      await tester.pumpAndSettle();
+      await tester.enterText(embed, '<link rel="stylesheet" href="a.css">');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+
+      final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+      expect(apply, findsOneWidget);
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+
+      final style = container
+          .read(documentNodesProvider)
+          .single
+          .payload
+          .effectiveStackiStyle;
+      expect(style.selectorPinned, isFalse);
+      expect(style.embedCss, contains('a.css'));
+      expect(style.selectorCss, '.hero-card');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'provenance dot opens contributors popover (batch 9 completion)',
+    (tester) async {
+      final node = _textNode().copyWith(
+        payload: TextPayload(
+          text: 'Halo Stacki',
+          stackiStyle: const StackiStyle(
+            widthCss: '120px',
+            contextOverrides: {'large': StackiStyle(widthCss: '240px')},
+          ),
+        ),
+      );
+      final container = _container(node);
+      await tester.pumpWidget(_app(container, node));
+      await tester.pumpAndSettle();
+
+      final dot = find.byKey(const ValueKey('stacki-provenance-widthCss'));
+      await tester.ensureVisible(dot);
+      await tester.pumpAndSettle();
+      expect(dot, findsOneWidget);
+      await tester.tap(dot);
+      await tester.pumpAndSettle();
+
+      // Popover lists base + applying layer with formatted values.
+      expect(find.text('widthCss'), findsWidgets);
+      expect(find.text('Base'), findsWidgets);
+      expect(find.text('large'), findsWidgets);
+      expect(find.text('240px'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('font catalog picker + custom hatch (batch 9)', (tester) async {
     final node = _textNode();
     final container = _container(node);

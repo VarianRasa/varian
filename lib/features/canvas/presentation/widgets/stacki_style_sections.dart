@@ -86,7 +86,9 @@ class StackiFieldRow extends StatelessWidget {
     return switch (provenance?.source) {
       StackiProvenance.own => tokens.accent,
       StackiProvenance.inherited => tokens.warning,
-      StackiProvenance.bound => tokens.accent,
+      // Batch 9 completion: bound is distinguishable from own (was
+      // accent==own); the contributors popover names the token.
+      StackiProvenance.bound => tokens.success,
       StackiProvenance.unset || null => null,
     };
   }
@@ -111,14 +113,34 @@ class StackiFieldRow extends StatelessWidget {
               mainAxisSize: MainAxisSize.max,
               children: [
                 if (dot != null) ...[
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: dot,
+                  if (provenance!.contributors.isNotEmpty)
+                    InkWell(
+                      key: ValueKey(
+                        'stacki-provenance-${provenance!.fieldKey}',
+                      ),
+                      onTap: () => _showProvenancePopover(context, provenance!),
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: dot,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dot,
+                      ),
                     ),
-                  ),
                   const SizedBox(width: AppSpacing.xxs),
                 ],
                 Flexible(
@@ -173,6 +195,97 @@ class StackiFieldRow extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Contributors popover (batch 9 completion): every cascade layer
+/// that sets the field, winner highlighted, unset layers struck
+/// through — the panel-side analogue of Stacki's provenance list.
+Future<void> _showProvenancePopover(
+  BuildContext context,
+  StackiFieldProvenance provenance,
+) {
+  final tokens = context.appTokens;
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+  final box = context.findRenderObject() as RenderBox;
+  final offset = box.localToGlobal(Offset.zero, ancestor: overlay);
+  return showMenu<void>(
+    context: context,
+    position: RelativeRect.fromRect(
+      Rect.fromLTWH(offset.dx, offset.dy, box.size.width, box.size.height),
+      Offset.zero & overlay.size,
+    ),
+    items: [
+      PopupMenuItem<void>(
+        enabled: false,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 220, maxWidth: 300),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                provenance.fieldKey,
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: AppTypography.labelSize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xxs),
+              Text(
+                provenance.detail,
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+              const Divider(height: AppSpacing.md),
+              for (final c in provenance.contributors)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      Icon(
+                        c.isWinning ? LucideIcons.check : LucideIcons.minus,
+                        size: AppIconSize.small,
+                        color: c.isWinning ? tokens.accent : tokens.textMuted,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Text(
+                          c.layerLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: AppTypography.labelSize,
+                            fontWeight: c.isWinning
+                                ? FontWeight.w600
+                                : FontWeight.normal,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        c.value ?? '—',
+                        style: TextStyle(
+                          color: c.value == null
+                              ? tokens.textMuted
+                              : tokens.text,
+                          fontSize: AppTypography.labelSize,
+                          decoration: c.value == null
+                              ? TextDecoration.lineThrough
+                              : TextDecoration.none,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  ).then((_) {});
 }
 
 /// Connect-to-variable menubutton for one field (study §5.13 picker:
