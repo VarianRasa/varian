@@ -58,9 +58,15 @@ class DocumentAsset {
 
   /// A bucket-relative Storage path or typed opaque artifact handle is durable
   /// metadata. Signed/public delivery URLs and native paths stay runtime-only.
-  bool get hasDurableReference =>
-      _validatedDurableReference(durableReference) != null ||
-      _validatedDurableReference(remoteUrl) != null;
+  bool get hasDurableReference => validatedDurableReference != null;
+
+  /// The single validated durable reference (durableReference first,
+  /// then remoteUrl) — the exact string gate checks, node payloads,
+  /// and manifest clones must all use so they can never diverge
+  /// (security review, Batch 6).
+  String? get validatedDurableReference =>
+      _validatedDurableReference(durableReference) ??
+      _validatedDurableReference(remoteUrl);
 
   String? _validatedDurableReference(String? value) =>
       _validatedDurableReferenceForKind(kind, value);

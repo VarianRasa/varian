@@ -143,6 +143,31 @@ rename, GSAP-grade triggers, page slug/SEO settings.
   Project settings, Audit (+ `page_audit.dart`), Help, palette commands.
 - **Batch 6 — canvas finishes:** selection tag, hovered-container highlight,
   enumerated inspector gaps, drop-handler veto extension prerequisite.
+  Done: selection tag widget (screen-space, above primary selection);
+  hovered-container soft outline (no dashed line — plan); drop-handler
+  payload-class veto for non-tool payloads under inspect. Inspector
+  parity table (Webflow §4.1 Body Style tab vs `StackiStylePanel2`):
+
+  | Webflow element (§4.1) | Varian state | Verdict |
+  |---|---|---|
+  | Style selector field | Base section: selector chips, Type/Name, add-selector field, hide filters, keep pin, embed | **built** (richer) |
+  | Variable modes "+" | Connect-to-variable ◈ on Size/Position/Typography/Borders rows + Variables dialog; modes via token `modeValues` | **partial** — per-field bind exists; no modes picker in panel (dialog-owned) |
+  | Layout Display segmented (Block/Flex/Grid/None ▾) | Display pictograms + "More display options" select (inline-block/flex/grid/inline/none/contents) | **built** |
+  | Spacing box diagram (link/unlink + center handle) | `StackiSpacingDiagram`: nested margin/padding rings, per-group link chains, center-horizontally handle + switch, eight numeric rows | **built (batch 6, W1)** — rows kept as precise fallback; writes via plan→Apply |
+  | Size rows + Overflow pictograms + "More size options" | Size section: W/H/Min/Max, Overflow + Overflow X/Y, Ratio + custom hatch, Box sizing, Object fit/focus/position | **built** (more granular than Webflow) |
+  | Position dropdown + "Float and clear" | Position section: mode select, custom hatch, Pin to, insets, z-index, Float, Clear | **built** |
+  | Typography (font/weight/size/height/color/align/decor + "More type options") | Typography section: all Webflow rows + decor-lines popover, structured columns, letter-spacing, indent, style/transform/direction, breaking/wrap, truncate, stroke, text-shadow | **built** (richer) |
+  | Backgrounds "+" + color + Clipping | Backgrounds section: layer list (add/edit/eye/drag-reorder), color, clip | **built** (Varian ahead, §6 #8) |
+  | Borders radius/side mini-diagram/style pictogram/width/color | Borders section: radius + per-corner, Side, Border style, width, color | **built**; side mini-diagram visual is a cosmetic variant — enum row kept |
+  | Effects: Blending, Opacity slider, Outline, "+" rows (shadows, 2D/3D transforms, transitions, filters, backdrop filters), Cursor, Events, Custom properties "+ Add" | Effects section: blending picker, opacity slider+number, outline fields, structured shadow/transform/transition/filter editors with add rows, cursor select+custom hatch, pointer events; Other properties: custom-property add rows | **built** (W1 #2 add-rows already present in structured editors) |
+  | Settings tab: Custom attributes "+" | Settings tab: Tag/class/style + expression toggles + Attributes list (hardened) + comment | **built** (§6 #18 keep Varian's) |
+  | Interactions tab (GSAP trigger catalog) | Prototype interactions on nodes (tap/hover/press/drag) via editor dialog + Interactions follower list-only | **partial by design** — no GSAP/scroll/page-load catalog (W3 decision) |
+
+  W2 #5 (progressive disclosure): Layout already gates Flex/Grid/Inline
+  settings behind collapsed `StackiDisclosure`s; the top-level sections
+  stay expanded by design (Stacki parity — the panel is the product
+  surface, not a settings form). No further gap closed in batch 6
+  beyond W1 #1; W2/W3 items remain product decisions.
 - **Batch 7 — validation:** format/analyze/full tests + user-visible string
   grep audit (zero "Stacki"/"Webflow" in UI copy; internal hits listed
   exempt).

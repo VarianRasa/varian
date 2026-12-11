@@ -105,6 +105,7 @@ void main() {
     final marginTop = find.byKey(const ValueKey('stacki-margin-top'));
     expect(marginTop, findsOneWidget);
     await tester.ensureVisible(marginTop);
+    await tester.pumpAndSettle();
     await tester.enterText(marginTop, '12');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
@@ -127,6 +128,58 @@ void main() {
       hasLength(1),
       reason: 'satu edit style harus satu langkah undo',
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('spacing rings + margin link mirrors sides into one plan', (
+    tester,
+  ) async {
+    final node = _textNode();
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    // Visual nested rings render (batch 6, W1).
+    expect(find.byKey(const ValueKey('stacki-spacing-rings')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('stacki-spacing-margin-link')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('stacki-spacing-padding-link')),
+      findsOneWidget,
+    );
+
+    // Link margins, then edit top: all four sides mirror in one plan.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('stacki-spacing-margin-link')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('stacki-spacing-margin-link')));
+    await tester.pumpAndSettle();
+
+    final marginTop = find.byKey(const ValueKey('stacki-margin-top'));
+    await tester.ensureVisible(marginTop);
+    await tester.pumpAndSettle();
+    await tester.enterText(marginTop, '16');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    final applyButton = find.byKey(const ValueKey('stacki2-review-apply'));
+    expect(applyButton, findsOneWidget, reason: 'review plan must open');
+    await tester.ensureVisible(applyButton);
+    await tester.pumpAndSettle();
+    await tester.tap(applyButton);
+    await tester.pumpAndSettle();
+
+    final stored = container.read(documentNodesProvider).single;
+    final style = stored.payload.effectiveStackiStyle;
+    expect(style.marginTop, 16);
+    expect(style.marginRight, 16);
+    expect(style.marginBottom, 16);
+    expect(style.marginLeft, 16);
+    expect(style.paddingTop, 0);
+    expect(container.read(historyProvider).undoStack, hasLength(1));
     expect(tester.takeException(), isNull);
   });
 

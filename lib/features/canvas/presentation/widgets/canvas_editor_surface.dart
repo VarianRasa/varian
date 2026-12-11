@@ -436,6 +436,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// while a drag is active (hover rebuilds would fight the pan).
   String? _hoveredNodeId;
 
+  /// Atelier hovered-container id (merge plan, batch 6): nearest
+  /// frame ancestor of the hovered node (FrameProjection ancestors,
+  /// innermost last), or the hovered node itself when it is a frame.
+  /// Same tracking conditions as [_hoveredNodeId]; painted as a soft
+  /// outline — deliberately not a dashed insertion line.
+  String? _hoveredContainerId;
+
   /// Single-instance anchor for the Stacki style panel (batch 9
   /// completion): the 322px rail and the narrow-screen sheet mount
   /// THIS key so the same element/state (`_pendingPlan`, `_tab`,
@@ -9293,6 +9300,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     WorkspaceStudioMode.atelier
                                                 ? _hoveredNodeId
                                                 : null,
+                                            atelierHoveredContainerId:
+                                                studioMode ==
+                                                    WorkspaceStudioMode.atelier
+                                                ? _hoveredContainerId
+                                                : null,
                                           );
                                           return Stack(
                                             clipBehavior: Clip.none,
@@ -9309,10 +9321,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                 onExit: (_) {
                                                   if (_hoverHandleCursor !=
                                                           null ||
-                                                      _hoveredNodeId != null) {
+                                                      _hoveredNodeId != null ||
+                                                      _hoveredContainerId !=
+                                                          null) {
                                                     setState(() {
                                                       _hoverHandleCursor = null;
                                                       _hoveredNodeId = null;
+                                                      _hoveredContainerId =
+                                                          null;
                                                     });
                                                   }
                                                 },
@@ -9378,6 +9394,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   // skips the recompute so
                                                   // hover rebuilds never
                                                   // fight an active pan.
+                                                  final hoverNodes = ref.read(
+                                                    documentNodesProvider,
+                                                  );
                                                   final nextStackiHover =
                                                       studioMode ==
                                                               WorkspaceStudioMode
@@ -9393,9 +9412,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               null &&
                                                           _dragStart == null
                                                       ? CanvasHitTester.hitTest(
-                                                          ref.read(
-                                                            documentNodesProvider,
-                                                          ),
+                                                          hoverNodes,
                                                           world,
                                                           zoom: ref
                                                               .read(
@@ -9404,6 +9421,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               .zoom,
                                                         )?.id
                                                       : null;
+                                                  // Atelier hovered
+                                                  // container (batch 6):
+                                                  // nearest frame
+                                                  // ancestor of the
+                                                  // hovered node, or the
+                                                  // hovered frame itself.
+                                                  String? nextContainer;
+                                                  if (nextStackiHover != null) {
+                                                    final byId = {
+                                                      for (final n
+                                                          in hoverNodes)
+                                                        n.id: n,
+                                                    };
+                                                    final hovered =
+                                                        byId[nextStackiHover];
+                                                    if (hovered != null) {
+                                                      if (hovered.type ==
+                                                          NodeType.frame) {
+                                                        nextContainer =
+                                                            hovered.id;
+                                                      } else {
+                                                        final ancestors =
+                                                            FrameProjection.ancestorsFor(
+                                                              hovered,
+                                                              byId,
+                                                            );
+                                                        if (ancestors
+                                                            .isNotEmpty) {
+                                                          nextContainer =
+                                                              ancestors.last.id;
+                                                        }
+                                                      }
+                                                    }
+                                                  }
                                                   final needsMouseWorldPos =
                                                       _connectorSourceNodeId !=
                                                           null ||
@@ -9421,6 +9472,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       clearStaleArrowSnap ||
                                                       nextStackiHover !=
                                                           _hoveredNodeId ||
+                                                      nextContainer !=
+                                                          _hoveredContainerId ||
                                                       nextHoverCursor !=
                                                           _hoverHandleCursor) {
                                                     setState(() {
@@ -9442,6 +9495,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           nextHoverCursor;
                                                       _hoveredNodeId =
                                                           nextStackiHover;
+                                                      _hoveredContainerId =
+                                                          nextContainer;
                                                     });
                                                   }
                                                 },
@@ -9740,6 +9795,60 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       _collaborationReadOnly,
                                                 ),
                                               ),
+                                              // Atelier selection tag
+                                              // (merge plan, batch 6):
+                                              // a screen-space widget
+                                              // overlaid on the primary
+                                              // selection (node name/kind
+                                              // + selector), positioned
+                                              // from the live viewport —
+                                              // deliberately NOT painted
+                                              // per frame (painter has
+                                              // no screen-space layer).
+                                              if (studioMode ==
+                                                      WorkspaceStudioMode
+                                                          .atelier &&
+                                                  selectedIds.length == 1)
+                                                Builder(
+                                                  builder: (tagContext) {
+                                                    CanvasNode? tagNode;
+                                                    for (final candidate
+                                                        in displayNodes) {
+                                                      if (candidate.id ==
+                                                          selectedIds.first) {
+                                                        tagNode = candidate;
+                                                        break;
+                                                      }
+                                                    }
+                                                    if (tagNode == null ||
+                                                        !tagNode.visible) {
+                                                      return const SizedBox.shrink();
+                                                    }
+                                                    final screenPos = ref
+                                                        .read(
+                                                          viewportProvider
+                                                              .notifier,
+                                                        )
+                                                        .toScreen(
+                                                          Offset(
+                                                            tagNode.x,
+                                                            tagNode.y,
+                                                          ),
+                                                        );
+                                                    return Positioned(
+                                                      left: screenPos.dx,
+                                                      top:
+                                                          screenPos.dy -
+                                                          AppControlSize
+                                                              .minimumHitTarget -
+                                                          AppSpacing.xxs,
+                                                      child:
+                                                          _AtelierSelectionTag(
+                                                            node: tagNode,
+                                                          ),
+                                                    );
+                                                  },
+                                                ),
                                               Positioned.fill(
                                                 child: CanvasRulersAndGuidesOverlay(
                                                   projectId: widget.projectId,
@@ -11540,6 +11649,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // Security review (batch 9, round 2): drops that create nodes
     // (shape/chart/tool/comment/paper) are vetoed while inspecting;
     // _spawnNodeAt re-checks at its choke point as well.
+    // Merge plan, batch 6: the veto is now payload-class based, not
+    // tool based. ANY payload that is not one of the three known
+    // drop kinds (CanvasTool / DiagramShapeDefinition / ChartType)
+    // is refused while inspecting — a future master/asset drag
+    // payload type cannot slip through as droppedTool == null.
     final droppedTool = details.data is CanvasTool
         ? details.data as CanvasTool
         : details.data is DiagramShapeDefinition
@@ -11550,6 +11664,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (droppedTool != null && _stackiBlocksCreation(droppedTool)) {
       return;
     }
+    if (droppedTool == null && _stackiInspectBlocksMutation) return;
     final renderObject = _canvasKey.currentContext?.findRenderObject();
     final localPosition = renderObject is RenderBox
         ? renderObject.globalToLocal(details.offset)
@@ -12522,6 +12637,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               allPropertiesPopoverBuilder: (popoverCtx, close) =>
                   InspectorPanel(
                     embeddedInPopover: true,
+                    // Security review (Batch 6R): pass the effective
+                    // gate so the inspector's write paths are live —
+                    // the captured default (false) previously left
+                    // inspect-mode writes ungated from this popover.
+                    readOnly:
+                        _collaborationReadOnly || _stackiInspectBlocksMutation,
+                    mutationBlocked: () =>
+                        _collaborationReadOnly || _stackiInspectBlocksMutation,
                     projectId: widget.projectId,
                     imageArtifactStore: _imageArtifactStore,
                     fileArtifactStore: _fileArtifactStore,
@@ -17443,17 +17566,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _openAssetLibrary() {
     final sync = ref.read(supabaseSyncServiceProvider);
+    // Security review (Batch 6R): the dialog inserts and uploads, so
+    // BOTH gate halves apply — previously only collaboration
+    // read-only was passed, letting inspect mode mutate through the
+    // full library dialog (command palette + Assets footer entry).
+    bool blocked() => _collaborationReadOnly || _stackiInspectBlocksMutation;
     showUiDialog(
       context: context,
       builder: (_) => AssetLibraryDialog(
         nodes: ref.read(documentNodesProvider),
         manifest: ref.read(documentAssetsProvider),
         imageCache: _imageCache,
-        readOnly: _collaborationReadOnly,
+        readOnly: blocked(),
         library: ref.read(assetLibraryRepositoryProvider(widget.projectId)),
         assetService: AssetService(sync),
         scopeId: widget.projectId,
-        onInsert: _collaborationReadOnly
+        onInsert: blocked()
             ? null
             : (sourceNode) {
                 final newIds = _duplicateNodesAndTrackUsage([sourceNode.id]);
@@ -17477,7 +17605,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _insertDocumentAssetClone(String sourceAssetId) {
     final manifest = ref.read(documentAssetsProvider);
     final source = manifest[sourceAssetId];
-    if (source == null || !source.hasDurableReference) return;
+    // Security review (Batch 6R): one validated reference drives
+    // the gate, the node payload, and the clone entry — never mix
+    // an unvalidated raw field with a validated read of another.
+    final reference = source?.validatedDurableReference;
+    if (source == null || reference == null) return;
     final nodes = ref.read(documentNodesProvider);
     final generatedIdentity = const Uuid().v4();
     final assetId = stableDocumentAssetId(
@@ -17490,6 +17622,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final position = _assetLibraryInsertionPosition();
     final node = _nodeForDocumentAssetClone(
       source: source,
+      reference: reference,
       nodeId: assetId,
       assetId: assetId,
       position: position,
@@ -17497,6 +17630,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (node == null) return;
     final clone = source.copyWith(
       id: assetId,
+      durableReference: reference,
+      remoteUrl: null,
       createdAt: DateTime.now().toUtc(),
     );
     publishDocumentAssetAndNode(
@@ -17513,12 +17648,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   CanvasNode? _nodeForDocumentAssetClone({
     required DocumentAsset source,
+    required String reference,
     required String nodeId,
     required String assetId,
     required Offset position,
   }) {
-    final reference = source.durableReference ?? source.remoteUrl;
-    if (reference == null) return null;
     switch (source.kind) {
       case DocumentAssetKind.image:
         return CanvasNode(
@@ -17693,7 +17827,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   @visibleForTesting
   Future<void> insertAssetLibraryItem(AssetLibraryItem item) async {
-    if (_collaborationReadOnly || item.scopeId != widget.projectId) return;
+    // Security review (Batch 6R): the sink itself carries both gate
+    // halves so every caller (dialog, Atelier follower, tests)
+    // inherits the veto — mirroring _duplicateNodesAndTrackUsage.
+    if (_collaborationReadOnly ||
+        _stackiInspectBlocksMutation ||
+        item.scopeId != widget.projectId) {
+      return;
+    }
     if (!item.isInsertable) {
       showUiToast(
         context,
@@ -25079,6 +25220,102 @@ class _ActionButtonInlineEditorState extends State<ActionButtonInlineEditor> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Atelier selection tag (merge plan, batch 6): screen-space chip
+/// anchored above the primary selection showing node name/kind and
+/// the selector (truncated at 512 chars for display; tooltip carries
+/// the full text). A widget, not a painter pass — the painter is
+/// world-space and per-frame tags would need its own screen layer.
+class _AtelierSelectionTag extends StatelessWidget {
+  final CanvasNode node;
+
+  const _AtelierSelectionTag({required this.node});
+
+  static String _kindLabel(NodeType type) => switch (type) {
+    NodeType.text => 'Text',
+    NodeType.frame => 'Frame',
+    NodeType.image => 'Image',
+    NodeType.rectangle => 'Rectangle',
+    NodeType.ellipse => 'Ellipse',
+    NodeType.line => 'Line',
+    NodeType.arrow => 'Arrow',
+    NodeType.stickyNote => 'Sticky note',
+    NodeType.component => 'Component',
+    NodeType.fileCard => 'File',
+    NodeType.videoCard => 'Video',
+    NodeType.audioCard => 'Audio',
+    NodeType.model3d => '3D model',
+    NodeType.linkCard => 'Link',
+    NodeType.codeBlock => 'Code block',
+    NodeType.drawingPaper => 'Drawing paper',
+    _ => 'Element',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final name = node.name?.trim();
+    final label = (name == null || name.isEmpty)
+        ? _kindLabel(node.type)
+        : '$name · ${_kindLabel(node.type)}';
+    final selector = node.payload.effectiveStackiStyle.selectorCss?.trim();
+    final hasSelector = selector != null && selector.isNotEmpty;
+    final displaySelector = hasSelector
+        ? (selector.length > 512 ? '${selector.substring(0, 512)}…' : selector)
+        : null;
+    final semanticsLabel = hasSelector
+        ? '$label, selector $displaySelector'
+        : label;
+    return Semantics(
+      label: semanticsLabel,
+      child: Tooltip(
+        message: hasSelector ? selector : label,
+        child: Container(
+          key: const ValueKey('atelier-selection-tag'),
+          constraints: const BoxConstraints(
+            maxWidth: 320,
+            minHeight: AppControlSize.minimumHitTarget,
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xxs,
+          ),
+          decoration: BoxDecoration(
+            color: tokens.panelElevated,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                LucideIcons.tag,
+                size: AppIconSize.compact,
+                color: tokens.accent,
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+              Flexible(
+                child: Text(
+                  displaySelector == null ? label : '$label $displaySelector',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: AppTypography.metadataSize,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

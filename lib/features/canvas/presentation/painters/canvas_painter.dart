@@ -95,6 +95,13 @@ class CanvasPainter extends CustomPainter {
   /// (batch 9 completion), or null when nothing is hovered.
   final String? hoveredNodeId;
 
+  /// Atelier hovered-container highlight (merge plan, batch 6): the
+  /// id of the container/frame the pointer is inside (its nearest
+  /// frame ancestor, or itself when it is a frame), or null. Painted
+  /// as a soft outline only — deliberately NOT the dashed sibling
+  /// insertion line (no insertion-index model exists; plan).
+  final String? atelierHoveredContainerId;
+
   const CanvasPainter({
     required this.nodes,
     this.edges = const [],
@@ -139,6 +146,7 @@ class CanvasPainter extends CustomPainter {
     this.showAllFrameGuides = false,
     this.stackiFramedNodeIds = const {},
     this.hoveredNodeId,
+    this.atelierHoveredContainerId,
   });
 
   @override
@@ -2026,6 +2034,33 @@ class CanvasPainter extends CustomPainter {
       }
     }
 
+    // Atelier hovered-container highlight (merge plan, batch 6):
+    // a soft selection-tinted fill + outline on the frame the
+    // pointer is inside. Outline only — no dashed insertion line
+    // (there is no insertion-index model; plan decision).
+    final containerId = atelierHoveredContainerId;
+    if (containerId != null) {
+      final node = byId[containerId];
+      if (node != null && node.visible) {
+        withNodeTransform(node, () {
+          final box = Rect.fromLTWH(0, 0, node.width, node.height);
+          canvas.drawRect(
+            box,
+            Paint()
+              ..color = palette.selection.withValues(alpha: 0.10)
+              ..style = PaintingStyle.fill,
+          );
+          canvas.drawRect(
+            box,
+            Paint()
+              ..color = palette.selection.withValues(alpha: 0.75)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.5 / zoom,
+          );
+        });
+      }
+    }
+
     // Hover spacing diagram: margin (outside) + padding (inside).
     final hoverId = hoveredNodeId;
     if (hoverId != null) {
@@ -2511,6 +2546,7 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.showAllFrameGuides != showAllFrameGuides ||
         oldDelegate.stackiFramedNodeIds != stackiFramedNodeIds ||
         oldDelegate.hoveredNodeId != hoveredNodeId ||
+        oldDelegate.atelierHoveredContainerId != atelierHoveredContainerId ||
         oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides;
   }
 }

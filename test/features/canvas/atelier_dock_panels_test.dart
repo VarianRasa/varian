@@ -610,4 +610,77 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Selection tag shows name/selector for primary selection', (
+    tester,
+  ) async {
+    final node = _textNode('t1', '.hero').copyWith(name: 'Hero title');
+    final container = await pumpSurface(tester, nodes: [node]);
+    container.read(selectionProvider.notifier).select('t1');
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('atelier-selection-tag')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('atelier-selection-tag')),
+        matching: find.textContaining('Hero title'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('atelier-selection-tag')),
+        matching: find.textContaining('.hero'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  test('DocumentAsset validatedDurableReference prefers durable field', () {
+    final both = DocumentAsset(
+      id: 'a1',
+      kind: DocumentAssetKind.image,
+      storage: DocumentAssetStorage.local,
+      name: 'Photo',
+      mimeType: 'image/png',
+      durableReference: 'varian-image://photoasset0001',
+      remoteUrl: 'projects/p/photo.png',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+    expect(both.hasDurableReference, isTrue);
+    expect(both.validatedDurableReference, 'varian-image://photoasset0001');
+
+    final remoteOnly = DocumentAsset(
+      id: 'a2',
+      kind: DocumentAssetKind.image,
+      storage: DocumentAssetStorage.remote,
+      name: 'Photo 2',
+      mimeType: 'image/png',
+      remoteUrl: 'projects/p/photo.png',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+    expect(remoteOnly.validatedDurableReference, 'projects/p/photo.png');
+
+    final badDurableGoodRemote = DocumentAsset(
+      id: 'a3',
+      kind: DocumentAssetKind.image,
+      storage: DocumentAssetStorage.remote,
+      name: 'Photo 3',
+      mimeType: 'image/png',
+      durableReference: 'https://example.com/x.png',
+      remoteUrl: 'projects/p/photo3.png',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+    // The unvalidated durable field must not shadow the valid
+    // remote reference — gate, payload, and clone all read the
+    // same validated string.
+    expect(
+      badDurableGoodRemote.validatedDurableReference,
+      'projects/p/photo3.png',
+    );
+  });
 }

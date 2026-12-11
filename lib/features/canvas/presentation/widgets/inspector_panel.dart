@@ -377,6 +377,12 @@ class InspectorPanel extends ConsumerWidget {
   final String projectId;
   final double width;
   final bool readOnly;
+
+  /// Live mutation-gate probe (security review, Batch 6R): consulted
+  /// at write time instead of the captured [readOnly] field, because
+  /// inspect/collaboration state can flip while a dialog opened from
+  /// this panel is on screen. Null = fall back to [readOnly].
+  final bool Function()? mutationBlocked;
   final List<ViewportBookmark> viewportBookmarks;
   final int Function()? beginArtifactOperation;
   final ArtifactOperationCurrent? artifactOperationCurrent;
@@ -472,6 +478,7 @@ class InspectorPanel extends ConsumerWidget {
     this.projectId = 'default',
     this.width = 280,
     this.readOnly = false,
+    this.mutationBlocked,
     this.viewportBookmarks = const [],
     this.beginArtifactOperation,
     this.artifactOperationCurrent,
@@ -1285,12 +1292,15 @@ class InspectorPanel extends ConsumerWidget {
               variant: UiButtonVariant.outline,
               size: UiButtonSize.sm,
               prefix: const Icon(LucideIcons.gitBranch, size: 13),
-              // Security review (Batch 5): this Configuration entry
-              // writes node prototype state — disabled whenever the
-              // inspector is read-only or the node is locked, and
-              // re-checked again after the dialog returns (read-only
-              // can flip while the dialog is open).
-              onPressed: (readOnly || node.locked)
+              // Security review (Batch 5, hardened Batch 6R): this
+              // Configuration entry writes node prototype state —
+              // disabled whenever the mutation gate is blocked or the
+              // node is locked, and re-validated after the dialog
+              // returns against LIVE state: the gate probe (inspect||
+              // collab) is consulted fresh, and the write targets the
+              // latest node copy from the provider (bail if missing
+              // or newly locked) instead of the captured snapshot.
+              onPressed: ((mutationBlocked?.call() ?? readOnly) || node.locked)
                   ? null
                   : () async {
                       final edited =
@@ -1303,11 +1313,16 @@ class InspectorPanel extends ConsumerWidget {
                             nodes: nodes,
                           );
                       if (edited == null || !context.mounted) return;
-                      if (readOnly || node.locked) return;
+                      if (mutationBlocked?.call() ?? readOnly) return;
+                      final latest = ref
+                          .read(documentNodesProvider)
+                          .where((candidate) => candidate.id == node.id)
+                          .firstOrNull;
+                      if (latest == null || latest.locked) return;
                       ref
                           .read(documentNodesProvider.notifier)
                           .updateNode(
-                            node.copyWith(
+                            latest.copyWith(
                               prototypeInteractions: edited.interactions,
                               prototypeStateId: edited.stateId,
                             ),
