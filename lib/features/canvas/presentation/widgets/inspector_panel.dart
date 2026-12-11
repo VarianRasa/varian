@@ -610,8 +610,14 @@ class InspectorPanel extends ConsumerWidget {
     CanvasNode node,
     MediaTimeline timeline,
     String title,
-    NodePayload Function(MediaTimeline) payloadWithTimeline,
+    NodePayload? Function(NodePayload latestPayload, MediaTimeline edited)
+    payloadWithTimeline,
   ) async {
+    // Security review (Batch 5 round 2): remember the media source
+    // the dialog was opened for; the write-back bails when the
+    // latest payload is a different source (file replaced meanwhile).
+    final openedSourceKey = _mediaSourceKey(node);
+    if (openedSourceKey == null || openedSourceKey.isEmpty) return;
     final edited = await showUiDialog<MediaTimeline>(
       context: context,
       builder: (_) => MediaTimelineEditorDialog(
@@ -624,7 +630,13 @@ class InspectorPanel extends ConsumerWidget {
     // re-fetch at write time (dialog-return parity).
     final latest = _liveWritableNode(ref, node.id);
     if (latest == null) return;
-    final updatedNode = latest.copyWith(payload: payloadWithTimeline(edited));
+    // Derive the written payload from the LATEST payload (the old
+    // closure captured the build-time payload and would silently
+    // resurrect stale fields — e.g. a replaced media file).
+    if (_mediaSourceKey(latest) != openedSourceKey) return;
+    final nextPayload = payloadWithTimeline(latest.payload, edited);
+    if (nextPayload == null) return;
+    final updatedNode = latest.copyWith(payload: nextPayload);
     ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
     unawaited(_processMediaTimeline(ref, updatedNode, edited, context));
   }
@@ -1144,10 +1156,15 @@ class InspectorPanel extends ConsumerWidget {
                                 payload,
                               ),
                           onSelectPreset: (_, newW, newH) {
+                            // Security review (Batch 5 round 2):
+                            // live gate + latest node at callback
+                            // time (dialog-return parity).
+                            final latest = _liveWritableNode(ref, node.id);
+                            if (latest == null) return;
                             ref
                                 .read(documentNodesProvider.notifier)
                                 .updateNode(
-                                  node.copyWith(width: newW, height: newH),
+                                  latest.copyWith(width: newW, height: newH),
                                 );
                           },
                         ),
@@ -4899,27 +4916,50 @@ class InspectorPanel extends ConsumerWidget {
                             pin: pin,
                             pinIndex: idx,
                             onSave: (updatedPin) {
+                              // Security review (Batch 5 round 2):
+                              // live gate + latest node/payload at
+                              // write time (dialog-return parity).
+                              final latest = _liveWritableNode(ref, node.id);
+                              if (latest == null ||
+                                  latest.payload is! AnnotatedImagePayload) {
+                                return;
+                              }
+                              final latestPayload =
+                                  latest.payload as AnnotatedImagePayload;
+                              if (idx >= latestPayload.pins.length) return;
                               final newPins = List<ImageAnnotationPin>.from(
-                                payload.pins,
+                                latestPayload.pins,
                               );
                               newPins[idx] = updatedPin;
                               ref
                                   .read(documentNodesProvider.notifier)
                                   .updateNode(
-                                    node.copyWith(
-                                      payload: payload.copyWith(pins: newPins),
+                                    latest.copyWith(
+                                      payload: latestPayload.copyWith(
+                                        pins: newPins,
+                                      ),
                                     ),
                                   );
                             },
                             onDelete: () {
+                              final latest = _liveWritableNode(ref, node.id);
+                              if (latest == null ||
+                                  latest.payload is! AnnotatedImagePayload) {
+                                return;
+                              }
+                              final latestPayload =
+                                  latest.payload as AnnotatedImagePayload;
+                              if (idx >= latestPayload.pins.length) return;
                               final newPins = List<ImageAnnotationPin>.from(
-                                payload.pins,
+                                latestPayload.pins,
                               )..removeAt(idx);
                               ref
                                   .read(documentNodesProvider.notifier)
                                   .updateNode(
-                                    node.copyWith(
-                                      payload: payload.copyWith(pins: newPins),
+                                    latest.copyWith(
+                                      payload: latestPayload.copyWith(
+                                        pins: newPins,
+                                      ),
                                     ),
                                   );
                             },
@@ -4933,14 +4973,24 @@ class InspectorPanel extends ConsumerWidget {
                       variant: UiButtonVariant.destructive,
                       size: UiButtonSize.sm,
                       onPressed: () {
+                        // Security review (Batch 5 round 2): live
+                        // gate + latest node/payload at write time.
+                        final latest = _liveWritableNode(ref, node.id);
+                        if (latest == null ||
+                            latest.payload is! AnnotatedImagePayload) {
+                          return;
+                        }
+                        final latestPayload =
+                            latest.payload as AnnotatedImagePayload;
+                        if (idx >= latestPayload.pins.length) return;
                         final newPins = List<ImageAnnotationPin>.from(
-                          payload.pins,
+                          latestPayload.pins,
                         )..removeAt(idx);
                         ref
                             .read(documentNodesProvider.notifier)
                             .updateNode(
-                              node.copyWith(
-                                payload: payload.copyWith(pins: newPins),
+                              latest.copyWith(
+                                payload: latestPayload.copyWith(pins: newPins),
                               ),
                             );
                       },
@@ -5652,16 +5702,21 @@ class InspectorPanel extends ConsumerWidget {
               node,
               _videoTimeline(payload),
               payload.title,
-              (timeline) => payload.copyWith(
-                mediaTimeline: timeline,
-                caption: timeline.caption ?? '',
-                durationMs: timeline.sourceDurationMs > 0
-                    ? timeline.sourceDurationMs
-                    : payload.durationMs,
-                durationText: timeline.sourceDurationMs > 0
-                    ? formatMediaDurationMs(timeline.sourceDurationMs)
-                    : payload.durationText,
-              ),
+              // Derived from the LATEST payload at write time
+              // (security review, Batch 5 round 2); null on type
+              // mismatch.
+              (latestPayload, timeline) => latestPayload is VideoPayload
+                  ? latestPayload.copyWith(
+                      mediaTimeline: timeline,
+                      caption: timeline.caption ?? '',
+                      durationMs: timeline.sourceDurationMs > 0
+                          ? timeline.sourceDurationMs
+                          : latestPayload.durationMs,
+                      durationText: timeline.sourceDurationMs > 0
+                          ? formatMediaDurationMs(timeline.sourceDurationMs)
+                          : latestPayload.durationText,
+                    )
+                  : null,
             ),
             child: const Text('Edit media timeline'),
           ),
@@ -5914,16 +5969,21 @@ class InspectorPanel extends ConsumerWidget {
               node,
               _audioTimeline(payload),
               payload.trackName,
-              (timeline) => payload.copyWith(
-                mediaTimeline: timeline,
-                playbackSpeed: timeline.playbackSpeed,
-                durationSeconds: timeline.sourceDurationMs > 0
-                    ? (timeline.sourceDurationMs / 1000).round()
-                    : payload.durationSeconds,
-                durationText: timeline.sourceDurationMs > 0
-                    ? formatMediaDurationMs(timeline.sourceDurationMs)
-                    : payload.durationText,
-              ),
+              // Derived from the LATEST payload at write time
+              // (security review, Batch 5 round 2); null on type
+              // mismatch.
+              (latestPayload, timeline) => latestPayload is AudioPayload
+                  ? latestPayload.copyWith(
+                      mediaTimeline: timeline,
+                      playbackSpeed: timeline.playbackSpeed,
+                      durationSeconds: timeline.sourceDurationMs > 0
+                          ? (timeline.sourceDurationMs / 1000).round()
+                          : latestPayload.durationSeconds,
+                      durationText: timeline.sourceDurationMs > 0
+                          ? formatMediaDurationMs(timeline.sourceDurationMs)
+                          : latestPayload.durationText,
+                    )
+                  : null,
             ),
             child: const Text('Edit media timeline'),
           ),
@@ -9697,15 +9757,24 @@ class InspectorPanel extends ConsumerWidget {
                       currentPreset: activePreset,
                       isLandscape: payload.isLandscape,
                       onSelectPreset: (preset, isLandscape) {
+                        // Security review (Batch 5 round 2): live
+                        // gate + latest node/payload at callback
+                        // time; payload fields derive from the
+                        // LATEST FramePayload, never the captured one.
+                        final latest = _liveWritableNode(ref, node.id);
+                        if (latest == null || latest.payload is! FramePayload) {
+                          return;
+                        }
+                        final latestPayload = latest.payload as FramePayload;
                         final newW = preset.getWidth(isLandscape);
                         final newH = preset.getHeight(isLandscape);
                         ref
                             .read(documentNodesProvider.notifier)
                             .updateNode(
-                              node.copyWith(
+                              latest.copyWith(
                                 width: newW,
                                 height: newH,
-                                payload: payload.copyWith(
+                                payload: latestPayload.copyWith(
                                   name: preset.name,
                                   presetId: preset.id,
                                   isLandscape: isLandscape,

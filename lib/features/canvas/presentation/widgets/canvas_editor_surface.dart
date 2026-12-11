@@ -3873,16 +3873,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _toggleAiComposer() {
+    // Closing is always allowed (security review, Batch 5 round 2):
+    // an open composer must remain dismissible even after inspect
+    // activates, so the close branch runs BEFORE the gate.
+    if (_showAiComposer) {
+      _aiPromptFocusNode.unfocus();
+      setState(() => _showAiComposer = false);
+      return;
+    }
     // Same inspect gate as [_focusAiComposer] (security review,
     // Batch 5 follow-up) so the toolbar toggle cannot bypass it.
     if (_collaborationReadOnly ||
         _stackiInspectBlocksMutation ||
         !widget.services.enableAiStudio) {
-      return;
-    }
-    if (_showAiComposer) {
-      _aiPromptFocusNode.unfocus();
-      setState(() => _showAiComposer = false);
       return;
     }
     _focusAiComposer();
@@ -7740,7 +7743,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         widget.services.showProjectHeader &&
         !focusMode &&
         widget.services.enableAiStudio &&
-        !_collaborationReadOnly;
+        !_collaborationReadOnly &&
+        // Security review (Batch 5 round 2): inspect hides the AI
+        // entry entirely (visibility parity with the gate).
+        !_stackiInspectBlocksMutation;
     final showWorkspacePanelToggle =
         widget.services.showProjectHeader &&
         !focusMode &&
@@ -8567,7 +8573,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               final isNarrowViewport =
                   editorConstraints.maxWidth < AppBreakpoints.compact;
               final canUseAiComposer =
-                  widget.services.enableAiStudio && !_collaborationReadOnly;
+                  widget.services.enableAiStudio &&
+                  !_collaborationReadOnly &&
+                  // Security review (Batch 5 round 2): an already-open
+                  // composer is hidden + auto-closed under inspect
+                  // (the post-frame clear below), never actionable.
+                  !_stackiInspectBlocksMutation;
+              if (!canUseAiComposer && _showAiComposer) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) setState(() => _showAiComposer = false);
+                });
+              }
               final aiPanelVisible =
                   !focusMode && canUseAiComposer && _showAiComposer;
               const aiPanelWidth = 340.0;
@@ -8894,7 +8910,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       compact: true,
                       projectId: widget.projectId,
                       onNodeCreated: _focusCreatedAiNode,
-                      canEditCanvas: () => mounted && !_collaborationReadOnly,
+                      // Security review (Batch 5 round 2): live
+                      // inspect check at submit time, not just the
+                      // visibility gate.
+                      canEditCanvas: () =>
+                          mounted &&
+                          !_collaborationReadOnly &&
+                          !_stackiInspectBlocksMutation,
                       promptFocusNode: _aiPromptFocusNode,
                       onClose: _toggleAiComposer,
                     )
@@ -9004,7 +9026,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                       projectId: widget.projectId,
                                       onNodeCreated: _focusCreatedAiNode,
                                       canEditCanvas: () =>
-                                          mounted && !_collaborationReadOnly,
+                                          mounted &&
+                                          !_collaborationReadOnly &&
+                                          !_stackiInspectBlocksMutation,
                                       borderOnRight: true,
                                       promptFocusNode: _aiPromptFocusNode,
                                       onClose: _toggleAiComposer,
