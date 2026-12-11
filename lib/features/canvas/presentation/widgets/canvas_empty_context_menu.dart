@@ -43,6 +43,11 @@ enum CanvasEmptyContextAction {
 
 /// Live canvas state snapshot driving enabled/active states in [showEmptyCanvasContextMenu].
 class CanvasEmptyContextMenuData {
+  /// Stacki inspect mode (batch 9 completion): when true, every
+  /// insert/mutation entry in this menu is disabled (the surface
+  /// vetoes them too, but the menu must not *offer* them). View
+  /// actions (zoom, grid, search, select-all) stay enabled.
+  final bool stackiInspecting;
   final bool readOnly;
   final bool aiEnabled;
   final bool canPaste;
@@ -55,6 +60,7 @@ class CanvasEmptyContextMenuData {
   final double zoom;
 
   const CanvasEmptyContextMenuData({
+    this.stackiInspecting = false,
     this.readOnly = false,
     this.aiEnabled = true,
     this.canPaste = false,
@@ -186,7 +192,7 @@ class _EmptyCanvasContextMenuOverlayState
   }
 
   List<_SubmenuGroupSpec> _insertSubmenuGroups() {
-    final canEdit = !widget.data.readOnly;
+    final canEdit = !widget.data.readOnly && !widget.data.stackiInspecting;
     return [
       _SubmenuGroupSpec(
         label: 'Shapes & Flow',
@@ -326,7 +332,7 @@ class _EmptyCanvasContextMenuOverlayState
   }
 
   List<_SubmenuGroupSpec> _templateSubmenuGroups() {
-    final canEdit = !widget.data.readOnly;
+    final canEdit = !widget.data.readOnly && !widget.data.stackiInspecting;
     return [
       _SubmenuGroupSpec(
         label: 'Canvas Templates',
@@ -350,7 +356,7 @@ class _EmptyCanvasContextMenuOverlayState
 
   List<List<_MenuEntrySpec>> _rootMenuSections() {
     final d = widget.data;
-    final canEdit = !d.readOnly;
+    final canEdit = !d.readOnly && !d.stackiInspecting;
     final safeZoom = d.zoom.isFinite && d.zoom > 0 ? d.zoom : 1.0;
     final zoomPct = '${(safeZoom * 100).round()}%';
 
@@ -481,7 +487,7 @@ class _EmptyCanvasContextMenuOverlayState
     required double menuTop,
   }) {
     final sections = _rootMenuSections();
-    final canEdit = !widget.data.readOnly;
+    final canEdit = !widget.data.readOnly && !widget.data.stackiInspecting;
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       child: Column(

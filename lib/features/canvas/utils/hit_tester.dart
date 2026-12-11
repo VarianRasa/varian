@@ -38,6 +38,14 @@ enum ResizeHandle {
   rotation,
   lineLabel,
   textPathLabel,
+  // Stacki canvas handles (batch 9 completion): framed-device width
+  // grip + clip vertex/radius drags. These are hit-tested by the
+  // surface before the generic selection handles.
+  stackiFrameGrip,
+  clipVertex,
+  clipRadius,
+  clipEllipseX,
+  clipEllipseY,
 }
 
 class CanvasSelectionGeometry {
@@ -546,7 +554,11 @@ class CanvasHitTester {
     bool dragging = false,
   }) {
     final double? baseAngle = switch (handle) {
-      ResizeHandle.centerLeft || ResizeHandle.centerRight => 0.0,
+      ResizeHandle.centerLeft ||
+      ResizeHandle.centerRight ||
+      ResizeHandle.stackiFrameGrip ||
+      ResizeHandle.clipEllipseX => 0.0,
+      ResizeHandle.clipEllipseY => pi / 2,
       ResizeHandle.topLeft || ResizeHandle.bottomRight => pi / 4,
       ResizeHandle.topCenter || ResizeHandle.bottomCenter => pi / 2,
       ResizeHandle.topRight || ResizeHandle.bottomLeft => 3 * pi / 4,

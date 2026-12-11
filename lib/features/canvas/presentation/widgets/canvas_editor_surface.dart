@@ -15,6 +15,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'object_context_toolbar.dart';
 import 'canvas_empty_context_menu.dart';
+import 'stacki_insert_palette.dart';
 import 'canvas_node_context_menu.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/responsive.dart';
@@ -422,6 +423,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   double? _connectorLabelDragStartTangentOffset;
   double? _connectorLabelDragStartNormalOffset;
   ResizeHandle? _activeResizeHandle;
+  // Stacki handle drag state (batch 9 completion): active clip
+  // vertex index and the frame width at drag start (grip drags are
+  // absolute-delta, not incremental, mirroring width-field commits).
+  int? _activeClipVertexIndex;
+  double? _stackiFrameDragStartWidth;
+
+  /// Node id under the pointer for the Stacki hover spacing diagram
+  /// (batch 9 completion). Only tracked in Stacki mode with the
+  /// select tool; cleared on exit, mode/tool change, and not written
+  /// while a drag is active (hover rebuilds would fight the pan).
+  String? _hoveredNodeId;
+
+  /// Single-instance anchor for the Stacki style panel (batch 9
+  /// completion): the 322px rail and the narrow-screen sheet mount
+  /// THIS key so the same element/state (`_pendingPlan`, `_tab`,
+  /// `_context`, scroll) survives rail ↔ sheet transitions instead
+  /// of remounting fresh and dropping an unapplied review plan.
+  final GlobalKey _stackiPanelKey = GlobalKey(
+    debugLabel: 'stacki-style-panel-shared',
+  );
   MouseCursor? _hoverHandleCursor;
   double? _rotationStartPointerAngle;
   double? _rotationStartNodeRotation;
@@ -662,6 +683,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final pressedKeys = HardwareKeyboard.instance.logicalKeysPressed;
     return pressedKeys.contains(LogicalKeyboardKey.controlLeft) ||
         pressedKeys.contains(LogicalKeyboardKey.controlRight);
+  }
+
+  /// True while either Shift key is held (Stacki Shift+click
+  /// section focus, batch 9 completion).
+  bool get _isShiftPressed =>
+      HardwareKeyboard.instance.logicalKeysPressed.contains(
+        LogicalKeyboardKey.shiftLeft,
+      ) ||
+      HardwareKeyboard.instance.logicalKeysPressed.contains(
+        LogicalKeyboardKey.shiftRight,
+      );
+
+  /// Maps a clicked node to the Stacki panel section key revealed
+  /// by Shift+click (batch 9 completion). Mirrors Stacki's
+  /// click-area → panel-section jumps: text-ish nodes open
+  /// Typography, frames open Layout, shapes open Backgrounds.
+  String _stackiSectionKeyForNode(CanvasNode node) {
+    return switch (node.type) {
+      NodeType.text ||
+      NodeType.stickyNote ||
+      NodeType.todoList ||
+      NodeType.tableGrid => 'Typography',
+      NodeType.frame => 'Layout',
+      NodeType.image => 'Backgrounds',
+      _ => 'Base',
+    };
   }
 
   void _applyClickSelection(String id, {required bool extendSelection}) {
@@ -3819,10 +3866,67 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _focusAiComposer();
   }
 
+  /// Builds the Stacki style panel widget (batch 9 completion):
+  /// rail and narrow-screen sheet share this builder + the stable
+  /// [_stackiPanelKey] so the two mounts are the SAME element —
+  /// panel state (`_pendingPlan`, `_tab`, `_context`, scroll)
+  /// survives rail ↔ sheet transitions. The sheet host keeps the
+  /// subtree alive (`KeepAlive`-style) while hidden so no remount
+  /// occurs on toggle either.
+  Widget _buildStackiStylePanel(CanvasNode? selectedNode) {
+    return StackiStylePanel2(
+      key: _stackiPanelKey,
+      selectedNode: selectedNode,
+      readOnly: _collaborationReadOnly,
+      // Live-rule analogue: pending plans write the ephemeral
+      // preview the surface paints/layouts pre-Apply.
+      onPreviewStyle: (nodeId, style) =>
+          ref.read(stackiPreviewStyleProvider.notifier).state = style == null
+          ? null
+          : StackiPreviewStyle(nodeId: nodeId, style: style),
+    );
+  }
+
+  /// Header toggle affordance for the narrow-screen Stacki sheet
+  /// (batch 9 completion): opens/closes the bottom-sheet surface
+  /// hosting the shared style panel. Rendered in the header action
+  /// row only in Stacki mode below 720px (see `_stackiPanelSheetToggle`
+  /// usage in the title/action area).
+  Widget _stackiPanelSheetToggle() {
+    final open = ref.watch(stackiPanelSheetOpenProvider);
+    return UiIconButton(
+      key: const ValueKey('stacki-panel-sheet-toggle'),
+      icon: LucideIcons.slidersHorizontal,
+      tooltip: open ? 'Hide style panel' : 'Show style panel',
+      selected: open,
+      onPressed: () =>
+          ref.read(stackiPanelSheetOpenProvider.notifier).state = !open,
+    );
+  }
+
+  /// KeepAlive host for the narrow-screen Stacki sheet subtree
+  /// (batch 9 completion): while the sheet is closed the panel
+  /// stays mounted (offstage) so toggling never remounts it and
+  /// `_pendingPlan`/scroll state is preserved. When open, the
+  /// child renders normally (the sheet's own scrim + position
+  /// containers frame it).
+  Widget _buildStackiPanelSheetHost({
+    required bool open,
+    required Widget child,
+  }) {
+    return _StackiPanelKeepAliveHost(open: open, child: child);
+  }
+
   void _closeCompactPanels() {
     _panelController.setLayers(false);
     _panelController.setInspector(false);
     _panelController.setWorkspace(false);
+    // Narrow-screen Stacki sheet (batch 9 completion): scrim tap /
+    // close-all also closes the sheet and its shared open flag.
+    final sheetOpen = ref.read(stackiPanelSheetOpenProvider);
+    if (sheetOpen) {
+      ref.read(stackiPanelSheetOpenProvider.notifier).state = false;
+    }
     if (_showAiComposer) {
       _aiPromptFocusNode.unfocus();
       setState(() => _showAiComposer = false);
@@ -5657,10 +5761,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           : n;
       final effFrame = withEffStyle(byId[frame.id] ?? frame);
       final effChildren = [for (final c in children) withEffStyle(c)];
+      // Token + stylesheet-variable resolution (batch 9
+      // completion): layout honors --var imports like tokens.
+      final tokenSetHere = ref.read(designTokenSetProvider);
       final laidOut = StackiLayoutEngine.layoutFrame(
         frame: effFrame,
         children: effChildren,
         parentTracks: tracksByFrameId[frame.id],
+        resolveToken: (id) =>
+            tokenSetHere.resolve(id)?.toString() ??
+            tokenSetHere.stackiProject.resolveStylesheetVariable(id),
       );
       for (final child in laidOut) {
         out[child.id] = child;
@@ -5683,7 +5793,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ? preview.style
         : node.payload.effectiveStackiStyle;
     if (tokenSet != null && to.variableBindings.isNotEmpty) {
-      to = to.resolveBindings((id) => tokenSet.resolve(id)?.toString());
+      // Batch 9 completion: token resolution also consults
+      // stylesheet-imported CSS variables (var(--x)/--x) so
+      // :root imports drive bound fields exactly like tokens do.
+      to = to.resolveBindings(
+        (id) =>
+            tokenSet.resolve(id)?.toString() ??
+            tokenSet.stackiProject.resolveStylesheetVariable(id),
+      );
     }
     final from = _transitionFrom[node.id];
     final t = _transitionT[node.id];
@@ -7579,6 +7696,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // Narrow-screen Stacki sheet toggle (batch 9
+              // completion): below 720px the style panel has no
+              // rail, so the header offers the sheet instead.
+              if (studioMode == WorkspaceStudioMode.stacki &&
+                  !focusMode &&
+                  MediaQuery.sizeOf(context).width < 720)
+                _stackiPanelSheetToggle(),
               if (showAiPromptPanelToggle)
                 UiIconButton(
                   key: const ValueKey('canvas-panel-toggle-ai-prompt'),
@@ -8277,6 +8401,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   studioMode == WorkspaceStudioMode.stacki &&
                   !focusMode &&
                   editorConstraints.maxWidth >= 720;
+              // Narrow-screen Stacki sheet (batch 9 completion):
+              // below 720px the style panel leaves the rail and is
+              // offered in the compact bottom-sheet surface instead
+              // (toggle affordance in the header area; see
+              // `_stackiPanelSheetToggle`). Unmounted entirely in
+              // focus mode / other studio modes.
+              final stackiSheetMode =
+                  studioMode == WorkspaceStudioMode.stacki &&
+                  !focusMode &&
+                  editorConstraints.maxWidth < 720;
+              final stackiSheetOpen =
+                  stackiSheetMode && ref.watch(stackiPanelSheetOpenProvider);
+              final stackiNavigatorVisible =
+                  studioMode == WorkspaceStudioMode.stacki &&
+                  editorConstraints.maxWidth >= AppBreakpoints.compact &&
+                  ref.watch(stackiNavigatorVisibleProvider);
               // Same single-selection read as InspectorPanel: the first id of
               // selectionProvider resolved against the document nodes.
               final stackiSelectedNode = selectedIds.isEmpty
@@ -8310,7 +8450,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   (aiPanelVisible && !isNarrowViewport ? aiPanelWidth : 0);
               final compactPanels =
                   editorConstraints.maxWidth < panelColumnsWidth + 420 &&
-                  (layersVisible || workspaceVisible || aiPanelVisible);
+                  (layersVisible ||
+                      workspaceVisible ||
+                      aiPanelVisible ||
+                      stackiNavigatorVisible ||
+                      stackiSheetOpen);
               final aiInCompactPanel =
                   aiPanelVisible && (isNarrowViewport || compactPanels);
               final aiInLeftRail = aiPanelVisible && !aiInCompactPanel;
@@ -8391,8 +8535,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     compactPanelBottomInset -
                     panelInset,
               );
-              final preferredPanelHeight =
-                  editorConstraints.maxWidth < AppBreakpoints.compact
+              final preferredPanelHeight = stackiSheetOpen
+                  ? editorConstraints.maxHeight * 0.62
+                  : editorConstraints.maxWidth < AppBreakpoints.compact
                   ? editorConstraints.maxHeight * 0.52
                   : editorConstraints.maxHeight * 0.46;
               final compactPanelHeight = math.min(
@@ -8453,6 +8598,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       promptFocusNode: _aiPromptFocusNode,
                       onClose: _toggleAiComposer,
                     )
+                  : stackiSheetMode
+                  ? _buildStackiPanelSheetHost(
+                      open: stackiSheetOpen,
+                      child: _buildStackiStylePanel(stackiSelectedNode),
+                    )
                   : workspaceInCompactDialog
                   ? Builder(
                       builder: (panelContext) => _buildWorkspacePanel(
@@ -8477,7 +8627,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       child: compactPanelContent,
                     );
               final compactPanelIsVisible =
-                  (compactPanels || aiInCompactPanel) &&
+                  (compactPanels || aiInCompactPanel || stackiSheetOpen) &&
                   compactPanel != null &&
                   _activeDockedEditor == null;
               final Key? compactPanelTransitionKey = compactPanelContent == null
@@ -8585,8 +8735,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                               ),
                               _AnimatedEditorPanelRail(
                                 visible:
-                                    studioMode == WorkspaceStudioMode.stacki &&
-                                    ref.watch(stackiNavigatorVisibleProvider),
+                                    stackiNavigatorVisible && !compactPanels,
                                 collapseImmediately: compactPanels,
                                 width: 260,
                                 alignment: AlignmentDirectional.centerStart,
@@ -8847,6 +8996,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                 ref.watch(
                                                   stackiGuidesVisibleProvider,
                                                 ),
+                                            // Stacki framed outlines +
+                                            // grip (batch 9 completion):
+                                            // the framed node (or every
+                                            // frame in multi-frame mode)
+                                            // plus a hovered spacing node.
+                                            stackiFramedNodeIds:
+                                                studioMode ==
+                                                    WorkspaceStudioMode.stacki
+                                                ? _stackiFramedNodeIds(
+                                                    displayNodes,
+                                                    selectedIds,
+                                                  )
+                                                : const {},
+                                            hoveredNodeId:
+                                                studioMode ==
+                                                    WorkspaceStudioMode.stacki
+                                                ? _hoveredNodeId
+                                                : null,
                                           );
                                           return Stack(
                                             clipBehavior: Clip.none,
@@ -8862,9 +9029,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     ),
                                                 onExit: (_) {
                                                   if (_hoverHandleCursor !=
-                                                      null) {
+                                                          null ||
+                                                      _hoveredNodeId != null) {
                                                     setState(() {
                                                       _hoverHandleCursor = null;
+                                                      _hoveredNodeId = null;
                                                     });
                                                   }
                                                 },
@@ -8919,6 +9088,43 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               null ||
                                                           _connectorSnapPoint !=
                                                               null);
+                                                  // Stacki hover spacing
+                                                  // (batch 9 completion):
+                                                  // hit-test the node under
+                                                  // the pointer in Stacki
+                                                  // select mode. Cheap
+                                                  // enough on hover; a
+                                                  // null id hides the
+                                                  // diagram. Dragging
+                                                  // skips the recompute so
+                                                  // hover rebuilds never
+                                                  // fight an active pan.
+                                                  final nextStackiHover =
+                                                      studioMode ==
+                                                              WorkspaceStudioMode
+                                                                  .stacki &&
+                                                          _stackiGatedTool(
+                                                                activeTool,
+                                                              ) ==
+                                                              CanvasTool
+                                                                  .select &&
+                                                          _resizingNodeId ==
+                                                              null &&
+                                                          _activeClipVertexIndex ==
+                                                              null &&
+                                                          _dragStart == null
+                                                      ? CanvasHitTester.hitTest(
+                                                          ref.read(
+                                                            documentNodesProvider,
+                                                          ),
+                                                          world,
+                                                          zoom: ref
+                                                              .read(
+                                                                viewportProvider,
+                                                              )
+                                                              .zoom,
+                                                        )?.id
+                                                      : null;
                                                   final needsMouseWorldPos =
                                                       _connectorSourceNodeId !=
                                                           null ||
@@ -8934,6 +9140,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   if (needsMouseWorldPos ||
                                                       snapChanged ||
                                                       clearStaleArrowSnap ||
+                                                      nextStackiHover !=
+                                                          _hoveredNodeId ||
                                                       nextHoverCursor !=
                                                           _hoverHandleCursor) {
                                                     setState(() {
@@ -8953,6 +9161,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       }
                                                       _hoverHandleCursor =
                                                           nextHoverCursor;
+                                                      _hoveredNodeId =
+                                                          nextStackiHover;
                                                     });
                                                   }
                                                 },
@@ -10345,24 +10555,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                   ),
                                   child: Theme(
                                     data: blueprintChromeTheme,
-                                    child: StackiStylePanel2(
-                                      selectedNode: stackiSelectedNode,
-                                      readOnly: _collaborationReadOnly,
-                                      // Live-rule analogue: pending plans
-                                      // write the ephemeral preview the
-                                      // surface paints/layouts pre-Apply.
-                                      onPreviewStyle: (nodeId, style) =>
-                                          ref
-                                              .read(
-                                                stackiPreviewStyleProvider
-                                                    .notifier,
-                                              )
-                                              .state = style == null
-                                          ? null
-                                          : StackiPreviewStyle(
-                                              nodeId: nodeId,
-                                              style: style,
-                                            ),
+                                    child: _buildStackiStylePanel(
+                                      stackiSelectedNode,
                                     ),
                                   ),
                                 ),
@@ -13108,7 +13302,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _showNodeContextMenu(details.globalPosition, hit, worldPos);
     } else {
       ref.read(selectionProvider.notifier).clear();
-      _showEmptyCanvasContextMenu(details.globalPosition, worldPos);
+      // Stacki mode (batch 9 completion): right-click on empty
+      // canvas opens the searchable insert palette instead of the
+      // generic menu — Stacki's insert-first affordance. Other
+      // modes keep the full context menu.
+      if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki) {
+        unawaited(_showStackiInsertPalette(details.globalPosition, worldPos));
+      } else {
+        _showEmptyCanvasContextMenu(details.globalPosition, worldPos);
+      }
     }
   }
 
@@ -13509,6 +13711,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _createComponentFromSelection(List<String> selectedIds) {
+    if (_stackiInspectBlocksMutation) return;
     if (selectedIds.isEmpty) return;
     final allNodes = ref.read(documentNodesProvider);
     final selectedNodes = allNodes
@@ -13711,6 +13914,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     ]);
   }
 
+  /// Stacki insert palette (batch 9 completion, study §5.12/§5.15):
+  /// in Stacki mode the empty-canvas menu's Insert submenu has a
+  /// searchable palette twin. Reuses the SAME dispatch switch below
+  /// (inspect-vetoed handlers), so palette inserts cross exactly
+  /// the same gates as menu inserts. Refuses to open while
+  /// inspecting (mutations disabled) — the menu shows the disabled
+  /// state; the palette simply never mounts.
+  Future<void> _showStackiInsertPalette(
+    Offset screenPos,
+    Offset worldPos,
+  ) async {
+    if (_stackiInspectBlocksMutation) return;
+    final choice = await showStackiInsertPalette(
+      context: context,
+      position: screenPos,
+      mutationsDisabled: false,
+    );
+    if (!mounted || choice == null) return;
+    // Re-check after the await (mode may have flipped to inspect).
+    if (_stackiInspectBlocksMutation) return;
+    _dispatchEmptyContextAction(choice, worldPos);
+  }
+
   void _showEmptyCanvasContextMenu(Offset screenPos, Offset worldPos) {
     final pageId = _navigationLoaded ? _navigationState.activePageId : null;
     final pageNodes = CanvasNavigationMath.nodesForPage(
@@ -13738,6 +13964,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       context: context,
       position: screenPos,
       data: CanvasEmptyContextMenuData(
+        // Stacki inspect (batch 9 completion): menu disables
+        // insert entries; handlers veto again (defense in depth).
+        stackiInspecting: _stackiInspectBlocksMutation,
         readOnly: _collaborationReadOnly,
         aiEnabled: widget.services.enableAiStudio,
         canPaste: _clipboardNodes.isNotEmpty,
@@ -13751,160 +13980,172 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       ),
     ).then((choice) {
       if (!mounted || choice == null) return;
-      switch (choice) {
-        case CanvasEmptyContextAction.openAiPrompt:
-          _focusAiComposer();
-          break;
-        case CanvasEmptyContextAction.addDrawingPaper:
-          if (_collaborationReadOnly) break;
-          ref
-              .read(activeToolProvider.notifier)
-              .setTool(CanvasTool.drawingPaper);
-          break;
-        case CanvasEmptyContextAction.addRectangle:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.rectangle, worldPos);
-          break;
-        case CanvasEmptyContextAction.addEllipse:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.ellipse, worldPos);
-          break;
-        case CanvasEmptyContextAction.addDiamond:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.diamond, worldPos);
-          break;
-        case CanvasEmptyContextAction.addCylinder:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.cylinder, worldPos);
-          break;
-        case CanvasEmptyContextAction.addDiagramShape:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.diagramShape, worldPos);
-          break;
-        case CanvasEmptyContextAction.addText:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.text, worldPos);
-          break;
-        case CanvasEmptyContextAction.addStickyNote:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.stickyNote, worldPos);
-          break;
-        case CanvasEmptyContextAction.addDocument:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.document, worldPos);
-          break;
-        case CanvasEmptyContextAction.addCodeBlock:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.codeBlock, worldPos);
-          break;
-        case CanvasEmptyContextAction.addMathNode:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.mathNode, worldPos);
-          break;
-        case CanvasEmptyContextAction.addFrame:
-          if (_collaborationReadOnly) break;
-          showUiDialog(
-            context: context,
-            builder: (ctx) => FramePresetDialog(
-              onSelectPreset: (preset, isLandscape) {
-                final w = preset.getWidth(isLandscape);
-                final h = preset.getHeight(isLandscape);
-                final frameNode = CanvasNode(
-                  id: const Uuid().v4(),
-                  type: NodeType.frame,
-                  x: worldPos.dx - w / 2,
-                  y: worldPos.dy - h / 2,
-                  width: w,
-                  height: h,
-                  payload: FramePayload(
-                    name: preset.name,
-                    presetId: preset.id,
-                    isLandscape: isLandscape,
-                    background: _canvasObjectDefaults.frameBackground,
-                    borderColor: _canvasObjectDefaults.frameBorder,
-                  ),
-                );
-                ref.read(documentNodesProvider.notifier).addNode(frameNode);
-                ref.read(selectionProvider.notifier).select(frameNode.id);
-              },
-            ),
-          );
-          break;
-        case CanvasEmptyContextAction.addTodoList:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.todoList, worldPos);
-          break;
-        case CanvasEmptyContextAction.addTableGrid:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.tableGrid, worldPos);
-          break;
-        case CanvasEmptyContextAction.addColumnContainer:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.columnContainer, worldPos);
-          break;
-        case CanvasEmptyContextAction.addChart:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.chart, worldPos);
-          break;
-        case CanvasEmptyContextAction.addColorSwatch:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.colorSwatch, worldPos);
-          break;
-        case CanvasEmptyContextAction.addFileCard:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.fileCard, worldPos);
-          break;
-        case CanvasEmptyContextAction.addLinkCard:
-          if (_collaborationReadOnly) break;
-          _spawnNodeAt(CanvasTool.linkCard, worldPos);
-          break;
-        case CanvasEmptyContextAction.insertFlowchartTemplate:
-          if (_collaborationReadOnly) break;
-          _insertFlowchartTemplate();
-          break;
-        case CanvasEmptyContextAction.insertSavedTemplate:
-          if (_collaborationReadOnly) break;
-          unawaited(_insertSavedTemplateAt(worldPos));
-          break;
-        case CanvasEmptyContextAction.pasteHere:
-          if (_collaborationReadOnly) break;
-          _pasteClipboard(targetWorldCenter: worldPos);
-          break;
-        case CanvasEmptyContextAction.undo:
-          if (_collaborationReadOnly) break;
-          ref.read(documentNodesProvider.notifier).undo();
-          break;
-        case CanvasEmptyContextAction.redo:
-          if (_collaborationReadOnly) break;
-          ref.read(documentNodesProvider.notifier).redo();
-          break;
-        case CanvasEmptyContextAction.selectAll:
-          _selectAllOnActivePage();
-          break;
-        case CanvasEmptyContextAction.openSearch:
-          _openSearchDialog();
-          break;
-        case CanvasEmptyContextAction.zoomToFit:
-          _zoomToCanvasContent();
-          break;
-        case CanvasEmptyContextAction.resetZoom:
-          ref.read(viewportProvider.notifier).reset();
-          break;
-        case CanvasEmptyContextAction.toggleGrid:
-          final currentPrecision = ref.read(
-            canvasPrecisionProvider(widget.projectId),
-          );
-          ref
-              .read(canvasPrecisionProvider(widget.projectId).notifier)
-              .setGridVisible(!currentPrecision.gridVisible);
-          break;
-        case CanvasEmptyContextAction.toggleRulers:
-          ref
-              .read(canvasPrecisionProvider(widget.projectId).notifier)
-              .toggleRulers();
-          break;
-      }
+      _dispatchEmptyContextAction(choice, worldPos);
     });
+  }
+
+  /// Dispatches an empty-canvas context action (extracted so the
+  /// Stacki insert palette shares the exact same mutation path
+  /// — including the inspect veto — as the context menu).
+  void _dispatchEmptyContextAction(
+    CanvasEmptyContextAction choice,
+    Offset worldPos,
+  ) {
+    switch (choice) {
+      case CanvasEmptyContextAction.openAiPrompt:
+        _focusAiComposer();
+        break;
+      case CanvasEmptyContextAction.addDrawingPaper:
+        if (_collaborationReadOnly) break;
+        ref.read(activeToolProvider.notifier).setTool(CanvasTool.drawingPaper);
+        break;
+      case CanvasEmptyContextAction.addRectangle:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.rectangle, worldPos);
+        break;
+      case CanvasEmptyContextAction.addEllipse:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.ellipse, worldPos);
+        break;
+      case CanvasEmptyContextAction.addDiamond:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.diamond, worldPos);
+        break;
+      case CanvasEmptyContextAction.addCylinder:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.cylinder, worldPos);
+        break;
+      case CanvasEmptyContextAction.addDiagramShape:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.diagramShape, worldPos);
+        break;
+      case CanvasEmptyContextAction.addText:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.text, worldPos);
+        break;
+      case CanvasEmptyContextAction.addStickyNote:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.stickyNote, worldPos);
+        break;
+      case CanvasEmptyContextAction.addDocument:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.document, worldPos);
+        break;
+      case CanvasEmptyContextAction.addCodeBlock:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.codeBlock, worldPos);
+        break;
+      case CanvasEmptyContextAction.addMathNode:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.mathNode, worldPos);
+        break;
+      case CanvasEmptyContextAction.addFrame:
+        if (_collaborationReadOnly) break;
+        showUiDialog(
+          context: context,
+          builder: (ctx) => FramePresetDialog(
+            onSelectPreset: (preset, isLandscape) {
+              // Security review (batch 9, round 6): the preset
+              // dialog is async — re-check the Stacki inspect
+              // veto at selection time, not menu-open time.
+              if (_stackiInspectBlocksMutation) return;
+              final w = preset.getWidth(isLandscape);
+              final h = preset.getHeight(isLandscape);
+              final frameNode = CanvasNode(
+                id: const Uuid().v4(),
+                type: NodeType.frame,
+                x: worldPos.dx - w / 2,
+                y: worldPos.dy - h / 2,
+                width: w,
+                height: h,
+                payload: FramePayload(
+                  name: preset.name,
+                  presetId: preset.id,
+                  isLandscape: isLandscape,
+                  background: _canvasObjectDefaults.frameBackground,
+                  borderColor: _canvasObjectDefaults.frameBorder,
+                ),
+              );
+              ref.read(documentNodesProvider.notifier).addNode(frameNode);
+              ref.read(selectionProvider.notifier).select(frameNode.id);
+            },
+          ),
+        );
+        break;
+      case CanvasEmptyContextAction.addTodoList:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.todoList, worldPos);
+        break;
+      case CanvasEmptyContextAction.addTableGrid:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.tableGrid, worldPos);
+        break;
+      case CanvasEmptyContextAction.addColumnContainer:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.columnContainer, worldPos);
+        break;
+      case CanvasEmptyContextAction.addChart:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.chart, worldPos);
+        break;
+      case CanvasEmptyContextAction.addColorSwatch:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.colorSwatch, worldPos);
+        break;
+      case CanvasEmptyContextAction.addFileCard:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.fileCard, worldPos);
+        break;
+      case CanvasEmptyContextAction.addLinkCard:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.linkCard, worldPos);
+        break;
+      case CanvasEmptyContextAction.insertFlowchartTemplate:
+        if (_collaborationReadOnly) break;
+        _insertFlowchartTemplate();
+        break;
+      case CanvasEmptyContextAction.insertSavedTemplate:
+        if (_collaborationReadOnly) break;
+        unawaited(_insertSavedTemplateAt(worldPos));
+        break;
+      case CanvasEmptyContextAction.pasteHere:
+        if (_collaborationReadOnly) break;
+        _pasteClipboard(targetWorldCenter: worldPos);
+        break;
+      case CanvasEmptyContextAction.undo:
+        if (_collaborationReadOnly) break;
+        ref.read(documentNodesProvider.notifier).undo();
+        break;
+      case CanvasEmptyContextAction.redo:
+        if (_collaborationReadOnly) break;
+        ref.read(documentNodesProvider.notifier).redo();
+        break;
+      case CanvasEmptyContextAction.selectAll:
+        _selectAllOnActivePage();
+        break;
+      case CanvasEmptyContextAction.openSearch:
+        _openSearchDialog();
+        break;
+      case CanvasEmptyContextAction.zoomToFit:
+        _zoomToCanvasContent();
+        break;
+      case CanvasEmptyContextAction.resetZoom:
+        ref.read(viewportProvider.notifier).reset();
+        break;
+      case CanvasEmptyContextAction.toggleGrid:
+        final currentPrecision = ref.read(
+          canvasPrecisionProvider(widget.projectId),
+        );
+        ref
+            .read(canvasPrecisionProvider(widget.projectId).notifier)
+            .setGridVisible(!currentPrecision.gridVisible);
+        break;
+      case CanvasEmptyContextAction.toggleRulers:
+        ref
+            .read(canvasPrecisionProvider(widget.projectId).notifier)
+            .toggleRulers();
+        break;
+    }
   }
 
   void _showRenameDialog(CanvasNode node) {
@@ -19264,7 +19505,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
       }
       final extendSelection = _isControlPressed;
+      // Stacki Shift+click (batch 9 completion): a shift-clicked
+      // node selects it (normal select path below) AND asks the
+      // panel to reveal the matching section — Stacki's
+      // shift+click jumps the Style panel to the clicked area.
+      // Stacki mode only; other modes keep shift as-is (no panel
+      // consumer), so the event is a plain selection there.
+      final stackiShiftFocus =
+          ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki &&
+          _isShiftPressed;
       final hit = _hitTestForSelection(worldPos);
+      if (stackiShiftFocus && hit != null) {
+        final prev = ref.read(stackiSectionFocusProvider);
+        ref
+            .read(stackiSectionFocusProvider.notifier)
+            .state = StackiSectionFocus(
+          _stackiSectionKeyForNode(hit),
+          (prev?.seq ?? 0) + 1,
+        );
+      }
       if (hit != null) {
         // Interactive Toggle for Column Container Cards
         if (hit.type == NodeType.columnContainer &&
@@ -19639,6 +19898,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     CommentReply reply,
     String text,
   ) {
+    if (_stackiInspectBlocksMutation) return;
     final normalized = text.trim();
     if (!_collaborationCanComment || normalized.isEmpty) return;
     if (normalized == reply.text.trim()) return;
@@ -19667,6 +19927,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     CanvasComment parent,
     CommentReply reply,
   ) async {
+    if (_stackiInspectBlocksMutation) return;
     if (!_collaborationCanComment) return;
     final confirmed = await showUiDialog<bool>(
       context: context,
@@ -19712,6 +19973,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _deleteCommentReply(CanvasComment parent, CommentReply reply) {
+    if (_stackiInspectBlocksMutation) return;
     final session = _collaborationSession;
     if (session != null) {
       session.deleteCommentReply(commentId: parent.id, replyId: reply.id);
@@ -19729,6 +19991,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _saveCommentText(CanvasComment comment, String text) {
+    if (_stackiInspectBlocksMutation) return;
     final normalized = text.trim();
     if (!_collaborationCanComment || normalized.isEmpty) return;
     final isDraft = comment.text.trim().isEmpty;
@@ -19751,7 +20014,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _cancelCommentDraft(CanvasComment comment) {
-    if (comment.text.isEmpty) {
+    if (!_stackiInspectBlocksMutation && comment.text.isEmpty) {
       ref
           .read(collaborationCommentsProvider(_projectionScope).notifier)
           .deleteComment(comment.id);
@@ -19765,6 +20028,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _setCommentResolved(CanvasComment comment, bool resolved) {
+    if (_stackiInspectBlocksMutation) return;
     final session = _collaborationSession;
     if (session != null) {
       session.setCommentResolved(commentId: comment.id, resolved: resolved);
@@ -19778,6 +20042,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _confirmDeleteComment(CanvasComment comment) async {
+    if (_stackiInspectBlocksMutation) return;
     if (!_collaborationCanComment) return;
     final confirmed = await showUiDialog<bool>(
       context: context,
@@ -19827,6 +20092,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _deleteComment(CanvasComment comment) {
+    if (_stackiInspectBlocksMutation) return;
     final session = _collaborationSession;
     if (session != null) {
       session.deleteComment(comment.id);
@@ -19842,6 +20108,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _toggleCommentReaction(CanvasComment comment, String emoji) {
+    if (_stackiInspectBlocksMutation) return;
     final session = _collaborationSession;
     final active =
         session?.isCommentReactionActive(
@@ -19912,6 +20179,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _copySelection({bool cut = false}) {
+    // Security review (batch 9, round 5): cut is a mutation; the
+    // plain copy stays available while inspecting.
+    if (cut && _stackiInspectBlocksMutation) return;
     final ids = ref.read(selectionProvider).toSet();
     if (ids.isEmpty) return;
 
@@ -21485,6 +21755,242 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         .updateEdge(edge.copyWith(waypoints: waypoints));
   }
 
+  /// Framed node ids for Stacki chrome overlays (batch 9 completion):
+  /// the primary framed node (`_stackiFrameNode`) plus, in
+  /// multi-frame mode, every visible frame — so device outlines
+  /// paint on every frame even when a child of another is selected
+  /// (Stacki multi-frame preview). Returns an empty set outside the
+  /// painter's stacki gate.
+  Set<String> _stackiFramedNodeIds(
+    List<CanvasNode> nodes,
+    Set<String> selectedIds,
+  ) {
+    final multi = ref.read(stackiMultiFrameProvider);
+    final ids = <String>{};
+    final primary = _stackiFrameNode(nodes, selectedIds);
+    if (primary != null) ids.add(primary.id);
+    if (multi) {
+      for (final n in nodes) {
+        if (n.type == NodeType.frame && n.visible) ids.add(n.id);
+      }
+    }
+    return ids;
+  }
+
+  /// Hit-tests Stacki canvas handles at [worldPos] (batch 9
+  /// completion) and begins the drag when one is grabbed. Handles:
+  /// - framed-device width grip (right-edge midpoint of the framed
+  ///   node) — drags resize width only via the gated
+  ///   `resizeStackiFrame` path, pinning context width live;
+  /// - clip vertices / radius / ellipse points on a single selected
+  ///   clipped node — drags write the style store directly inside
+  ///   one transaction (canvas-direct editing, review discipline
+  ///   applies to panel edits only).
+  /// Returns true when a stacki drag started (caller returns).
+  /// Refuses locked frames and collaboration read-only (fail-closed,
+  /// same predicate as every other resize entry point).
+  bool _startStackiHandleDrag(Offset worldPos, double zoom) {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.stacki) {
+      return false;
+    }
+    if (_collaborationReadOnly) return false;
+    final nodes = ref.read(documentNodesProvider);
+    final selectedIds = ref.read(selectionProvider);
+    final hitRadius = 10.0 / (zoom > 0 && zoom.isFinite ? zoom : 1.0);
+    final byId = {for (final n in nodes) n.id: n};
+
+    // 1. Clip handles (single selection only, mirrors painter).
+    if (selectedIds.length == 1) {
+      final node = byId[selectedIds.first];
+      if (node != null && node.visible && !node.locked) {
+        final style = node.payload.effectiveStackiStyle;
+        final local = CanvasNodeHitGeometry.toLocal(node, worldPos);
+        final hit = _stackiClipHandleHit(
+          style,
+          Size(node.width, node.height),
+          local,
+          hitRadius,
+        );
+        if (hit != null) {
+          ref
+              .read(documentNodesProvider.notifier)
+              .beginTransaction(name: 'Edit clip');
+          _resizingNodeId = node.id;
+          _activeResizeHandle = hit.$2;
+          _activeClipVertexIndex = hit.$1;
+          _initialNodeBounds = Rect.fromLTWH(
+            node.x,
+            node.y,
+            node.width,
+            node.height,
+          );
+          return true;
+        }
+      }
+    }
+
+    // 2. Framed-device width grip.
+    final frame = _stackiFrameNode(nodes, selectedIds);
+    if (frame == null || frame.locked || !frame.visible) return false;
+    final local = CanvasNodeHitGeometry.toLocal(frame, worldPos);
+    final grip = Offset(frame.width, frame.height / 2);
+    if ((local - grip).distance <= hitRadius) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .beginTransaction(name: 'Resize device frame');
+      _resizingNodeId = frame.id;
+      _activeResizeHandle = ResizeHandle.stackiFrameGrip;
+      _activeClipVertexIndex = null;
+      _stackiFrameDragStartWidth = frame.width;
+      _initialNodeBounds = Rect.fromLTWH(
+        frame.x,
+        frame.y,
+        frame.width,
+        frame.height,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  /// Which clip handle (if any) sits within [hitRadius] of [local]
+  /// (node-local coords), mirroring the painter's handle points.
+  /// Returns (vertexIndex, handle) — vertexIndex is null for
+  /// radius/ellipse handles.
+  (int?, ResizeHandle)? _stackiClipHandleHit(
+    StackiStyle style,
+    Size box,
+    Offset local,
+    double hitRadius,
+  ) {
+    switch (style.clipMode) {
+      case StackiClipMode.polygon:
+        final pts = style.clipPolygonPoints.isEmpty
+            ? const [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]
+            : style.clipPolygonPoints;
+        for (var i = 0, v = 0; i + 1 < pts.length; i += 2, v++) {
+          final pt = Offset(
+            pts[i] / 100 * box.width,
+            pts[i + 1] / 100 * box.height,
+          );
+          if ((local - pt).distance <= hitRadius) {
+            return (v, ResizeHandle.clipVertex);
+          }
+        }
+        return null;
+      case StackiClipMode.circle:
+        final r = math.min(box.width, box.height) * style.clipRadius / 100;
+        final pt = Offset(box.width / 2 + r, box.height / 2);
+        return (local - pt).distance <= hitRadius
+            ? (null, ResizeHandle.clipRadius)
+            : null;
+      case StackiClipMode.ellipse:
+        final px = Offset(
+          box.width / 2 + box.width * style.clipEllipseRx / 200,
+          box.height / 2,
+        );
+        if ((local - px).distance <= hitRadius) {
+          return (null, ResizeHandle.clipEllipseX);
+        }
+        final py = Offset(
+          box.width / 2,
+          box.height / 2 + box.height * style.clipEllipseRy / 200,
+        );
+        return (local - py).distance <= hitRadius
+            ? (null, ResizeHandle.clipEllipseY)
+            : null;
+      default:
+        return null;
+    }
+  }
+
+  /// Applies a Stacki handle drag frame (batch 9 completion).
+  /// Returns true when the drag was consumed.
+  bool _updateStackiHandleDrag(Offset worldPos) {
+    final handle = _activeResizeHandle;
+    final nodeId = _resizingNodeId;
+    if (handle == null || nodeId == null) return false;
+    if (handle != ResizeHandle.stackiFrameGrip &&
+        handle != ResizeHandle.clipVertex &&
+        handle != ResizeHandle.clipRadius &&
+        handle != ResizeHandle.clipEllipseX &&
+        handle != ResizeHandle.clipEllipseY) {
+      return false;
+    }
+    final nodes = ref.read(documentNodesProvider);
+    final node = nodes.where((n) => n.id == nodeId).firstOrNull;
+    if (node == null) return false;
+
+    if (handle == ResizeHandle.stackiFrameGrip) {
+      final startW = _stackiFrameDragStartWidth;
+      final start = _initialNodeBounds;
+      if (startW == null || start == null) return true;
+      // Grip started at the right edge midpoint: width follows the
+      // pointer's WORLD delta from the drag start (left edge
+      // fixed, height untouched). World-delta keeps this correct
+      // for rotated frames too (unlike local-x absolute).
+      final startWorld = _dragStart == null
+          ? worldPos
+          : ref.read(viewportProvider.notifier).toWorld(_dragStart!);
+      final target = (startW + (worldPos.dx - startWorld.dx)).clamp(
+        stackiMinCanvasWidthPx,
+        stackiMaxCanvasWidthPx,
+      );
+      ref.read(stackiContextWidthProvider.notifier).state = target;
+      resizeStackiFrame(ref, node, target, canEdit: !_collaborationReadOnly);
+      return true;
+    }
+
+    // Clip drags: local percent coordinates.
+    final style = node.payload.effectiveStackiStyle;
+    final local = CanvasNodeHitGeometry.toLocal(node, worldPos);
+    double pctX(double v) =>
+        node.width > 0 ? (v / node.width * 100).clamp(0, 100) : 0;
+    double pctY(double v) =>
+        node.height > 0 ? (v / node.height * 100).clamp(0, 100) : 0;
+    StackiStyle nextStyle;
+    switch (handle) {
+      case ResizeHandle.clipVertex:
+        final idx = _activeClipVertexIndex;
+        if (idx == null) return true;
+        final pts = style.clipPolygonPoints.isEmpty
+            ? const [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]
+            : style.clipPolygonPoints;
+        if (idx * 2 + 1 >= pts.length) return true;
+        final updated = [...pts];
+        updated[idx * 2] = pctX(local.dx);
+        updated[idx * 2 + 1] = pctY(local.dy);
+        nextStyle = style.copyWith(clipPolygonPoints: updated);
+      case ResizeHandle.clipRadius:
+        final dx = local.dx - node.width / 2;
+        final dy = local.dy - node.height / 2;
+        final dist = math.sqrt(dx * dx + dy * dy);
+        final minSide = math.min(node.width, node.height);
+        final radiusPct = minSide > 0
+            ? (dist / minSide * 100).clamp(0, 100)
+            : 0.0;
+        nextStyle = style.copyWith(clipRadius: radiusPct.toDouble());
+      case ResizeHandle.clipEllipseX:
+        final rx = node.width > 0
+            ? ((local.dx - node.width / 2) / node.width * 200).clamp(0, 100)
+            : 0.0;
+        nextStyle = style.copyWith(clipEllipseRx: rx.toDouble());
+      case ResizeHandle.clipEllipseY:
+        final ry = node.height > 0
+            ? ((local.dy - node.height / 2) / node.height * 200).clamp(0, 100)
+            : 0.0;
+        nextStyle = style.copyWith(clipEllipseRy: ry.toDouble());
+      default:
+        return false;
+    }
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(
+          node.copyWith(payload: node.payload.withStackiStyle(nextStyle)),
+        );
+    return true;
+  }
+
   void _handlePanStart(DragStartDetails details, CanvasTool activeTool) {
     // Security review (batch 9): coerce at the handler top too, so a
     // raw-tool dispatch cannot start creation/drawing in inspect mode.
@@ -21702,6 +22208,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
       // Connector controls must win over node resize handles at shape borders.
       if (_startConnectorControlDrag(worldPos, zoom)) return;
+
+      // Stacki framed-device grip + clip handles (batch 9
+      // completion) win over generic handles: the framed node may
+      // not itself be selected, and clip vertices coincide with
+      // bbox corners. Absent in every other mode.
+      if (_startStackiHandleDrag(worldPos, zoom)) return;
 
       // 1. Check if clicking on a resize handle first
       final handleHit = CanvasHitTester.hitTestHandle(
@@ -22141,6 +22653,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         return;
       }
 
+      if (_updateStackiHandleDrag(worldPos)) {
+        _dragStart = _dragStart ?? details.localPosition;
+        return;
+      }
       if (_resizingNodeId != null &&
           _activeResizeHandle != null &&
           _initialNodeBounds != null &&
@@ -22697,6 +23213,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             case ResizeHandle.lineLabel:
             case ResizeHandle.textPathLabel:
             case ResizeHandle.vectorHandleOut:
+            // Stacki handles (batch 9 completion) are intercepted
+            // before this generic switch; reaching here means a
+            // stale dispatch — treat as no-op resize.
+            case ResizeHandle.stackiFrameGrip:
+            case ResizeHandle.clipVertex:
+            case ResizeHandle.clipRadius:
+            case ResizeHandle.clipEllipseX:
+            case ResizeHandle.clipEllipseY:
               break;
           }
 
@@ -22879,6 +23403,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _creationPreviewLine = null;
       _zoomDragStart = null;
       _zoomMarqueeRect = null;
+      _activeClipVertexIndex = null;
+      _stackiFrameDragStartWidth = null;
+      _resizingNodeId = null;
+      _activeResizeHandle = null;
+      _initialNodeBounds = null;
       _lastEraserWorldPos = null;
       if (mounted) setState(() {});
       return;
@@ -23144,6 +23673,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _isDraggingNodes = false;
       _resizingNodeId = null;
       _activeResizeHandle = null;
+      _activeClipVertexIndex = null;
+      _stackiFrameDragStartWidth = null;
       _rotationStartPointerAngle = null;
       _rotationStartNodeRotation = null;
       _initialNodeBounds = null;
@@ -23761,12 +24292,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Future<void> _insertSavedTemplateAt(Offset worldPosition) async {
     if (_stackiInspectBlocksMutation) return;
     final catalog = await _loadProjectTemplateCatalog();
-    if (!mounted) return;
+    // Security review (batch 9, round 5): mode may have changed
+    // during the async load/dialog — re-check before inserting.
+    if (!mounted || _stackiInspectBlocksMutation) return;
     final template = await showUiDialog<ProjectTemplate>(
       context: context,
       builder: (_) => SavedProjectTemplatePickerDialog(catalog: catalog),
     );
     if (!mounted || template == null) return;
+    if (_stackiInspectBlocksMutation) return;
     final instance = template.instantiate(
       existingNodeIds: ref.read(documentNodesProvider).map((node) => node.id),
       existingEdgeIds: ref.read(documentEdgesProvider).map((edge) => edge.id),
@@ -23946,6 +24480,39 @@ class _ActionButtonInlineEditorState extends State<ActionButtonInlineEditor> {
         ],
       ),
     );
+  }
+}
+
+/// KeepAlive host for the narrow-screen Stacki sheet (batch 9
+/// completion): wraps the shared panel so closing the sheet keeps
+/// the subtree mounted offstage — `_pendingPlan`, tab, context and
+/// scroll survive open/close toggles and rail ↔ sheet moves (the
+/// stable [_stackiPanelKey] GlobalKey makes the element identical
+/// across both surfaces). When [open] is true the child renders
+/// in-flow; when false it is laid out offstage (zero-size,
+/// hit-test suppressed).
+class _StackiPanelKeepAliveHost extends StatefulWidget {
+  final bool open;
+  final Widget child;
+
+  const _StackiPanelKeepAliveHost({required this.open, required this.child});
+
+  @override
+  State<_StackiPanelKeepAliveHost> createState() =>
+      _StackiPanelKeepAliveHostState();
+}
+
+class _StackiPanelKeepAliveHostState extends State<_StackiPanelKeepAliveHost>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    if (widget.open) return widget.child;
+    // Closed: keep mounted but invisible + non-interactive.
+    return Offstage(offstage: true, child: widget.child);
   }
 }
 

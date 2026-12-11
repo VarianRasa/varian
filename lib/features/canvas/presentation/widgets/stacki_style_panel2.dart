@@ -48,6 +48,28 @@ int stackiInheritedLayerCount(StackiStyle style) =>
 /// Stacki right-panel spec (study §5.12.3 / §5.13 / §5.15).
 ///
 /// Tabs: Style (CSS sections) and Settings (source attributes).
+///
+/// **Product decision (batch 9 completion) — Settings =
+/// source-attributes model, NOT component props.** Stacki's
+/// Settings tab also surfaces *component props* for component
+/// instances (study §5.14). Varian's Settings tab deliberately
+/// keeps only the source-attributes model (`StackiSettingsAttributes`:
+/// Tag/class/style expressions, Attributes list, Comment) because
+/// Varian has no component-instance/prop-schema in its node model
+/// today — inventing a props editor without the backing schema
+/// would write dead state. When/if component instances land, props
+/// belong in a new Settings section beside Attributes, not inside
+/// `StackiSettingsAttributes`. Recorded here so the deferral is a
+/// decision, not an omission.
+///
+/// **Narrow-screen sheet (batch 9 completion).** Below 720px editor
+/// width this panel is mounted in the compact bottom-sheet surface
+/// instead of the 322px rail. The host guarantees a SINGLE instance
+/// (stable `GlobalKey` + KeepAlive) across rail/sheet mounts, so
+/// `_pendingPlan`, `_tab`, `_context`, `_followCanvas` and the
+/// scroll position survive the transition — a remounted fresh
+/// panel would silently drop an unapplied review plan. Do not
+/// mount a second `StackiStylePanel2` for the sheet.
 /// Every style edit builds a review-before-write [MutationPlan] through
 /// [CanvasStyleMutationPlanner] — Stacki itself writes instantly, but
 /// Varian deliberately keeps the plan→review→apply discipline (study §7
@@ -88,6 +110,31 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
   /// batch 6) into [_tab]; the tab bar writes back to the provider.
   bool _syncingTab = false;
 
+  /// Scroll controller for the Style tab body (batch 9 completion):
+  /// Shift+click section focus scrolls the matching section into
+  /// view. Owned here so rail ↔ sheet remounts keep position only
+  /// via the sheet state below; recreated never (dispose in state).
+  final ScrollController _scrollController = ScrollController();
+
+  /// Section anchor keys for Shift+click focus (batch 9
+  /// completion), keyed by the surface's section-key strings.
+  final Map<String, GlobalKey> _sectionKeys = {
+    'Base': GlobalKey(debugLabel: 'stacki-section-base'),
+    'CSS Code': GlobalKey(debugLabel: 'stacki-section-css'),
+    'Flex/Grid Child': GlobalKey(debugLabel: 'stacki-section-child'),
+    'Layout': GlobalKey(debugLabel: 'stacki-section-layout'),
+    'Size': GlobalKey(debugLabel: 'stacki-section-size'),
+    'Position': GlobalKey(debugLabel: 'stacki-section-position'),
+    'Typography': GlobalKey(debugLabel: 'stacki-section-typography'),
+    'Backgrounds': GlobalKey(debugLabel: 'stacki-section-backgrounds'),
+    'Borders': GlobalKey(debugLabel: 'stacki-section-borders'),
+    'Effects': GlobalKey(debugLabel: 'stacki-section-effects'),
+    'Other': GlobalKey(debugLabel: 'stacki-section-other'),
+  };
+
+  /// Last consumed Shift+click focus sequence (monotonic guard).
+  int _lastSectionFocusSeq = 0;
+
   /// Active style context (breakpoint × pseudo). Base by default;
   /// reset on selection change (Stacki remounts per selection).
   StackiStyleContext _context = StackiStyleContext.base;
@@ -104,6 +151,12 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
   void initState() {
     super.initState();
     _tab = ref.read(stackiPanelTabProvider);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   @override
@@ -269,6 +322,33 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
       });
     }
 
+    // Shift+click section focus (batch 9 completion): when the
+    // canvas asks for a section, switch to the Style tab and
+    // scroll that section into view (post-frame, after layout).
+    final sectionFocus = ref.watch(stackiSectionFocusProvider);
+    if (sectionFocus != null &&
+        sectionFocus.seq != _lastSectionFocusSeq &&
+        _tab == 0 &&
+        node != null) {
+      final seq = sectionFocus.seq;
+      final key = _sectionKeys[sectionFocus.sectionKey];
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || seq != ref.read(stackiSectionFocusProvider)?.seq) {
+          return;
+        }
+        _lastSectionFocusSeq = seq;
+        final ctx = key?.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeInOut,
+            alignment: 0.08,
+          );
+        }
+      });
+    }
+
     if (node == null) {
       return Container(
         decoration: BoxDecoration(
@@ -333,6 +413,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
           ),
           Expanded(
             child: SingleChildScrollView(
+              controller: _scrollController,
               padding: const EdgeInsets.all(AppSpacing.lg),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -447,77 +528,122 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
                     update?.call(baseStyle.withContextOverride(context, null)),
         ),
         const SizedBox(height: AppSpacing.lg),
-        _BaseSection(
-          node: node,
-          style: scopedStyle,
-          upd: upd,
-          fullStyle: style,
-          hasPendingChanges: _pendingPlan != null,
+        KeyedSubtree(
+          key: _sectionKeys['Base'],
+          child: _BaseSection(
+            node: node,
+            style: scopedStyle,
+            upd: upd,
+            fullStyle: style,
+            hasPendingChanges: _pendingPlan != null,
+          ),
         ),
         const SizedBox(height: AppSpacing.lg),
-        _CssCodeSection(style: scopedStyle, upd: upd, update: scopedUpdate),
-        const SizedBox(height: AppSpacing.lg),
-        _FlexGridChildSection(
-          style: scopedStyle,
-          upd: upd,
-          update: scopedUpdate,
+        KeyedSubtree(
+          key: _sectionKeys['CSS Code'],
+          child: _CssCodeSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+          ),
         ),
         const SizedBox(height: AppSpacing.lg),
-        _LayoutSection(
-          style: scopedStyle,
-          upd: upd,
-          update: scopedUpdate,
-          node: node,
+        KeyedSubtree(
+          key: _sectionKeys['Flex/Grid Child'],
+          child: _FlexGridChildSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        KeyedSubtree(
+          key: _sectionKeys['Layout'],
+          child: _LayoutSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+            node: node,
+          ),
         ),
         const SizedBox(height: AppSpacing.lg),
         StackiSpacingDiagram(style: scopedStyle, onUpdate: scopedUpdate),
         const SizedBox(height: AppSpacing.lg),
-        _SizeSection(
-          style: scopedStyle,
-          upd: upd,
-          update: scopedUpdate,
-          provenanceOf: prov,
-          resetFor: resetFor,
-          connectFor: connectFor,
+        KeyedSubtree(
+          key: _sectionKeys['Size'],
+          child: _SizeSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+            provenanceOf: prov,
+            resetFor: resetFor,
+            connectFor: connectFor,
+          ),
         ),
         const SizedBox(height: AppSpacing.lg),
-        _PositionSection(
-          style: scopedStyle,
-          upd: upd,
-          update: scopedUpdate,
-          provenanceOf: prov,
-          resetFor: resetFor,
-          connectFor: connectFor,
+        KeyedSubtree(
+          key: _sectionKeys['Position'],
+          child: _PositionSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+            provenanceOf: prov,
+            resetFor: resetFor,
+            connectFor: connectFor,
+          ),
         ),
         const SizedBox(height: AppSpacing.lg),
-        _TypographySection(
-          node: node,
-          style: scopedStyle,
-          upd: upd,
-          update: scopedUpdate,
-          combined: effCombined,
-          provenanceOf: prov,
-          resetFor: resetFor,
-          connectFor: connectFor,
+        KeyedSubtree(
+          key: _sectionKeys['Typography'],
+          child: _TypographySection(
+            node: node,
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+            combined: effCombined,
+            provenanceOf: prov,
+            resetFor: resetFor,
+            connectFor: connectFor,
+          ),
         ),
         const SizedBox(height: AppSpacing.lg),
-        _BackgroundsSection(style: scopedStyle, upd: upd, update: scopedUpdate),
-        const SizedBox(height: AppSpacing.lg),
-        _BordersSection(
-          style: scopedStyle,
-          upd: upd,
-          update: scopedUpdate,
-          provenanceOf: prov,
-          resetFor: resetFor,
-          connectFor: connectFor,
+        KeyedSubtree(
+          key: _sectionKeys['Backgrounds'],
+          child: _BackgroundsSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+          ),
         ),
         const SizedBox(height: AppSpacing.lg),
-        _EffectsSection(style: scopedStyle, upd: upd, update: scopedUpdate),
+        KeyedSubtree(
+          key: _sectionKeys['Borders'],
+          child: _BordersSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+            provenanceOf: prov,
+            resetFor: resetFor,
+            connectFor: connectFor,
+          ),
+        ),
         const SizedBox(height: AppSpacing.lg),
-        _OtherPropertiesSection(
-          style: scopedStyle,
-          upd: upd,
-          update: scopedUpdate,
+        KeyedSubtree(
+          key: _sectionKeys['Effects'],
+          child: _EffectsSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        KeyedSubtree(
+          key: _sectionKeys['Other'],
+          child: _OtherPropertiesSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+          ),
         ),
       ],
     );
@@ -833,6 +959,28 @@ class _ContextBar extends ConsumerWidget {
     return StackiBreakpointContext.large;
   }
 
+  /// Project-configured breakpoint label/query (batch 9
+  /// completion): label override wins for display; bounds override
+  /// replaces the built-in queryHint when set. Keys stay enum
+  /// names — serialization never changes.
+  String _breakpointLabel(WidgetRef ref, StackiBreakpointContext bp) =>
+      ref
+          .read(designTokenSetProvider)
+          .stackiProject
+          .breakpointLabelOf(bp.name) ??
+      bp.label;
+
+  String _breakpointItemLabel(WidgetRef ref, StackiBreakpointContext bp) {
+    final cfg = ref.read(designTokenSetProvider).stackiProject;
+    String? hint;
+    for (final e in cfg.breakpointOverrides) {
+      if (e.key != bp.name) continue;
+      if (e.minWidthPx != null) hint = '>= ${e.minWidthPx!.toInt()}px';
+      if (e.maxWidthPx != null) hint = '<= ${e.maxWidthPx!.toInt()}px';
+    }
+    return '${_breakpointLabel(ref, bp)} ${hint ?? bp.queryHint}';
+  }
+
   @override
   Widget build(BuildContext buildContext, WidgetRef ref) {
     final tokens = buildContext.appTokens;
@@ -898,7 +1046,7 @@ class _ContextBar extends ConsumerWidget {
                   value: effective.breakpoint,
                   items: {
                     for (final bp in StackiBreakpointContext.values)
-                      '${bp.label} ${bp.queryHint}': bp,
+                      _breakpointItemLabel(ref, bp): bp,
                   },
                   onChanged: (bp) {
                     if (bp == null) return;
@@ -930,7 +1078,7 @@ class _ContextBar extends ConsumerWidget {
                 Expanded(
                   child: Text(
                     hasOverride
-                        ? 'Editing ${effective.breakpoint.label}${effective.pseudo.suffix} override'
+                        ? 'Editing ${_breakpointLabel(ref, effective.breakpoint)}${effective.pseudo.suffix} override'
                         : 'Base values shown; edits save to this context',
                     style: TextStyle(
                       color: tokens.textMuted,
@@ -991,7 +1139,12 @@ class _BaseSection extends ConsumerWidget {
     final inheritedCount = stackiInheritedLayerCount(effective);
     // Pinned selectors stay visible even under hide-globals (batch 9
     // completion): the pin is the escape hatch from the filter.
-    final chips = hideGlobals && !style.selectorPinned
+    // Project keep-list (batch 9 completion) is the project-level
+    // twin: selectors the project always keeps visible survive
+    // hide-globals regardless of per-node pin state.
+    final projectConfig = ref.watch(designTokenSetProvider).stackiProject;
+    final selectorKept = projectConfig.keepsSelector(style.selectorCss);
+    final chips = hideGlobals && !style.selectorPinned && !selectorKept
         ? const <String>[]
         : stackiSelectorChips(style);
     final showInheritedRow = !hideInherited || inheritedCount == 0;
@@ -1049,6 +1202,40 @@ class _BaseSection extends ConsumerWidget {
                 style: TextStyle(
                   color: tokens.textMuted,
                   fontSize: AppTypography.labelSize,
+                ),
+              ),
+            ),
+            // Project keep-list toggle (batch 9 completion): adds/
+            // removes this selector from the project keep-list so
+            // it stays visible under hide-globals on every node.
+            Tooltip(
+              message: selectorKept
+                  ? 'Remove from project keep-list'
+                  : 'Keep in project',
+              child: InkWell(
+                key: const ValueKey('stacki-selector-keep'),
+                onTap: style.selectorCss == null
+                    ? null
+                    : () {
+                        final notifier = ref.read(
+                          designTokenSetProvider.notifier,
+                        );
+                        if (selectorKept) {
+                          notifier.unkeepSelector(style.selectorCss!);
+                        } else {
+                          notifier.keepSelector(style.selectorCss!);
+                        }
+                      },
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                child: Container(
+                  width: AppControlSize.minimumHitTarget,
+                  height: AppControlSize.minimumHitTarget,
+                  alignment: Alignment.center,
+                  child: Icon(
+                    selectorKept ? Icons.bookmark : Icons.bookmark_border,
+                    size: AppIconSize.regular,
+                    color: selectorKept ? tokens.accent : tokens.textMuted,
+                  ),
                 ),
               ),
             ),
@@ -3040,25 +3227,67 @@ class _TypographySection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(textAlign: v))
               : null,
         ),
-        StackiPictogramRow<StackiTextDecorationMode>(
+        // Decor popover (batch 9 completion): CSS text-decoration
+        // composes lines (underline + line-through can coexist);
+        // the pictogram row alone cannot express that, so Decor
+        // opens a multi-select popover writing the combined
+        // keyword list. Single-line state still reads back through
+        // the enum (`lineThrough`/`underlined`/`overlined`).
+        StackiFieldRow(
           label: 'Decor',
-          miniKey: 'stacki-text-decoration',
-          value: style.textDecoration,
-          icons: const {
-            StackiTextDecorationMode.none: Icons.block,
-            StackiTextDecorationMode.strikethrough: Icons.format_strikethrough,
-            StackiTextDecorationMode.underline: Icons.format_underlined,
-            StackiTextDecorationMode.overline: Icons.format_overline,
-          },
-          labels: const {
-            StackiTextDecorationMode.none: 'None',
-            StackiTextDecorationMode.strikethrough: 'Strikethrough',
-            StackiTextDecorationMode.underline: 'Underline',
-            StackiTextDecorationMode.overline: 'Overline',
-          },
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(textDecoration: v))
-              : null,
+          provenance: provenanceOf?.call('textDecoration'),
+          onReset: resetFor?.call('textDecoration'),
+          trailing: PopupMenuButton<StackiTextDecorationLine>(
+            key: const ValueKey('stacki-decoration-menu'),
+            tooltip: 'Text decoration lines',
+            enabled: editable,
+            onSelected: (line) => upd(
+              (s) => s.copyWith(
+                textDecorationLines: _toggleDecorationLine(
+                  s.textDecorationLines,
+                  line,
+                ),
+              ),
+            ),
+            itemBuilder: (menuContext) => [
+              for (final line in StackiTextDecorationLine.values)
+                CheckedPopupMenuItem<StackiTextDecorationLine>(
+                  value: line,
+                  checked: style.textDecorationLines.contains(line),
+                  child: Text(switch (line) {
+                    StackiTextDecorationLine.underline => 'Underline',
+                    StackiTextDecorationLine.lineThrough => 'Line-through',
+                    StackiTextDecorationLine.overline => 'Overline',
+                  }),
+                ),
+            ],
+            child: const SizedBox(
+              width: 44,
+              height: 44,
+              child: Icon(Icons.more_horiz),
+            ),
+          ),
+          child: StackiPictogramRow<StackiTextDecorationMode>(
+            label: 'Decor',
+            miniKey: 'stacki-text-decoration',
+            value: style.textDecoration,
+            icons: const {
+              StackiTextDecorationMode.none: Icons.block,
+              StackiTextDecorationMode.strikethrough:
+                  Icons.format_strikethrough,
+              StackiTextDecorationMode.underline: Icons.format_underlined,
+              StackiTextDecorationMode.overline: Icons.format_overline,
+            },
+            labels: const {
+              StackiTextDecorationMode.none: 'None',
+              StackiTextDecorationMode.strikethrough: 'Strikethrough',
+              StackiTextDecorationMode.underline: 'Underline',
+              StackiTextDecorationMode.overline: 'Overline',
+            },
+            onChanged: editable
+                ? (v) => upd((s) => s.copyWith(textDecoration: v))
+                : null,
+          ),
         ),
         StackiNumberRow(
           label: 'Letter spacing',
@@ -3082,11 +3311,12 @@ class _TypographySection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(textIndentCss: v))
               : null,
         ),
-        StackiCssTextRow(
-          label: 'Columns',
+        _ColumnsEditor(
           value: style.columnsCss,
-          hint: 'Auto',
-          fieldKey: 'stacki-columns',
+          editable: editable,
+          provenance: provenanceOf?.call('columnsCss'),
+          onReset: resetFor?.call('columnsCss'),
+          trailing: connectFor?.call('columnsCss'),
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(columnsCss: v))
               : null,
@@ -3094,6 +3324,9 @@ class _TypographySection extends StatelessWidget {
         StackiPictogramRow<StackiFontStyleMode>(
           label: 'Font style',
           value: style.fontStyle,
+          provenance: provenanceOf?.call('fontStyle'),
+          onReset: resetFor?.call('fontStyle'),
+          trailing: connectFor?.call('fontStyle'),
           icons: const {
             StackiFontStyleMode.regular: Icons.format_clear,
             StackiFontStyleMode.italic: Icons.format_italic,
@@ -3109,6 +3342,9 @@ class _TypographySection extends StatelessWidget {
         StackiPictogramRow<StackiTextTransformMode>(
           label: 'Text transform',
           value: style.textTransform,
+          provenance: provenanceOf?.call('textTransform'),
+          onReset: resetFor?.call('textTransform'),
+          trailing: connectFor?.call('textTransform'),
           icons: const {
             StackiTextTransformMode.none: Icons.block,
             StackiTextTransformMode.uppercase: Icons.title,
@@ -3128,6 +3364,9 @@ class _TypographySection extends StatelessWidget {
         StackiPictogramRow<StackiTextDirectionMode>(
           label: 'Text direction',
           value: style.textDirection,
+          provenance: provenanceOf?.call('textDirection'),
+          onReset: resetFor?.call('textDirection'),
+          trailing: connectFor?.call('textDirection'),
           icons: const {
             StackiTextDirectionMode.ltr: Icons.arrow_right_alt,
             StackiTextDirectionMode.rtl: Icons.arrow_left,
@@ -3145,6 +3384,9 @@ class _TypographySection extends StatelessWidget {
           value: style.wordBreakingCss,
           hint: 'normal',
           fieldKey: 'stacki-word-breaking',
+          provenance: provenanceOf?.call('wordBreakingCss'),
+          onReset: resetFor?.call('wordBreakingCss'),
+          trailing: connectFor?.call('wordBreakingCss'),
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(wordBreakingCss: v))
               : null,
@@ -3154,6 +3396,9 @@ class _TypographySection extends StatelessWidget {
           value: style.lineBreakingCss,
           hint: 'auto',
           fieldKey: 'stacki-line-breaking',
+          provenance: provenanceOf?.call('lineBreakingCss'),
+          onReset: resetFor?.call('lineBreakingCss'),
+          trailing: connectFor?.call('lineBreakingCss'),
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(lineBreakingCss: v))
               : null,
@@ -3163,6 +3408,9 @@ class _TypographySection extends StatelessWidget {
           value: style.textWrapCss,
           hint: 'wrap',
           fieldKey: 'stacki-text-wrap',
+          provenance: provenanceOf?.call('textWrapCss'),
+          onReset: resetFor?.call('textWrapCss'),
+          trailing: connectFor?.call('textWrapCss'),
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(textWrapCss: v))
               : null,
@@ -3170,6 +3418,9 @@ class _TypographySection extends StatelessWidget {
         StackiPictogramRow<StackiTruncateMode>(
           label: 'Truncate',
           value: style.truncate,
+          provenance: provenanceOf?.call('truncate'),
+          onReset: resetFor?.call('truncate'),
+          trailing: connectFor?.call('truncate'),
           icons: const {
             StackiTruncateMode.clip: Icons.content_cut,
             StackiTruncateMode.ellipsis: Icons.more_horiz,
@@ -3186,6 +3437,9 @@ class _TypographySection extends StatelessWidget {
           label: 'Stroke width',
           value: style.textStrokeWidth,
           fieldKey: 'stacki-stroke-width',
+          provenance: provenanceOf?.call('textStrokeWidth'),
+          onReset: resetFor?.call('textStrokeWidth'),
+          trailing: connectFor?.call('textStrokeWidth'),
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(textStrokeWidth: v))
               : null,
@@ -3194,6 +3448,9 @@ class _TypographySection extends StatelessWidget {
           label: 'Stroke color',
           color: style.textStrokeColor,
           emptyText: 'black',
+          provenance: provenanceOf?.call('textStrokeColor'),
+          onReset: resetFor?.call('textStrokeColor'),
+          trailing: connectFor?.call('textStrokeColor'),
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(textStrokeColor: v))
               : null,
@@ -3204,6 +3461,162 @@ class _TypographySection extends StatelessWidget {
           isText: true,
           editable: editable,
           onChanged: (v) => upd((s) => s.copyWith(textShadowCss: v)),
+        ),
+      ],
+    );
+  }
+}
+
+/// Toggles one decoration line in the combined set (batch 9
+/// completion): removing the last line clears the single-value
+/// mode back to `none`.
+List<StackiTextDecorationLine> _toggleDecorationLine(
+  List<StackiTextDecorationLine> lines,
+  StackiTextDecorationLine line,
+) {
+  final next = [...lines];
+  if (next.contains(line)) {
+    next.remove(line);
+  } else {
+    next.add(line);
+  }
+  return next;
+}
+
+/// Structured Columns editor (batch 9 completion).
+///
+/// CSS `columns` shorthand composes `column-count` + `column-width`
+/// (plus an optional `column-gap`/`column-rule` in the full
+/// shorthand). The raw value stays editable as free text below the
+/// structured count/width fields: picking a count or width writes
+/// the composed shorthand, while the free-text row keeps accepting
+/// arbitrary shorthand (`3 240px`, `auto`, `200px`...). Parsed
+/// count/width seed the fields from the current shorthand.
+class _ColumnsEditor extends StatefulWidget {
+  final String? value;
+  final bool editable;
+  final StackiFieldProvenance? provenance;
+  final VoidCallback? onReset;
+  final Widget? trailing;
+  final ValueChanged<String?>? onChanged;
+
+  const _ColumnsEditor({
+    required this.value,
+    required this.editable,
+    required this.onChanged,
+    this.provenance,
+    this.onReset,
+    this.trailing,
+  });
+
+  @override
+  State<_ColumnsEditor> createState() => _ColumnsEditorState();
+}
+
+class _ColumnsEditorState extends State<_ColumnsEditor> {
+  final TextEditingController _widthController = TextEditingController();
+
+  @override
+  void didUpdateWidget(covariant _ColumnsEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value &&
+        _widthController.text != _parsedWidth(widget.value)) {
+      // Keep the structured field in sync when the shorthand is
+      // edited elsewhere (free text, reset, apply).
+      _widthController.text = _parsedWidth(widget.value);
+    }
+  }
+
+  @override
+  void dispose() {
+    _widthController.dispose();
+    super.dispose();
+  }
+
+  /// First length token (`240px`) of the shorthand, or ''.
+  static String _parsedWidth(String? css) {
+    if (css == null) return '';
+    final m = RegExp(r'\d+(?:\.\d+)?(?:px|em|rem|%)').firstMatch(css);
+    return m?.group(0) ?? '';
+  }
+
+  /// Integer column-count token of the shorthand, or null (auto).
+  static int? _parsedCount(String? css) {
+    if (css == null) return null;
+    for (final tok in css.trim().split(RegExp(r'\s+'))) {
+      final n = int.tryParse(tok);
+      if (n != null && n >= 1 && n <= 12) return n;
+    }
+    return null;
+  }
+
+  void _commit({int? count, String? width}) {
+    final onChanged = widget.onChanged;
+    if (onChanged == null) return;
+    final parts = <String>[
+      if ((count ?? _parsedCount(widget.value)) != null)
+        '${count ?? _parsedCount(widget.value)}',
+      if ((width ?? _parsedWidth(widget.value)).isNotEmpty)
+        width ?? _parsedWidth(widget.value),
+    ];
+    onChanged(parts.isEmpty ? null : parts.join(' '));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = _parsedCount(widget.value);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StackiFieldRow(
+          label: 'Columns',
+          provenance: widget.provenance,
+          onReset: widget.onReset,
+          trailing: widget.trailing,
+          child: Row(
+            key: const ValueKey('stacki-columns-structured'),
+            children: [
+              Expanded(
+                child: UiSelect<int?>(
+                  key: const ValueKey('stacki-columns-count'),
+                  label: null,
+                  value: count,
+                  hint: 'Auto',
+                  items: const {
+                    'Auto': null,
+                    '1': 1,
+                    '2': 2,
+                    '3': 3,
+                    '4': 4,
+                    '5': 5,
+                    '6': 6,
+                  },
+                  enabled: widget.editable && widget.onChanged != null,
+                  onChanged: (v) => _commit(count: v),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('stacki-columns-width'),
+                  controller: _widthController,
+                  enabled: widget.editable && widget.onChanged != null,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: 'Width (e.g. 240px)',
+                  ),
+                  onSubmitted: (v) => _commit(width: v.trim()),
+                ),
+              ),
+            ],
+          ),
+        ),
+        StackiCssTextRow(
+          label: 'Columns (raw)',
+          value: widget.value,
+          hint: 'Auto',
+          fieldKey: 'stacki-columns-raw',
+          onChanged: widget.onChanged,
         ),
       ],
     );

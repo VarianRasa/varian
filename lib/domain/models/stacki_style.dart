@@ -33,6 +33,118 @@ enum StackiTextAlignMode { left, center, right, justify }
 
 enum StackiTextDecorationMode { none, strikethrough, underline, overline }
 
+/// Individual `text-decoration-line` keywords (batch 9 completion):
+/// CSS lines compose (`underline line-through`), unlike the
+/// single-value [StackiTextDecorationMode] used by the quick
+/// pictogram row. The combined set is the durable truth; the
+/// single-value mode is derived from it for the pictogram row.
+enum StackiTextDecorationLine { underline, lineThrough, overline }
+
+/// CSS keyword for a [StackiTextDecorationLine].
+extension StackiTextDecorationLineCss on StackiTextDecorationLine {
+  String get cssName => switch (this) {
+    StackiTextDecorationLine.underline => 'underline',
+    StackiTextDecorationLine.lineThrough => 'line-through',
+    StackiTextDecorationLine.overline => 'overline',
+  };
+}
+
+/// Parses a `text-decoration[-line]` value into its line set
+/// (batch 9 completion). `none`/empty → empty list. Unknown tokens
+/// are dropped (fail-closed: never emit decoration from junk).
+List<StackiTextDecorationLine> parseTextDecorationLines(String? css) {
+  if (css == null) return const [];
+  final out = <StackiTextDecorationLine>[];
+  for (final tok in css.trim().toLowerCase().split(RegExp(r'\s+'))) {
+    if (tok == 'underline' &&
+        !out.contains(StackiTextDecorationLine.underline)) {
+      out.add(StackiTextDecorationLine.underline);
+    } else if ((tok == 'line-through' || tok == 'linethrough') &&
+        !out.contains(StackiTextDecorationLine.lineThrough)) {
+      out.add(StackiTextDecorationLine.lineThrough);
+    } else if (tok == 'overline' &&
+        !out.contains(StackiTextDecorationLine.overline)) {
+      out.add(StackiTextDecorationLine.overline);
+    }
+  }
+  return out;
+}
+
+/// Derives the single-value pictogram mode from a line set: the
+/// first line when exactly one is set, `none` otherwise (the
+/// popover reports multi-line truth; the pictogram row is a quick
+/// single-choice surface).
+StackiTextDecorationMode textDecorationModeOf(
+  List<StackiTextDecorationLine> lines,
+) {
+  if (lines.length != 1) return StackiTextDecorationMode.none;
+  return switch (lines.single) {
+    StackiTextDecorationLine.underline => StackiTextDecorationMode.underline,
+    StackiTextDecorationLine.lineThrough =>
+      StackiTextDecorationMode.strikethrough,
+    StackiTextDecorationLine.overline => StackiTextDecorationMode.overline,
+  };
+}
+
+/// Resolves the combined decoration lines for a [copyWith] call
+/// (batch 9 completion): an explicit [lines] write wins (including
+/// the empty list = clear); else an explicit single-mode [mode]
+/// write re-derives the list from that mode; else the existing
+/// list is kept.
+List<StackiTextDecorationLine> _resolveDecorationLines(
+  StackiTextDecorationMode? mode,
+  List<StackiTextDecorationLine>? lines,
+  List<StackiTextDecorationLine> currentLines,
+) {
+  if (lines != null) return lines;
+  if (mode != null) {
+    return switch (mode) {
+      StackiTextDecorationMode.none => const [],
+      StackiTextDecorationMode.underline => [
+        StackiTextDecorationLine.underline,
+      ],
+      StackiTextDecorationMode.strikethrough => [
+        StackiTextDecorationLine.lineThrough,
+      ],
+      StackiTextDecorationMode.overline => [StackiTextDecorationLine.overline],
+    };
+  }
+  return currentLines;
+}
+
+/// Reads persisted decoration lines, falling back to the
+/// single-value mode's line when the list is absent (batch 9
+/// completion; fail-closed on malformed entries).
+List<StackiTextDecorationLine> _decorationLinesOf(Map<String, dynamic> json) {
+  final raw = json['textDecorationLines'];
+  final out = <StackiTextDecorationLine>[];
+  if (raw is List) {
+    for (final entry in raw) {
+      if (entry is String) {
+        for (final line in parseTextDecorationLines(entry)) {
+          if (!out.contains(line)) out.add(line);
+        }
+      }
+    }
+    if (out.isNotEmpty) return out;
+  }
+  final mode = StackiTextDecorationMode.values
+      .where((v) => v.name == json['textDecoration'])
+      .firstOrNull;
+  if (mode == null || mode == StackiTextDecorationMode.none) return const [];
+  return _resolveDecorationLines(mode, null, const []);
+}
+
+/// Effective `text-decoration` CSS for [style] (batch 9
+/// completion): the combined lines when set, else the line
+/// derived from the single-value mode; null when unset.
+String? _decorationCssOf(StackiStyle style) {
+  final lines = style.textDecorationLines.isNotEmpty
+      ? style.textDecorationLines
+      : _resolveDecorationLines(style.textDecoration, null, const []);
+  return lines.isEmpty ? null : lines.map((l) => l.cssName).join(' ');
+}
+
 enum StackiFontStyleMode { regular, italic }
 
 enum StackiTextTransformMode { none, uppercase, capitalize, lowercase }
@@ -469,10 +581,20 @@ final class StackiFilterFunction {
     double? amount,
     String? unit,
   }) => StackiFilterFunction(
-    function: function ?? this.function,
+    function: _safeFilterFunction(function ?? this.function),
     amount: amount ?? this.amount,
-    unit: unit ?? this.unit,
+    unit: _safeFilterUnit(unit ?? this.unit),
   );
+
+  static String _safeFilterFunction(String raw) {
+    final f = raw.trim().toLowerCase();
+    return kStackiFilterFunctions.contains(f) ? f : 'blur';
+  }
+
+  static String _safeFilterUnit(String raw) {
+    final u = raw.trim().toLowerCase();
+    return kStackiFilterUnits.contains(u) ? u : '';
+  }
 
   String toCss() => '$function(${_trimNum(amount)}$unit)';
 
@@ -490,9 +612,11 @@ final class StackiFilterFunction {
     final amt = json['amount'];
     final unit = json['unit'];
     return StackiFilterFunction(
-      function: fn is String && fn.trim().isNotEmpty ? fn.trim() : 'blur',
+      function: fn is String
+          ? StackiFilterFunction._safeFilterFunction(fn)
+          : 'blur',
       amount: amt is num && amt.isFinite ? amt.toDouble() : 2,
-      unit: unit is String ? unit : 'px',
+      unit: unit is String ? StackiFilterFunction._safeFilterUnit(unit) : 'px',
     );
   }
 
@@ -505,6 +629,157 @@ final class StackiFilterFunction {
 
   @override
   int get hashCode => Object.hash(function, amount, unit);
+}
+
+/// Allowlisted CSS filter functions (security review, batch 9
+/// round 5): the structured filter editor only ever emits these;
+/// anything else from storage is refused to `blur`.
+const Set<String> kStackiFilterFunctions = {
+  'blur',
+  'brightness',
+  'contrast',
+  'drop-shadow',
+  'grayscale',
+  'hue-rotate',
+  'invert',
+  'opacity',
+  'saturate',
+  'sepia',
+};
+
+/// Allowlisted filter units (security review, batch 9 round 5).
+const Set<String> kStackiFilterUnits = {'', 'px', '%', 'deg'};
+
+/// Allowlisted grid track sizing tokens (security review, batch 9
+/// round 5): a track is a length/percentage/fr or a keyword.
+bool _isSafeGridTrack(String raw) {
+  final t = raw.trim();
+  if (t.isEmpty || t.length > 64) return false;
+  final probe = stackiCssNormalizeProbe(t);
+  if (stackiCssProbeHasBreakout(probe)) return false;
+  if (probe == 'auto' ||
+      probe.startsWith('minmax(') ||
+      probe.startsWith('repeat(')) {
+    return true;
+  }
+  return RegExp(r'^-?\d+(?:\.\d+)?(?:px|%|fr|em|rem|vw|vh)$').hasMatch(probe);
+}
+
+/// Allowlisted `grid-template-areas` shape (security review,
+/// batch 9 round 5): null when the stored text is not a plausible
+/// quoted-rows area map.
+String? _safeGridAreas(String? raw) {
+  final v = stackiSafeCssValue(raw, maxLength: 2048);
+  if (v == null) return null;
+  if (RegExp(r'''^("[^"]*"(\s+"[^"]*")*\s*)+$''').hasMatch(v.trim())) {
+    return v;
+  }
+  return null;
+}
+
+/// Allowlisted attribute name (security review, batch 9 round 5):
+/// HTML-ish identifier, 64 chars max, no breakout probe hits.
+bool _isSafeAttrName(String raw) {
+  final t = raw.trim();
+  if (t.isEmpty || t.length > 64) return false;
+  if (!RegExp(r'^[A-Za-z][A-Za-z0-9_\-.:]*$').hasMatch(t)) return false;
+  return !stackiCssProbeHasBreakout(stackiCssNormalizeProbe(t));
+}
+
+/// Stored-CSS normalization probe (security review, batch 9
+/// rounds 4-5): strips /* */ comments, decodes CSS hex/literal
+/// escapes, folds control/whitespace, lowercases. All stored
+/// CSS allowlists judge THIS probe, never the raw text, so a
+/// parser differential (escapes/comments) cannot hide tokens.
+String stackiCssNormalizeProbe(String text) {
+  var out = text;
+  out = out.replaceAll(RegExp(r'/\*.*?\*/', dotAll: true), ' ');
+  final cut = out.indexOf('/*');
+  if (cut >= 0) out = out.substring(0, cut);
+  out = out.replaceAllMapped(RegExp(r'\\([0-9a-fA-F]{1,6})\s?'), (m) {
+    final code = int.tryParse(m.group(1)!, radix: 16);
+    return (code != null && code > 0 && code < 0x110000)
+        ? String.fromCharCode(code)
+        : ' ';
+  });
+  out = out.replaceAllMapped(
+    RegExp(r'\\(.)', dotAll: true),
+    (m) => m.group(1) ?? '',
+  );
+  out = out.replaceAll(RegExp(r'[\x00-\x20]+'), ' ');
+  return out.trim().toLowerCase();
+}
+
+/// True when the normalized probe carries a style-breakout:
+/// angle brackets, at-rule smuggling, script schemes, or a
+/// url() that is unquoted / scheme-bearing / protocol-relative.
+bool stackiCssProbeHasBreakout(String probe) {
+  if (probe.contains('<') || probe.contains('>')) return true;
+  if (probe.contains('@import') ||
+      probe.contains('@charset') ||
+      probe.contains('expression(') ||
+      probe.contains('javascript:') ||
+      probe.contains('vbscript:') ||
+      probe.contains('data:text') ||
+      probe.contains('-moz-binding')) {
+    return true;
+  }
+  for (final m in RegExp(r'url\(\s*([^)]*)\)').allMatches(probe)) {
+    final inner = (m.group(1) ?? '').trim();
+    final quoted =
+        (inner.startsWith("'") && inner.endsWith("'")) ||
+        (inner.startsWith('"') && inner.endsWith('"'));
+    if (!quoted) return true;
+    final path = inner.substring(1, inner.length - 1).trim();
+    if (path.contains(':') || path.startsWith('//')) return true;
+  }
+  return false;
+}
+
+/// General stored CSS value allowlist (write + restore + emit):
+/// breakout-free after normalization, length-capped. Null = refused.
+String? stackiSafeCssValue(String? raw, {int maxLength = 1024}) {
+  final text = raw?.trim();
+  if (text == null || text.isEmpty || text.length > maxLength) {
+    return null;
+  }
+  if (stackiCssProbeHasBreakout(stackiCssNormalizeProbe(text))) {
+    return null;
+  }
+  return text;
+}
+
+/// Bare relative path / fragment / keyword allowlist (embed,
+/// style source): no quotes, braces, semicolons, parens, or
+/// schemes. Null = refused.
+String? stackiSafePathText(String? raw, {int maxLength = 1024}) {
+  final text = raw?.trim();
+  if (text == null || text.isEmpty || text.length > maxLength) {
+    return null;
+  }
+  if (stackiCssProbeHasBreakout(stackiCssNormalizeProbe(text))) {
+    return null;
+  }
+  if (!RegExp(r'^[A-Za-z0-9_\-./#~%?:&=+@, ]+$').hasMatch(text)) {
+    return null;
+  }
+  if (text.contains(':')) return null;
+  return text;
+}
+
+/// Selector allowlist: selector punctuation only, no braces,
+/// no breakout. Null = refused.
+String? stackiSafeSelectorText(String? raw) {
+  final text = raw?.trim();
+  if (text == null || text.isEmpty || text.length > 512) return null;
+  if (stackiCssProbeHasBreakout(stackiCssNormalizeProbe(text))) {
+    return null;
+  }
+  if (text.contains('{') || text.contains('}')) return null;
+  if (!RegExp(r"^[A-Za-z0-9_\-#.:\[\]=~>+*^$|(), %]+$").hasMatch(text)) {
+    return null;
+  }
+  return text;
 }
 
 /// A connect-to-variable binding for one style field (study Â§5.12.3:
@@ -540,11 +815,19 @@ class StackiCustomProperty {
 
   Map<String, dynamic> toJson() => {'name': name, 'value': value};
 
-  factory StackiCustomProperty.fromJson(Map<String, dynamic> json) =>
-      StackiCustomProperty(
-        name: (json['name'] as String? ?? '').trim(),
-        value: json['value'] as String? ?? '',
-      );
+  factory StackiCustomProperty.fromJson(Map<String, dynamic> json) {
+    // Security review (batch 9, round 5): property names are
+    // identifiers only; values pass the stored-CSS allowlist.
+    // Refused entries degrade to an empty name (dropped by stores)
+    // or an empty value — never stored verbatim.
+    final rawName = (json['name'] as String? ?? '').trim();
+    final name = RegExp(r'^-{0,2}[A-Za-z_][A-Za-z0-9_-]*$').hasMatch(rawName)
+        ? rawName
+        : '';
+    final value =
+        stackiSafeCssValue(json['value'] as String?, maxLength: 2048) ?? '';
+    return StackiCustomProperty(name: name, value: value);
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -554,6 +837,31 @@ class StackiCustomProperty {
 
   @override
   int get hashCode => Object.hash(name, value);
+}
+
+/// Image URL scheme allowlist for background layers (security
+/// review, batch 9 round 5): http/https/data:image/blob and
+/// scheme-less relative paths only; refuses scriptable schemes,
+/// protocol-relative hosts, whitespace/control smuggling, and
+/// angle brackets. Null = refused.
+String? _stackiSafeImageUrl(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty || text.length > 2048) return null;
+  if (text.contains('<') || text.contains('>')) return null;
+  if (RegExp(r'[\x00-\x20]').hasMatch(text)) return null;
+  final lower = text.toLowerCase();
+  if (lower.startsWith('//')) return null;
+  const allowedPrefixes = ['http://', 'https://', 'data:image/', 'blob:'];
+  for (final prefix in allowedPrefixes) {
+    if (lower.startsWith(prefix)) return text;
+  }
+  // Scheme-less relative path: no ':' before any '/', '?', '#'.
+  final colon = text.indexOf(':');
+  if (colon >= 0) {
+    final slash = text.indexOf('/');
+    if (slash < 0 || colon < slash) return null;
+  }
+  return text;
 }
 
 /// One background layer (`Add a background layer`, study Â§5.13: an
@@ -596,21 +904,36 @@ class StackiBackgroundLayer {
     if (!visible) 'visible': false,
   };
 
-  factory StackiBackgroundLayer.fromJson(Map<String, dynamic> json) =>
-      StackiBackgroundLayer(
-        kind: json['kind'] as String? ?? 'image',
-        cssText: json['cssText'] as String? ?? '',
-        imageUrl: json['imageUrl'] as String?,
-        // Security review (batch 9): fail-closed on present-but-
-        // malformed values only. Absent key = visible (legacy payloads);
-        // an explicit non-bool (0, 'false', map, ...) hides the layer
-        // instead of silently showing it.
-        visible: json['visible'] == null
-            ? true
-            : json['visible'] is bool
-            ? json['visible'] as bool
-            : false,
-      );
+  factory StackiBackgroundLayer.fromJson(Map<String, dynamic> json) {
+    // Security review (batch 9, round 5): kind allowlist, cssText
+    // allowlist, imageUrl scheme allowlist.
+    const kinds = {
+      'image',
+      'gradient',
+      'color',
+      'gradient-linear',
+      'gradient-radial',
+    };
+    final rawKind = (json['kind'] as String? ?? 'image').trim();
+    final rawUrl = json['imageUrl'] as String?;
+    final url = rawUrl == null || rawUrl.trim().isEmpty
+        ? null
+        : _stackiSafeImageUrl(rawUrl.trim());
+    return StackiBackgroundLayer(
+      kind: kinds.contains(rawKind) ? rawKind : 'image',
+      cssText: stackiSafeCssValue(json['cssText'] as String?) ?? '',
+      imageUrl: url,
+      // Security review (batch 9): fail-closed on present-but-
+      // malformed values only. Absent key = visible (legacy payloads);
+      // an explicit non-bool (0, 'false', map, ...) hides the layer
+      // instead of silently showing it.
+      visible: json['visible'] == null
+          ? true
+          : json['visible'] is bool
+          ? json['visible'] as bool
+          : false,
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -671,14 +994,31 @@ class StackiSettingsAttributes {
     if (rawAttrs is Map) {
       for (final entry in rawAttrs.entries) {
         final key = entry.key.toString().trim();
-        if (key.isEmpty) continue;
-        attrs.add(MapEntry(key, entry.value?.toString() ?? ''));
+        // Security review (batch 9, round 5): attribute names are
+        // allowlisted identifiers; values pass the generic CSS
+        // allowlist (style-like) or a 256-char cap (plain attrs).
+        if (!_isSafeAttrName(key) || attrs.length >= 32) continue;
+        final rawValue = entry.value?.toString() ?? '';
+        final value = rawValue.length <= 256
+            ? (stackiSafeCssValue(rawValue, maxLength: 256) ?? '')
+            : '';
+        attrs.add(MapEntry(key, value));
       }
     }
+    String tagOf(Object? v) {
+      final t = v is String ? v.trim() : '';
+      return RegExp(r'^[A-Za-z][A-Za-z0-9-]*$').hasMatch(t) ? t : '';
+    }
+
+    String classOf(Object? v) =>
+        v is String ? (stackiSafePathText(v, maxLength: 256) ?? '') : '';
+
     return StackiSettingsAttributes(
-      tag: json['tag'] as String? ?? '',
-      cssClass: json['class'] as String? ?? '',
-      inlineStyle: json['style'] as String? ?? '',
+      tag: tagOf(json['tag']),
+      cssClass: classOf(json['class']),
+      inlineStyle: json['style'] is String
+          ? (stackiSafeCssValue(json['style'] as String, maxLength: 2048) ?? '')
+          : '',
       tagIsExpression: json['tagIsExpression'] == true,
       classIsExpression: json['classIsExpression'] == true,
       styleIsExpression: json['styleIsExpression'] == true,
@@ -861,6 +1201,12 @@ class StackiStyle {
   final Color? textColor;
   final StackiTextAlignMode textAlign;
   final StackiTextDecorationMode textDecoration;
+
+  /// Combined decoration lines (batch 9 completion). Writable by
+  /// the Decor popover's multi-select; kept in sync with
+  /// [textDecoration] (non-empty list wins over the single mode in
+  /// [toCssText] emission and in the panel pictogram value).
+  final List<StackiTextDecorationLine> textDecorationLines;
   final double? letterSpacingCss;
   final double? textIndentCss;
   final String? columnsCss;
@@ -1023,6 +1369,7 @@ class StackiStyle {
     this.textColor,
     this.textAlign = StackiTextAlignMode.left,
     this.textDecoration = StackiTextDecorationMode.none,
+    this.textDecorationLines = const [],
     this.letterSpacingCss,
     this.textIndentCss,
     this.columnsCss,
@@ -1226,6 +1573,9 @@ class StackiStyle {
       textDecoration: fields.contains('textDecoration')
           ? textDecoration
           : StackiTextDecorationMode.none,
+      textDecorationLines: fields.contains('textDecorationLines')
+          ? textDecorationLines
+          : const [],
       letterSpacingCss: fields.contains('letterSpacingCss')
           ? letterSpacingCss
           : null,
@@ -1509,6 +1859,9 @@ class StackiStyle {
       textDecoration: o.textDecoration != StackiTextDecorationMode.none
           ? o.textDecoration
           : null,
+      textDecorationLines: o.textDecorationLines.isNotEmpty
+          ? o.textDecorationLines
+          : null,
       letterSpacingCss: o.letterSpacingCss,
       textIndentCss: o.textIndentCss,
       columnsCss: o.columnsCss,
@@ -1698,6 +2051,27 @@ class StackiStyle {
         return copyWith(insetLeftCss: null);
       case 'zIndexCss':
         return copyWith(zIndexCss: null);
+      case 'textDecoration':
+        return copyWith(
+          textDecoration: StackiTextDecorationMode.none,
+          textDecorationLines: const [],
+        );
+      case 'columnsCss':
+        return copyWith(columnsCss: null);
+      case 'fontStyle':
+        return copyWith(fontStyle: StackiFontStyleMode.regular);
+      case 'textTransform':
+        return copyWith(textTransform: StackiTextTransformMode.none);
+      case 'textDirection':
+        return copyWith(textDirection: StackiTextDirectionMode.ltr);
+      case 'wordBreakingCss':
+        return copyWith(wordBreakingCss: null);
+      case 'lineBreakingCss':
+        return copyWith(lineBreakingCss: null);
+      case 'textWrapCss':
+        return copyWith(textWrapCss: null);
+      case 'truncate':
+        return copyWith(truncate: StackiTruncateMode.clip);
       default:
         return this;
     }
@@ -1864,6 +2238,17 @@ class StackiStyle {
       'transformCss' => s.transformCss != null,
       'transitionCss' => s.transitionCss != null,
       'filterCss' => s.filterCss != null,
+      'textDecoration' =>
+        s.textDecoration != StackiTextDecorationMode.none ||
+            s.textDecorationLines.isNotEmpty,
+      'columnsCss' => s.columnsCss != null,
+      'fontStyle' => s.fontStyle != StackiFontStyleMode.regular,
+      'textTransform' => s.textTransform != StackiTextTransformMode.none,
+      'textDirection' => s.textDirection != StackiTextDirectionMode.ltr,
+      'wordBreakingCss' => s.wordBreakingCss != null,
+      'lineBreakingCss' => s.lineBreakingCss != null,
+      'textWrapCss' => s.textWrapCss != null,
+      'truncate' => s.truncate != StackiTruncateMode.clip,
       'insetTopCss' => s.insetTopCss != null,
       'insetRightCss' => s.insetRightCss != null,
       'insetBottomCss' => s.insetBottomCss != null,
@@ -1963,6 +2348,23 @@ class StackiStyle {
       'insetBottomCss' => s.insetBottomCss,
       'insetLeftCss' => s.insetLeftCss,
       'zIndexCss' => s.zIndexCss,
+      'textDecoration' => _decorationCssOf(s),
+      'columnsCss' => s.columnsCss,
+      'fontStyle' =>
+        s.fontStyle != StackiFontStyleMode.regular ? s.fontStyle.name : null,
+      'textTransform' =>
+        s.textTransform != StackiTextTransformMode.none
+            ? s.textTransform.name
+            : null,
+      'textDirection' =>
+        s.textDirection != StackiTextDirectionMode.ltr
+            ? s.textDirection.name
+            : null,
+      'wordBreakingCss' => s.wordBreakingCss,
+      'lineBreakingCss' => s.lineBreakingCss,
+      'textWrapCss' => s.textWrapCss,
+      'truncate' =>
+        s.truncate != StackiTruncateMode.clip ? s.truncate.name : null,
       _ => null,
     };
     if (fmt(this) == null && contextOverrides.isEmpty) {
@@ -2149,6 +2551,7 @@ class StackiStyle {
     Object? textColor = _unset,
     StackiTextAlignMode? textAlign,
     StackiTextDecorationMode? textDecoration,
+    List<StackiTextDecorationLine>? textDecorationLines,
     Object? letterSpacingCss = _unset,
     Object? textIndentCss = _unset,
     Object? columnsCss = _unset,
@@ -2321,7 +2724,24 @@ class StackiStyle {
         : lineHeightCss as double?,
     textColor: textColor == _unset ? this.textColor : textColor as Color?,
     textAlign: textAlign ?? this.textAlign,
-    textDecoration: textDecoration ?? this.textDecoration,
+    // Batch 9 completion: an explicit lines write is the truth —
+    // when it clears the set, the single pictogram mode follows
+    // back to `none` (and vice versa below), so ember/legacy
+    // fallback can never resurrect cleared decoration at emission.
+    textDecoration: textDecorationLines != null && textDecorationLines.isEmpty
+        ? StackiTextDecorationMode.none
+        : (textDecoration ??
+              (textDecorationModeOf(textDecorationLines ?? const []) ==
+                          StackiTextDecorationMode.none &&
+                      textDecorationLines != null &&
+                      textDecorationLines.length > 1
+                  ? textDecorationModeOf(textDecorationLines)
+                  : this.textDecoration)),
+    textDecorationLines: _resolveDecorationLines(
+      textDecoration,
+      textDecorationLines,
+      this.textDecorationLines,
+    ),
     letterSpacingCss: letterSpacingCss == _unset
         ? this.letterSpacingCss
         : letterSpacingCss as double?,
@@ -2429,15 +2849,19 @@ class StackiStyle {
         ? this.pointerEventsCss
         : pointerEventsCss as String?,
     customProperties: customProperties ?? this.customProperties,
+    // Security review (batch 9, round 5): write-path sanitization —
+    // refused values become unset (null) instead of persisting.
     selectorCss: selectorCss == _unset
         ? this.selectorCss
-        : selectorCss as String?,
+        : stackiSafeSelectorText(selectorCss as String?),
     selectorActive: selectorActive ?? this.selectorActive,
     selectorPinned: selectorPinned ?? this.selectorPinned,
-    embedCss: embedCss == _unset ? this.embedCss : embedCss as String?,
+    embedCss: embedCss == _unset
+        ? this.embedCss
+        : stackiSafePathText(embedCss as String?),
     styleSourceCss: styleSourceCss == _unset
         ? this.styleSourceCss
-        : styleSourceCss as String?,
+        : stackiSafePathText(styleSourceCss as String?),
     variableBindings: variableBindings ?? this.variableBindings,
     contextOverrides: contextOverrides ?? this.contextOverrides,
     settingsAttributes: settingsAttributes ?? this.settingsAttributes,
@@ -2475,7 +2899,7 @@ class StackiStyle {
     'gridColumnTracks': gridColumnTracks,
     'gridRowTracks': gridRowTracks,
     'gridAreaCells': gridAreaCells.map((c) => c.toJson()).toList(),
-    'gridAreasCss': ?gridAreasCss,
+    'gridAreasCss': ?_safeGridAreas(gridAreasCss),
     'centerHorizontally': centerHorizontally,
     'marginTop': marginTop,
     'marginRight': marginRight,
@@ -2516,6 +2940,7 @@ class StackiStyle {
     'textColor': ?textColor?.toARGB32(),
     'textAlign': textAlign.name,
     'textDecoration': textDecoration.name,
+    'textDecorationLines': textDecorationLines.map((l) => l.name).toList(),
     'letterSpacingCss': ?letterSpacingCss,
     'textIndentCss': ?textIndentCss,
     'columnsCss': ?columnsCss,
@@ -2579,11 +3004,11 @@ class StackiStyle {
     'cursorCss': ?cursorCss,
     'pointerEventsCss': ?pointerEventsCss,
     'customProperties': customProperties.map((p) => p.toJson()).toList(),
-    'selectorCss': ?selectorCss,
+    'selectorCss': ?stackiSafeSelectorText(selectorCss),
     'selectorActive': selectorActive,
     'selectorPinned': selectorPinned,
-    'embedCss': ?embedCss,
-    'styleSourceCss': ?styleSourceCss,
+    'embedCss': ?stackiSafePathText(embedCss),
+    'styleSourceCss': ?stackiSafePathText(styleSourceCss),
     'variableBindings': {
       for (final entry in variableBindings.entries)
         entry.key: entry.value.toJson(),
@@ -2605,58 +3030,15 @@ class StackiStyle {
       return text.isEmpty ? null : text;
     }
 
-    // Security review (batch 9, round 4): stored-markup boundary for
-    // the selector/embed/source text fields. These strings are
-    // persisted and synced verbatim, so anything that could smuggle
-    // markup/script into a published page is refused at restore:
-    // reject on tag openers, script/style/iframe/link tags, event
-    // handlers, javascript:/data: URLs, expression(), and url( with
-    // anything but a quoted local path/fragment. Length-capped.
-    // Total: malformed/oversized values read as null (unset).
-    String? safeCssText(Object? raw, {int maxLength = 512}) {
-      final text = strOf(raw);
-      if (text == null || text.length > maxLength) return null;
-      final lower = text.toLowerCase();
-      const banned = [
-        '<script',
-        '<style',
-        '<iframe',
-        '<link',
-        '<object',
-        '<embed',
-        '<svg',
-        '<math',
-        'javascript:',
-        'data:text/html',
-        'vbscript:',
-        'expression(',
-        'onerror',
-        'onclick',
-        'onload',
-        'onmouseover',
-      ];
-      for (final token in banned) {
-        if (lower.contains(token)) return null;
-      }
-      if (text.contains('<') || text.contains('>')) return null;
-      // url(...) only with a quoted fragment/local path, no schemes.
-      for (final m in RegExp(r'url\(\s*([^)]*)\)').allMatches(lower)) {
-        final inner = (m.group(1) ?? '').trim();
-        final quoted =
-            (inner.startsWith("'") && inner.endsWith("'")) ||
-            (inner.startsWith('"') && inner.endsWith('"'));
-        if (!quoted) return null;
-        final unquoted = inner.length >= 2
-            ? inner.substring(1, inner.length - 1)
-            : inner;
-        if (unquoted.contains(':') ||
-            unquoted.startsWith('//') ||
-            unquoted.contains('<')) {
-          return null;
-        }
-      }
-      return text;
-    }
+    // Stored-CSS allowlists live at top level (stackiSafeCssValue /
+    // stackiSafePathText / stackiSafeSelectorText) so restore,
+    // write (copyWith), and emission (toCssText) share one policy.
+    String? safeCssValue(Object? raw, {int maxLength = 1024}) =>
+        stackiSafeCssValue(raw is String ? raw : null, maxLength: maxLength);
+    String? safePathText(Object? raw, {int maxLength = 1024}) =>
+        stackiSafePathText(raw is String ? raw : null, maxLength: maxLength);
+    String? safeSelectorText(Object? raw) =>
+        stackiSafeSelectorText(raw is String ? raw : null);
 
     Color? colorOf(Object? raw) =>
         raw is num && raw.isFinite ? Color(raw.toInt()) : null;
@@ -2813,10 +3195,16 @@ class StackiStyle {
         json['gridRowsMode'],
         StackiGridTrackMode.count,
       ),
-      gridColumnTracks: strListOf(json['gridColumnTracks']),
-      gridRowTracks: strListOf(json['gridRowTracks']),
+      gridColumnTracks: strListOf(
+        json['gridColumnTracks'],
+      ).where(_isSafeGridTrack).toList(growable: false),
+      gridRowTracks: strListOf(
+        json['gridRowTracks'],
+      ).where(_isSafeGridTrack).toList(growable: false),
       gridAreaCells: listOf(json['gridAreaCells'], StackiGridAreaCell.fromJson),
-      gridAreasCss: strOf(json['gridAreasCss']),
+      gridAreasCss: _safeGridAreas(
+        json['gridAreasCss'] is String ? json['gridAreasCss'] as String : null,
+      ),
       centerHorizontally: json['centerHorizontally'] == true,
       marginTop: numOf(json['marginTop'], 0),
       marginRight: numOf(json['marginRight'], 0),
@@ -2826,12 +3214,12 @@ class StackiStyle {
       paddingRight: numOf(json['paddingRight'], 0),
       paddingBottom: numOf(json['paddingBottom'], 0),
       paddingLeft: numOf(json['paddingLeft'], 0),
-      widthCss: strOf(json['widthCss']),
-      heightCss: strOf(json['heightCss']),
-      minWidthCss: strOf(json['minWidthCss']),
-      minHeightCss: strOf(json['minHeightCss']),
-      maxWidthCss: strOf(json['maxWidthCss']),
-      maxHeightCss: strOf(json['maxHeightCss']),
+      widthCss: safeCssValue(json['widthCss']),
+      heightCss: safeCssValue(json['heightCss']),
+      minWidthCss: safeCssValue(json['minWidthCss']),
+      minHeightCss: safeCssValue(json['minHeightCss']),
+      maxWidthCss: safeCssValue(json['maxWidthCss']),
+      maxHeightCss: safeCssValue(json['maxHeightCss']),
       overflow: enumOf(
         StackiOverflow.values,
         json['overflow'],
@@ -2845,7 +3233,7 @@ class StackiStyle {
       overflowY: StackiOverflow.values
           .where((v) => v.name == json['overflowY'])
           .firstOrNull,
-      aspectRatioCss: strOf(json['aspectRatioCss']),
+      aspectRatioCss: safeCssValue(json['aspectRatioCss']),
       boxSizing: enumOf(
         StackiBoxSizing.values,
         json['boxSizing'],
@@ -2856,28 +3244,28 @@ class StackiStyle {
         json['objectFit'],
         StackiObjectFit.fill,
       ),
-      objectPositionCss: strOf(json['objectPositionCss']),
+      objectPositionCss: safeCssValue(json['objectPositionCss']),
       position: enumOf(
         StackiPositionMode.values,
         json['position'],
         StackiPositionMode.staticMode,
       ),
-      positionCustomCss: strOf(json['positionCustomCss']),
+      positionCustomCss: safeCssValue(json['positionCustomCss']),
       pinTo: enumOf(
         StackiPinToMode.values,
         json['pinTo'],
         StackiPinToMode.topLeft,
       ),
-      insetTopCss: strOf(json['insetTopCss']),
-      insetRightCss: strOf(json['insetRightCss']),
-      insetBottomCss: strOf(json['insetBottomCss']),
-      insetLeftCss: strOf(json['insetLeftCss']),
-      zIndexCss: strOf(json['zIndexCss']),
-      floatCss: strOf(json['floatCss']),
-      clearCss: strOf(json['clearCss']),
-      fontFamilyCss: strOf(json['fontFamilyCss']),
+      insetTopCss: safeCssValue(json['insetTopCss']),
+      insetRightCss: safeCssValue(json['insetRightCss']),
+      insetBottomCss: safeCssValue(json['insetBottomCss']),
+      insetLeftCss: safeCssValue(json['insetLeftCss']),
+      zIndexCss: safeCssValue(json['zIndexCss']),
+      floatCss: safeCssValue(json['floatCss']),
+      clearCss: safeCssValue(json['clearCss']),
+      fontFamilyCss: safeCssValue(json['fontFamilyCss']),
       fontWeight: intOf(json['fontWeight']),
-      fontWeightCustomCss: strOf(json['fontWeightCustomCss']),
+      fontWeightCustomCss: safeCssValue(json['fontWeightCustomCss']),
       fontSizeCss: dblOf(json['fontSizeCss']),
       lineHeightCss: dblOf(json['lineHeightCss']),
       textColor: colorOf(json['textColor']),
@@ -2891,9 +3279,10 @@ class StackiStyle {
         json['textDecoration'],
         StackiTextDecorationMode.none,
       ),
+      textDecorationLines: _decorationLinesOf(json),
       letterSpacingCss: dblOf(json['letterSpacingCss']),
       textIndentCss: dblOf(json['textIndentCss']),
-      columnsCss: strOf(json['columnsCss']),
+      columnsCss: safeCssValue(json['columnsCss']),
       fontStyle: enumOf(
         StackiFontStyleMode.values,
         json['fontStyle'],
@@ -2909,9 +3298,9 @@ class StackiStyle {
         json['textDirection'],
         StackiTextDirectionMode.ltr,
       ),
-      wordBreakingCss: strOf(json['wordBreakingCss']),
-      lineBreakingCss: strOf(json['lineBreakingCss']),
-      textWrapCss: strOf(json['textWrapCss']),
+      wordBreakingCss: safeCssValue(json['wordBreakingCss']),
+      lineBreakingCss: safeCssValue(json['lineBreakingCss']),
+      textWrapCss: safeCssValue(json['textWrapCss']),
       truncate: enumOf(
         StackiTruncateMode.values,
         json['truncate'],
@@ -2919,15 +3308,15 @@ class StackiStyle {
       ),
       textStrokeWidth: numOf(json['textStrokeWidth'], 0),
       textStrokeColor: colorOf(json['textStrokeColor']),
-      textShadowCss: strOf(json['textShadowCss']),
+      textShadowCss: safeCssValue(json['textShadowCss']),
       backgroundLayers: listOf(
         json['backgroundLayers'],
         StackiBackgroundLayer.fromJson,
       ),
       backgroundColor: colorOf(json['backgroundColor']),
-      backgroundClipCss: strOf(json['backgroundClipCss']),
-      backgroundSizeCss: strOf(json['backgroundSizeCss']),
-      backgroundPositionCss: strOf(json['backgroundPositionCss']),
+      backgroundClipCss: safeCssValue(json['backgroundClipCss']),
+      backgroundSizeCss: safeCssValue(json['backgroundSizeCss']),
+      backgroundPositionCss: safeCssValue(json['backgroundPositionCss']),
       backgroundRepeat: enumOf(
         StackiBackgroundRepeatMode.values,
         json['backgroundRepeat'],
@@ -2953,7 +3342,7 @@ class StackiStyle {
       ),
       borderWidthAll: numOf(json['borderWidthAll'], 0),
       borderColor: colorOf(json['borderColor']),
-      blendModeCss: strOf(json['blendModeCss']),
+      blendModeCss: safeCssValue(json['blendModeCss']),
       opacity: numOf(json['opacity'], 1).clamp(0, 1).toDouble(),
       outlineStyle: enumOf(
         StackiOutlineStyleMode.values,
@@ -2963,11 +3352,11 @@ class StackiStyle {
       outlineWidth: numOf(json['outlineWidth'], 0),
       outlineOffset: numOf(json['outlineOffset'], 0),
       outlineColor: colorOf(json['outlineColor']),
-      boxShadowCss: strOf(json['boxShadowCss']),
-      transformCss: strOf(json['transformCss']),
-      transitionCss: strOf(json['transitionCss']),
-      filterCss: strOf(json['filterCss']),
-      backdropFilterCss: strOf(json['backdropFilterCss']),
+      boxShadowCss: safeCssValue(json['boxShadowCss']),
+      transformCss: safeCssValue(json['transformCss']),
+      transitionCss: safeCssValue(json['transitionCss']),
+      filterCss: safeCssValue(json['filterCss']),
+      backdropFilterCss: safeCssValue(json['backdropFilterCss']),
       filterFunctions: listOf(
         json['filterFunctions'],
         StackiFilterFunction.fromJson,
@@ -2976,7 +3365,7 @@ class StackiStyle {
         json['backdropFilterFunctions'],
         StackiFilterFunction.fromJson,
       ),
-      clipCss: strOf(json['clipCss']),
+      clipCss: safeCssValue(json['clipCss']),
       clipMode: enumOf(
         StackiClipMode.values,
         json['clipMode'],
@@ -2990,15 +3379,15 @@ class StackiStyle {
       clipRadius: numOf(json['clipRadius'], 50),
       clipEllipseRx: numOf(json['clipEllipseRx'], 50),
       clipEllipseRy: numOf(json['clipEllipseRy'], 50),
-      clipShapeCss: strOf(json['clipShapeCss']),
-      clipCustomCss: strOf(json['clipCustomCss']),
-      cursorCss: strOf(json['cursorCss']),
-      pointerEventsCss: strOf(json['pointerEventsCss']),
+      clipShapeCss: safeCssValue(json['clipShapeCss']),
+      clipCustomCss: safeCssValue(json['clipCustomCss']),
+      cursorCss: safeCssValue(json['cursorCss']),
+      pointerEventsCss: safeCssValue(json['pointerEventsCss']),
       customProperties: listOf(
         json['customProperties'],
         StackiCustomProperty.fromJson,
       ),
-      selectorCss: safeCssText(json['selectorCss']),
+      selectorCss: safeSelectorText(json['selectorCss']),
       // Security review (batch 9, round 2): mirror the layer
       // visibility rule — absent keeps the legacy default (active),
       // present-but-malformed deactivates instead of activating.
@@ -3008,8 +3397,8 @@ class StackiStyle {
           ? json['selectorActive'] as bool
           : false,
       selectorPinned: json['selectorPinned'] == true,
-      embedCss: safeCssText(json['embedCss'], maxLength: 1024),
-      styleSourceCss: safeCssText(json['styleSourceCss'], maxLength: 1024),
+      embedCss: safePathText(json['embedCss']),
+      styleSourceCss: safePathText(json['styleSourceCss']),
       variableBindings: Map<String, StackiVarBinding>.unmodifiable(bindings),
       contextOverrides: Map<String, StackiStyle>.unmodifiable(overrides),
       settingsAttributes: json['settingsAttributes'] is Map
@@ -3057,6 +3446,12 @@ class StackiStyle {
     ) {
       final v = valueOf(prop);
       if (v == null) return;
+      // Security review (batch 9, round 5): refuse breakout values
+      // at parse time instead of copying them into typed fields.
+      if (stackiSafeCssValue(v) == null) {
+        errors.add('Refused unsafe value for "$prop"');
+        return;
+      }
       result = apply(result, v);
     }
 
@@ -3323,8 +3718,17 @@ class StackiStyle {
     };
     for (final entry in declarations.entries) {
       if (known.contains(entry.key)) continue;
+      // Security review (batch 9, round 5): unknown properties are
+      // preserved only when name (identifier) and value (allowlist)
+      // both pass; refused declarations are reported, never stored.
+      final safeValue = stackiSafeCssValue(entry.value, maxLength: 2048);
+      if (safeValue == null ||
+          !RegExp(r'^-{0,2}[A-Za-z_][A-Za-z0-9_-]*$').hasMatch(entry.key)) {
+        errors.add('Refused unsafe declaration "${entry.key}"');
+        continue;
+      }
       unknown.add(entry.key);
-      custom.add(StackiCustomProperty(name: entry.key, value: entry.value));
+      custom.add(StackiCustomProperty(name: entry.key, value: safeValue));
     }
     if (custom.isNotEmpty) {
       result = result.copyWith(
@@ -3400,6 +3804,10 @@ class StackiStyle {
     final lines = <String>[];
     void add(String property, String? value) {
       if (value == null || value.isEmpty) return;
+      // Emission guard (security review, batch 9 round 5): even a
+      // hand-assembled style (const ctor bypassing copyWith/fromJson)
+      // cannot emit breakout CSS into published output.
+      if (stackiSafeCssValue(value) == null) return;
       lines.add('$property: $value;');
     }
 
@@ -3467,13 +3875,13 @@ class StackiStyle {
     if (lineHeightCss != null) add('line-height', _num(lineHeightCss!));
     if (textColor != null) add('color', _colorCss(textColor!));
     add('text-align', textAlign.name);
-    if (textDecoration != StackiTextDecorationMode.none) {
-      add(
-        'text-decoration',
-        textDecoration.name == 'strikethrough'
-            ? 'line-through'
-            : textDecoration.name,
-      );
+    {
+      final lines = textDecorationLines.isNotEmpty
+          ? textDecorationLines
+          : _resolveDecorationLines(textDecoration, null, const []);
+      if (lines.isNotEmpty) {
+        add('text-decoration', lines.map((l) => l.cssName).join(' '));
+      }
     }
     if (letterSpacingCss != null) {
       add('letter-spacing', '${_num(letterSpacingCss!)}em');
@@ -3909,6 +4317,7 @@ class StackiStyle {
       other.textColor == textColor &&
       other.textAlign == textAlign &&
       other.textDecoration == textDecoration &&
+      _listEquals(other.textDecorationLines, textDecorationLines) &&
       other.letterSpacingCss == letterSpacingCss &&
       other.textIndentCss == textIndentCss &&
       other.columnsCss == columnsCss &&
@@ -4056,6 +4465,7 @@ class StackiStyle {
     textColor,
     textAlign,
     textDecoration,
+    Object.hashAll(textDecorationLines),
     letterSpacingCss,
     textIndentCss,
     columnsCss,

@@ -129,11 +129,107 @@ void main() {
         expect(restored.embedCss, isNull, reason: bad);
         expect(restored.styleSourceCss, isNull, reason: bad);
       }
-      // Quoted local/fragment urls survive.
-      final okUrl = StackiStyle.fromJson(const <String, dynamic>{
+      // Embed/style-source are path fields (batch 9 completion +
+      // security review round 5): a CSS rule body with braces is
+      // refused there — embed is a *path*, not a stylesheet body.
+      final ruleBody = StackiStyle.fromJson(const <String, dynamic>{
         'embedCss': ".a{background:url('#brand')}",
       });
-      expect(okUrl.embedCss, contains('#brand'));
+      expect(ruleBody.embedCss, isNull);
+    });
+
+    test('escape/comment smuggling refused at restore (r5)', () {
+      // Parser-differential payloads: hex-escaped scheme, comment-
+      // split tokens, unquoted url — all refused by the normalized
+      // probe allowlist.
+      for (final bad in <String>[
+        r'\6aavascript:alert(1)',
+        'java/**/script:alert(1)',
+        'url(javascript:alert(1))',
+        'url(//evil/x.png)',
+        'expression(alert(1))',
+        '@import url(evil.css)',
+      ]) {
+        final restored = StackiStyle.fromJson(<String, dynamic>{
+          'embedCss': bad,
+          'selectorCss': bad,
+        });
+        expect(restored.embedCss, isNull, reason: bad);
+        expect(restored.selectorCss, isNull, reason: bad);
+      }
+      // Quoted relative url survives in a *value* field (background
+      // image layers carry image URLs; layer cssText carries the
+      // quoted url(...) value surface).
+      final okValue = StackiStyle.fromJson(const <String, dynamic>{
+        'backgroundLayers': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'kind': 'image',
+            'cssText': "url('assets/bg.png')",
+            'imageUrl': 'assets/bg.png',
+          },
+        ],
+      });
+      expect(okValue.backgroundLayers, hasLength(1));
+      expect(
+        okValue.backgroundLayers.single.cssText,
+        contains('assets/bg.png'),
+      );
+      expect(okValue.backgroundLayers.single.imageUrl, 'assets/bg.png');
+      // Grid tracks/filter functions/attributes are allowlisted.
+      final sanitized = StackiStyle.fromJson(<String, dynamic>{
+        'gridColumnTracks': <String>['1fr', '2fr', 'evil; } <script>'],
+        'filterFunctions': <Map<String, dynamic>>[
+          {'function': 'blur', 'amount': 4, 'unit': 'px'},
+          {'function': 'evil(){}', 'amount': 1, 'unit': 'em'},
+        ],
+        'settingsAttributes': <String, dynamic>{
+          'tag': 'section',
+          'class': 'hero card',
+          'style': 'color: red',
+          'attributes': {'data-x': '1', 'bad name!': 'x', 'onload': ''},
+        },
+      });
+      expect(sanitized.gridColumnTracks, ['1fr', '2fr']);
+      expect(sanitized.filterFunctions.length, 2);
+      expect(sanitized.filterFunctions[1].function, 'blur');
+      expect(sanitized.filterFunctions[1].unit, '');
+      expect(sanitized.settingsAttributes.tag, 'section');
+      expect(sanitized.settingsAttributes.cssClass, 'hero card');
+      expect(
+        sanitized.settingsAttributes.attributes.map((e) => e.key),
+        contains('data-x'),
+      );
+      expect(
+        sanitized.settingsAttributes.attributes.map((e) => e.key),
+        isNot(contains('bad name!')),
+      );
+    });
+
+    test('decoration lines round-trip + compose (batch 9 completion)', () {
+      const style = StackiStyle(
+        textDecorationLines: [
+          StackiTextDecorationLine.underline,
+          StackiTextDecorationLine.lineThrough,
+        ],
+      );
+      expect(style.toCssText(), contains('underline line-through'));
+      final restored = StackiStyle.fromJson(style.toJson());
+      expect(restored.textDecorationLines, style.textDecorationLines);
+      // Pictogram single-mode writes re-derive the list.
+      final single = restored.copyWith(
+        textDecoration: StackiTextDecorationMode.overline,
+      );
+      expect(single.textDecorationLines, [StackiTextDecorationLine.overline]);
+      expect(single.toCssText(), contains('overline'));
+      // Popover multi-select clears back to none.
+      final cleared = single.copyWith(textDecorationLines: const []);
+      expect(cleared.textDecorationLines, isEmpty);
+      expect(cleared.toCssText(), isNot(contains('text-decoration')));
+      // Legacy payloads without the list fall back to the mode.
+      final legacy = StackiStyle.fromJson(const <String, dynamic>{
+        'textDecoration': 'underline',
+      });
+      expect(legacy.textDecorationLines, [StackiTextDecorationLine.underline]);
     });
 
     test('resetField clears per-axis overflow to follow unified', () {

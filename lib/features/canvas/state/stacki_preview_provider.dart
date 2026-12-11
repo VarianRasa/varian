@@ -95,6 +95,52 @@ final stackiHideInheritedStylesProvider = StateProvider<bool>((ref) => false);
 /// style itself.
 final stackiGapLinkedProvider = StateProvider<bool>((ref) => true);
 
+/// Multi-frame mode (Stacki `Multi-frame`, batch 9 completion): when
+/// on, every visible frame paints its device outline + width grip —
+/// but only the *primary* framed node (selection chain / first
+/// frame) drives the device controls, Fit, and context-width pin.
+/// Ephemeral chrome state; the frames themselves are canvas nodes.
+final stackiMultiFrameProvider = StateProvider<bool>((ref) => false);
+
+/// Narrow-screen Stacki panel sheet visibility (batch 9 completion):
+/// below the 720px editor-width threshold the 322px rail is
+/// unmounted; the panel instead lives in the compact bottom-sheet
+/// surface (same shared `_panelController` boolean as Layers /
+/// Workspace / AI, so `_closeCompactPanels` and the scrim tap close
+/// it). Open-state only — panel-internal state (`_pendingPlan`,
+/// `_tab`, `_context`, scroll) survives rail ↔ sheet transitions
+/// because the sheet host reuses ONE `StackiStylePanel2` instance
+/// keyed by a stable GlobalKey + `KeepAlive` semantics (see
+/// canvas_editor_surface `_buildStackiPanelSheetHost` / rail).
+/// Ephemeral chrome state.
+final stackiPanelSheetOpenProvider = StateProvider<bool>((ref) => false);
+
+/// Panel section focus request (Stacki Shift+click on canvas,
+/// batch 9 completion): a shift-click on a canvas node sets this to
+/// the panel section to reveal (`'Position'`, `'Typography'`, ...);
+/// the panel watcher scrolls that section into view and expands it.
+/// Monotonic sequence so repeated clicks on the same section still
+/// re-trigger. null = no pending request.
+final class StackiSectionFocus {
+  final String sectionKey;
+  final int seq;
+
+  const StackiSectionFocus(this.sectionKey, this.seq);
+
+  @override
+  bool operator ==(Object other) =>
+      other is StackiSectionFocus &&
+      other.sectionKey == sectionKey &&
+      other.seq == seq;
+
+  @override
+  int get hashCode => Object.hash(sectionKey, seq);
+}
+
+final stackiSectionFocusProvider = StateProvider<StackiSectionFocus?>(
+  (ref) => null,
+);
+
 /// Resolves a node's effective style at the active context: stored
 /// style overlaid by matching breakpoint/pseudo overrides.
 /// [contextWidth] defaults to the provider value when omitted at

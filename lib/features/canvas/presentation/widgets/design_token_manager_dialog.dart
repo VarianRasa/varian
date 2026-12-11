@@ -26,6 +26,7 @@ class _DesignTokenManagerDialogState
   final _descriptionController = TextEditingController();
   final _modesController = TextEditingController(text: 'base');
   final _modeValuesController = TextEditingController();
+  final _stylesheetController = TextEditingController();
   DesignTokenType _type = DesignTokenType.string;
   String? _editingId;
   String _previewMode = 'base';
@@ -39,6 +40,7 @@ class _DesignTokenManagerDialogState
     _descriptionController.dispose();
     _modesController.dispose();
     _modeValuesController.dispose();
+    _stylesheetController.dispose();
     super.dispose();
   }
 
@@ -418,6 +420,43 @@ class _DesignTokenManagerDialogState
           minLines: 2,
           maxLines: 3,
         ),
+        const SizedBox(height: AppSpacing.lg),
+        Text(
+          'Stylesheet variables (Stacki project)',
+          style: Theme.of(
+            context,
+          ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: AppSpacing.md - AppSpacing.xxs),
+        UiTextField(
+          key: const ValueKey('stylesheet-css-import'),
+          controller: _stylesheetController,
+          enabled: !widget.readOnly,
+          label: 'CSS text',
+          hint: ':root { --brand: #3366FF; --space-md: 16px; }',
+          minLines: 3,
+          maxLines: 5,
+        ),
+        if (!widget.readOnly) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              UiButton(
+                key: const ValueKey('stylesheet-import'),
+                onPressed: () {
+                  ref
+                      .read(designTokenSetProvider.notifier)
+                      .importStylesheetVariables(_stylesheetController.text);
+                  _stylesheetController.clear();
+                },
+                child: const Text('Import variables'),
+              ),
+            ],
+          ),
+        ],
         if (!widget.readOnly) ...[
           const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
           Wrap(

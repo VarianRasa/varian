@@ -12,6 +12,7 @@ import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
 import 'package:varian/domain/models/viewport.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
@@ -85,6 +86,15 @@ class CanvasPainter extends CustomPainter {
   /// selected-frame-only behavior.
   final bool showAllFrameGuides;
 
+  /// Stacki framed-device overlay (batch 9 completion): framed node
+  /// ids whose device outline + width grips paint even when a child
+  /// is selected. Empty = feature off.
+  final Set<String> stackiFramedNodeIds;
+
+  /// Node id under the pointer for the Stacki hover spacing diagram
+  /// (batch 9 completion), or null when nothing is hovered.
+  final String? hoveredNodeId;
+
   const CanvasPainter({
     required this.nodes,
     this.edges = const [],
@@ -127,6 +137,8 @@ class CanvasPainter extends CustomPainter {
     this.emojiReactions = const [],
     this.privateModeMaskStickies = false,
     this.showAllFrameGuides = false,
+    this.stackiFramedNodeIds = const {},
+    this.hoveredNodeId,
   });
 
   @override
@@ -393,6 +405,7 @@ class CanvasPainter extends CustomPainter {
       _paintBrushCursor(canvas);
 
       _paintSelectionHighlights(canvas);
+      _paintStackiOverlays(canvas);
       _paintQuickCreateHandles(canvas, palette);
       _paintAutoLayoutDropZone(canvas, palette);
       _paintSelectionDimensionsBadge(canvas);
@@ -1922,6 +1935,238 @@ class CanvasPainter extends CustomPainter {
     canvas.drawPath(arrowPath, iconPaint);
   }
 
+  /// Stacki overlays (batch 9 completion):
+  /// - framed-device outline + right-edge width grip for each id in
+  ///   [stackiFramedNodeIds] (paints even when a child is selected);
+  /// - clip handles (polygon vertices / circle + ellipse points) for
+  ///   a single selected node with a Stacki clip mode;
+  /// - hover spacing diagram (margin box outside, padding box
+  ///   inside) for [hoveredNodeId] with per-side labels.
+  void _paintStackiOverlays(Canvas canvas) {
+    final palette = renderTokens ?? CanvasRenderTokens.dark;
+    final zoom = viewport.zoom > 0 && viewport.zoom.isFinite
+        ? viewport.zoom
+        : 1.0;
+    final byId = {for (final n in nodes) n.id: n};
+
+    void withNodeTransform(CanvasNode node, VoidCallback body) {
+      final ancestors = FrameProjection.ancestorsFor(node, byId);
+      final matrix = _projectedCanvasMatrix(node, ancestors);
+      canvas.save();
+      if (matrix != null) {
+        FrameProjection.applyMatrix(canvas, matrix);
+      } else {
+        canvas.translate(node.x, node.y);
+        if (node.rotation != 0.0) {
+          canvas.translate(node.width / 2, node.height / 2);
+          canvas.rotate(node.rotation);
+          canvas.translate(-node.width / 2, -node.height / 2);
+        }
+      }
+      body();
+      canvas.restore();
+    }
+
+    // Framed-device outlines + width grips.
+    for (final node in nodes) {
+      if (!stackiFramedNodeIds.contains(node.id) || !node.visible) continue;
+      withNodeTransform(node, () {
+        final box = Rect.fromLTWH(0, 0, node.width, node.height);
+        final outline = Paint()
+          ..color = palette.selection.withValues(alpha: 0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5 / zoom;
+        canvas.drawRect(box, outline);
+        final gripCenter = Offset(node.width, node.height / 2);
+        final gripR = 6.0 / zoom;
+        canvas.drawCircle(
+          gripCenter,
+          gripR,
+          Paint()..color = palette.selection,
+        );
+        canvas.drawCircle(
+          gripCenter,
+          gripR,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2 / zoom,
+        );
+      });
+    }
+
+    // Clip handles for a single selected clipped node.
+    if (selectedNodeIds.length == 1) {
+      final node = byId[selectedNodeIds.first];
+      if (node != null && node.visible) {
+        final style = node.payload.effectiveStackiStyle;
+        final pts = _stackiClipHandlePoints(
+          style,
+          Size(node.width, node.height),
+        );
+        if (pts.isNotEmpty) {
+          withNodeTransform(node, () {
+            for (final pt in pts) {
+              canvas.drawCircle(
+                pt,
+                4.5 / zoom,
+                Paint()..color = palette.warning,
+              );
+              canvas.drawCircle(
+                pt,
+                4.5 / zoom,
+                Paint()
+                  ..color = Colors.white
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = 1.2 / zoom,
+              );
+            }
+          });
+        }
+      }
+    }
+
+    // Hover spacing diagram: margin (outside) + padding (inside).
+    final hoverId = hoveredNodeId;
+    if (hoverId != null) {
+      final node = byId[hoverId];
+      if (node != null && node.visible) {
+        final style = node.payload.effectiveStackiStyle;
+        final hasSpacing =
+            style.marginTop != 0 ||
+            style.marginRight != 0 ||
+            style.marginBottom != 0 ||
+            style.marginLeft != 0 ||
+            style.paddingTop != 0 ||
+            style.paddingRight != 0 ||
+            style.paddingBottom != 0 ||
+            style.paddingLeft != 0;
+        if (hasSpacing) {
+          withNodeTransform(node, () {
+            final box = Rect.fromLTWH(0, 0, node.width, node.height);
+            final marginBox = Rect.fromLTRB(
+              -style.marginLeft,
+              -style.marginTop,
+              node.width + style.marginRight,
+              node.height + style.marginBottom,
+            );
+            final paddingBox = Rect.fromLTRB(
+              style.paddingLeft,
+              style.paddingTop,
+              node.width - style.paddingRight,
+              node.height - style.paddingBottom,
+            );
+            final marginPaint = Paint()
+              ..color = palette.warning.withValues(alpha: 0.25)
+              ..style = PaintingStyle.fill;
+            final marginStroke = Paint()
+              ..color = palette.warning
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.0 / zoom;
+            canvas.drawRect(marginBox, marginPaint);
+            canvas.drawRect(marginBox, marginStroke);
+            final paddingStroke = Paint()
+              ..color = palette.selection
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.0 / zoom;
+            canvas.drawRect(paddingBox, paddingStroke);
+            _paintSpacingLabels(canvas, style, box, palette, zoom);
+          });
+        }
+      }
+    }
+  }
+
+  /// Clip handle positions in node-local coords, mirroring
+  /// `StackiStylePainter.clipPathFor` percentage mapping (batch 9
+  /// completion). Empty for modes without draggable handles.
+  List<Offset> _stackiClipHandlePoints(StackiStyle style, Size box) {
+    switch (style.clipMode) {
+      case StackiClipMode.polygon:
+        final pts = style.clipPolygonPoints.isEmpty
+            ? const [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]
+            : style.clipPolygonPoints;
+        return [
+          for (var i = 0; i + 1 < pts.length; i += 2)
+            Offset(pts[i] / 100 * box.width, pts[i + 1] / 100 * box.height),
+        ];
+      case StackiClipMode.circle:
+        final r = math.min(box.width, box.height) * style.clipRadius / 100;
+        return [Offset(box.width / 2 + r, box.height / 2)];
+      case StackiClipMode.ellipse:
+        return [
+          Offset(
+            box.width / 2 + box.width * style.clipEllipseRx / 200,
+            box.height / 2,
+          ),
+          Offset(
+            box.width / 2,
+            box.height / 2 + box.height * style.clipEllipseRy / 200,
+          ),
+        ];
+      default:
+        return const [];
+    }
+  }
+
+  /// Per-side spacing value labels (batch 9 completion): margin above
+  /// the box, padding inside the top edge. Compact `12` numerals so
+  /// the diagram stays readable at any zoom.
+  void _paintSpacingLabels(
+    Canvas canvas,
+    StackiStyle style,
+    Rect box,
+    CanvasRenderTokens palette,
+    double zoom,
+  ) {
+    void label(String text, Offset at, Color color) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            color: color,
+            fontSize: 11.0 / zoom,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, at - Offset(tp.width / 2, tp.height / 2));
+    }
+
+    if (style.marginTop != 0) {
+      label(
+        '${style.marginTop.round()}',
+        Offset(box.width / 2, -style.marginTop / 2 - 14.0 / zoom),
+        palette.warning,
+      );
+    }
+    if (style.marginBottom != 0) {
+      label(
+        '${style.marginBottom.round()}',
+        Offset(
+          box.width / 2,
+          box.height + style.marginBottom / 2 + 14.0 / zoom,
+        ),
+        palette.warning,
+      );
+    }
+    if (style.paddingTop != 0) {
+      label(
+        '${style.paddingTop.round()}',
+        Offset(box.width / 2, style.paddingTop / 2),
+        palette.selection,
+      );
+    }
+    if (style.paddingBottom != 0) {
+      label(
+        '${style.paddingBottom.round()}',
+        Offset(box.width / 2, box.height - style.paddingBottom / 2),
+        palette.selection,
+      );
+    }
+  }
+
   void _paintSelectionDimensionsBadge(Canvas canvas) {
     if (!showObjectDimensions || selectedNodeIds.isEmpty) return;
 
@@ -2264,6 +2509,8 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.emojiReactions != emojiReactions ||
         oldDelegate.privateModeMaskStickies != privateModeMaskStickies ||
         oldDelegate.showAllFrameGuides != showAllFrameGuides ||
+        oldDelegate.stackiFramedNodeIds != stackiFramedNodeIds ||
+        oldDelegate.hoveredNodeId != hoveredNodeId ||
         oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides;
   }
 }

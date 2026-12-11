@@ -323,6 +323,18 @@ phase:
   (Varian follows CSS semantics); subgrid without a laid-out parent
   still falls back to equal tracks.
 
+### 4.1 Final-pass verification (2026-12-11, fourth pass)
+
+- `dart format --output=none --set-exit-if-changed lib test tool`:
+  clean (1373 files).
+- `flutter analyze`: clean (repo-wide).
+- Targeted suites (store, panel2, engine, painter, effect editors,
+  font catalog, surface preview, design tokens + manager dialog,
+  AI transaction + agent tools): **+171 passed**.
+- Full suite `flutter test --no-pub --coverage`: **+4903 passed,
+  ~7 skipped, 0 failed**.
+- Markdown links: `tool/check_markdown_links.py` clean.
+
 ## 5. Reconciliation with Stacki 1.4.30 (2026-12-11 deep re-study)
 
 A second deep study was run against the installed Stacki build
@@ -570,6 +582,78 @@ handles, Shift+click, multi-frame mode; Typography decoration/
 columns popovers; Settings component-props product decision; insert
 palette/context ops; stylesheet-sourced variables, selector
 keep-list, breakpoint project config; narrow-screen panel sheet.
+
+### 5.6 Batch 9 completion — final pass (2026-12-11, fourth pass)
+
+Closes the §5.5 still-open list. Verified per cluster with targeted
+suites; see §4 addendum for the full gate.
+
+- **Selector save-status / pin / embed + provenance popover** —
+  save-status dot (`stacki-selector-save-status`), pin toggle
+  (`stacki-selector-pin`, `selectorPinned`), embed row
+  (`stacki-selector-embed`), and the contributors popover over the
+  provenance dot (`stacki-provenance-<field>` → layer list with
+  winner check + struck-through unset rows) all live; the field
+  model carries `StackiFieldContributor` rows in cascade order.
+- **Background drag-reorder** — true drag (`Draggable` grip +
+  `DragTarget` per layer, `stacki-bg-layer-<i>-drag-handle` /
+  `-drop`) through the same plan path as the up/down buttons.
+- **Canvas handles** — framed-device width grip + clip vertex/
+  radius/ellipse drags on canvas (`_startStackiHandleDrag`,
+  world-delta grip math through the gated `resizeStackiFrame`),
+  spacing-hover diagram (margin outside / padding inside with
+  per-side labels, tracked only in Stacki select mode), Shift+click
+  section focus (`stackiSectionFocusProvider` → panel scrolls +
+  reveals the mapped section), and multi-frame mode
+  (`stackiMultiFrameProvider`: every visible frame paints its
+  outline; the primary frame still drives device/Fit/context pin).
+- **Typography popovers** — Decor multi-select popover over the
+  combined `textDecorationLines` (CSS lines compose:
+  `underline line-through`), structured Columns editor (count +
+  width composed into the `columns` shorthand, raw text hatch
+  kept), and provenance/reset/connect chrome on Decor, Columns,
+  Font style, Text transform, Text direction, Word/Line breaking,
+  Text wrap, Truncate, and stroke rows.
+- **Settings decision (recorded)** — Settings keeps the
+  source-attributes model; component props are a deferred product
+  decision documented on `StackiStylePanel2` (no backing
+  prop-schema exists in the node model today).
+- **Insert palette** — searchable Stacki insert palette
+  (`stacki_insert_palette.dart`) on empty-canvas right-click in
+  Stacki mode, reusing the context-menu dispatch (inspect-vetoed);
+  the generic empty-canvas menu disables all insert entries while
+  inspecting (`stackiInspecting`).
+- **Project infrastructure** — `StackiProjectConfig` in the
+  `DesignTokenSet.stackiProject` slot: `:root` stylesheet variable
+  import (`parseStylesheetRootVariables`, breakout-refusing,
+  resolved by `resolveBindings` at paint/layout), selector
+  keep-list (project twin of the per-node pin; chips survive
+  hide-globals), and breakpoint label/threshold overrides keyed by
+  enum name (serialization keys never change).
+- **Narrow-screen sheet** — below 720px the style panel mounts in
+  the compact bottom-sheet surface via a header toggle
+  (`stacki-panel-sheet-toggle`, shared `stackiPanelSheetOpenProvider`
+  so the scrim/`_closeCompactPanels` closes it); one shared panel
+  instance (stable GlobalKey + KeepAlive host) preserves
+  `_pendingPlan`/tab/context/scroll across rail ↔ sheet; the
+  Navigator rail collapses with compact panels like Layers.
+- **Security hardening (rounds 5–6)** — stored-CSS allowlist
+  sanitizer (normalized probe; escapes/comments/control folded
+  before judging) covering every string field at restore, write
+  (`copyWith`), emission (`toCssText`) and `toJson`, plus grid
+  tracks, filter functions/units, background layers, custom
+  properties and settings attributes; panel length caps; TOCTOU
+  re-checks after async template/frame-dialog flows; sibling
+  vetoes (cut, component creation, all comment mutations); the AI
+  executor honors the same inspect gate via a container-bound
+  declaration hook.
+
+Still open after the final pass (honest remainder): none of the
+§5.5 items. Remaining known divergences are the deliberate ones
+documented in §1/§3 (plan→review→Apply instead of Stacki's instant
+writes; Settings component-props deferred by decision; Stacki
+unknowns such as live Custom/Subgrid internals follow CSS
+semantics).
 
 ## 4. Verification
 

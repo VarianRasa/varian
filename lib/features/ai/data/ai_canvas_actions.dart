@@ -2052,6 +2052,15 @@ enum AICanvasActionStatus { completed, rejected, confirmationRequired, failed }
 /// The executor is intentionally UI-independent. Callers decide when an
 /// assistant proposal has been approved and pass [confirmed] only after that
 /// explicit user boundary.
+/// Stacki inspect-mode declaration hook (security review, batch 9
+/// round 5): hosts wire this to reject AI-driven mutations while the
+/// Stacki panel is in inspect mode (interact off), mirroring the
+/// canvas-surface vetoes (`_stackiInspectBlocksMutation`). Defaults
+/// to null (never blocks) so headless executors keep their existing
+/// readOnly/canEdit gating; the app-level transaction provider sets
+/// it from the live studio-mode/interact providers.
+bool Function()? aiStackiInspectBlocksMutation;
+
 class AICanvasActionExecutor {
   final DocumentNodesNotifier nodesNotifier;
   final DocumentEdgesNotifier edgesNotifier;
@@ -2067,6 +2076,18 @@ class AICanvasActionExecutor {
   final bool Function()? canEditCanvas;
 
   bool get _isReadOnly {
+    // Security review (batch 9, round 5): the AI path must honor the
+    // Stacki inspect gate exactly like the canvas surface does —
+    // a mutation proposed through this executor crosses the same
+    // veto when the host declares inspect mode.
+    final inspectGate = aiStackiInspectBlocksMutation;
+    if (inspectGate != null) {
+      try {
+        if (inspectGate()) return true;
+      } catch (_) {
+        return true; // fail-closed on a broken gate
+      }
+    }
     if (readOnly) return true;
     final canEdit = canEditCanvas;
     if (canEdit == null) return false;

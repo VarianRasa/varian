@@ -430,7 +430,12 @@ class _StackiCssTextRowState extends State<StackiCssTextRow> {
   }
 
   void _commit(String raw) {
-    final trimmed = raw.trim();
+    var trimmed = raw.trim();
+    // Security review (batch 9, round 5): panel free-text writes
+    // are length-capped at the UI boundary (1024) in addition to
+    // the model allowlist, so pasted documents cannot push
+    // unbounded CSS into the store through this row.
+    if (trimmed.length > 1024) trimmed = trimmed.substring(0, 1024);
     final next = trimmed.isEmpty ? null : trimmed;
     if (next == _lastCommitted) return;
     _lastCommitted = next;

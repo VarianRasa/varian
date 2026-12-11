@@ -20,6 +20,79 @@ void main() {
     expect(restored['color.surface']?.modeValues['dark'], '#111111');
   });
 
+  group('Stacki project config (batch 9 completion)', () {
+    test(':root stylesheet variables import + resolve', () {
+      final config = StackiProjectConfig.empty.importStylesheetVariables(
+        ':root { --brand: #3366FF; --space-md: 16px; } '
+        '.card { --ignored: 1; } '
+        ':root { --brand: #FF0000; }',
+      );
+      expect(config.stylesheetVariables['--brand'], '#FF0000');
+      expect(config.stylesheetVariables['--space-md'], '16px');
+      expect(config.stylesheetVariables.containsKey('--ignored'), isFalse);
+      expect(config.resolveStylesheetVariable('var(--brand)'), '#FF0000');
+      expect(config.resolveStylesheetVariable('--space-md'), '16px');
+      expect(config.resolveStylesheetVariable('var(--missing, 12px)'), '12px');
+      expect(config.resolveStylesheetVariable('var(--missing)'), isNull);
+      expect(config.resolveStylesheetVariable('12px'), isNull);
+    });
+
+    test('breakout values are refused at import and at restore', () {
+      final config = StackiProjectConfig.empty.importStylesheetVariables(
+        ':root { --evil: expression(alert(1)); --ok: 4px; }',
+      );
+      expect(config.stylesheetVariables.containsKey('--evil'), isFalse);
+      expect(config.stylesheetVariables['--ok'], '4px');
+
+      final restored = StackiProjectConfig.fromJson({
+        'variables': {
+          '--good': 'red',
+          '--bad': 'javascript:alert(1)',
+          'not-a-var': 'red',
+        },
+        'selectorKeepList': ['.hero', '.hero', ''],
+        'breakpoints': [
+          {'key': 'large', 'label': 'Desktop LG', 'minWidthPx': 1400},
+          {'key': 'large'},
+          'garbage',
+        ],
+      });
+      expect(restored.stylesheetVariables, {'--good': 'red'});
+      expect(restored.selectorKeepList, ['.hero']);
+      expect(restored.breakpointOverrides, hasLength(1));
+      expect(restored.breakpointLabelOf('large'), 'Desktop LG');
+      expect(restored.breakpointLabelOf('main'), isNull);
+    });
+
+    test('keep-list + round trip through DesignTokenSet JSON', () {
+      final set = DesignTokenSet(
+        stackiProject: StackiProjectConfig(
+          stylesheetVariables: {'--brand': '#3366FF'},
+          selectorKeepList: ['.hero'],
+          breakpointOverrides: const [
+            StackiBreakpointConfigEntry(
+              key: 'medium',
+              label: 'Tablet',
+              maxWidthPx: 900,
+            ),
+          ],
+        ),
+      );
+      expect(set.stackiProject.keepsSelector('.hero'), isTrue);
+      expect(set.stackiProject.keepsSelector(' .hero '), isTrue);
+      expect(set.stackiProject.keepsSelector('.other'), isFalse);
+      final restored = DesignTokenSet.fromJson(set.toJson());
+      expect(restored.stackiProject, set.stackiProject);
+      // Legacy payloads without the slot restore empty (additive).
+      final legacy = DesignTokenSet.fromJson({
+        'version': 1,
+        'modes': ['base'],
+        'items': [],
+      });
+      expect(legacy.stackiProject.isEmpty, isTrue);
+    });
+  });
+
   test('migrates schema v2 documents with an empty token set', () {
     final json = {
       'schemaVersion': 2,
