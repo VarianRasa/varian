@@ -680,10 +680,14 @@ class InspectorPanel extends ConsumerWidget {
             maxAttempts: 2,
             metadata: {'sourceMimeType': isVideo ? 'video/mp4' : 'audio/mpeg'},
           );
-      // Security review (Batch 5 follow-up): processing is async —
-      // re-check the live gate + latest node before writing back.
+      // Security review (Batch 5 follow-up + round 3): processing is
+      // async — re-check the live gate + latest node, and bail when
+      // the media source or payload kind changed while processing
+      // ran (the processed timeline belongs to the OLD source).
       final current = _liveWritableNode(ref, node.id);
       if (current == null) return;
+      if (_mediaSourceKey(current) != sourceKey) return;
+      if ((current.payload is VideoPayload) != isVideo) return;
       final nextPayload = current.payload is VideoPayload
           ? (current.payload as VideoPayload).copyWith(mediaTimeline: processed)
           : current.payload is AudioPayload
@@ -1184,10 +1188,18 @@ class InspectorPanel extends ConsumerWidget {
                   icon: LucideIcons.arrowLeftRight,
                   tooltip: 'Swap Width & Height',
                   onPressed: () {
+                    // Security review (Batch 5 round 3): live gate +
+                    // latest node (sibling-path parity with the
+                    // preset callbacks above).
+                    final latest = _liveWritableNode(ref, node.id);
+                    if (latest == null) return;
                     ref
                         .read(documentNodesProvider.notifier)
                         .updateNode(
-                          node.copyWith(width: node.height, height: node.width),
+                          latest.copyWith(
+                            width: latest.height,
+                            height: latest.width,
+                          ),
                         );
                   },
                 ),
@@ -1540,28 +1552,34 @@ class InspectorPanel extends ConsumerWidget {
                         pin: pin,
                         pinIndex: idx,
                         onSave: (updatedPin) {
-                          // Security review (Batch 5 follow-up):
-                          // live gate + latest node at write time.
+                          // Security review (Batch 5 follow-up +
+                          // round 3): live gate + latest node, and
+                          // resolve the pin by ID — the list may have
+                          // been reordered while the dialog was open.
                           final latest = _liveWritableNode(ref, node.id);
-                          if (latest == null || idx >= latest.pins.length) {
-                            return;
-                          }
+                          if (latest == null) return;
+                          final index = latest.pins.indexWhere(
+                            (p) => p.id == pin.id,
+                          );
+                          if (index < 0) return;
                           final newPins = List<ImageAnnotationPin>.from(
                             latest.pins,
                           );
-                          newPins[idx] = updatedPin;
+                          newPins[index] = updatedPin;
                           ref
                               .read(documentNodesProvider.notifier)
                               .updateNode(latest.copyWith(pins: newPins));
                         },
                         onDelete: () {
                           final latest = _liveWritableNode(ref, node.id);
-                          if (latest == null || idx >= latest.pins.length) {
-                            return;
-                          }
+                          if (latest == null) return;
+                          final index = latest.pins.indexWhere(
+                            (p) => p.id == pin.id,
+                          );
+                          if (index < 0) return;
                           final newPins = List<ImageAnnotationPin>.from(
                             latest.pins,
-                          )..removeAt(idx);
+                          )..removeAt(index);
                           ref
                               .read(documentNodesProvider.notifier)
                               .updateNode(latest.copyWith(pins: newPins));
@@ -1576,12 +1594,14 @@ class InspectorPanel extends ConsumerWidget {
                   variant: UiButtonVariant.destructive,
                   size: UiButtonSize.sm,
                   onPressed: () {
-                    // Security review (Batch 5 follow-up): live gate
-                    // + latest node at write time.
+                    // Security review (Batch 5 follow-up + round 3):
+                    // live gate + latest node, pin resolved by ID.
                     final latest = _liveWritableNode(ref, node.id);
-                    if (latest == null || idx >= latest.pins.length) return;
+                    if (latest == null) return;
+                    final index = latest.pins.indexWhere((p) => p.id == pin.id);
+                    if (index < 0) return;
                     final newPins = List<ImageAnnotationPin>.from(latest.pins)
-                      ..removeAt(idx);
+                      ..removeAt(index);
                     ref
                         .read(documentNodesProvider.notifier)
                         .updateNode(latest.copyWith(pins: newPins));
@@ -4916,9 +4936,9 @@ class InspectorPanel extends ConsumerWidget {
                             pin: pin,
                             pinIndex: idx,
                             onSave: (updatedPin) {
-                              // Security review (Batch 5 round 2):
-                              // live gate + latest node/payload at
-                              // write time (dialog-return parity).
+                              // Security review (Batch 5 round 2 +
+                              // round 3): live gate + latest
+                              // node/payload, pin resolved by ID.
                               final latest = _liveWritableNode(ref, node.id);
                               if (latest == null ||
                                   latest.payload is! AnnotatedImagePayload) {
@@ -4926,11 +4946,14 @@ class InspectorPanel extends ConsumerWidget {
                               }
                               final latestPayload =
                                   latest.payload as AnnotatedImagePayload;
-                              if (idx >= latestPayload.pins.length) return;
+                              final index = latestPayload.pins.indexWhere(
+                                (p) => p.id == pin.id,
+                              );
+                              if (index < 0) return;
                               final newPins = List<ImageAnnotationPin>.from(
                                 latestPayload.pins,
                               );
-                              newPins[idx] = updatedPin;
+                              newPins[index] = updatedPin;
                               ref
                                   .read(documentNodesProvider.notifier)
                                   .updateNode(
@@ -4949,10 +4972,13 @@ class InspectorPanel extends ConsumerWidget {
                               }
                               final latestPayload =
                                   latest.payload as AnnotatedImagePayload;
-                              if (idx >= latestPayload.pins.length) return;
+                              final index = latestPayload.pins.indexWhere(
+                                (p) => p.id == pin.id,
+                              );
+                              if (index < 0) return;
                               final newPins = List<ImageAnnotationPin>.from(
                                 latestPayload.pins,
-                              )..removeAt(idx);
+                              )..removeAt(index);
                               ref
                                   .read(documentNodesProvider.notifier)
                                   .updateNode(
@@ -4973,8 +4999,8 @@ class InspectorPanel extends ConsumerWidget {
                       variant: UiButtonVariant.destructive,
                       size: UiButtonSize.sm,
                       onPressed: () {
-                        // Security review (Batch 5 round 2): live
-                        // gate + latest node/payload at write time.
+                        // Security review (Batch 5 round 2 + round 3):
+                        // live gate + latest node/payload, pin by ID.
                         final latest = _liveWritableNode(ref, node.id);
                         if (latest == null ||
                             latest.payload is! AnnotatedImagePayload) {
@@ -4982,10 +5008,13 @@ class InspectorPanel extends ConsumerWidget {
                         }
                         final latestPayload =
                             latest.payload as AnnotatedImagePayload;
-                        if (idx >= latestPayload.pins.length) return;
+                        final index = latestPayload.pins.indexWhere(
+                          (p) => p.id == pin.id,
+                        );
+                        if (index < 0) return;
                         final newPins = List<ImageAnnotationPin>.from(
                           latestPayload.pins,
-                        )..removeAt(idx);
+                        )..removeAt(index);
                         ref
                             .read(documentNodesProvider.notifier)
                             .updateNode(
@@ -9803,14 +9832,24 @@ class InspectorPanel extends ConsumerWidget {
               tooltip:
                   'Swap Orientation (${payload.isLandscape ? "Landscape" : "Portrait"})',
               onPressed: () {
-                final newLandscape = !payload.isLandscape;
+                // Security review (Batch 5 round 3): live gate +
+                // latest node/payload; orientation derived from the
+                // LATEST FramePayload, never the captured one.
+                final latest = _liveWritableNode(ref, node.id);
+                if (latest == null || latest.payload is! FramePayload) {
+                  return;
+                }
+                final latestPayload = latest.payload as FramePayload;
+                final newLandscape = !latestPayload.isLandscape;
                 ref
                     .read(documentNodesProvider.notifier)
                     .updateNode(
-                      node.copyWith(
-                        width: node.height,
-                        height: node.width,
-                        payload: payload.copyWith(isLandscape: newLandscape),
+                      latest.copyWith(
+                        width: latest.height,
+                        height: latest.width,
+                        payload: latestPayload.copyWith(
+                          isLandscape: newLandscape,
+                        ),
                       ),
                     );
               },
