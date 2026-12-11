@@ -1,5 +1,8 @@
 import 'stacki_style.dart'
-    show stackiCssNormalizeProbe, stackiCssProbeHasBreakout;
+    show
+        stackiCssNormalizeProbe,
+        stackiCssProbeHasBreakout,
+        stackiSafeSelectorText;
 
 enum DesignTokenType { color, number, string, boolean }
 
@@ -377,7 +380,10 @@ final class StackiProjectConfig {
         if (v is! String) continue;
         final t = v.trim();
         if (t.isEmpty || t.length > 256 || keep.contains(t)) continue;
-        if (_hasStylesheetBreakout(t)) continue;
+        // Restore parity with the write path (keepSelector): the
+        // same allowlist admits both sets of values — the breakout
+        // probe alone accepted punctuation the write path refuses.
+        if (stackiSafeSelectorText(t) == null) continue;
         keep.add(t);
         if (keep.length >= 256) break;
       }

@@ -27,9 +27,9 @@ CanvasNode _textNode(String id, String? selector) {
     y: 10,
     width: 200,
     height: 40,
-    payload: TextPayload(text: 'Hello').withStackiStyle(
-      StackiStyle(selectorCss: selector),
-    ),
+    payload: TextPayload(
+      text: 'Hello',
+    ).withStackiStyle(StackiStyle(selectorCss: selector)),
   );
 }
 
@@ -103,9 +103,7 @@ void main() {
     return container;
   }
 
-  testWidgets('Pages panel lists frames and focuses selection', (
-    tester,
-  ) async {
+  testWidgets('Pages panel lists frames and focuses selection', (tester) async {
     final frame = CanvasNode(
       id: 'frame-1',
       type: NodeType.frame,
@@ -126,9 +124,7 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(
-      find.byKey(const ValueKey('atelier-pages-frame-frame-1')),
-    );
+    await tester.tap(find.byKey(const ValueKey('atelier-pages-frame-frame-1')));
     await tester.pumpAndSettle();
     expect(container.read(selectionProvider), {frame.id});
     expect(container.read(atelierPanelProvider), isNull);
@@ -169,7 +165,9 @@ void main() {
     await tester.pumpAndSettle();
     final nodes = container.read(documentNodesProvider);
     expect(nodes.length, before + 1);
-    final instance = nodes.firstWhere((n) => n.id != 'master-1' && n.id != 'frame-1');
+    final instance = nodes.firstWhere(
+      (n) => n.id != 'master-1' && n.id != 'frame-1',
+    );
     final payload = instance.payload as ComponentPayload;
     expect(payload.isMaster, isFalse);
     expect(payload.masterComponentId, 'master-1');
@@ -179,8 +177,7 @@ void main() {
     // must be vetoed at consume time.
     container.read(stackiInteractModeProvider.notifier).state = false;
     await tester.pumpAndSettle();
-    final seq =
-        container.read(atelierComponentSpawnRequestProvider)?.seq ?? 0;
+    final seq = container.read(atelierComponentSpawnRequestProvider)?.seq ?? 0;
     container.read(atelierComponentSpawnRequestProvider.notifier).state =
         AtelierComponentSpawnRequest('master-1', seq + 1);
     await tester.pumpAndSettle();
@@ -203,9 +200,7 @@ void main() {
     // Disabled: tapping must not create anything (node count stable)
     // and must not throw.
     final before = container.read(documentNodesProvider).length;
-    await tester.tap(
-      find.byKey(const ValueKey('atelier-components-create')),
-    );
+    await tester.tap(find.byKey(const ValueKey('atelier-components-create')));
     await tester.pumpAndSettle();
     expect(container.read(documentNodesProvider).length, before);
     expect(tester.takeException(), isNull);
@@ -238,7 +233,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('atelier-selectors-pin-.hero')));
     await tester.pumpAndSettle();
     expect(
-      container.read(designTokenSetProvider).stackiProject.keepsSelector('.hero'),
+      container
+          .read(designTokenSetProvider)
+          .stackiProject
+          .keepsSelector('.hero'),
       isTrue,
     );
 
@@ -260,9 +258,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Selectors panel read-only disables pin actions', (
-    tester,
-  ) async {
+  testWidgets('Selectors panel read-only disables pin actions', (tester) async {
     // interact=false => inspect gate active => atelierPanelReadOnly.
     final container = await pumpSurface(
       tester,
@@ -275,31 +271,76 @@ void main() {
       find.byKey(const ValueKey('atelier-selectors-pin-.hero')),
       findsOneWidget,
     );
-    await tester.tap(
-      find.byKey(const ValueKey('atelier-selectors-pin-.hero')),
-    );
+    await tester.tap(find.byKey(const ValueKey('atelier-selectors-pin-.hero')));
     await tester.pumpAndSettle();
     expect(
-      container.read(designTokenSetProvider).stackiProject.keepsSelector('.hero'),
+      container
+          .read(designTokenSetProvider)
+          .stackiProject
+          .keepsSelector('.hero'),
       isFalse,
     );
     expect(tester.takeException(), isNull);
   });
 
   test('deriveSelectorRegistry aggregates counts and keep state', () {
-    final config = StackiProjectConfig(
-      selectorKeepList: const ['.hero'],
-    );
-    final registry = deriveSelectorRegistry(
-      [_textNode('t1', '.hero'), _textNode('t2', '.hero'), _textNode('t3', '.card'), _textNode('t4', null)],
-      config,
-    );
+    final config = StackiProjectConfig(selectorKeepList: const ['.hero']);
+    final registry = deriveSelectorRegistry([
+      _textNode('t1', '.hero'),
+      _textNode('t2', '.hero'),
+      _textNode('t3', '.card'),
+      _textNode('t4', null),
+    ], config);
     expect(registry.length, 2);
     expect(registry.first.selector, '.hero');
     expect(registry.first.usageCount, 2);
     expect(registry.first.kept, isTrue);
     expect(registry.last.selector, '.card');
     expect(registry.last.kept, isFalse);
+  });
+
+  testWidgets('Components panel Open library disabled under inspect', (
+    tester,
+  ) async {
+    // Security review: the library button persists/inserts, so the
+    // inspect gate must disable it at the panel layer too (the
+    // surface dialog re-checks, but the control itself must never
+    // be presented as actionable while read-only).
+    final container = await pumpSurface(
+      tester,
+      nodes: [_master('m1')],
+      interact: false,
+    );
+    await tester.tap(find.byKey(const ValueKey('atelier-dock-components')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('atelier-components-library')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('atelier-components-library')));
+    await tester.pumpAndSettle();
+    // No dialog controls from the component library may appear.
+    expect(find.text('Open library'), findsOneWidget);
+    expect(container.read(atelierPanelProvider), AtelierPanel.components);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('StackiProjectConfig restore refuses non-allowlist keep entries', () {
+    // Restore parity with the write path: entries the breakout probe
+    // tolerated but the selector allowlist refuses (braces, quotes)
+    // must not come back from a persisted payload. Note the `>`
+    // combinator is refused by the shared probe itself (both paths),
+    // so it drops on restore exactly as it would on write.
+    final config = StackiProjectConfig.fromJson({
+      'selectorKeepList': [
+        '.hero',
+        '.x{color:red}',
+        'a"b',
+        '.card > .title',
+        '.card .title',
+      ],
+    });
+    expect(config.selectorKeepList, ['.hero', '.card .title']);
   });
 
   test('deriveComponentMasters counts instances', () {
@@ -311,10 +352,7 @@ void main() {
       y: 120,
       width: 240,
       height: 120,
-      payload: ComponentPayload(
-        masterComponentId: 'm1',
-        componentName: 'Card',
-      ),
+      payload: ComponentPayload(masterComponentId: 'm1', componentName: 'Card'),
     );
     final masters = deriveComponentMasters([master, instance]);
     expect(masters.length, 1);

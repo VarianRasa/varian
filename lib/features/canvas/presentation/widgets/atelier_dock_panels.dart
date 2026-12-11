@@ -360,7 +360,10 @@ class _AtelierComponentsPanelState
             Expanded(
               child: UiButton(
                 key: const ValueKey('atelier-components-library'),
-                onPressed: widget.onOpenLibrary,
+                // Security review: the library dialog persists and
+                // inserts — never open it under the inspect/collab
+                // gate from this panel (surface re-checks too).
+                onPressed: widget.readOnly ? null : widget.onOpenLibrary,
                 variant: UiButtonVariant.outline,
                 size: UiButtonSize.sm,
                 child: const Text('Open library'),

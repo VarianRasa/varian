@@ -8714,10 +8714,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     if (ids.isNotEmpty) _createComponentFromSelection(ids);
                   },
                   onAtelierEditComponent: (masterId) {
+                    // Security review: gate at open AND inside the
+                    // write callback (inspect/collab can flip while
+                    // the editor is open); require a real master,
+                    // mirroring the mediated spawn listener.
+                    if (_stackiInspectBlocksMutation ||
+                        _collaborationReadOnly) {
+                      return;
+                    }
                     final nodes = ref.read(documentNodesProvider);
                     CanvasNode? master;
                     for (final node in nodes) {
-                      if (node.id == masterId) {
+                      if (node.id == masterId &&
+                          node.type == NodeType.component &&
+                          node.payload is ComponentPayload &&
+                          (node.payload as ComponentPayload).isMaster) {
                         master = node;
                         break;
                       }
@@ -8728,9 +8739,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         context,
                         node: master,
                         availableComponents: nodes,
-                        onUpdate: (updated) => ref
-                            .read(documentNodesProvider.notifier)
-                            .updateNode(updated),
+                        onUpdate: (updated) {
+                          if (_stackiInspectBlocksMutation ||
+                              _collaborationReadOnly) {
+                            return;
+                          }
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(updated);
+                        },
                       ),
                     );
                   },
@@ -13886,7 +13903,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _createComponentFromSelection(List<String> selectedIds) {
-    if (_stackiInspectBlocksMutation) return;
+    // Both halves of the mutation gate at the sink: inspect blocks
+    // Atelier edits, collaboration read-only blocks every write.
+    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
     if (selectedIds.isEmpty) return;
     final allNodes = ref.read(documentNodesProvider);
     final selectedNodes = allNodes
@@ -17848,17 +17867,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       library = discovered;
     }
     if (!mounted) return;
+    // Security review: the dialog persists (onLibraryChanged) and
+    // inserts nodes — both halves of the mutation gate apply, and
+    // the callbacks re-check at call time because inspect/collab
+    // state can flip while the dialog is open (TOCTOU).
+    bool blocked() => _collaborationReadOnly || _stackiInspectBlocksMutation;
     showUiDialog(
       context: context,
       builder: (_) => ComponentLibraryDialog(
         nodes: ref.read(documentNodesProvider),
         initialLibrary: library,
-        readOnly: _collaborationReadOnly,
-        onLibraryChanged: (next) =>
-            storage.saveComponentLibrary(widget.projectId, next),
-        onInsert: _collaborationReadOnly
+        readOnly: blocked(),
+        onLibraryChanged: (next) async {
+          if (blocked()) return;
+          await storage.saveComponentLibrary(widget.projectId, next);
+        },
+        onInsert: blocked()
             ? null
             : (instance) {
+                if (blocked()) return;
                 ref.read(documentNodesProvider.notifier).addNode(instance);
                 _focusCreatedAiNode(instance);
               },
