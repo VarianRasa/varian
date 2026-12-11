@@ -31,10 +31,12 @@ create table if not exists public.project_publishing_destinations (
   project_id text not null references public.projects(id) on delete cascade,
   destination_id text not null
     check (
-      -- Absolute anchors (\z, not $) and no control characters: Postgres
-      -- `$` accepts a trailing newline, trim() only strips spaces, so a
-      -- plain `$` pattern would let "staging\n" disagree with the client.
-      destination_id ~ '^[a-z0-9][a-z0-9_-]{0,63}\z'
+      -- Anchored to the whole string and no control characters: the
+      -- server must agree with the client-side id rules. (Postgres ARE
+      -- rejects \z as an invalid escape; its `$` matches only at the very
+      -- end of the string — verified on production — and the control
+      -- character class below rejects trailing-newline tricks outright.)
+      destination_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'
       and destination_id !~ '[\x00-\x1f\x7f]'
     ),
   display_name text not null default '',
@@ -86,7 +88,7 @@ begin
     alter table public.published_snapshots
       add constraint published_snapshots_destination_check
       check (
-        destination_id ~ '^[a-z0-9][a-z0-9_-]{0,63}\z'
+        destination_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'
         and destination_id !~ '[\x00-\x1f\x7f]'
       );
   end if;
@@ -285,7 +287,7 @@ begin
   -- spaces, so strip the full whitespace/control set and lowercase.
   -- A missing or blank value means the built-in production destination,
   -- which keeps pre-destination callers working. The pattern uses the
-  -- absolute anchor \z (Postgres `$` accepts a trailing newline) and
+  -- whole-string `$` anchor and
   -- rejects control characters explicitly, so server and client agree.
   v_destination_id := lower(
     coalesce(regexp_replace(p_destination_id, '^\s+|\s+$', '', 'g'), '')
@@ -293,7 +295,7 @@ begin
   if v_destination_id = '' then
     v_destination_id := 'production';
   end if;
-  if v_destination_id !~ '^[a-z0-9][a-z0-9_-]{0,63}\z'
+  if v_destination_id !~ '^[a-z0-9][a-z0-9_-]{0,63}$'
       or v_destination_id ~ '[\x00-\x1f\x7f]' then
     raise exception using errcode = '22023', message =
       'Published snapshot destination is invalid';
