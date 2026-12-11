@@ -173,6 +173,272 @@ void main() {
       expect(restored.fontWeightCustomCss, isNull);
     });
 
+    test('lineBreakingCss round-trips independently of wordBreakingCss', () {
+      const original = StackiStyle(
+        wordBreakingCss: 'break-all',
+        lineBreakingCss: 'pre-wrap',
+      );
+      final restored = StackiStyle.fromJson(original.toJson());
+      expect(restored.wordBreakingCss, 'break-all');
+      expect(restored.lineBreakingCss, 'pre-wrap');
+    });
+
+    test('nullable corner radii round-trip; explicit 0 survives', () {
+      const original = StackiStyle(
+        borderRadius: 12,
+        borderRadiusTopLeft: 0,
+        borderRadiusTopRight: 4,
+      );
+      final restored = StackiStyle.fromJson(original.toJson());
+      expect(restored.borderRadiusTopLeft, 0);
+      expect(restored.borderRadiusTopRight, 4);
+      expect(restored.borderRadiusBottomRight, isNull);
+      expect(restored.borderRadiusBottomLeft, isNull);
+      const unset = StackiStyle(borderRadius: 8);
+      final restoredUnset = StackiStyle.fromJson(unset.toJson());
+      expect(restoredUnset.borderRadiusTopLeft, isNull);
+      expect(restoredUnset.borderRadius, 8);
+      // Legacy documents stored numeric corners; nonzero carries over.
+      final legacy = StackiStyle.fromJson({'borderRadiusTopLeft': 6.0});
+      expect(legacy.borderRadiusTopLeft, 6);
+    });
+
+    test('flex container fields round-trip and reach toCssText', () {
+      const original = StackiStyle(
+        display: StackiDisplay.flex,
+        flexDirection: StackiFlexDirectionMode.columnReverse,
+        flexJustifyContent: StackiFlexJustifyContentMode.spaceBetween,
+        flexAlignItems: StackiFlexAlignItemsMode.center,
+      );
+      final restored = StackiStyle.fromJson(original.toJson());
+      expect(restored.flexDirection, StackiFlexDirectionMode.columnReverse);
+      expect(
+        restored.flexJustifyContent,
+        StackiFlexJustifyContentMode.spaceBetween,
+      );
+      expect(restored.flexAlignItems, StackiFlexAlignItemsMode.center);
+      final css = restored.toCssText();
+      expect(css, contains('flex-direction: column-reverse;'));
+      expect(css, contains('justify-content: space-between;'));
+      expect(css, contains('align-items: center;'));
+    });
+
+    test('toCssText emits grid templates, float/clear, breaking', () {
+      const s = StackiStyle(
+        display: StackiDisplay.grid,
+        gridColumns: 2,
+        gridGap: 12,
+        gridDense: true,
+        floatCss: 'left',
+        clearCss: 'both',
+        wordBreakingCss: 'break-word',
+        lineBreakingCss: 'nowrap',
+        textWrapCss: 'anywhere',
+        borderRadiusTopLeft: 3,
+      );
+      final css = s.toCssText();
+      expect(css, contains('grid-template-columns: repeat(2, 1fr);'));
+      expect(css, contains('grid-auto-flow: dense;'));
+      expect(css, contains('gap: 12px;'));
+      expect(css, contains('float: left;'));
+      expect(css, contains('clear: both;'));
+      expect(css, contains('word-break: break-word;'));
+      expect(css, contains('white-space: nowrap;'));
+      expect(css, contains('overflow-wrap: anywhere;'));
+      expect(css, contains('border-top-left-radius: 3px;'));
+      // Nonstandard truncate declaration must not be emitted.
+      expect(css, isNot(contains('truncate:')));
+    });
+
+    test('pinToSides maps all nine presets', () {
+      ({bool top, bool right, bool bottom, bool left}) sides(
+        StackiPinToMode pin,
+      ) => StackiStyle(pinTo: pin).pinToSides;
+      expect(sides(StackiPinToMode.topLeft), (
+        top: true,
+        right: false,
+        bottom: false,
+        left: true,
+      ));
+      expect(sides(StackiPinToMode.fill), (
+        top: true,
+        right: true,
+        bottom: true,
+        left: true,
+      ));
+      expect(sides(StackiPinToMode.topEdge), (
+        top: true,
+        right: false,
+        bottom: false,
+        left: false,
+      ));
+      expect(sides(StackiPinToMode.bottomRight), (
+        top: false,
+        right: true,
+        bottom: true,
+        left: false,
+      ));
+      expect(sides(StackiPinToMode.leftEdge), (
+        top: false,
+        right: false,
+        bottom: false,
+        left: true,
+      ));
+    });
+
+    test('context overrides round-trip and effectiveAt overlays', () {
+      const base = StackiStyle(marginTop: 8, textColor: null);
+      final largePartial = base.partial({'marginTop'}).copyWith(marginTop: 24);
+      final hoverPartial = StackiStyle.empty
+          .partial({'opacity'})
+          .copyWith(opacity: 0.4);
+      final styled = base
+          .withContextOverride(
+            const StackiStyleContext(breakpoint: StackiBreakpointContext.large),
+            largePartial,
+          )
+          .withContextOverride(
+            const StackiStyleContext(
+              breakpoint: StackiBreakpointContext.large,
+              pseudo: StackiPseudoState.hover,
+            ),
+            hoverPartial,
+          );
+      final restored = StackiStyle.fromJson(styled.toJson());
+      expect(
+        restored.contextOverrides.keys,
+        containsAll(['large', 'large|hover']),
+      );
+      // Wide canvas + resting: large margin wins, opacity stays base.
+      final wide = restored.effectiveAt(width: 1400);
+      expect(wide.marginTop, 24);
+      expect(wide.opacity, 1);
+      // Wide + hover: both layers apply.
+      final wideHover = restored.effectiveAt(
+        width: 1400,
+        pseudo: StackiPseudoState.hover,
+      );
+      expect(wideHover.marginTop, 24);
+      expect(wideHover.opacity, 0.4);
+      // Narrow canvas: neither layer applies.
+      final narrow = restored.effectiveAt(width: 400);
+      expect(narrow.marginTop, 8);
+      expect(narrow.opacity, 1);
+      // Clearing removes the layer.
+      final cleared = restored.withContextOverride(
+        const StackiStyleContext(breakpoint: StackiBreakpointContext.large),
+        null,
+      );
+      expect(cleared.contextOverrides.keys, isNot(contains('large')));
+      expect(cleared.effectiveAt(width: 1400).marginTop, 8);
+      // Context key parsing is total.
+      expect(StackiStyleContext.tryParse('bogus|x'), isNull);
+      expect(StackiStyleContext.tryParse('large|hover')?.key, 'large|hover');
+      expect(StackiStyleContext.tryParse('main')?.isBase, isTrue);
+    });
+
+    test('resolveBindings substitutes token values; provenance/reset', () {
+      const styled = StackiStyle(
+        widthCss: '100px',
+        marginTop: 8,
+        variableBindings: {
+          'widthCss': StackiVarBinding(tokenId: 'tok-w'),
+          'marginTop': StackiVarBinding(tokenId: 'tok-m'),
+        },
+      );
+      final resolved = styled.resolveBindings(
+        (id) => id == 'tok-w' ? '240px' : '16px',
+      );
+      expect(resolved.widthCss, '240px');
+      expect(resolved.marginTop, 16);
+      // Bindings preserved; missing tokens keep raw values.
+      expect(resolved.variableBindings, styled.variableBindings);
+      expect(styled.resolveBindings((_) => null).widthCss, '100px');
+      // Provenance: bound wins, then own, then unset.
+      expect(
+        styled.provenanceOf('widthCss', width: 1440).source,
+        StackiProvenance.bound,
+      );
+      expect(
+        styled.provenanceOf('marginTop', width: 1440).source,
+        StackiProvenance.bound,
+      );
+      const plain = StackiStyle(marginTop: 4);
+      expect(
+        plain.provenanceOf('marginTop', width: 1440).source,
+        StackiProvenance.own,
+      );
+      expect(
+        plain.provenanceOf('widthCss', width: 1440).source,
+        StackiProvenance.unset,
+      );
+      // Inherited: only the large context sets the field.
+      final scoped = const StackiStyle().withContextOverride(
+        const StackiStyleContext(breakpoint: StackiBreakpointContext.large),
+        const StackiStyle(marginTop: 12),
+      );
+      expect(
+        scoped.provenanceOf('marginTop', width: 1400).source,
+        StackiProvenance.inherited,
+      );
+      // Reset returns fields to defaults; unknown keys are no-ops.
+      expect(plain.resetField('marginTop').marginTop, 0);
+      expect(plain.resetField('nonsense'), plain);
+      expect(styled.resetField('widthCss').widthCss, isNull);
+    });
+
+    test('applyCssText parses known declarations into typed fields', () {
+      final result = StackiStyle.empty.applyCssText(
+        'display: flex; margin-top: 12px; opacity: 0.5; width: 320px; '
+        'font-weight: 700; color: #ff0000; bogus-prop: 42px; broken',
+      );
+      final s = result.style;
+      expect(result.hasErrors, isTrue);
+      expect(result.errors.single, contains('Missing colon'));
+      expect(s.display, StackiDisplay.flex);
+      expect(s.marginTop, 12);
+      expect(s.opacity, 0.5);
+      expect(s.widthCss, '320px');
+      expect(s.fontWeight, 700);
+      expect(s.textColor?.toARGB32(), 0xFFFF0000);
+      // Unknown properties are preserved, never dropped.
+      expect(result.unknownProperties, contains('bogus-prop'));
+      expect(
+        s.customProperties.where((p) => p.name == 'bogus-prop').single.value,
+        '42px',
+      );
+      // Total: empty text is a no-op patch.
+      final untouched = StackiStyle.empty.applyCssText(' ; ');
+      expect(untouched.style, StackiStyle.empty);
+      expect(untouched.errors, isEmpty);
+    });
+
+    test('applyCssText round-trips toCssText output', () {
+      const original = StackiStyle(
+        display: StackiDisplay.flex,
+        marginTop: 4,
+        marginLeft: 6,
+        opacity: 0.75,
+        widthCss: '200px',
+        textColor: null,
+        borderRadius: 8,
+        borderWidthAll: 2,
+        position: StackiPositionMode.relative,
+        clipCss: 'inset(10%)',
+      );
+      final cssText = original.toCssText();
+      final restored = StackiStyle.empty.applyCssText(cssText).style;
+      expect(restored.display, original.display);
+      expect(restored.marginTop, original.marginTop);
+      expect(restored.marginLeft, original.marginLeft);
+      expect(restored.opacity, original.opacity);
+      expect(restored.widthCss, original.widthCss);
+      expect(restored.borderRadius, original.borderRadius);
+      expect(restored.borderWidthAll, original.borderWidthAll);
+      expect(restored.position, original.position);
+      expect(restored.clipCss, original.clipCss);
+    });
+
     test('toCssText renders declarations', () {
       const s = StackiStyle(
         display: StackiDisplay.flex,

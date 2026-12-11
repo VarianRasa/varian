@@ -103,6 +103,18 @@ void main() {
       expect(v.toCss(), 'translateX(10px) scale(2) rotate(45deg) skewX(5deg)');
     });
 
+    test('translateX and translateY both survive toCss', () {
+      final v = parseTransformCss('translateX(10px) translateY(20px)');
+      expect(v.translateXCss, '10px');
+      expect(v.translateYCss, '20px');
+      expect(v.toCss(), 'translateX(10px) translateY(20px)');
+      final built = StackiTransformValue(
+        translateXCss: '5px',
+        translateYCss: '7px',
+      );
+      expect(built.toCss(), 'translateX(5px) translateY(7px)');
+    });
+
     test('unknown functions preserved in extraCss', () {
       final v = parseTransformCss('matrix(1, 0, 0, 1, 50, 0) scale(2)');
       expect(v.extraCss, 'matrix(1, 0, 0, 1, 50, 0)');

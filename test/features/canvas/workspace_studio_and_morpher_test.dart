@@ -30,7 +30,7 @@ void main() {
       WorkspaceStudioMode.stacki.description,
       'Visual style & layout editing, ala Stacki',
     );
-    expect(WorkspaceStudioMode.stacki.icon, LucideIcons.component);
+    expect(WorkspaceStudioMode.stacki.icon, LucideIcons.grid2x2);
     expect(WorkspaceStudioMode.fromId('stacki'), WorkspaceStudioMode.stacki);
   });
 

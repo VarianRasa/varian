@@ -48,13 +48,17 @@ final class StackiLayoutEngine {
   /// flex-grow stretches them). Callers must not re-apply margin/
   /// position offsets at paint time for laid-out children (see the
   /// double-offset note on the class).
+  ///
+  /// [resolveToken] (batch 4) substitutes bound field values before
+  /// layout; null keeps raw values (the default for non-UI callers).
   static List<CanvasNode> layoutFrame({
     required CanvasNode frame,
     required List<CanvasNode> children,
     ({List<double> x, List<double> y})? parentTracks,
+    String? Function(String tokenId)? resolveToken,
   }) {
     if (frame.type != NodeType.frame || children.isEmpty) return children;
-    final style = frame.payload.effectiveStackiStyle;
+    final style = _resolved(frame.payload.effectiveStackiStyle, resolveToken);
     final isFlex =
         style.display == StackiDisplay.flex ||
         style.display == StackiDisplay.inlineFlex;
@@ -71,6 +75,15 @@ final class StackiLayoutEngine {
         ? _layoutFlex(frame, children, style)
         : _layoutGrid(frame, children, style, parentTracks: parentTracks);
   }
+
+  /// Applies connect-to-variable resolution when a resolver is given;
+  /// identity otherwise (keeps the common path allocation-free).
+  static StackiStyle _resolved(
+    StackiStyle style,
+    String? Function(String tokenId)? resolveToken,
+  ) => (resolveToken == null || style.variableBindings.isEmpty)
+      ? style
+      : style.resolveBindings(resolveToken);
 
   /// Lays out every frame in [nodes] top-down (parents before
   /// children), so a subgrid frame inherits its parent grid's resolved
@@ -210,7 +223,7 @@ final class StackiLayoutEngine {
 
   static bool _isOutOfFlow(CanvasNode child) {
     final mode = StackiStylePainter.effectivePositionMode(
-      child.payload.effectiveStackiStyle,
+      child.payload.effectiveStackiStyle.effectiveAt(width: 1440),
     );
     return mode == StackiPositionMode.absolute ||
         mode == StackiPositionMode.fixed;
@@ -281,8 +294,16 @@ final class StackiLayoutEngine {
     final padR = payload?.paddingRight ?? 0.0;
     final padB = payload?.paddingBottom ?? 0.0;
     final gap = frameStyle.gridGap ?? payload?.itemSpacing ?? 0.0;
+    // Flex container direction (Flex settings) wins over the grid
+    // direction field; row-reverse/column-reverse mirror the main
+    // axis by reversing the ordered children.
+    final flexDir = frameStyle.flexDirection;
     final horizontal =
-        frameStyle.gridDirection != StackiGridDirectionMode.vertical;
+        flexDir == StackiFlexDirectionMode.row ||
+        flexDir == StackiFlexDirectionMode.rowReverse;
+    final reverseMain =
+        flexDir == StackiFlexDirectionMode.rowReverse ||
+        flexDir == StackiFlexDirectionMode.columnReverse;
     final ordered = _sortedByOrder(children);
     final inFlow = <CanvasNode>[];
     final outOfFlow = <CanvasNode>[];
@@ -294,94 +315,258 @@ final class StackiLayoutEngine {
         inFlow.add(c);
       }
     }
+    if (reverseMain) {
+      final reversed = [...inFlow].reversed.toList();
+      inFlow
+        ..clear()
+        ..addAll(reversed);
+    }
 
     final contentMain = horizontal
         ? frame.width - padL - padR
         : frame.height - padT - padB;
-    var totalMain = 0.0;
-    var growTotal = 0.0;
-    for (final c in inFlow) {
+    final crossContentStart = horizontal ? frame.y + padT : frame.x + padL;
+    final crossContentSize = horizontal
+        ? frame.height - padT - padB
+        : frame.width - padL - padR;
+    final mainStart0 = horizontal ? frame.x + padL : frame.y + padT;
+
+    double mainOf(CanvasNode c) {
       final s = c.payload.effectiveStackiStyle;
-      totalMain +=
-          (horizontal
-              ? c.width + s.marginLeft + s.marginRight
-              : c.height + s.marginTop + s.marginBottom) +
-          gap;
-      if (s.flexChildCustomize &&
-          s.flexChildSizing == StackiFlexSizingMode.growIfPossible) {
-        growTotal += 1;
+      return horizontal
+          ? c.width + s.marginLeft + s.marginRight
+          : c.height + s.marginTop + s.marginBottom;
+    }
+
+    double crossOf(CanvasNode c, {double? mainOverride}) {
+      final s = c.payload.effectiveStackiStyle;
+      final main = mainOverride ?? (horizontal ? c.width : c.height);
+      return horizontal
+          ? c.height + s.marginTop + s.marginBottom
+          : main + s.marginLeft + s.marginRight;
+    }
+
+    // Line breaking (batch 7): `flex-wrap` puts overflowing items on
+    // new lines; each line then justifies/grows/shrinks independently
+    // and `align-content` distributes the lines over the cross axis.
+    // nowrap keeps the single-line path (totalMain/freeMain below are
+    // just the one-line case).
+    final wrap = frameStyle.flexWrap;
+    final lines = <List<CanvasNode>>[];
+    if (wrap == StackiFlexWrapMode.nowrap || inFlow.isEmpty) {
+      if (inFlow.isNotEmpty) lines.add([...inFlow]);
+    } else {
+      var line = <CanvasNode>[];
+      var lineMain = 0.0;
+      for (final c in inFlow) {
+        final needed = line.isEmpty ? mainOf(c) : lineMain + gap + mainOf(c);
+        if (line.isNotEmpty && needed > contentMain) {
+          lines.add(line);
+          line = [c];
+          lineMain = mainOf(c);
+        } else {
+          line.add(c);
+          lineMain = needed;
+        }
+      }
+      if (line.isNotEmpty) lines.add(line);
+      if (wrap == StackiFlexWrapMode.wrapReverse) {
+        linesReversed(lines);
       }
     }
-    if (inFlow.isNotEmpty) totalMain -= gap;
-    final freeMain = math.max(0.0, contentMain - totalMain);
 
-    var cursor = horizontal ? frame.x + padL : frame.y + padT;
-    final justify = frameStyle.gridJustifyContent;
-    var spacingExtra = 0.0;
-    switch (justify) {
-      case StackiJustifyContentMode.center:
-        cursor += freeMain / 2;
-      case StackiJustifyContentMode.end:
-        cursor += freeMain;
-      case StackiJustifyContentMode.spaceBetween:
-        if (inFlow.length > 1) spacingExtra = freeMain / (inFlow.length - 1);
-      case StackiJustifyContentMode.spaceAround:
-        if (inFlow.isNotEmpty) {
-          final unit = freeMain / inFlow.length;
-          cursor += unit / 2;
-          spacingExtra = unit;
+    // Cross sizes: a single nowrap line fills the container cross
+    // (stretch/baseline resize against the full content cross);
+    // wrapped lines size to their tallest item and stack.
+    final lineCrosses = <double>[];
+    if (lines.length == 1 && wrap == StackiFlexWrapMode.nowrap) {
+      lineCrosses.add(crossContentSize);
+    } else {
+      for (final line in lines) {
+        var tallest = 0.0;
+        for (final c in line) {
+          tallest = math.max(tallest, crossOf(c));
         }
-      case StackiJustifyContentMode.spaceEvenly:
-        if (inFlow.isNotEmpty) {
-          final unit = freeMain / (inFlow.length + 1);
-          cursor += unit;
-          spacingExtra = unit;
+        lineCrosses.add(tallest);
+      }
+    }
+    final totalCross =
+        lineCrosses.fold<double>(0.0, (a, b) => a + b) +
+        gap * math.max(0, lines.length - 1);
+    final freeCross = math.max(0.0, crossContentSize - totalCross);
+
+    // align-content distribution over wrapped lines (grid align field
+    // is the store's shared content-distribution field; flex frames
+    // read it here — a single line makes all modes equivalent).
+    var crossCursor = crossContentStart;
+    var crossExtra = 0.0;
+    switch (frameStyle.gridAlignContent) {
+      case StackiAlignContentMode.center:
+        crossCursor += freeCross / 2;
+      case StackiAlignContentMode.end:
+        crossCursor += freeCross;
+      case StackiAlignContentMode.spaceBetween:
+        if (lines.length > 1) crossExtra = freeCross / (lines.length - 1);
+      case StackiAlignContentMode.spaceAround:
+        if (lines.isNotEmpty) {
+          final unit = freeCross / lines.length;
+          crossCursor += unit / 2;
+          crossExtra = unit;
         }
-      case StackiJustifyContentMode.start:
-      case StackiJustifyContentMode.stretch:
+      case StackiAlignContentMode.spaceEvenly:
+        if (lines.isNotEmpty) {
+          final unit = freeCross / (lines.length + 1);
+          crossCursor += unit;
+          crossExtra = unit;
+        }
+      case StackiAlignContentMode.start:
+      case StackiAlignContentMode.stretch:
         break;
     }
+    // stretch align-content grows wrapped lines to fill (CSS).
+    final stretchLines =
+        frameStyle.gridAlignContent == StackiAlignContentMode.stretch &&
+        lines.length > 1;
 
+    final justify = frameStyle.flexJustifyContent;
     final result = <CanvasNode>[];
-    for (final child in inFlow) {
-      final s = child.payload.effectiveStackiStyle;
-      var w = child.width;
-      var h = child.height;
-      if (s.flexChildCustomize &&
-          s.flexChildSizing == StackiFlexSizingMode.growIfPossible &&
-          growTotal > 0) {
-        final share = freeMain / growTotal;
-        if (horizontal) {
-          w += share;
-        } else {
-          h += share;
+
+    for (var li = 0; li < lines.length; li++) {
+      final line = lines[li];
+      var lineCross = lineCrosses[li];
+      if (stretchLines && freeCross > 0) {
+        lineCross += freeCross / lines.length;
+      }
+      var totalMain = 0.0;
+      var growTotal = 0.0;
+      var shrinkTotal = 0.0;
+      for (final c in line) {
+        final s = c.payload.effectiveStackiStyle;
+        totalMain += mainOf(c) + gap;
+        if (s.flexChildCustomize &&
+            s.flexChildSizing == StackiFlexSizingMode.growIfPossible) {
+          growTotal += 1;
+        }
+        // Shrink (batch 7): default sizing (shrinkIfNeeded without
+        // customize, and the customized shrink mode) shrinks each
+        // item toward the overflow share; dontShrinkOrGrow never
+        // shrinks, and nowrap shrink never goes below zero size.
+        if (!s.flexChildCustomize ||
+            s.flexChildSizing == StackiFlexSizingMode.shrinkIfNeeded) {
+          shrinkTotal += horizontal ? c.width : c.height;
         }
       }
-      final mainStart = cursor + (horizontal ? s.marginLeft : s.marginTop);
-      final crossContentStart = horizontal ? frame.y + padT : frame.x + padL;
-      final crossContentSize = horizontal
-          ? frame.height - padT - padB
-          : frame.width - padL - padR;
-      final childCross = horizontal
-          ? h + s.marginTop + s.marginBottom
-          : w + s.marginLeft + s.marginRight;
-      final crossMargin = horizontal ? s.marginTop : s.marginLeft;
-      final crossPos =
-          _crossPosition(
-            frameStyle.gridAlignContent,
-            s.alignSelf,
-            crossContentStart,
-            crossContentSize,
-            childCross,
-          ) +
-          crossMargin;
-      final x = horizontal ? mainStart : crossPos;
-      final y = horizontal ? crossPos : mainStart;
-      result.add(child.copyWith(x: x, y: y, width: w, height: h));
-      final mainSize = horizontal
-          ? w + s.marginLeft + s.marginRight
-          : h + s.marginTop + s.marginBottom;
-      cursor += mainSize + gap + spacingExtra;
+      if (line.isNotEmpty) totalMain -= gap;
+      final freeMain = contentMain - totalMain;
+      final shrink = freeMain < 0 && shrinkTotal > 0;
+
+      var cursor = mainStart0;
+      var spacingExtra = 0.0;
+      final distributable = math.max(0.0, freeMain);
+      switch (justify) {
+        case StackiFlexJustifyContentMode.center:
+          cursor += distributable / 2;
+        case StackiFlexJustifyContentMode.end:
+          cursor += distributable;
+        case StackiFlexJustifyContentMode.spaceBetween:
+          if (line.length > 1) {
+            spacingExtra = distributable / (line.length - 1);
+          }
+        case StackiFlexJustifyContentMode.spaceAround:
+          if (line.isNotEmpty) {
+            final unit = distributable / line.length;
+            cursor += unit / 2;
+            spacingExtra = unit;
+          }
+        case StackiFlexJustifyContentMode.spaceEvenly:
+          if (line.isNotEmpty) {
+            final unit = distributable / (line.length + 1);
+            cursor += unit;
+            spacingExtra = unit;
+          }
+        case StackiFlexJustifyContentMode.start:
+        case StackiFlexJustifyContentMode.stretch:
+          break;
+      }
+
+      for (final child in line) {
+        final s = child.payload.effectiveStackiStyle;
+        var w = child.width;
+        var h = child.height;
+        if (freeMain > 0 &&
+            s.flexChildCustomize &&
+            s.flexChildSizing == StackiFlexSizingMode.growIfPossible &&
+            growTotal > 0) {
+          final share = freeMain / growTotal;
+          if (horizontal) {
+            w += share;
+          } else {
+            h += share;
+          }
+        }
+        if (shrink &&
+            (!s.flexChildCustomize ||
+                s.flexChildSizing == StackiFlexSizingMode.shrinkIfNeeded)) {
+          final basis = horizontal ? child.width : child.height;
+          final cut = (-freeMain) * (basis / shrinkTotal);
+          final next = math.max(0.0, basis - cut);
+          if (horizontal) {
+            w = next;
+          } else {
+            h = next;
+          }
+        }
+        // Cross stretch/baseline resize (batch 7): stretch items fill
+        // the line cross (minus margins); baseline aligns tops like
+        // start for box geometry (text baselines are payload-owned).
+        final effectiveSelf = s.alignSelf == StackiAlignSelfMode.auto
+            ? _alignSelfFromItems(frameStyle.flexAlignItems)
+            : s.alignSelf;
+        if (effectiveSelf == StackiAlignSelfMode.stretch) {
+          final stretched = horizontal
+              ? math.max(0.0, lineCross - s.marginTop - s.marginBottom)
+              : math.max(0.0, lineCross - s.marginLeft - s.marginRight);
+          if (horizontal) {
+            h = stretched;
+          } else {
+            w = stretched;
+          }
+        }
+        final mainStart = cursor + (horizontal ? s.marginLeft : s.marginTop);
+        final childCross = horizontal
+            ? h + s.marginTop + s.marginBottom
+            : w + s.marginLeft + s.marginRight;
+        final crossMargin = horizontal ? s.marginTop : s.marginLeft;
+        // Flex container align-items (Flex settings) is the default
+        // cross alignment; the child's align-self overrides it.
+        final crossPos =
+            _crossPosition(
+              switch (frameStyle.flexAlignItems) {
+                StackiFlexAlignItemsMode.auto => StackiAlignContentMode.stretch,
+                StackiFlexAlignItemsMode.start => StackiAlignContentMode.start,
+                StackiFlexAlignItemsMode.center =>
+                  StackiAlignContentMode.center,
+                StackiFlexAlignItemsMode.end => StackiAlignContentMode.end,
+                StackiFlexAlignItemsMode.stretch =>
+                  StackiAlignContentMode.stretch,
+                StackiFlexAlignItemsMode.baseline =>
+                  StackiAlignContentMode.start,
+              },
+              s.alignSelf,
+              crossCursor,
+              lineCross,
+              childCross,
+            ) +
+            crossMargin;
+        final x = horizontal ? mainStart : crossPos;
+        final y = horizontal ? crossPos : mainStart;
+        result.add(child.copyWith(x: x, y: y, width: w, height: h));
+        final mainSize = horizontal
+            ? w + s.marginLeft + s.marginRight
+            : h + s.marginTop + s.marginBottom;
+        cursor += mainSize + gap + spacingExtra;
+      }
+      crossCursor += lineCross + gap + crossExtra;
     }
     for (final child in outOfFlow) {
       result.add(
@@ -389,6 +574,27 @@ final class StackiLayoutEngine {
       );
     }
     return result;
+  }
+
+  static StackiAlignSelfMode _alignSelfFromItems(
+    StackiFlexAlignItemsMode items,
+  ) => switch (items) {
+    StackiFlexAlignItemsMode.auto => StackiAlignSelfMode.stretch,
+    StackiFlexAlignItemsMode.start => StackiAlignSelfMode.start,
+    StackiFlexAlignItemsMode.center => StackiAlignSelfMode.center,
+    StackiFlexAlignItemsMode.end => StackiAlignSelfMode.end,
+    StackiFlexAlignItemsMode.stretch => StackiAlignSelfMode.stretch,
+    StackiFlexAlignItemsMode.baseline => StackiAlignSelfMode.baseline,
+  };
+
+  /// Reverses wrapped-line order (flex-wrap: wrap-reverse): the first
+  /// line paints at the cross end.
+  static void linesReversed(List<List<CanvasNode>> lines) {
+    if (lines.length < 2) return;
+    final copy = [...lines];
+    lines
+      ..clear()
+      ..addAll(copy.reversed);
   }
 
   static double _crossPosition(
@@ -809,7 +1015,21 @@ final class StackiLayoutEngine {
         );
       case StackiGridTrackMode.custom:
         if (custom.isNotEmpty) {
-          final parsed = [for (final t in custom) _parseTrack(t, contentSize)];
+          // Track-list expansion (batch 7): repeat() expands its
+          // pattern, minmax() clamps between bounds, auto sizes to
+          // the largest placed child (childSizes, index-aligned).
+          final expanded = <String>[];
+          for (final t in custom) {
+            expanded.addAll(_expandTrackList(t, contentSize, gap));
+          }
+          final parsed = [
+            for (var i = 0; i < expanded.length; i++)
+              _parseTrack(
+                expanded[i],
+                contentSize,
+                autoSize: i < childSizes.length ? childSizes[i] : 0,
+              ),
+          ];
           var fixed = 0.0;
           var frTotal = 0.0;
           for (final p in parsed) {
@@ -827,7 +1047,7 @@ final class StackiLayoutEngine {
             sizes: [
               for (final p in parsed)
                 p.flex > 0 && frTotal > 0
-                    ? remaining * p.flex / frTotal
+                    ? math.max(p.minSize, remaining * p.flex / frTotal)
                     : p.size,
             ],
             starts: const [],
@@ -850,16 +1070,118 @@ final class StackiLayoutEngine {
     }
   }
 
-  static ({double size, double flex}) _parseTrack(String raw, double basis) {
+  /// Expands one custom track token into concrete track tokens:
+  /// `repeat(n, pattern)` repeats (auto-fill/auto-fit resolve as many
+  /// copies as fit the content box); everything else passes through.
+  /// Repetition is capped at 64 tracks (total, no unbounded loops).
+  static List<String> _expandTrackList(
+    String raw,
+    double contentSize,
+    double gap,
+  ) {
+    final text = raw.trim();
+    final lower = text.toLowerCase();
+    if (!lower.startsWith('repeat(') || !text.endsWith(')')) return [text];
+    final inner = text.substring(7, text.length - 1);
+    final comma = _topLevelComma(inner);
+    if (comma < 0) return [text];
+    final countText = inner.substring(0, comma).trim().toLowerCase();
+    final pattern = inner.substring(comma + 1).trim();
+    if (pattern.isEmpty) return const [];
+    final patternTokens = _splitTopLevel(pattern);
+    if (patternTokens.isEmpty) return const [];
+    int reps;
+    if (countText == 'auto-fill' || countText == 'auto-fit') {
+      // As many min-sized tracks as fit (pattern's first track min).
+      final first = _parseTrack(patternTokens.first, contentSize);
+      final unit = math.max(
+        1.0,
+        first.minSize > 0 ? first.minSize : first.size,
+      );
+      final avail = math.max(0.0, contentSize + gap);
+      reps = (avail / (unit + gap)).floor().clamp(1, 64);
+    } else {
+      reps = (int.tryParse(countText) ?? 0).clamp(0, 64);
+    }
+    if (reps <= 0) return const [];
+    return [for (var i = 0; i < reps; i++) ...patternTokens];
+  }
+
+  static int _topLevelComma(String text) {
+    var depth = 0;
+    for (var i = 0; i < text.length; i++) {
+      final ch = text[i];
+      if (ch == '(') depth++;
+      if (ch == ')') depth--;
+      if (ch == ',' && depth == 0) return i;
+    }
+    return -1;
+  }
+
+  /// Splits a track pattern on top-level whitespace (function parens
+  /// stay intact, e.g. `minmax(100px, 1fr) 2fr`).
+  static List<String> _splitTopLevel(String text) {
+    final parts = <String>[];
+    var depth = 0;
+    var start = -1;
+    for (var i = 0; i < text.length; i++) {
+      final ch = text[i];
+      if (ch == '(') depth++;
+      if (ch == ')') depth--;
+      final isSpace = ch == ' ' || ch == '\t' || ch == '\n';
+      if (isSpace && depth == 0) {
+        if (start >= 0) {
+          parts.add(text.substring(start, i));
+          start = -1;
+        }
+      } else if (start < 0) {
+        start = i;
+      }
+    }
+    if (start >= 0) parts.add(text.substring(start));
+    return parts;
+  }
+
+  static ({double size, double flex, double minSize}) _parseTrack(
+    String raw,
+    double basis, {
+    double autoSize = 0,
+  }) {
     final text = raw.trim().toLowerCase();
-    if (text.isEmpty) return (size: 0, flex: 0);
+    if (text.isEmpty) return (size: 0, flex: 0, minSize: 0);
+    if (text.startsWith('minmax(') && text.endsWith(')')) {
+      final inner = text.substring(7, text.length - 1);
+      final comma = _topLevelComma(inner);
+      if (comma >= 0) {
+        final minPart = _parseTrack(
+          inner.substring(0, comma),
+          basis,
+          autoSize: autoSize,
+        );
+        final maxPart = _parseTrack(
+          inner.substring(comma + 1),
+          basis,
+          autoSize: autoSize,
+        );
+        if (maxPart.flex > 0) {
+          // Flexible max with a floor: the fr distribution clamps at
+          // minSize (handled in _resolveTracks).
+          return (size: 0, flex: maxPart.flex, minSize: minPart.size);
+        }
+        final size = math.max(minPart.size, maxPart.size);
+        return (size: size, flex: 0, minSize: minPart.size);
+      }
+      return (size: 0, flex: 0, minSize: 0);
+    }
     if (text.endsWith('fr')) {
       final f = double.tryParse(text.substring(0, text.length - 2)) ?? 1;
-      return (size: 0, flex: f > 0 ? f : 1);
+      return (size: 0, flex: f > 0 ? f : 1, minSize: 0);
     }
-    if (text == 'auto') return (size: 0, flex: 0);
+    // `auto` sizes to the largest placed child on this track
+    // (batch 7; previously 0).
+    if (text == 'auto') return (size: autoSize, flex: 0, minSize: 0);
     final v = StackiStylePainter.parseLength(text, basis);
-    return (size: v ?? 0, flex: 0);
+    return (size: v ?? 0, flex: 0, minSize: 0);
   }
 
   static Map<String, _AreaRect> _areaRects(
@@ -959,8 +1281,75 @@ final class StackiLayoutEngine {
     StackiStyle childStyle,
   ) {
     final box = Size(child.width, child.height);
+    // Pin-to presets (Stacki Position section): when the child is
+    // absolutely positioned by preset, anchor it into the frame's
+    // content box instead of the inset offset origin. Explicit inset
+    // fields still win over the preset (see pinToSides docs).
+    if (StackiStylePainter.effectivePositionMode(childStyle) ==
+        StackiPositionMode.absolute) {
+      final framePayload = frame.payload is FramePayload
+          ? frame.payload as FramePayload
+          : null;
+      final padL = framePayload?.paddingLeft ?? 0.0;
+      final padT = framePayload?.paddingTop ?? 0.0;
+      final padR = framePayload?.paddingRight ?? 0.0;
+      final padB = framePayload?.paddingBottom ?? 0.0;
+      final contentX = frame.x + padL;
+      final contentY = frame.y + padT;
+      final contentW = frame.width - padL - padR;
+      final contentH = frame.height - padT - padB;
+      final sides = childStyle.pinToSides;
+      final left = StackiStylePainter.parseLength(
+        childStyle.insetLeftCss,
+        box.width,
+      );
+      final right = StackiStylePainter.parseLength(
+        childStyle.insetRightCss,
+        box.width,
+      );
+      final top = StackiStylePainter.parseLength(
+        childStyle.insetTopCss,
+        box.height,
+      );
+      final bottom = StackiStylePainter.parseLength(
+        childStyle.insetBottomCss,
+        box.height,
+      );
+      final hasInset =
+          left != null || right != null || top != null || bottom != null;
+      if (!hasInset) {
+        // Pure preset placement: anchor the box into the content box.
+        if (sides.top && sides.left && sides.right && sides.bottom) {
+          // fill: stretch to the whole content box.
+          return child.copyWith(
+            x: contentX,
+            y: contentY,
+            width: contentW,
+            height: contentH,
+          );
+        }
+        double px = contentX;
+        double py = contentY;
+        if (sides.right) px = contentX + contentW - child.width;
+        if (sides.bottom) py = contentY + contentH - child.height;
+        return child.copyWith(x: px, y: py);
+      }
+    }
+    // Inset-anchored placement (batch 7): CSS insets are relative to
+    // the containing block's *padding box*, so frame padding offsets
+    // the origin (and shrinks the right/bottom reference), instead of
+    // anchoring at the border box. Pure-preset anchoring above
+    // already uses the content box; this aligns the inset path.
+    final framePayload = frame.payload is FramePayload
+        ? frame.payload as FramePayload
+        : null;
+    final padL = framePayload?.paddingLeft ?? 0.0;
+    final padT = framePayload?.paddingTop ?? 0.0;
     final offset = StackiStylePainter.positionOffset(childStyle, box);
-    return child.copyWith(x: frame.x + offset.dx, y: frame.y + offset.dy);
+    return child.copyWith(
+      x: frame.x + padL + offset.dx,
+      y: frame.y + padT + offset.dy,
+    );
   }
 }
 

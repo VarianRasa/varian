@@ -45,29 +45,165 @@ final class StackiStylePainter {
   /// Effective opacity multiplier (1 when the store sets no opacity).
   static double opacityOf(StackiStyle style) => style.opacity.clamp(0, 1);
 
+  /// Parses `text-shadow` CSS text into Flutter [Shadow]s. Each layer
+  /// is `offsetX offsetY blur? color?` (color may lead or trail; the
+  /// first two lengths are strictly required). `none`, empty, and
+  /// unparseable layers yield no shadow. Total: never throws.
+  static List<Shadow> parseTextShadows(String? css) {
+    if (css == null || css.trim().isEmpty) return const [];
+    final text = css.trim();
+    if (text.toLowerCase() == 'none') return const [];
+    final shadows = <Shadow>[];
+    for (final layerText in _splitCssList(text)) {
+      var rest = layerText.trim();
+      if (rest.isEmpty) continue;
+      Color? color;
+      final colorMatch = RegExp(
+        r'rgba?\([^)]*\)|#[0-9a-fA-F]{3,8}\b|\b(?:black|white|red|green|blue|yellow|orange|purple|pink|gray|grey|transparent)\b',
+        caseSensitive: false,
+      ).firstMatch(rest);
+      if (colorMatch != null) {
+        color = parseCssColor(colorMatch.group(0)!);
+        rest =
+            '${rest.substring(0, colorMatch.start)} '
+                    '${rest.substring(colorMatch.end)}'
+                .trim();
+      }
+      final lengths = <double>[];
+      for (final token in rest.split(RegExp(r'\s+'))) {
+        if (token.isEmpty) continue;
+        final v = parseLength(token, 16);
+        if (v != null) lengths.add(v);
+      }
+      if (lengths.length < 2) continue;
+      shadows.add(
+        Shadow(
+          color: color ?? const Color(0xFF000000),
+          offset: Offset(lengths[0], lengths[1]),
+          blurRadius: lengths.length > 2 ? lengths[2] : 0,
+        ),
+      );
+    }
+    return shadows;
+  }
+
+  /// Merged text shadows for a node: store `text-shadow` layers first,
+  /// then any caller-supplied payload-native shadows. Used by the
+  /// direct-paint text path so the Stacki store twin is never inert.
+  static List<Shadow> textShadowsFor(
+    StackiStyle style, [
+    List<Shadow>? native,
+  ]) {
+    final css = parseTextShadows(style.textShadowCss);
+    if (css.isEmpty) return native ?? const [];
+    if (native == null || native.isEmpty) return css;
+    return [...css, ...native];
+  }
+
   /// Parses a CSS length to logical pixels. [basis] is the reference size
-  /// for `%` values (node width or height). Null when unparseable.
+  /// for `%` values (node width or height). `vh`/`vw` resolve against
+  /// [basis] as an approximation (the painter has no viewport), and
+  /// `calc()` expressions of `+ - * /` with mixed units are evaluated
+  /// (no nested parens inside calc). Null when unparseable.
   static double? parseLength(String? raw, double basis) {
     if (raw == null) return null;
     var text = raw.trim().toLowerCase();
     if (text.isEmpty || text == 'auto' || text == 'none') return null;
+    if (text.startsWith('calc(') && text.endsWith(')')) {
+      return _evalCalc(text.substring(5, text.length - 1).trim(), basis);
+    }
+    return _parseSimpleLength(text, basis);
+  }
+
+  static double? _parseSimpleLength(String text, double basis) {
+    var valueText = text;
     var factor = 1.0;
-    if (text.endsWith('rem')) {
+    if (valueText.endsWith('rem')) {
       factor = 16;
-      text = text.substring(0, text.length - 3);
-    } else if (text.endsWith('px')) {
-      text = text.substring(0, text.length - 2);
-    } else if (text.endsWith('%')) {
-      final pct = double.tryParse(text.substring(0, text.length - 1).trim());
+      valueText = valueText.substring(0, valueText.length - 3);
+    } else if (valueText.endsWith('px')) {
+      valueText = valueText.substring(0, valueText.length - 2);
+    } else if (valueText.endsWith('%')) {
+      final pct = double.tryParse(
+        valueText.substring(0, valueText.length - 1).trim(),
+      );
       if (pct == null || !pct.isFinite) return null;
       return pct / 100 * basis;
-    } else if (text.endsWith('em')) {
+    } else if (valueText.endsWith('vh') || valueText.endsWith('vw')) {
+      final pct = double.tryParse(
+        valueText.substring(0, valueText.length - 2).trim(),
+      );
+      if (pct == null || !pct.isFinite) return null;
+      return pct / 100 * basis;
+    } else if (valueText.endsWith('em')) {
       factor = 16;
-      text = text.substring(0, text.length - 2);
+      valueText = valueText.substring(0, valueText.length - 2);
     }
-    final value = double.tryParse(text.trim());
+    final value = double.tryParse(valueText.trim());
     if (value == null || !value.isFinite) return null;
     return value * factor;
+  }
+
+  /// Tiny `calc()` evaluator: additive (`+`/`-`) and multiplicative
+  /// (`*`/`/`) operators over simple lengths, standard precedence,
+  /// left-associative. Nested `calc(`, parentheses beyond the outer
+  /// wrapper, and keywords return null (total, never throws).
+  static double? _evalCalc(String expression, double basis) {
+    final tokens = <Object?>[];
+    var i = 0;
+    var expectOperand = true;
+    while (i < expression.length) {
+      final ch = expression[i];
+      if (ch == ' ' || ch == '\t') {
+        i++;
+        continue;
+      }
+      if (ch == '+' || ch == '-' || ch == '*' || ch == '/') {
+        if (expectOperand && ch == '-' && tokens.isEmpty) {
+          tokens.add(0.0);
+        }
+        tokens.add(ch);
+        expectOperand = true;
+        i++;
+        continue;
+      }
+      if (ch == '(' || ch == ')') return null;
+      final start = i;
+      while (i < expression.length && !'+-*/() '.contains(expression[i])) {
+        i++;
+      }
+      if (i == start) return null;
+      final operand = _parseSimpleLength(
+        expression.substring(start, i).toLowerCase(),
+        basis,
+      );
+      if (operand == null || !operand.isFinite) return null;
+      tokens.add(operand);
+      expectOperand = false;
+    }
+    if (tokens.isEmpty || tokens.length.isEven) return null;
+    // First pass: * and / (left-associative).
+    final collapsed = <Object?>[tokens.first];
+    for (var t = 1; t < tokens.length; t += 2) {
+      final op = tokens[t] as String;
+      final operand = tokens[t + 1] as double;
+      if (op == '*' || op == '/') {
+        final left = collapsed.removeLast() as double;
+        if (op == '/' && operand == 0) return null;
+        collapsed.add(op == '*' ? left * operand : left / operand);
+      } else {
+        collapsed
+          ..add(op)
+          ..add(operand);
+      }
+    }
+    var result = collapsed.first as double;
+    for (var t = 1; t < collapsed.length; t += 2) {
+      final op = collapsed[t] as String;
+      final operand = collapsed[t + 1] as double;
+      result = op == '+' ? result + operand : result - operand;
+    }
+    return result.isFinite ? result : null;
   }
 
   /// Position offset from inset fields. Static positioning ignores
@@ -263,6 +399,7 @@ final class StackiStylePainter {
       bottomLeft: Radius.circular(corners.w),
     );
     _paintBoxShadows(canvas, style, rrect);
+    _paintDropShadows(canvas, style, rrect);
     final bg = style.backgroundColor;
     if (bg != null && bg.a > 0) {
       canvas.drawRRect(rrect, Paint()..color = bg);
@@ -274,7 +411,63 @@ final class StackiStylePainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = style.borderWidthAll
         ..color = style.borderColor ?? const Color(0xFF000000);
-      canvas.drawRRect(rrect.deflate(style.borderWidthAll / 2), borderPaint);
+      final dashed = style.borderStyle == StackiBorderStyleMode.dashed;
+      final dotted = style.borderStyle == StackiBorderStyleMode.dotted;
+      if (style.borderSide == StackiBorderSideMode.all) {
+        final path = Path()..addRRect(rrect.deflate(style.borderWidthAll / 2));
+        if (dashed || dotted) {
+          canvas.drawPath(
+            _dashedPath(
+              path,
+              dash: dotted ? 0.01 : style.borderWidthAll * 3,
+              gap: style.borderWidthAll * 2,
+            ),
+            borderPaint,
+          );
+        } else {
+          canvas.drawPath(path, borderPaint);
+        }
+      } else {
+        // Per-side borders: draw only the selected side(s) as strokes
+        // along the deflated rect edges (corner joins approximate).
+        canvas.save();
+        canvas.clipRRect(rrect);
+        final inner = rrect.deflate(style.borderWidthAll / 2);
+        final (l, t, r, b) = (inner.left, inner.top, inner.right, inner.bottom);
+        final sides = switch (style.borderSide) {
+          StackiBorderSideMode.all => const <bool>[true, true, true, true],
+          StackiBorderSideMode.top => const [true, false, false, false],
+          StackiBorderSideMode.right => const [false, true, false, false],
+          StackiBorderSideMode.bottom => const [false, false, true, false],
+          StackiBorderSideMode.left => const [false, false, false, true],
+        };
+        final segments = <(Offset, Offset)>[
+          (Offset(l, t), Offset(r, t)),
+          (Offset(r, t), Offset(r, b)),
+          (Offset(r, b), Offset(l, b)),
+          (Offset(l, b), Offset(l, t)),
+        ];
+        for (var i = 0; i < 4; i++) {
+          if (!sides[i]) continue;
+          final (a, c) = segments[i];
+          final path = Path()
+            ..moveTo(a.dx, a.dy)
+            ..lineTo(c.dx, c.dy);
+          if (dashed || dotted) {
+            canvas.drawPath(
+              _dashedPath(
+                path,
+                dash: dotted ? 0.01 : style.borderWidthAll * 3,
+                gap: style.borderWidthAll * 2,
+              ),
+              borderPaint,
+            );
+          } else {
+            canvas.drawPath(path, borderPaint);
+          }
+        }
+        canvas.restore();
+      }
     }
     if (style.outlineStyle != StackiOutlineStyleMode.none &&
         style.outlineWidth > 0) {
@@ -283,16 +476,30 @@ final class StackiStylePainter {
         ..strokeWidth = style.outlineWidth
         ..color = style.outlineColor ?? const Color(0xFF000000);
       final offsetRect = rect.inflate(style.outlineOffset);
-      canvas.drawRRect(
-        RRect.fromRectAndCorners(
-          offsetRect,
-          topLeft: Radius.circular(corners.x),
-          topRight: Radius.circular(corners.y),
-          bottomRight: Radius.circular(corners.z),
-          bottomLeft: Radius.circular(corners.w),
-        ),
-        outlinePaint,
+      final outlineRRect = RRect.fromRectAndCorners(
+        offsetRect,
+        topLeft: Radius.circular(corners.x),
+        topRight: Radius.circular(corners.y),
+        bottomRight: Radius.circular(corners.z),
+        bottomLeft: Radius.circular(corners.w),
       );
+      if (style.outlineStyle == StackiOutlineStyleMode.dashed ||
+          style.outlineStyle == StackiOutlineStyleMode.dotted) {
+        final path = Path()
+          ..addRRect(outlineRRect.deflate(style.outlineWidth / 2));
+        canvas.drawPath(
+          _dashedPath(
+            path,
+            dash: style.outlineStyle == StackiOutlineStyleMode.dotted
+                ? 0.01
+                : style.outlineWidth * 3,
+            gap: style.outlineWidth * 2,
+          ),
+          outlinePaint,
+        );
+      } else {
+        canvas.drawRRect(outlineRRect, outlinePaint);
+      }
     }
   }
 
@@ -473,6 +680,74 @@ final class StackiStylePainter {
       }
       return Color.fromARGB(255, r, g, b).withAlpha(a.clamp(0, 255));
     }
+    final hsl = RegExp(r'^hsla?\(([^)]*)\)$').firstMatch(text);
+    if (hsl != null) {
+      final parts = hsl.group(1)!.split(',').map((p) => p.trim()).toList();
+      if (parts.length < 3) return null;
+      final hueText = parts[0].replaceAll(RegExp(r'(deg|rad|grad|turn)$'), '');
+      final hue = double.tryParse(hueText) ?? 0;
+      double pct(String s) {
+        if (s.endsWith('%')) {
+          return (double.tryParse(s.substring(0, s.length - 1)) ?? 0).clamp(
+                0,
+                100,
+              ) /
+              100;
+        }
+        final v = double.tryParse(s);
+        return v == null ? 0 : v.clamp(0, 1).toDouble();
+      }
+
+      final sat = pct(parts[1]).clamp(0, 1).toDouble();
+      final lig = pct(parts[2]).clamp(0, 1).toDouble();
+      var alpha = 255;
+      if (parts.length > 3) {
+        final raw = parts[3];
+        if (raw.endsWith('%')) {
+          final p = double.tryParse(raw.substring(0, raw.length - 1));
+          alpha = p == null ? 255 : (p.clamp(0, 100) * 255 / 100).round();
+        } else {
+          final v = double.tryParse(raw);
+          alpha = v == null ? 255 : (v.clamp(0, 1) * 255).round();
+        }
+      }
+      final h = ((hue % 360) + 360) % 360;
+      final c = (1 - (2 * lig - 1).abs()) * sat;
+      final x = c * (1 - (((h / 60) % 2) - 1).abs());
+      final m = lig - c / 2;
+      double r1, g1, b1;
+      if (h < 60) {
+        r1 = c;
+        g1 = x;
+        b1 = 0;
+      } else if (h < 120) {
+        r1 = x;
+        g1 = c;
+        b1 = 0;
+      } else if (h < 180) {
+        r1 = 0;
+        g1 = c;
+        b1 = x;
+      } else if (h < 240) {
+        r1 = 0;
+        g1 = x;
+        b1 = c;
+      } else if (h < 300) {
+        r1 = x;
+        g1 = 0;
+        b1 = c;
+      } else {
+        r1 = c;
+        g1 = 0;
+        b1 = x;
+      }
+      return Color.fromARGB(
+        255,
+        (((r1 + m) * 255).round()).clamp(0, 255).toInt(),
+        (((g1 + m) * 255).round()).clamp(0, 255).toInt(),
+        (((b1 + m) * 255).round()).clamp(0, 255).toInt(),
+      ).withAlpha(alpha.clamp(0, 255));
+    }
     return null;
   }
 
@@ -499,15 +774,146 @@ final class StackiStylePainter {
       }
       final image = _backgroundLayerImage(layer, imageCache);
       if (image != null) {
-        canvas.drawImageRect(
-          image,
-          Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-          rect,
-          Paint()..filterQuality = FilterQuality.medium,
-        );
+        _paintBackgroundImage(canvas, style, image, rect);
       }
     }
     canvas.restore();
+  }
+
+  /// Paints one decoded background image honoring
+  /// `background-size`/`background-position`/`background-repeat`
+  /// (batch 7): cover/contain/auto/px/% sizing, keyword/%/px
+  /// positioning, and tiling per axis. Defaults match the previous
+  /// stretch-fill (size auto → fill when no size declared is NOT
+  /// CSS; CSS `auto` keeps intrinsic size, but Varian's stored
+  /// layers historically stretched — keep stretch as the fallback
+  /// for undeclared size to avoid breaking existing documents).
+  static void _paintBackgroundImage(
+    Canvas canvas,
+    StackiStyle style,
+    ui.Image image,
+    Rect rect,
+  ) {
+    final size = _backgroundTileSize(style, image, rect.size);
+    final origin = _backgroundOrigin(
+      style.backgroundPositionCss,
+      rect.size,
+      size,
+    );
+    final paint = Paint()..filterQuality = FilterQuality.medium;
+    final src = Rect.fromLTWH(
+      0,
+      0,
+      image.width.toDouble(),
+      image.height.toDouble(),
+    );
+    final repeatX =
+        style.backgroundRepeat != StackiBackgroundRepeatMode.noRepeat &&
+        style.backgroundRepeat != StackiBackgroundRepeatMode.repeatY;
+    final repeatY =
+        style.backgroundRepeat != StackiBackgroundRepeatMode.noRepeat &&
+        style.backgroundRepeat != StackiBackgroundRepeatMode.repeatX;
+    // Tile enumeration (bounded: at most ~4096 tiles).
+    var guard = 0;
+    for (
+      var ty = origin.dy;
+      ty < rect.bottom && guard < 4096;
+      ty += size.height
+    ) {
+      for (
+        var tx = origin.dx;
+        tx < rect.right && guard < 4096;
+        tx += size.width
+      ) {
+        final dst = Rect.fromLTWH(
+          math.max(tx, rect.left),
+          math.max(ty, rect.top),
+          math.min(tx + size.width, rect.right) - math.max(tx, rect.left),
+          math.min(ty + size.height, rect.bottom) - math.max(ty, rect.top),
+        );
+        if (dst.isEmpty) continue;
+        // Source sub-rect for clipped tiles (proportional crop).
+        final sx = (dst.left - tx) / size.width * src.width;
+        final sy = (dst.top - ty) / size.height * src.height;
+        final sw = dst.width / size.width * src.width;
+        final sh = dst.height / size.height * src.height;
+        canvas.drawImageRect(image, Rect.fromLTWH(sx, sy, sw, sh), dst, paint);
+        guard++;
+        if (!repeatX) break;
+      }
+      if (!repeatY) break;
+      // Start tiling from the first tile that intersects the box.
+      if (ty + size.height <= rect.top) continue;
+    }
+  }
+
+  /// Tile size for an image under `background-size`: cover scales to
+  /// fill, contain fits inside, auto keeps intrinsic (per-axis `auto`
+  /// preserves ratio), explicit lengths/% resolve per axis.
+  static Size _backgroundTileSize(StackiStyle style, ui.Image image, Size box) {
+    final iw = image.width.toDouble();
+    final ih = image.height.toDouble();
+    final raw = style.backgroundSizeCss?.trim().toLowerCase();
+    if (raw == null || raw.isEmpty || raw == 'auto') return box;
+    if (raw == 'cover' || raw == 'contain') {
+      final scale = raw == 'cover'
+          ? math.max(box.width / iw, box.height / ih)
+          : math.min(box.width / iw, box.height / ih);
+      return Size(iw * scale, ih * scale);
+    }
+    final parts = raw.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    final wToken = parts.isNotEmpty ? parts[0] : 'auto';
+    final hToken = parts.length > 1 ? parts[1] : 'auto';
+    double? w = wToken == 'auto' ? null : parseLength(wToken, box.width);
+    double? h = hToken == 'auto' ? null : parseLength(hToken, box.height);
+    if (w == null && h == null) return box;
+    w ??= h! * iw / ih;
+    h ??= w * ih / iw;
+    return Size(w, h);
+  }
+
+  /// Top-left of the first tile inside [box]: `background-position`
+  /// keywords/%/lengths (default 0% 0% = top-left, CSS initial).
+  static Offset _backgroundOrigin(String? css, Size box, Size tile) {
+    final freeX = box.width - tile.width;
+    final freeY = box.height - tile.height;
+    if (css == null || css.trim().isEmpty) return Offset.zero;
+    final tokens = css
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty);
+    double? x;
+    double? y;
+    for (final token in tokens) {
+      switch (token) {
+        case 'left':
+          x = 0;
+        case 'right':
+          x = freeX;
+        case 'top':
+          y = 0;
+        case 'bottom':
+          y = freeY;
+        case 'center':
+          x ??= freeX / 2;
+          y ??= freeY / 2;
+        default:
+          if (token.endsWith('%')) {
+            final p =
+                double.tryParse(token.substring(0, token.length - 1)) ?? 0;
+            x ??= freeX * p / 100;
+            y ??= freeY * p / 100;
+          } else {
+            final v = parseLength(token, box.width);
+            if (v != null) {
+              x ??= v;
+              y ??= parseLength(token, box.height) ?? v;
+            }
+          }
+      }
+    }
+    return Offset(x ?? 0, y ?? 0);
   }
 
   static Paint? _backgroundLayerPaint(
@@ -522,6 +928,8 @@ final class StackiStylePainter {
         final color = parseCssColor(text);
         return color == null ? null : (Paint()..color = color);
       case 'gradient':
+      case 'gradient-linear':
+      case 'gradient-radial':
         return _gradientPaint(text, box);
       case 'image':
         // url(...) in cssText wins; otherwise imageUrl. Both resolve
@@ -583,12 +991,20 @@ final class StackiStylePainter {
     var begin = const Alignment(-1, 0);
     var end = const Alignment(1, 0);
     var stopArgs = args;
+    Offset radialCenter = Offset(box.width / 2, box.height / 2);
+    double radialRadius = math.max(box.width, box.height) / 2;
     final first = args.first.trim().toLowerCase();
     if (first.startsWith('to ') || first.endsWith('deg') || first == 'to') {
       stopArgs = args.sublist(1);
       if (isLinear) {
         (begin, end) = _linearGradientEnds(first, box);
       }
+    } else if (isRadial && _looksLikeRadialPrelude(first)) {
+      // Radial prelude (batch 7): `[shape] [size] at [position]`
+      // — e.g. `circle closest-side at 25% 75%`. Shape/size keywords
+      // and the position are extracted before stops resume.
+      stopArgs = args.sublist(1);
+      (radialCenter, radialRadius) = _radialPrelude(first, box);
     }
     final colors = <Color>[];
     final stops = <double>[];
@@ -617,13 +1033,133 @@ final class StackiStylePainter {
             colors,
             stops,
           )
-        : ui.Gradient.radial(
-            Offset(box.width / 2, box.height / 2),
-            math.max(box.width, box.height) / 2,
-            colors,
-            stops,
-          );
+        : ui.Gradient.radial(radialCenter, radialRadius, colors, stops);
     return Paint()..shader = shader;
+  }
+
+  /// True when [first] (a gradient's first comma argument, lowercased)
+  /// is a radial prelude rather than a color stop: it starts with a
+  /// shape (`circle`/`ellipse`) or size keyword, or contains ` at `.
+  static bool _looksLikeRadialPrelude(String first) {
+    final t = first.trim();
+    if (t.contains(' at ')) return true;
+    const keywords = {
+      'circle',
+      'ellipse',
+      'closest-side',
+      'farthest-side',
+      'closest-corner',
+      'farthest-corner',
+      'contain',
+      'cover',
+    };
+    for (final token in t.split(RegExp(r'\s+'))) {
+      if (keywords.contains(token)) return true;
+    }
+    return false;
+  }
+
+  /// Resolves a radial prelude to (center, radius): position keywords/
+  /// percentages after `at`, shape+size keywords before it. Defaults
+  /// (center, farthest-corner radius) match CSS when absent.
+  static (Offset, double) _radialPrelude(String prelude, Size box) {
+    var center = Offset(box.width / 2, box.height / 2);
+    var radius = math.max(box.width, box.height); // farthest-corner-ish
+    final tokens = prelude
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final atIndex = tokens.indexOf('at');
+    if (atIndex >= 0) {
+      final pos = tokens.sublist(atIndex + 1);
+      center = _gradientPosition(pos, box, center);
+    }
+    final sizeTokens = atIndex >= 0
+        ? tokens.sublist(0, atIndex)
+        : tokens.toList();
+    for (final token in sizeTokens) {
+      radius = switch (token) {
+        'closest-side' => _closestSideRadius(center, box),
+        'farthest-side' => _farthestSideRadius(center, box),
+        'closest-corner' => _closestCornerRadius(center, box),
+        'farthest-corner' => _farthestCornerRadius(center, box),
+        'contain' => _closestSideRadius(center, box),
+        'cover' => _farthestCornerRadius(center, box),
+        _ => radius,
+      };
+    }
+    if (radius <= 0 || !radius.isFinite) {
+      radius = math.max(box.width, box.height) / 2;
+    }
+    return (center, radius);
+  }
+
+  static double _closestSideRadius(Offset c, Size box) => math.min(
+    math.min((c.dx).abs(), (box.width - c.dx).abs()),
+    math.min((c.dy).abs(), (box.height - c.dy).abs()),
+  );
+
+  static double _farthestSideRadius(Offset c, Size box) => math.max(
+    math.max((c.dx).abs(), (box.width - c.dx).abs()),
+    math.max((c.dy).abs(), (box.height - c.dy).abs()),
+  );
+
+  static double _cornerDistance(Offset c, Offset corner) =>
+      math.sqrt(math.pow(corner.dx - c.dx, 2) + math.pow(corner.dy - c.dy, 2));
+
+  static double _closestCornerRadius(Offset c, Size box) => math.min(
+    math.min(
+      _cornerDistance(c, Offset.zero),
+      _cornerDistance(c, Offset(box.width, 0)),
+    ),
+    math.min(
+      _cornerDistance(c, Offset(0, box.height)),
+      _cornerDistance(c, Offset(box.width, box.height)),
+    ),
+  );
+
+  static double _farthestCornerRadius(Offset c, Size box) => math.max(
+    math.max(
+      _cornerDistance(c, Offset.zero),
+      _cornerDistance(c, Offset(box.width, 0)),
+    ),
+    math.max(
+      _cornerDistance(c, Offset(0, box.height)),
+      _cornerDistance(c, Offset(box.width, box.height)),
+    ),
+  );
+
+  /// Parses a radial position (`left`, `25% 75%`, `center`, …) into a
+  /// concrete center. Unrecognized tokens keep the default center.
+  static Offset _gradientPosition(
+    List<String> tokens,
+    Size box,
+    Offset fallback,
+  ) {
+    if (tokens.isEmpty) return fallback;
+    double? x;
+    double? y;
+    for (final token in tokens) {
+      switch (token) {
+        case 'left':
+          x = 0;
+        case 'right':
+          x = box.width;
+        case 'top':
+          y = 0;
+        case 'bottom':
+          y = box.height;
+        case 'center':
+          x ??= box.width / 2;
+          y ??= box.height / 2;
+        default:
+          x ??= parseLength(token, box.width);
+          y ??= parseLength(token, box.height);
+      }
+    }
+    return Offset(x ?? fallback.dx, y ?? fallback.dy);
   }
 
   /// Exact CSS gradient-line endpoints for [box]: the line passes
@@ -746,6 +1282,21 @@ final class StackiStylePainter {
     if (clamped >= 1) return to;
     final eased = _easeTransition(css, clamped);
     double lerpN(double a, double b) => a + (b - a) * eased;
+    Color? lerpC(Color? a, Color? b) {
+      if (a == null) return b?.withValues(alpha: b.a * eased);
+      if (b == null) return a.withValues(alpha: a.a * (1 - eased));
+      return Color.lerp(a, b, eased);
+    }
+
+    double? lerpNullable(double? a, double? b) {
+      if (a == null) return b == null ? null : lerpN(0, b);
+      if (b == null) return lerpN(a, 0);
+      return lerpN(a, b);
+    }
+
+    // Full-property interpolation (batch 7): every animatable numeric/
+    // color field lerps; discrete fields (display, lists, css text)
+    // step at the midpoint, matching CSS discrete animation.
     return from.copyWith(
       opacity: lerpN(from.opacity, to.opacity),
       marginTop: lerpN(from.marginTop, to.marginTop),
@@ -756,6 +1307,72 @@ final class StackiStylePainter {
       paddingRight: lerpN(from.paddingRight, to.paddingRight),
       paddingBottom: lerpN(from.paddingBottom, to.paddingBottom),
       paddingLeft: lerpN(from.paddingLeft, to.paddingLeft),
+      borderRadius: lerpN(from.borderRadius, to.borderRadius),
+      borderRadiusTopLeft: lerpNullable(
+        from.borderRadiusTopLeft,
+        to.borderRadiusTopLeft,
+      ),
+      borderRadiusTopRight: lerpNullable(
+        from.borderRadiusTopRight,
+        to.borderRadiusTopRight,
+      ),
+      borderRadiusBottomRight: lerpNullable(
+        from.borderRadiusBottomRight,
+        to.borderRadiusBottomRight,
+      ),
+      borderRadiusBottomLeft: lerpNullable(
+        from.borderRadiusBottomLeft,
+        to.borderRadiusBottomLeft,
+      ),
+      borderWidthAll: lerpN(from.borderWidthAll, to.borderWidthAll),
+      outlineWidth: lerpN(from.outlineWidth, to.outlineWidth),
+      outlineOffset: lerpN(from.outlineOffset, to.outlineOffset),
+      gridGap: lerpNullable(from.gridGap, to.gridGap),
+      textStrokeWidth: lerpN(from.textStrokeWidth, to.textStrokeWidth),
+      fontSizeCss: lerpNullable(from.fontSizeCss, to.fontSizeCss),
+      lineHeightCss: lerpNullable(from.lineHeightCss, to.lineHeightCss),
+      letterSpacingCss: lerpNullable(
+        from.letterSpacingCss,
+        to.letterSpacingCss,
+      ),
+      textIndentCss: lerpNullable(from.textIndentCss, to.textIndentCss),
+      clipInsetTop: lerpN(from.clipInsetTop, to.clipInsetTop),
+      clipInsetRight: lerpN(from.clipInsetRight, to.clipInsetRight),
+      clipInsetBottom: lerpN(from.clipInsetBottom, to.clipInsetBottom),
+      clipInsetLeft: lerpN(from.clipInsetLeft, to.clipInsetLeft),
+      clipRadius: lerpN(from.clipRadius, to.clipRadius),
+      clipEllipseRx: lerpN(from.clipEllipseRx, to.clipEllipseRx),
+      clipEllipseRy: lerpN(from.clipEllipseRy, to.clipEllipseRy),
+      textColor: lerpC(from.textColor, to.textColor),
+      backgroundColor: lerpC(from.backgroundColor, to.backgroundColor),
+      borderColor: lerpC(from.borderColor, to.borderColor),
+      outlineColor: lerpC(from.outlineColor, to.outlineColor),
+      textStrokeColor: lerpC(from.textStrokeColor, to.textStrokeColor),
+      // Discrete fields step at the midpoint.
+      display: eased < 0.5 ? from.display : to.display,
+      overflow: eased < 0.5 ? from.overflow : to.overflow,
+      position: eased < 0.5 ? from.position : to.position,
+      borderStyle: eased < 0.5 ? from.borderStyle : to.borderStyle,
+      fontStyle: eased < 0.5 ? from.fontStyle : to.fontStyle,
+      textAlign: eased < 0.5 ? from.textAlign : to.textAlign,
+      clipMode: eased < 0.5 ? from.clipMode : to.clipMode,
+      flexDirection: eased < 0.5 ? from.flexDirection : to.flexDirection,
+      flexWrap: eased < 0.5 ? from.flexWrap : to.flexWrap,
+      alignSelf: eased < 0.5 ? from.alignSelf : to.alignSelf,
+      justifySelf: eased < 0.5 ? from.justifySelf : to.justifySelf,
+      order: eased < 0.5 ? from.order : to.order,
+      backgroundRepeat: eased < 0.5
+          ? from.backgroundRepeat
+          : to.backgroundRepeat,
+      widthCss: eased < 0.5 ? from.widthCss : to.widthCss,
+      heightCss: eased < 0.5 ? from.heightCss : to.heightCss,
+      boxShadowCss: eased < 0.5 ? from.boxShadowCss : to.boxShadowCss,
+      transformCss: eased < 0.5 ? from.transformCss : to.transformCss,
+      filterCss: eased < 0.5 ? from.filterCss : to.filterCss,
+      backdropFilterCss: eased < 0.5
+          ? from.backdropFilterCss
+          : to.backdropFilterCss,
+      clipCss: eased < 0.5 ? from.clipCss : to.clipCss,
     );
   }
 
@@ -835,6 +1452,34 @@ final class StackiStylePainter {
     return yAt(u);
   }
 
+  /// Dashed/dotted stroke path: walks [path] by arc length and keeps
+  /// [dash]-length runs separated by [gap]. Dotted uses a near-zero
+  /// dash with round caps applied by the caller paint (this helper
+  /// approximates with tiny segments).
+  static Path _dashedPath(
+    Path path, {
+    required double dash,
+    required double gap,
+  }) {
+    final result = Path();
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      var drawing = true;
+      while (distance < metric.length) {
+        final next = drawing ? distance + dash : distance + gap;
+        final end = next > metric.length ? metric.length : next;
+        if (drawing && end > distance) {
+          final segment = metric.extractPath(distance, end);
+          result.addPath(segment, Offset.zero);
+        }
+        distance = end;
+        drawing = !drawing;
+        if (dash <= 0 && gap <= 0) break;
+      }
+    }
+    return result;
+  }
+
   static Float64List _skewXList(double rad) => Float64List.fromList([
     1,
     0,
@@ -876,7 +1521,9 @@ final class StackiStylePainter {
   static ({double x, double y, double z, double w}) _cornerRadii(
     StackiStyle style,
   ) {
-    double pick(double corner) => corner > 0 ? corner : style.borderRadius;
+    // Nullable corners: null follows borderRadius; an explicit 0 is a
+    // real square corner overriding a nonzero radius.
+    double pick(double? corner) => corner ?? style.borderRadius;
     return (
       x: pick(style.borderRadiusTopLeft),
       y: pick(style.borderRadiusTopRight),
@@ -885,8 +1532,101 @@ final class StackiStylePainter {
     );
   }
 
+  /// Paints `filter: drop-shadow(...)` layers as offset blurred
+  /// silhouettes behind the box. Unlike `box-shadow` (rect-based),
+  /// drop-shadow follows the painted alpha — here approximated by
+  /// the box RRect, which is exact for rectangular nodes. Typed
+  /// functions carry only function+amount+unit, so the full CSS
+  /// grammar `drop-shadow(offsetX offsetY blur color)` is parsed from
+  /// the raw `filterCss` text when present, and from a typed
+  /// `drop-shadow` function (amount = offsetX, unit `px`) as a
+  /// minimal fallback. Total: never throws.
+  static void _paintDropShadows(Canvas canvas, StackiStyle style, RRect rrect) {
+    final shadows = <Shadow>[];
+    final raw = style.filterCss;
+    if (raw != null && raw.isNotEmpty) {
+      shadows.addAll(parseDropShadows(raw));
+    }
+    for (final fn in style.filterFunctions) {
+      if (fn.function.trim().toLowerCase() != 'drop-shadow') continue;
+      shadows.add(
+        Shadow(color: const Color(0xFF000000), offset: Offset(fn.amount, 0)),
+      );
+    }
+    if (shadows.isEmpty) return;
+    for (final shadow in shadows.reversed) {
+      final paint = Paint()
+        ..color = shadow.color
+        // CSS blur radius → Gaussian sigma (spec: σ = blur/2; batch 7
+        // keeps the documented /2 but names the conversion here so
+        // filter blur below stays the odd one out on purpose).
+        ..maskFilter = shadow.blurRadius > 0
+            ? MaskFilter.blur(BlurStyle.normal, shadow.blurRadius / 2)
+            : null;
+      final shifted = RRect.fromRectAndCorners(
+        rrect.outerRect.shift(shadow.offset),
+        topLeft: rrect.tlRadius,
+        topRight: rrect.trRadius,
+        bottomRight: rrect.brRadius,
+        bottomLeft: rrect.blRadius,
+      );
+      canvas.drawRRect(shifted, paint);
+    }
+  }
+
+  /// Parses every `drop-shadow(...)` in raw filter CSS text.
+  static List<Shadow> parseDropShadows(String? css) {
+    if (css == null || css.trim().isEmpty) return const [];
+    final shadows = <Shadow>[];
+    // Depth-aware scan: `[^)]*` would stop at the `)` closing an
+    // inner rgb()/rgba() color, so walk to the matching close paren.
+    final pattern = RegExp(r'drop-shadow\(', caseSensitive: false);
+    for (final match in pattern.allMatches(css)) {
+      final argStart = match.end;
+      var depth = 1;
+      var i = argStart;
+      while (i < css.length && depth > 0) {
+        if (css[i] == '(') depth++;
+        if (css[i] == ')') depth--;
+        i++;
+      }
+      if (depth != 0) continue;
+      var rest = css.substring(argStart, i - 1).trim();
+      if (rest.isEmpty) continue;
+      Color? color;
+      final colorMatch = RegExp(
+        r'rgba?\([^)]*\)|#[0-9a-fA-F]{3,8}\b|\b(?:black|white|red|green|blue|yellow|orange|purple|pink|gray|grey|transparent)\b',
+        caseSensitive: false,
+      ).firstMatch(rest);
+      if (colorMatch != null) {
+        color = parseCssColor(colorMatch.group(0)!);
+        rest =
+            '${rest.substring(0, colorMatch.start)} '
+                    '${rest.substring(colorMatch.end)}'
+                .trim();
+      }
+      final lengths = <double>[];
+      for (final token in rest.split(RegExp(r'\s+'))) {
+        if (token.isEmpty) continue;
+        final v = parseLength(token, 16);
+        if (v != null) lengths.add(v);
+      }
+      if (lengths.length < 2) continue;
+      shadows.add(
+        Shadow(
+          color: color ?? const Color(0xFF000000),
+          offset: Offset(lengths[0], lengths[1]),
+          blurRadius: lengths.length > 2 ? lengths[2] : 0,
+        ),
+      );
+    }
+    return shadows;
+  }
+
   /// SaveLayer filter for the typed filter functions, or null when no
   /// function maps. Blur radius and color matrix compose in order.
+  /// `drop-shadow` has no ImageFilter mapping (it paints in
+  /// [paintUnderlay] instead).
   static ui.ImageFilter? filterFor(StackiStyle style) {
     ui.ImageFilter? result;
     for (final fn in style.filterFunctions) {
@@ -901,7 +1641,10 @@ final class StackiStylePainter {
       // Legacy raw CSS: only blur() is safely mappable without a parser.
       final blur = _blurFromCss(raw);
       if (blur != null) {
-        result = ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur);
+        // Spec sigma (batch 7): CSS blur radius r → σ = r/2, matching
+        // the shadow mask conversion above.
+        final sigma = blur / 2;
+        result = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
       }
     }
     return result;
@@ -916,7 +1659,8 @@ final class StackiStylePainter {
   static ui.ImageFilter? _mapFilterFunction(StackiFilterFunction fn) {
     switch (fn.function) {
       case 'blur':
-        final s = fn.amount.clamp(0, 1000).toDouble();
+        // Spec sigma (batch 7): CSS blur radius → σ = radius/2.
+        final s = (fn.amount.clamp(0, 1000) / 2).toDouble();
         return s <= 0 ? null : ui.ImageFilter.blur(sigmaX: s, sigmaY: s);
       case 'brightness':
         return ui.ImageFilter.matrix(
@@ -1047,6 +1791,12 @@ final class StackiStylePainter {
   static void applyTransform(Canvas canvas, String? css, Size box) {
     if (css == null || css.trim().isEmpty) return;
     canvas.translate(box.width / 2, box.height / 2);
+    // perspective() must precede the 3d rotations it affects (CSS:
+    // it sets the shared vanishing point for following functions).
+    // We apply the perspective matrix immediately; as a standalone
+    // 2d projection it collapses to identity without x/y rotation,
+    // so ordering only matters around rotatex/rotatey/rotate3d.
+    var pendingPerspective = 0.0;
     for (final match in RegExp(r'(\w+)\(([^)]*)\)').allMatches(css)) {
       final fn = match.group(1)!.toLowerCase();
       final args = match
@@ -1134,11 +1884,62 @@ final class StackiStylePainter {
           if (m != null && m.length >= 16) {
             canvas.transform(Float64List.fromList(m.sublist(0, 16)));
           }
+        case 'perspective':
+          // Batch 7: standard perspective projection matrix
+          // (w' = -z/d + 1). Applies to subsequent 3d transforms;
+          // alone it is a no-op in 2d (z stays 0).
+          final d = args.isNotEmpty ? parseLength(args[0], 0) ?? 0 : 0.0;
+          if (d > 0 && d.isFinite) {
+            pendingPerspective = d;
+            canvas.transform(
+              Float64List.fromList([
+                1, 0, 0, 0, //
+                0, 1, 0, 0, //
+                0, 0, 1, 0, //
+                0, 0, -1 / d, 1,
+              ]),
+            );
+          }
+        case 'rotatex':
+        case 'rotatey':
+        case 'rotate3d':
+          // 3d rotations (batch 7): project onto 2d. rotatex(θ)
+          // foreshortens y (cos θ) — x stays; rotatey foreshortens
+          // x. rotate3d combines via the same axis-angle reduction
+          // to the 2d-composable components. The perspective divide
+          // is handled by the matrix canvas.transform above when a
+          // perspective() preceded; without one these degrade to the
+          // same foreshortening (CSS requires perspective() first).
+          final rad = _rotate3dRadians(fn, args);
+          if (rad != null) {
+            final (ax, ay) = rad;
+            if (ax.abs() > 1e-9) canvas.scale(1, math.cos(ax));
+            if (ay.abs() > 1e-9) canvas.scale(math.cos(ay), 1);
+          }
         default:
           break;
       }
     }
     canvas.translate(-box.width / 2, -box.height / 2);
+    // Silence: pendingPerspective documents the ordering contract;
+    // the matrix was already applied inline above.
+    assert(pendingPerspective >= 0);
+  }
+
+  /// (xAngle, yAngle) in radians for rotatex/rotatey/rotate3d, or
+  /// null when unparseable. rotate3d(x,y,z,θ) reduces to its
+  /// x/y components (z is the 2d rotation, handled by `rotate`).
+  static (double, double)? _rotate3dRadians(String fn, List<String> args) {
+    double degAt(int i) => i < args.length ? _angleDeg(args[i]) : 0.0;
+    return switch (fn) {
+      'rotatex' => (degAt(0) * math.pi / 180, 0.0),
+      'rotatey' => (0.0, degAt(0) * math.pi / 180),
+      'rotate3d' =>
+        args.length >= 4
+            ? (degAt(3) * math.pi / 180, degAt(3) * math.pi / 180)
+            : null,
+      _ => null,
+    };
   }
 
   static List<double>? _matrixArgs(List<String> args) {
@@ -1161,10 +1962,21 @@ final class StackiStylePainter {
       final v = double.tryParse(text.substring(0, text.length - 3)) ?? 0;
       return v * 180 / math.pi;
     }
+    if (text.endsWith('turn')) {
+      final v = double.tryParse(text.substring(0, text.length - 4)) ?? 0;
+      return v * 360;
+    }
+    if (text.endsWith('grad')) {
+      final v = double.tryParse(text.substring(0, text.length - 4)) ?? 0;
+      return v * 0.9;
+    }
     return double.tryParse(text) ?? 0;
   }
 
-  /// Resolved stacki style for [node] with node-native opacity folded in.
-  static StackiStyle styleOf(CanvasNode node) =>
-      node.payload.effectiveStackiStyle;
+  /// Resolved stacki style for [node] with context overrides applied
+  /// at [contextWidth] (default 1440 — the desktop `large` context).
+  /// Painters that can read Riverpod should pass the live provider
+  /// value; the default keeps non-Riverpod call sites deterministic.
+  static StackiStyle styleOf(CanvasNode node, {double contextWidth = 1440}) =>
+      node.payload.effectiveStackiStyle.effectiveAt(width: contextWidth);
 }

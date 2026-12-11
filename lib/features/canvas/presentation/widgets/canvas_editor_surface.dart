@@ -252,7 +252,9 @@ import 'package:varian/features/templates/presentation/project_template_wizard_d
 import 'package:varian/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:varian/features/templates/presentation/project_template_save_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/stacki_canvas_chrome.dart';
 import 'package:varian/features/canvas/presentation/widgets/stacki_style_panel2.dart';
+import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
 import 'package:varian/features/canvas/presentation/painters/stacki_style_painter.dart';
 import 'package:varian/features/canvas/domain/stacki_layout_engine.dart';
 import 'package:varian/domain/models/stacki_style.dart';
@@ -1694,6 +1696,64 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final zoom = ref.read(viewportProvider).zoom;
     if (zoom <= 0 || !zoom.isFinite) return;
     _adjustCanvasZoom(1 / zoom);
+  }
+
+  /// The framed node for Stacki chrome (batch 6): the selected frame
+  /// when the selection is (or is inside) one, else the first frame.
+  CanvasNode? _stackiFrameNode(
+    List<CanvasNode> nodes,
+    Set<String> selectedIds,
+  ) {
+    final byId = {for (final n in nodes) n.id: n};
+    for (final id in selectedIds) {
+      CanvasNode? cursor = byId[id];
+      final seen = <String>{};
+      while (cursor != null && seen.add(cursor.id)) {
+        if (cursor.type == NodeType.frame) return cursor;
+        final parentId = cursor.parentId;
+        cursor = parentId == null ? null : byId[parentId];
+      }
+    }
+    for (final n in nodes) {
+      if (n.type == NodeType.frame) return n;
+    }
+    return null;
+  }
+
+  /// Applies a Stacki device preset (keys 1–5): resizes the framed
+  /// node and pins the follow-canvas context width. No-op without a
+  /// frame.
+  void _applyStackiDevice(int index) {
+    final nodes = ref.read(documentNodesProvider);
+    final selectedIds = ref.read(selectionProvider);
+    final frame = _stackiFrameNode(nodes, selectedIds);
+    if (frame == null) return;
+    final preset = stackiDevicePresets[index];
+    resizeStackiFrame(ref, frame, preset.widthPx);
+    ref.read(stackiContextWidthProvider.notifier).state = preset.widthPx;
+  }
+
+  /// Mod+Enter: move keyboard focus into the Stacki panel's first
+  /// editable field so panel shortcuts/typing start there. The panel
+  /// is a sibling subtree of the canvas, so traversal goes through
+  /// the root focus scope; when no editable exists (no panel), focus
+  /// is left untouched.
+  void _focusStackiPanel() {
+    for (final node in FocusManager.instance.rootScope.descendants) {
+      final widget = node.context?.widget;
+      if (widget is EditableText) {
+        node.requestFocus();
+        return;
+      }
+    }
+  }
+
+  /// Stacki `Fit`: zoom the canvas to the framed node.
+  void _fitStackiFrame(List<CanvasNode> nodes, Set<String> selectedIds) {
+    final frame = _stackiFrameNode(nodes, selectedIds);
+    final canvasSize = _canvasKey.currentContext?.size;
+    if (frame == null || canvasSize == null || canvasSize.isEmpty) return;
+    ref.read(viewportProvider.notifier).zoomToNode(frame.bounds, canvasSize);
   }
 
   double _wheelZoomFactor(double scrollDeltaY) {
@@ -3792,6 +3852,53 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return true;
     }
 
+    // Stacki-mode keyboard subset (batch 6): bare S/D switch the
+    // panel tab, Mod+Enter focuses the panel, 1–5 pick devices,
+    // Shift+G toggles the column guide. All ride the existing
+    // text-field guard (editable focus already returned above), and
+    // bare keys stay behind the single-character shortcut preference
+    // in non-Stacki modes — here they are panel chrome, not tools.
+    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.stacki) {
+      if (!primaryModifier && !alt && key == LogicalKeyboardKey.keyS) {
+        ref.read(stackiPanelTabProvider.notifier).state = 0;
+        return true;
+      }
+      if (!primaryModifier && !alt && key == LogicalKeyboardKey.keyD) {
+        ref.read(stackiPanelTabProvider.notifier).state = 1;
+        return true;
+      }
+      if (primaryModifier &&
+          !alt &&
+          !shift &&
+          (key == LogicalKeyboardKey.enter ||
+              key == LogicalKeyboardKey.numpadEnter)) {
+        _focusStackiPanel();
+        return true;
+      }
+      const deviceKeys = [
+        LogicalKeyboardKey.digit1,
+        LogicalKeyboardKey.digit2,
+        LogicalKeyboardKey.digit3,
+        LogicalKeyboardKey.digit4,
+        LogicalKeyboardKey.digit5,
+      ];
+      final deviceIndex = deviceKeys.indexOf(key);
+      if (!primaryModifier &&
+          !alt &&
+          !shift &&
+          deviceIndex >= 0 &&
+          deviceIndex < stackiDevicePresets.length) {
+        _applyStackiDevice(deviceIndex);
+        return true;
+      }
+      if (!primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyG) {
+        ref.read(stackiGuidesVisibleProvider.notifier).state = !ref.read(
+          stackiGuidesVisibleProvider,
+        );
+        return true;
+      }
+    }
+
     if (!primaryModifier && !shift && !alt) {
       final precision = ref.read(canvasPrecisionProvider(widget.projectId));
       if (precision.singleCharacterShortcutsEnabled) {
@@ -5404,16 +5511,58 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// [StackiLayoutEngine]; native frames pass through untouched (their
   /// stored positions already reflect the native reflow). Total:
   /// malformed stores fall back to stored positions.
-  List<CanvasNode> _layoutStyledFrames(List<CanvasNode> nodes) {
+  ///
+  /// When a live preview is in flight, the previewed node's style is
+  /// substituted for its committed style (frame-level display/layout
+  /// and child margins/order included), so sibling reflow previews
+  /// before Apply exactly like Stacki's live rule. Persisted on
+  /// Apply by the provider reflow; ephemeral here by design.
+  List<CanvasNode> _layoutStyledFrames(
+    List<CanvasNode> nodes, {
+    StackiPreviewStyle? preview,
+  }) {
     final byId = {for (final n in nodes) n.id: n};
     final out = <String, CanvasNode>{for (final n in nodes) n.id: n};
+    // Subgrid inheritance (batch 7): resolve parent grids first so a
+    // subgrid frame laid out below inherits the parent's tracks in
+    // the ephemeral pass too (layoutAll already does this for the
+    // persisted reflow).
+    final tracksByFrameId = <String, ({List<double> x, List<double> y})>{};
     for (final frame in nodes) {
       if (frame.type != NodeType.frame || frame.payload is! FramePayload) {
         continue;
       }
-      final payload = frame.payload as FramePayload;
-      final style = payload.effectiveStackiStyle;
-      final display = style.display;
+      final style = _effectivePaintStyle(frame, preview: preview);
+      final subgrid =
+          style.gridColumnsMode == StackiGridTrackMode.subgrid ||
+          style.gridRowsMode == StackiGridTrackMode.subgrid;
+      if (!subgrid) continue;
+      final parentStyle = frame.parentId == null
+          ? null
+          : byId[frame.parentId] == null
+          ? null
+          : _effectivePaintStyle(byId[frame.parentId]!, preview: preview);
+      final parentFrame = frame.parentId == null ? null : byId[frame.parentId];
+      if (parentStyle == null || parentFrame == null) continue;
+      tracksByFrameId[frame.id] = StackiLayoutEngine.resolveFrameTracks(
+        frame: parentFrame,
+        style: parentStyle,
+        gap:
+            parentStyle.gridGap ??
+            (parentFrame.payload is FramePayload
+                ? (parentFrame.payload as FramePayload).itemSpacing
+                : 16.0),
+      );
+    }
+    for (final frame in nodes) {
+      if (frame.type != NodeType.frame || frame.payload is! FramePayload) {
+        continue;
+      }
+      // Preview substitution: frame style (display/gap) and child
+      // payloads read the pending style when this is the previewed
+      // node — engine layout follows live edits pre-Apply.
+      final effFrameStyle = _effectivePaintStyle(frame, preview: preview);
+      final display = effFrameStyle.display;
       final isFlexOrGrid =
           display == StackiDisplay.flex ||
           display == StackiDisplay.inlineFlex ||
@@ -5424,12 +5573,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           if (n.parentId == frame.id) n,
       ];
       final hasStyledChild = children.any(
-        (c) => c.payload.effectiveStackiStyle != StackiStyle.empty,
+        (c) =>
+            c.payload.effectiveStackiStyle != StackiStyle.empty ||
+            (preview != null && preview.nodeId == c.id),
       );
       if (!isFlexOrGrid && !hasStyledChild) continue;
+      // The engine reads effectiveStackiStyle off payloads; hand it
+      // preview-substituted payloads so frame display and child
+      // margins/order reflect the pending edit.
+      CanvasNode withEffStyle(CanvasNode n) =>
+          preview != null && preview.nodeId == n.id
+          ? n.copyWith(payload: n.payload.withStackiStyle(preview.style))
+          : n;
+      final effFrame = withEffStyle(byId[frame.id] ?? frame);
+      final effChildren = [for (final c in children) withEffStyle(c)];
       final laidOut = StackiLayoutEngine.layoutFrame(
-        frame: byId[frame.id] ?? frame,
-        children: children,
+        frame: effFrame,
+        children: effChildren,
+        parentTracks: tracksByFrameId[frame.id],
       );
       for (final child in laidOut) {
         out[child.id] = child;
@@ -5438,10 +5599,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return [for (final n in nodes) out[n.id] ?? n];
   }
 
-  /// The style to paint for [node]: its store, interpolated from the
-  /// transition baseline while a `transition` replay is running.
-  StackiStyle _effectivePaintStyle(CanvasNode node) {
-    final to = node.payload.effectiveStackiStyle;
+  /// The style to paint for [node]: ephemeral preview (pending plan,
+  /// before Apply) wins over the committed store; its transition
+  /// replay still applies on top while running. Null [preview] means
+  /// no preview is in flight (the common path). Bound fields resolve
+  /// against [tokenSet] at paint time (batch 4).
+  StackiStyle _effectivePaintStyle(
+    CanvasNode node, {
+    StackiPreviewStyle? preview,
+    DesignTokenSet? tokenSet,
+  }) {
+    var to = (preview != null && preview.nodeId == node.id)
+        ? preview.style
+        : node.payload.effectiveStackiStyle;
+    if (tokenSet != null && to.variableBindings.isNotEmpty) {
+      to = to.resolveBindings((id) => tokenSet.resolve(id)?.toString());
+    }
     final from = _transitionFrom[node.id];
     final t = _transitionT[node.id];
     if (from == null || t == null) return to;
@@ -7007,8 +7180,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // nodes (link/audio/video/chart/…) get hide/opacity/clip/filter/
     // transform/underlay here so both renderers agree. Flow geometry
     // (margin/position offsets) is owned by StackiLayoutEngine at edit
-    // time — not re-applied here, or it would double-count.
-    final stackiStyle = _effectivePaintStyle(node);
+    // time — not re-applied here, or it would double-count. The
+    // ephemeral preview (pending plan) paints through the same stack.
+    final stackiStyle = _effectivePaintStyle(
+      node,
+      preview: ref.watch(stackiPreviewStyleProvider),
+      tokenSet: ref.watch(designTokenSetProvider),
+    );
     if (StackiStylePainter.hidesNode(stackiStyle)) {
       return const SizedBox.shrink();
     }
@@ -8333,6 +8511,42 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                 ),
                               ),
                               _AnimatedEditorPanelRail(
+                                visible:
+                                    studioMode == WorkspaceStudioMode.stacki &&
+                                    ref.watch(stackiNavigatorVisibleProvider),
+                                collapseImmediately: compactPanels,
+                                width: 260,
+                                alignment: AlignmentDirectional.centerStart,
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    top: leftPanelContentTopInset,
+                                  ),
+                                  child: Theme(
+                                    data: blueprintChromeTheme,
+                                    child: StackiNavigatorPanel(
+                                      onLocate: () {
+                                        final frame = _stackiFrameNode(
+                                          nodes,
+                                          selectedIds,
+                                        );
+                                        final canvasSize =
+                                            _canvasKey.currentContext?.size;
+                                        if (frame != null &&
+                                            canvasSize != null &&
+                                            !canvasSize.isEmpty) {
+                                          ref
+                                              .read(viewportProvider.notifier)
+                                              .zoomToNode(
+                                                frame.bounds,
+                                                canvasSize,
+                                              );
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              _AnimatedEditorPanelRail(
                                 visible: layersVisible && !compactPanels,
                                 collapseImmediately: compactPanels,
                                 width: narrowStack ? narrowPanelWidth : 250,
@@ -8427,9 +8641,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                           // store changed but whose reflow has
                                           // not landed still paints at the flow
                                           // position, and both render paths read
-                                          // the same raw x/y.
+                                          // the same raw x/y. A pending stacki
+                                          // preview substitutes its style here
+                                          // so reflow previews pre-Apply.
                                           final laidOutNodes =
-                                              _layoutStyledFrames(nodes);
+                                              _layoutStyledFrames(
+                                                nodes,
+                                                preview: ref.watch(
+                                                  stackiPreviewStyleProvider,
+                                                ),
+                                              );
                                           final displayNodes =
                                               studioMode ==
                                                       WorkspaceStudioMode
@@ -8544,6 +8765,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                 !facilitationState
                                                     .privateMode
                                                     .revealed,
+                                            // Stacki column guides paint
+                                            // on every frame (batch 6).
+                                            showAllFrameGuides:
+                                                studioMode ==
+                                                    WorkspaceStudioMode
+                                                        .stacki &&
+                                                ref.watch(
+                                                  stackiGuidesVisibleProvider,
+                                                ),
                                           );
                                           return Stack(
                                             clipBehavior: Clip.none,
@@ -10031,6 +10261,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                     child: StackiStylePanel2(
                                       selectedNode: stackiSelectedNode,
                                       readOnly: _collaborationReadOnly,
+                                      // Live-rule analogue: pending plans
+                                      // write the ephemeral preview the
+                                      // surface paints/layouts pre-Apply.
+                                      onPreviewStyle: (nodeId, style) =>
+                                          ref
+                                              .read(
+                                                stackiPreviewStyleProvider
+                                                    .notifier,
+                                              )
+                                              .state = style == null
+                                          ? null
+                                          : StackiPreviewStyle(
+                                              nodeId: nodeId,
+                                              style: style,
+                                            ),
                                     ),
                                   ),
                                 ),
@@ -10092,6 +10337,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             : () => _tidyDeckFrames(nodes),
                                         onStartPresentation: () =>
                                             _startDeckPresentation(nodes),
+                                      ),
+                                    )
+                                  : studioMode == WorkspaceStudioMode.stacki &&
+                                        !focusMode
+                                  ? Theme(
+                                      data: blueprintChromeTheme,
+                                      child: StackiCanvasToolbar(
+                                        frameNode: _stackiFrameNode(
+                                          nodes,
+                                          selectedIds,
+                                        ),
+                                        onFit: () =>
+                                            _fitStackiFrame(nodes, selectedIds),
                                       ),
                                     )
                                   : const SizedBox(

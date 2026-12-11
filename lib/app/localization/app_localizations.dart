@@ -24,6 +24,12 @@ class CreativeStudioLocalizations {
   String get exportTitle => isIndonesian ? 'Ekspor' : 'Export';
   String get save => isIndonesian ? 'Simpan' : 'Save';
   String get cancel => isIndonesian ? 'Batal' : 'Cancel';
+  String get apply => isIndonesian ? 'Terapkan' : 'Apply';
+  String get stackiSelectNodeHint => isIndonesian
+      ? 'Pilih node di kanvas untuk melihat Style-nya.'
+      : 'Select a node on the canvas to see its Style.';
+  String get stackiReviewChanges =>
+      isIndonesian ? 'Tinjau perubahan' : 'Review changes';
   String get close => isIndonesian ? 'Tutup' : 'Close';
   String get retry => isIndonesian ? 'Coba lagi' : 'Retry';
   String get unavailable => isIndonesian ? 'Tidak tersedia' : 'Unavailable';

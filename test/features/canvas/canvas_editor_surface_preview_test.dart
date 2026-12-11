@@ -19,6 +19,8 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surfac
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
+import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/model3d/presentation/model3d_node_widget.dart';
@@ -746,6 +748,200 @@ void main() {
     expect(CanvasBlueprintDefaults.vectorFill.a, 1.0);
     expect(CanvasBlueprintDefaults.stickyNoteBackground.a, 1.0);
     expect(TextPayload().color, CanvasBlueprintDefaults.ink);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Stacki mode: toolbar, device switch, guides toggle, navigator', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final frame = CanvasNode(
+      id: 'stacki-chrome-frame',
+      type: NodeType.frame,
+      name: 'Hero',
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 800,
+      payload: FramePayload(name: 'Hero'),
+    );
+    final child = CanvasNode(
+      id: 'stacki-chrome-text',
+      type: NodeType.text,
+      name: 'Headline',
+      parentId: 'stacki-chrome-frame',
+      x: 24,
+      y: 32,
+      width: 320,
+      height: 48,
+      payload: TextPayload(text: 'Halo'),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame, child]);
+    container.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.stacki;
+    container.read(selectionProvider.notifier).select(child.id);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'stacki-chrome-test',
+            services: CanvasEditorServices(
+              showProjectHeader: true,
+              showLayersByDefault: false,
+              enableAutosave: false,
+              enableCloudSync: false,
+              enableCollaboration: false,
+              enableAiStudio: false,
+              trackVideoObjectUrls: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 44px preview toolbar with breadcrumb to the selected child.
+    expect(find.byKey(const ValueKey('stacki-canvas-toolbar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('stacki-breadcrumb')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('stacki-crumb-stacki-chrome-text')),
+      findsOneWidget,
+    );
+    // Width field shows the frame width; Desktop preset active.
+    expect(find.byKey(const ValueKey('stacki-canvas-width')), findsOneWidget);
+    expect(find.byKey(const ValueKey('stacki-device-main')), findsOneWidget);
+    expect(find.byKey(const ValueKey('stacki-canvas-fit')), findsOneWidget);
+
+    // Tablet device switch resizes the frame + pins context width.
+    await tester.tap(find.byKey(const ValueKey('stacki-device-medium')));
+    await tester.pumpAndSettle();
+    final resized = container
+        .read(documentNodesProvider)
+        .firstWhere((n) => n.id == frame.id);
+    expect(resized.width, 767);
+    expect(container.read(stackiContextWidthProvider), 767);
+
+    // Column-guide toggle flips the provider.
+    expect(container.read(stackiGuidesVisibleProvider), isFalse);
+    await tester.tap(find.byKey(const ValueKey('stacki-toggle-guides')));
+    await tester.pumpAndSettle();
+    expect(container.read(stackiGuidesVisibleProvider), isTrue);
+
+    // Navigator rows single-select the node.
+    await tester.tap(find.byKey(const ValueKey('stacki-toggle-navigator')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stacki-navigator')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('stacki-navigator-row-stacki-chrome-frame')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('stacki-navigator-row-stacki-chrome-frame')),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(selectionProvider), {frame.id});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Stacki mode: bare S/D tabs, Shift+G, digit devices', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final frame = CanvasNode(
+      id: 'stacki-keys-frame',
+      type: NodeType.frame,
+      name: 'Hero',
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 800,
+      payload: FramePayload(name: 'Hero'),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([frame]);
+    container.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.stacki;
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'stacki-keys-test',
+            services: CanvasEditorServices(
+              showProjectHeader: true,
+              showLayersByDefault: false,
+              enableAutosave: false,
+              enableCloudSync: false,
+              enableCollaboration: false,
+              enableAiStudio: false,
+              trackVideoObjectUrls: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> key(
+      LogicalKeyboardKey logicalKey, {
+      bool shift = false,
+    }) async {
+      await tester.sendKeyDownEvent(
+        logicalKey,
+        character: shift ? null : logicalKey.keyLabel.toLowerCase(),
+      );
+      if (shift) {
+        await tester.sendKeyDownEvent(
+          LogicalKeyboardKey.shiftLeft,
+          character: null,
+        );
+      }
+      await tester.pump();
+      await tester.sendKeyUpEvent(logicalKey);
+      if (shift) {
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      }
+      await tester.pumpAndSettle();
+    }
+
+    // D → Settings tab, S → Style tab.
+    await key(LogicalKeyboardKey.keyD);
+    expect(container.read(stackiPanelTabProvider), 1);
+    await key(LogicalKeyboardKey.keyS);
+    expect(container.read(stackiPanelTabProvider), 0);
+
+    // Shift+G toggles the column-guide overlay.
+    expect(container.read(stackiGuidesVisibleProvider), isFalse);
+    await tester.sendKeyDownEvent(
+      LogicalKeyboardKey.shiftLeft,
+      character: null,
+    );
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyG, character: 'G');
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyG);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(container.read(stackiGuidesVisibleProvider), isTrue);
+
+    // Digit 3 → Tablet preset (767px frame + context width).
+    await key(LogicalKeyboardKey.digit3);
+    final resized = container
+        .read(documentNodesProvider)
+        .firstWhere((n) => n.id == frame.id);
+    expect(resized.width, 767);
+    expect(container.read(stackiContextWidthProvider), 767);
     expect(tester.takeException(), isNull);
   });
 }

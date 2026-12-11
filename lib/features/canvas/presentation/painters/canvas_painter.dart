@@ -79,6 +79,12 @@ class CanvasPainter extends CustomPainter {
   final List<CanvasEmojiReaction> emojiReactions;
   final bool privateModeMaskStickies;
 
+  /// Stacki column-guide overlay (batch 6): when true, every frame's
+  /// visible layout guides paint regardless of selection (Stacki's
+  /// Guide switch paints on all frames). Default false keeps the
+  /// selected-frame-only behavior.
+  final bool showAllFrameGuides;
+
   const CanvasPainter({
     required this.nodes,
     this.edges = const [],
@@ -120,6 +126,7 @@ class CanvasPainter extends CustomPainter {
     this.cursorChats = const [],
     this.emojiReactions = const [],
     this.privateModeMaskStickies = false,
+    this.showAllFrameGuides = false,
   });
 
   @override
@@ -451,7 +458,7 @@ class CanvasPainter extends CustomPainter {
 
   void _paintSelectedFrameLayoutGrids(Canvas canvas) {
     for (final frame in nodes) {
-      if (!selectedNodeIds.contains(frame.id) ||
+      if ((!showAllFrameGuides && !selectedNodeIds.contains(frame.id)) ||
           !frame.visible ||
           frame.type != NodeType.frame ||
           frame.payload is! FramePayload) {
@@ -2256,6 +2263,7 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.cursorChats != cursorChats ||
         oldDelegate.emojiReactions != emojiReactions ||
         oldDelegate.privateModeMaskStickies != privateModeMaskStickies ||
+        oldDelegate.showAllFrameGuides != showAllFrameGuides ||
         oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides;
   }
 }

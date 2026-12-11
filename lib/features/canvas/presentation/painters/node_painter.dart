@@ -2626,6 +2626,13 @@ class NodePainter {
         ),
       );
     }
+    // Stacki store text-shadow (painted under the native payload
+    // shadow so the store twin is never inert).
+    shadows.addAll(
+      StackiStylePainter.parseTextShadows(
+        StackiStylePainter.styleOf(node).textShadowCss,
+      ),
+    );
 
     final decorations = <TextDecoration>[];
     if (payload.underline) decorations.add(TextDecoration.underline);
@@ -3044,6 +3051,9 @@ class NodePainter {
     CanvasNode node,
     TextPayload payload,
   ) {
+    final stackiShadows = StackiStylePainter.parseTextShadows(
+      StackiStylePainter.styleOf(node).textShadowCss,
+    );
     final double padding = payload.backgroundColor != null
         ? payload.backgroundPadding
         : 0.0;
@@ -3154,8 +3164,11 @@ class NodePainter {
       }
 
       final inlineSpans = _parseInlineMarkdown(text, style, payload);
+      final effectiveStyle = stackiShadows.isEmpty
+          ? style
+          : style.copyWith(shadows: stackiShadows);
       final textPainter = TextPainter(
-        text: TextSpan(children: inlineSpans, style: style),
+        text: TextSpan(children: inlineSpans, style: effectiveStyle),
         textAlign: payload.textAlign,
         textDirection: TextDirection.ltr,
       );

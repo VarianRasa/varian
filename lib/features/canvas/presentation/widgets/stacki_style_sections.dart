@@ -60,35 +60,112 @@ class StackiSectionShell extends StatelessWidget {
 /// Label + value + connect/more affordances (study §5.12.3 field grammar).
 /// [child] is the value editor; [trailing] carries the connect-to-variable
 /// and more-options menubuttons when provided.
+///
+/// Provenance (batch 3): when [provenance] is supplied, the label row
+/// shows a state dot (blue = own, orange = inherited/context, purple
+/// = bound to a token) plus a reset-X that clears the field to its
+/// default via [onReset]. The dot carries the origin as a tooltip.
 class StackiFieldRow extends StatelessWidget {
   final String label;
   final Widget child;
   final Widget? trailing;
+  final StackiFieldProvenance? provenance;
+  final VoidCallback? onReset;
 
   const StackiFieldRow({
     super.key,
     required this.label,
     required this.child,
     this.trailing,
+    this.provenance,
+    this.onReset,
   });
+
+  Color? _dotColor(BuildContext ctx) {
+    final tokens = ctx.appTokens;
+    return switch (provenance?.source) {
+      StackiProvenance.own => tokens.accent,
+      StackiProvenance.inherited => tokens.warning,
+      StackiProvenance.bound => tokens.accent,
+      StackiProvenance.unset || null => null,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final dot = _dotColor(context);
+    // The label side is flexible but the value side is a fixed 132px:
+    // when the panel is narrower than label+132+spacing (e.g. the
+    // 322px rail minus padding at large text scales), the inner label
+    // row must be allowed to shrink to zero instead of overflowing.
     return Row(
       children: [
         Expanded(
-          child: Text(
-            label,
-            style: TextStyle(
-              color: tokens.textMuted,
-              fontSize: AppTypography.labelSize,
-              letterSpacing: AppTypography.labelTracking,
+          child: Tooltip(
+            message: provenance?.detail ?? label,
+            // Flexible so the label region can shrink to zero when the
+            // panel is narrow; MainAxisSize.max lets the Flexible
+            // actually bound the Text (min would size to content).
+            child: Row(
+              mainAxisSize: MainAxisSize.max,
+              children: [
+                if (dot != null) ...[
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: dot,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xxs),
+                ],
+                Flexible(
+                  fit: FlexFit.tight,
+                  child: Text(
+                    label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tokens.textMuted,
+                      fontSize: AppTypography.labelSize,
+                      letterSpacing: AppTypography.labelTracking,
+                    ),
+                  ),
+                ),
+                if (onReset != null &&
+                    provenance != null &&
+                    provenance!.isSet) ...[
+                  const SizedBox(width: AppSpacing.xxs),
+                  InkWell(
+                    key: ValueKey('stacki-reset-${provenance!.fieldKey}'),
+                    onTap: onReset,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(
+                        LucideIcons.x,
+                        size: AppIconSize.small,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
         ),
         const SizedBox(width: AppSpacing.md),
-        SizedBox(width: 132, child: child),
+        // Flexible so half-width rows (spacing diagram) can shrink the
+        // 132px value side instead of overflowing a ~136px cell; the
+        // label keeps the remaining space first (tight label above).
+        Flexible(
+          fit: FlexFit.loose,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 132),
+            child: child,
+          ),
+        ),
         if (trailing != null) ...[
           const SizedBox(width: AppSpacing.xxs),
           trailing!,
@@ -97,6 +174,8 @@ class StackiFieldRow extends StatelessWidget {
     );
   }
 }
+
+/// Connect-to-variable menubutton for one field (study §5.13 picker:
 
 /// Connect-to-variable menubutton for one field (study §5.13 picker:
 /// "Search variables, functions" + "No variables found" empty state).
@@ -173,6 +252,16 @@ class StackiCssTextRow extends StatefulWidget {
   final ValueChanged<String?>? onChanged;
   final String? fieldKey;
 
+  /// Provenance + reset (batch 3): forwarded to [StackiFieldRow].
+  final StackiFieldProvenance? provenance;
+  final VoidCallback? onReset;
+
+  /// Connect-to-variable trailing affordance (batch 4). When the
+  /// field is bound, the value editor shows the token reference
+  /// instead of the raw value and commits through [onChanged] only
+  /// after unbinding (the caller controls that flow).
+  final Widget? trailing;
+
   const StackiCssTextRow({
     super.key,
     required this.label,
@@ -180,6 +269,9 @@ class StackiCssTextRow extends StatefulWidget {
     required this.hint,
     required this.onChanged,
     this.fieldKey,
+    this.provenance,
+    this.onReset,
+    this.trailing,
   });
 
   @override
@@ -236,6 +328,9 @@ class _StackiCssTextRowState extends State<StackiCssTextRow> {
   Widget build(BuildContext context) {
     return StackiFieldRow(
       label: widget.label,
+      provenance: widget.provenance,
+      onReset: widget.onReset,
+      trailing: widget.trailing,
       child: UiTextField(
         key: widget.fieldKey != null ? ValueKey(widget.fieldKey!) : null,
         controller: _controller,
@@ -260,6 +355,13 @@ class StackiNumberRow extends StatefulWidget {
   final String? hint;
   final String? fieldKey;
 
+  /// Provenance + reset (batch 8): forwarded to [StackiFieldRow].
+  final StackiFieldProvenance? provenance;
+  final VoidCallback? onReset;
+
+  /// Connect-to-variable trailing affordance (batch 8).
+  final Widget? trailing;
+
   const StackiNumberRow({
     super.key,
     required this.label,
@@ -267,6 +369,9 @@ class StackiNumberRow extends StatefulWidget {
     required this.onChanged,
     this.hint = '0',
     this.fieldKey,
+    this.provenance,
+    this.onReset,
+    this.trailing,
   });
 
   @override
@@ -336,6 +441,9 @@ class _StackiNumberRowState extends State<StackiNumberRow> {
       children: [
         StackiFieldRow(
           label: widget.label,
+          provenance: widget.provenance,
+          onReset: widget.onReset,
+          trailing: widget.trailing,
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(AppRadius.control),
@@ -390,18 +498,31 @@ class StackiSegmentedRow<T extends Enum> extends StatelessWidget {
   final Map<String, T> options;
   final ValueChanged<T>? onChanged;
 
+  /// Provenance + reset (batch 8): forwarded to [StackiFieldRow].
+  final StackiFieldProvenance? provenance;
+  final VoidCallback? onReset;
+
+  /// Connect-to-variable trailing affordance (batch 8).
+  final Widget? trailing;
+
   const StackiSegmentedRow({
     super.key,
     required this.label,
     required this.value,
     required this.options,
     required this.onChanged,
+    this.provenance,
+    this.onReset,
+    this.trailing,
   });
 
   @override
   Widget build(BuildContext context) {
     return StackiFieldRow(
       label: label,
+      provenance: provenance,
+      onReset: onReset,
+      trailing: trailing,
       child: UiSelect<T>(
         label: null,
         value: value,
@@ -423,12 +544,22 @@ class StackiColorRow extends StatelessWidget {
   final String emptyText;
   final ValueChanged<Color?>? onChanged;
 
+  /// Provenance + reset (batch 8): forwarded to [StackiFieldRow].
+  final StackiFieldProvenance? provenance;
+  final VoidCallback? onReset;
+
+  /// Connect-to-variable trailing affordance (batch 8).
+  final Widget? trailing;
+
   const StackiColorRow({
     super.key,
     required this.label,
     required this.color,
     this.emptyText = 'transparent',
     required this.onChanged,
+    this.provenance,
+    this.onReset,
+    this.trailing,
   });
 
   @override
@@ -438,6 +569,9 @@ class StackiColorRow extends StatelessWidget {
     final current = color;
     return StackiFieldRow(
       label: label,
+      provenance: provenance,
+      onReset: onReset,
+      trailing: trailing,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

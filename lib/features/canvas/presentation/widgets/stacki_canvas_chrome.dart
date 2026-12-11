@@ -1,0 +1,688 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/stacki_style.dart';
+import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/selection_provider.dart';
+import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
+import 'package:varian/features/canvas/state/viewport_provider.dart';
+
+/// Canvas chrome for Stacki mode (batch 6, study §5.11.4/§5.12.2):
+/// a 44px preview toolbar carrying the breadcrumb trail, the device
+/// switches, the width field, scale status, Fit, and the column-guide
+/// toggle — plus the device frame outline painted around the framed
+/// node, and the Navigator structure tree.
+///
+/// Varian mapping (deliberate): Stacki frames a live-preview iframe;
+/// Varian frames the selected frame node. The device presets set the
+/// frame's width (and the follow-canvas context width) instead of
+/// resizing a viewport, and Fit zooms the canvas to the frame — the
+/// same information geometry, kept on Varian's node model. Breakpoint
+/// context follows the width so scoped styles resolve while the
+/// device resizes.
+class StackiDevicePreset {
+  final StackiBreakpointContext breakpoint;
+  final double widthPx;
+  final String label;
+  final String? shortcut;
+
+  const StackiDevicePreset({
+    required this.breakpoint,
+    required this.widthPx,
+    required this.label,
+    this.shortcut,
+  });
+}
+
+/// The five live-seen device switches (§5.12.2): Desktop / Laptop
+/// (1023) / Tablet (767) / Phone (479) / Canvas (multi-frame). Keys
+/// 1–5 in names are hints in Stacki; Varian binds them for real in
+/// Stacki mode (see the surface key handler).
+const List<StackiDevicePreset> stackiDevicePresets = [
+  StackiDevicePreset(
+    breakpoint: StackiBreakpointContext.main,
+    widthPx: 1440,
+    label: 'Desktop',
+    shortcut: '1',
+  ),
+  StackiDevicePreset(
+    breakpoint: StackiBreakpointContext.large,
+    widthPx: 1023,
+    label: 'Laptop',
+    shortcut: '2',
+  ),
+  StackiDevicePreset(
+    breakpoint: StackiBreakpointContext.medium,
+    widthPx: 767,
+    label: 'Tablet',
+    shortcut: '3',
+  ),
+  StackiDevicePreset(
+    breakpoint: StackiBreakpointContext.small,
+    widthPx: 479,
+    label: 'Phone',
+    shortcut: '4',
+  ),
+  StackiDevicePreset(
+    breakpoint: StackiBreakpointContext.tiny,
+    widthPx: 360,
+    label: 'Canvas',
+    shortcut: '5',
+  ),
+];
+
+/// Width bounds for the canvas-width field (Stacki: 280–7680px).
+const double stackiMinCanvasWidthPx = 280;
+const double stackiMaxCanvasWidthPx = 7680;
+
+/// Nearest device preset for [width] (used to highlight the active
+/// device switch). Null when no preset is within 2px.
+StackiDevicePreset? stackiDevicePresetForWidth(double width) {
+  for (final preset in stackiDevicePresets) {
+    if ((preset.widthPx - width).abs() <= 2) return preset;
+  }
+  return null;
+}
+
+/// The Stacki preview toolbar (44px, study §5.11.4): breadcrumb,
+/// column-guide toggle, Navigator toggle, device switches, width
+/// field, scale status, Fit. Rendered only in Stacki mode.
+class StackiCanvasToolbar extends ConsumerWidget {
+  /// The framed node (usually the topmost selected frame, else the
+  /// first frame). Null → device controls disabled.
+  final CanvasNode? frameNode;
+
+  /// Fits the canvas viewport to [frameNode] (Stacki `Fit`).
+  final VoidCallback? onFit;
+
+  /// Frame width in device pixels after conversion. Injected so the
+  /// toolbar stays testable without a full surface.
+  final double? Function(CanvasNode node)? frameWidthPxOf;
+
+  const StackiCanvasToolbar({
+    super.key,
+    required this.frameNode,
+    this.onFit,
+    this.frameWidthPxOf,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    final node = frameNode;
+    final frameWidth = node == null
+        ? null
+        : (frameWidthPxOf?.call(node) ?? node.width);
+    final activePreset = frameWidth == null
+        ? null
+        : stackiDevicePresetForWidth(frameWidth);
+    final guidesOn = ref.watch(stackiGuidesVisibleProvider);
+    final navigatorOn = ref.watch(stackiNavigatorVisibleProvider);
+    final zoom = ref.watch(viewportProvider).zoom;
+    final scaleLabel = '${(zoom * 100).round()}%';
+
+    return Container(
+      key: const ValueKey('stacki-canvas-toolbar'),
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        border: Border(
+          bottom: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(child: _Breadcrumb(node: node)),
+          const SizedBox(width: AppSpacing.md),
+          _ChromeToggle(
+            key: const ValueKey('stacki-toggle-guides'),
+            icon: Icons.view_column_outlined,
+            tooltip: 'Column guide (Shift+G)',
+            value: guidesOn,
+            onChanged: (v) =>
+                ref.read(stackiGuidesVisibleProvider.notifier).state = v,
+          ),
+          const SizedBox(width: AppSpacing.xxs),
+          _ChromeToggle(
+            key: const ValueKey('stacki-toggle-navigator'),
+            icon: Icons.account_tree_outlined,
+            tooltip: 'Navigator',
+            value: navigatorOn,
+            onChanged: (v) =>
+                ref.read(stackiNavigatorVisibleProvider.notifier).state = v,
+          ),
+          const SizedBox(width: AppSpacing.md),
+          for (final preset in stackiDevicePresets) ...[
+            _DeviceButton(
+              preset: preset,
+              active: activePreset == preset,
+              enabled: node != null,
+              onPressed: node == null
+                  ? null
+                  : () => _applyDevice(ref, node, preset),
+            ),
+            const SizedBox(width: AppSpacing.xxs),
+          ],
+          const SizedBox(width: AppSpacing.sm),
+          _WidthField(frameNode: node, frameWidth: frameWidth),
+          const SizedBox(width: AppSpacing.sm),
+          Text(
+            scaleLabel,
+            key: const ValueKey('stacki-canvas-scale'),
+            style: TextStyle(
+              color: tokens.textMuted,
+              fontSize: AppTypography.metadataSize,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          UiButton(
+            key: const ValueKey('stacki-canvas-fit'),
+            variant: UiButtonVariant.outline,
+            size: UiButtonSize.sm,
+            onPressed: node == null ? null : onFit,
+            child: const Text('Fit'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _applyDevice(WidgetRef ref, CanvasNode node, StackiDevicePreset preset) {
+    _resizeFrame(ref, node, preset.widthPx);
+    ref.read(stackiContextWidthProvider.notifier).state = preset.widthPx;
+  }
+
+  /// Shared frame-resize path (undoable node update, height kept).
+  /// Exposed for the surface resize handles too via [resizeStackiFrame].
+  static void resizeFrame(WidgetRef ref, CanvasNode node, double widthPx) =>
+      resizeStackiFrame(ref, node, widthPx);
+
+  static void _resizeFrame(WidgetRef ref, CanvasNode node, double widthPx) =>
+      resizeStackiFrame(ref, node, widthPx);
+}
+
+/// Resizes [node]'s width to [widthPx] through the undoable node
+/// update path (height unchanged), clamped to Stacki's 280–7680 field
+/// bounds. Used by the device switches, the width field, and the
+/// frame resize handles.
+void resizeStackiFrame(WidgetRef ref, CanvasNode node, double widthPx) {
+  final clamped = widthPx.clamp(stackiMinCanvasWidthPx, stackiMaxCanvasWidthPx);
+  if ((clamped - node.width).abs() < 0.5) return;
+  ref
+      .read(documentNodesProvider.notifier)
+      .updateNode(node.copyWith(width: clamped));
+}
+
+/// Breadcrumb trail: page name › selected node (Stacki:
+/// `index > .class`). Ancestors are walked via parentId so deep
+/// selections show the full chain; clicking an ancestor selects it.
+///
+/// [node] is the framed node driving the device controls; the trail
+/// itself follows the *selection* (Stacki crumbs end at the selected
+/// node, not the frame), falling back to the frame.
+class _Breadcrumb extends ConsumerWidget {
+  final CanvasNode? node;
+
+  const _Breadcrumb({required this.node});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    final nodes = ref.watch(documentNodesProvider);
+    final selectedIds = ref.watch(selectionProvider);
+    final byId = {for (final n in nodes) n.id: n};
+    CanvasNode? selected;
+    for (final id in selectedIds) {
+      selected = byId[id];
+      if (selected != null) break;
+    }
+    selected ??= node;
+    if (selected == null) {
+      return Text(
+        'No frame selected',
+        style: TextStyle(
+          color: tokens.textMuted,
+          fontSize: AppTypography.metadataSize,
+        ),
+      );
+    }
+    final chain = <CanvasNode>[];
+    CanvasNode? cursor = selected;
+    final seen = <String>{};
+    while (cursor != null && seen.add(cursor.id)) {
+      chain.add(cursor);
+      final parentId = cursor.parentId;
+      cursor = parentId == null ? null : byId[parentId];
+    }
+    final crumbs = chain.reversed.toList(growable: false);
+    return Row(
+      key: const ValueKey('stacki-breadcrumb'),
+      children: [
+        for (var i = 0; i < crumbs.length; i++) ...[
+          if (i > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
+              child: Text(
+                '›',
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+            ),
+          Flexible(
+            child: InkWell(
+              key: ValueKey('stacki-crumb-${crumbs[i].id}'),
+              onTap: () =>
+                  ref.read(selectionProvider.notifier).select(crumbs[i].id),
+              child: Text(
+                _crumbLabel(crumbs[i]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: i == crumbs.length - 1
+                      ? tokens.text
+                      : tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                  fontWeight: i == crumbs.length - 1
+                      ? FontWeight.w600
+                      : FontWeight.normal,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  static String _crumbLabel(CanvasNode node) {
+    final name = node.name?.trim();
+    if (name != null && name.isNotEmpty) return name;
+    return node.type.name;
+  }
+}
+
+class _ChromeToggle extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const _ChromeToggle({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: () => onChanged(!value),
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          width: AppControlSize.minimumHitTarget,
+          height: AppControlSize.minimumHitTarget,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: value ? tokens.accent.withValues(alpha: 0.18) : null,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+          ),
+          child: Icon(
+            icon,
+            size: AppIconSize.regular,
+            color: value ? tokens.accent : tokens.textMuted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DeviceButton extends StatelessWidget {
+  final StackiDevicePreset preset;
+  final bool active;
+  final bool enabled;
+  final VoidCallback? onPressed;
+
+  const _DeviceButton({
+    required this.preset,
+    required this.active,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final hint = preset.shortcut == null
+        ? preset.label
+        : '${preset.label} (${preset.shortcut})';
+    return Tooltip(
+      message: hint,
+      child: InkWell(
+        key: ValueKey('stacki-device-${preset.breakpoint.name}'),
+        onTap: enabled ? onPressed : null,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xxs,
+          ),
+          decoration: BoxDecoration(
+            color: active ? tokens.accent.withValues(alpha: 0.18) : null,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: active ? tokens.accent : tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Text(
+            preset.label,
+            style: TextStyle(
+              color: !enabled
+                  ? tokens.textMuted
+                  : active
+                  ? tokens.accent
+                  : tokens.text,
+              fontSize: AppTypography.metadataSize,
+              fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Canvas-width field (Stacki: "Enter 280–7680px"; the value follows
+/// the fitted frame). Commits on submit/focus-loss; invalid input
+/// never writes. Typing also drives the follow-canvas context width
+/// so breakpoint layers resolve live.
+class _WidthField extends ConsumerStatefulWidget {
+  final CanvasNode? frameNode;
+  final double? frameWidth;
+
+  const _WidthField({required this.frameNode, required this.frameWidth});
+
+  @override
+  ConsumerState<_WidthField> createState() => _WidthFieldState();
+}
+
+class _WidthFieldState extends ConsumerState<_WidthField> {
+  late final TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
+  bool _editing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: _fmt(widget.frameWidth));
+    _focusNode.addListener(_handleFocus);
+  }
+
+  @override
+  void didUpdateWidget(covariant _WidthField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.frameWidth != widget.frameWidth) {
+      _controller.text = _fmt(widget.frameWidth);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_handleFocus);
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  static String _fmt(double? v) {
+    if (v == null || !v.isFinite) return '';
+    return v == v.roundToDouble() ? '${v.toInt()}' : v.toStringAsFixed(1);
+  }
+
+  void _handleFocus() {
+    final has = _focusNode.hasFocus;
+    if (_editing == has) return;
+    setState(() => _editing = has);
+    if (!has) _commit(_controller.text);
+  }
+
+  void _commit(String raw) {
+    final node = widget.frameNode;
+    if (node == null) return;
+    final parsed = double.tryParse(
+      raw.trim().replaceAll(RegExp(r'[^0-9.\-]'), ''),
+    );
+    if (parsed == null || !parsed.isFinite) return;
+    final clamped = parsed.clamp(
+      stackiMinCanvasWidthPx,
+      stackiMaxCanvasWidthPx,
+    );
+    ref.read(stackiContextWidthProvider.notifier).state = clamped;
+    resizeStackiFrame(ref, node, clamped);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 84,
+      child: UiTextField(
+        key: const ValueKey('stacki-canvas-width'),
+        controller: _controller,
+        focusNode: _focusNode,
+        label: null,
+        showVisibleLabel: false,
+        hint: '1440',
+        enabled: widget.frameNode != null,
+        textAlign: TextAlign.end,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        onSubmitted: widget.frameNode == null ? null : _commit,
+        suffix: Padding(
+          padding: const EdgeInsets.only(right: AppSpacing.xxs),
+          child: Text(
+            'px',
+            style: TextStyle(
+              color: context.appTokens.textMuted,
+              fontSize: AppTypography.metadataSize,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Navigator structure tree (Stacki §5.11.3): root row, indented
+/// children, 12px/step. Rows single-select the node (and focus it);
+/// hidden nodes render dimmed. Varian's tree mirrors the node
+/// parentage rather than the HTML document.
+class StackiNavigatorPanel extends ConsumerWidget {
+  final VoidCallback? onLocate;
+
+  const StackiNavigatorPanel({super.key, this.onLocate});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    final nodes = ref.watch(documentNodesProvider);
+    final selected = ref.watch(selectionProvider);
+    final childrenOf = <String?, List<CanvasNode>>{};
+    for (final n in nodes) {
+      childrenOf.putIfAbsent(n.parentId, () => []).add(n);
+    }
+    final roots = childrenOf[null] ?? const <CanvasNode>[];
+
+    Widget rowFor(CanvasNode node, int depth) {
+      final isSelected = selected.contains(node.id);
+      final label = _label(node);
+      return InkWell(
+        key: ValueKey('stacki-navigator-row-${node.id}'),
+        onTap: () {
+          ref.read(selectionProvider.notifier).select(node.id);
+          onLocate?.call();
+        },
+        child: Container(
+          height: 32,
+          padding: EdgeInsets.only(
+            left: AppSpacing.sm + depth * 12,
+            right: AppSpacing.sm,
+          ),
+          decoration: BoxDecoration(
+            color: isSelected ? tokens.accent.withValues(alpha: 0.16) : null,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                _iconFor(node),
+                size: AppIconSize.regular,
+                color: isSelected
+                    ? tokens.accent
+                    : tokens.textMuted.withValues(
+                        alpha: node.visible ? 1 : 0.35,
+                      ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: node.visible ? tokens.text : tokens.textMuted,
+                    fontSize: AppTypography.labelSize,
+                  ),
+                ),
+              ),
+              if (node.locked)
+                Icon(
+                  Icons.lock_outline,
+                  size: AppIconSize.small,
+                  color: tokens.textMuted,
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final rows = <Widget>[];
+    void walk(CanvasNode node, int depth) {
+      rows.add(rowFor(node, depth));
+      for (final child in childrenOf[node.id] ?? const <CanvasNode>[]) {
+        walk(child, depth + 1);
+      }
+    }
+
+    for (final root in roots) {
+      walk(root, 0);
+      // Roots without a parent in the document still surface.
+    }
+    if (rows.isEmpty) {
+      rows.add(
+        Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Text(
+            'No nodes',
+            style: TextStyle(
+              color: tokens.textMuted,
+              fontSize: AppTypography.metadataSize,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const ValueKey('stacki-navigator'),
+      width: 260,
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        border: Border(
+          right: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md,
+              AppSpacing.md,
+              AppSpacing.md,
+              AppSpacing.sm,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.account_tree_outlined,
+                  size: AppIconSize.regular,
+                  color: tokens.textMuted,
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Text(
+                  'Navigator',
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: AppTypography.labelSize,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${nodes.length}',
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.xs,
+                vertical: AppSpacing.xxs,
+              ),
+              children: rows,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _label(CanvasNode node) {
+    final name = node.name?.trim();
+    if (name != null && name.isNotEmpty) return name;
+    return node.type.name;
+  }
+
+  static IconData _iconFor(CanvasNode node) => switch (node.type) {
+    NodeType.frame => Icons.crop_outlined,
+    NodeType.text => Icons.text_fields,
+    NodeType.rectangle ||
+    NodeType.ellipse ||
+    NodeType.diamond ||
+    NodeType.cylinder ||
+    NodeType.parallelogram => Icons.pentagon_outlined,
+    NodeType.image => Icons.image_outlined,
+    NodeType.stickyNote => Icons.sticky_note_2_outlined,
+    NodeType.line || NodeType.arrow => Icons.linear_scale_outlined,
+    NodeType.group || NodeType.columnContainer => Icons.folder_outlined,
+    _ => Icons.lens_outlined,
+  };
+}

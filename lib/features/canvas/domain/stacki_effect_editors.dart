@@ -321,7 +321,8 @@ final class StackiTransformValue {
     final ty = translateYCss.trim();
     if (tx.isNotEmpty && tx != '0px' && tx != '0rem' && tx != '0') {
       parts.add('translateX($tx)');
-    } else if (ty.isNotEmpty && ty != '0px' && ty != '0rem' && ty != '0') {
+    }
+    if (ty.isNotEmpty && ty != '0px' && ty != '0rem' && ty != '0') {
       parts.add('translateY($ty)');
     }
     if (scaleX != 1 || scaleY != 1) {

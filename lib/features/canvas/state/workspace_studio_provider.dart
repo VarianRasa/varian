@@ -48,7 +48,9 @@ enum WorkspaceStudioMode {
     title: 'Stacki',
     shortLabel: 'Stacki',
     description: 'Visual style & layout editing, ala Stacki',
-    icon: LucideIcons.component,
+    // 2x2 grid glyph (Stacki's marks pictogram family) instead of the
+    // generic component cube (batch 8).
+    icon: LucideIcons.grid2x2,
   );
 
   final String id;

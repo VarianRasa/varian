@@ -252,6 +252,84 @@ void main() {
       expect(_byId(out, 'b').x, 115);
     });
 
+    test('flex container justify/align-items drive child geometry', () {
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.flex,
+          flexJustifyContent: StackiFlexJustifyContentMode.center,
+          flexAlignItems: StackiFlexAlignItemsMode.center,
+        ),
+        width: 400,
+        height: 200,
+      );
+      final a = _text('a', width: 100, height: 50);
+      final out = StackiLayoutEngine.layoutFrame(frame: frame, children: [a]);
+      // Main axis centered: (400 - 100) / 2 = 150.
+      expect(_byId(out, 'a').x, 150);
+      // Cross axis centered: (200 - 50) / 2 = 75.
+      expect(_byId(out, 'a').y, 75);
+    });
+
+    test('flex column stacks vertically; row-reverse mirrors order', () {
+      final column = _frame(
+        const StackiStyle(
+          display: StackiDisplay.flex,
+          flexDirection: StackiFlexDirectionMode.column,
+          gridGap: 0,
+        ),
+      );
+      final a = _text('a');
+      final b = _text('b');
+      final outCol = StackiLayoutEngine.layoutFrame(
+        frame: column,
+        children: [a, b],
+      );
+      expect(_byId(outCol, 'a').y, 0);
+      expect(_byId(outCol, 'b').y, 40);
+
+      final reversed = _frame(
+        const StackiStyle(
+          display: StackiDisplay.flex,
+          flexDirection: StackiFlexDirectionMode.rowReverse,
+          gridGap: 0,
+        ),
+      );
+      final outRev = StackiLayoutEngine.layoutFrame(
+        frame: reversed,
+        children: [a, b],
+      );
+      expect(_byId(outRev, 'b').x, 0);
+      expect(_byId(outRev, 'a').x, 100);
+    });
+
+    test('pinTo presets anchor absolute children in the content box', () {
+      final frame = _frame(StackiStyle.empty, width: 200, height: 100);
+      CanvasNode positioned(StackiPinToMode pin, {String id = 'p'}) => _text(
+        id,
+        width: 50,
+        height: 40,
+        style: StackiStyle(position: StackiPositionMode.absolute, pinTo: pin),
+      );
+      final outCorners = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [
+          positioned(StackiPinToMode.bottomRight, id: 'br'),
+          positioned(StackiPinToMode.topLeft, id: 'tl'),
+        ],
+      );
+      expect(_byId(outCorners, 'br').x, 150);
+      expect(_byId(outCorners, 'br').y, 60);
+      expect(_byId(outCorners, 'tl').x, 0);
+      expect(_byId(outCorners, 'tl').y, 0);
+
+      final outFill = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [positioned(StackiPinToMode.fill, id: 'f')],
+      );
+      expect(_byId(outFill, 'f').width, 200);
+      expect(_byId(outFill, 'f').height, 100);
+    });
+
     test('order first/last re-sequences placement', () {
       final frame = _frame(const StackiStyle(display: StackiDisplay.flex));
       final a = _text('a');
@@ -377,6 +455,123 @@ void main() {
       );
       expect(_byId(out, 'p').x, 100);
       expect(_byId(out, 'p').y, 100);
+    });
+
+    test('repeat() and minmax() custom tracks resolve', () {
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.grid,
+          gridColumnsMode: StackiGridTrackMode.custom,
+          gridColumnTracks: ['repeat(2, 1fr)', 'minmax(120px, 1fr)'],
+          gridRows: 1,
+          gridGap: 0,
+        ),
+        width: 600,
+        height: 100,
+      );
+      final out = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [_text('a'), _text('b'), _text('c')],
+      );
+      // 3 equal fr tracks of 200; minmax floor (120) below share.
+      expect(_byId(out, 'a').x, 0);
+      expect(_byId(out, 'b').x, 200);
+      expect(_byId(out, 'c').x, 400);
+    });
+
+    test('auto track sizes to the largest child on the track', () {
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.grid,
+          gridColumnsMode: StackiGridTrackMode.custom,
+          gridColumnTracks: ['auto', '1fr'],
+          gridRows: 1,
+          gridGap: 0,
+        ),
+        width: 400,
+        height: 100,
+      );
+      final out = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [_text('a', width: 137), _text('b', width: 50)],
+      );
+      // auto column = 137 (largest child), 1fr takes the rest.
+      expect(_byId(out, 'b').x, 137);
+    });
+  });
+
+  group('StackiLayoutEngine flex fidelity (batch 7)', () {
+    test('flex-wrap wraps overflowing items onto a new line', () {
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.flex,
+          flexWrap: StackiFlexWrapMode.wrap,
+          gridGap: 0,
+        ),
+        width: 250,
+        height: 100,
+      );
+      final out = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [
+          _text('a', width: 100, height: 40),
+          _text('b', width: 100, height: 40),
+          _text('c', width: 100, height: 40),
+        ],
+      );
+      expect(_byId(out, 'a').x, 0);
+      expect(_byId(out, 'a').y, 0);
+      expect(_byId(out, 'b').x, 100);
+      // Third item wraps below the first line. Line 1 cross = 40 (the
+      // tallest item); align-content defaults to stretch in the store,
+      // so the two lines share the 100px cross (50 each) and line 2
+      // starts at y=50. The key assertion is the wrap itself: c is on
+      // a new line at x=0 below a/b, not overflowing at x=200.
+      expect(_byId(out, 'c').x, 0);
+      expect(_byId(out, 'c').y, greaterThan(_byId(out, 'a').y + 30));
+    });
+
+    test('nowrap shrink distributes overflow, dontShrinkOrGrow exempt', () {
+      final frame = _frame(
+        const StackiStyle(display: StackiDisplay.flex, gridGap: 0),
+        width: 200,
+        height: 100,
+      );
+      final out = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [
+          _text('a', width: 150, height: 40),
+          _text(
+            'b',
+            width: 150,
+            height: 40,
+            style: const StackiStyle(
+              flexChildCustomize: true,
+              flexChildSizing: StackiFlexSizingMode.dontShrinkOrGrow,
+            ),
+          ),
+        ],
+      );
+      // Overflow 100 all lands on the shrinkable item.
+      expect(_byId(out, 'a').width, 50);
+      expect(_byId(out, 'b').width, 150);
+    });
+
+    test('cross stretch resizes items to the line cross', () {
+      final frame = _frame(
+        const StackiStyle(
+          display: StackiDisplay.flex,
+          flexAlignItems: StackiFlexAlignItemsMode.stretch,
+          gridGap: 0,
+        ),
+        width: 300,
+        height: 120,
+      );
+      final out = StackiLayoutEngine.layoutFrame(
+        frame: frame,
+        children: [_text('a', width: 100, height: 40)],
+      );
+      expect(_byId(out, 'a').height, 120);
     });
   });
 

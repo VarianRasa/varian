@@ -56,10 +56,17 @@ Widget _app(ProviderContainer container, CanvasNode node) => testApp(
 
 void main() {
   testWidgets('tanpa seleksi menampilkan empty state', (tester) async {
+    // The panel is a ConsumerStatefulWidget (tab sync watches
+    // stackiPanelTabProvider even in the empty state), so it needs a
+    // ProviderScope — same as every other test here.
     await tester.pumpWidget(
-      testApp(const StackiStylePanel2(selectedNode: null)),
+      testApp(
+        const ProviderScope(child: StackiStylePanel2(selectedNode: null)),
+      ),
     );
-    expect(find.textContaining('Pilih node'), findsOneWidget);
+    // Default test locale is en (batch 8 l10n); the Indonesian string
+    // is covered by the localization unit itself.
+    expect(find.textContaining('Select a node'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -166,6 +173,71 @@ void main() {
     expect(find.byKey(const ValueKey('stacki-settings-tag')), findsWidgets);
     expect(find.text('Attributes'), findsWidgets);
     expect(find.text('Comment'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Settings attributes: inline edit + duplicate guard', (
+    tester,
+  ) async {
+    final node = _textNode().copyWith(
+      payload: TextPayload(
+        text: 'Halo Stacki',
+        stackiStyle: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            attributes: [
+              MapEntry('data-id', '1'),
+              MapEntry('data-role', 'hero'),
+            ],
+          ),
+        ),
+      ),
+    );
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+
+    // Inline key edit commits through the review path.
+    final keyField = find.byKey(const ValueKey('stacki-attr-key-0'));
+    await tester.ensureVisible(keyField);
+    await tester.pumpAndSettle();
+    await tester.enterText(keyField, 'data-uid');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final applyRename = find.byKey(const ValueKey('stacki2-review-apply'));
+    expect(applyRename, findsOneWidget);
+    await tester.ensureVisible(applyRename);
+    await tester.tap(applyRename);
+    await tester.pumpAndSettle();
+    var stored = container.read(documentNodesProvider).single;
+    expect(
+      stored.payload.effectiveStackiStyle.settingsAttributes.attributes[0].key,
+      'data-uid',
+    );
+
+    // Rebuild from committed state, then try a duplicate key: refused.
+    await tester.pumpWidget(_app(container, stored));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+    final dupField = find.byKey(const ValueKey('stacki-attr-key-1'));
+    await tester.ensureVisible(dupField);
+    await tester.pumpAndSettle();
+    await tester.enterText(dupField, 'data-uid');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('already exists'), findsOneWidget);
+    stored = container.read(documentNodesProvider).single;
+    expect(
+      stored.payload.effectiveStackiStyle.settingsAttributes.attributes[1].key,
+      'data-role',
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -567,6 +639,151 @@ void main() {
       stored.payload.effectiveStackiStyle.transitionCss,
       'opacity 350ms ease',
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('CSS Code editable: apply parsed declarations', (tester) async {
+    final node = _textNode();
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    // Expand the CSS Code disclosure.
+    final cssHeader = find.byKey(const ValueKey('stacki-disclosure-CSS Code'));
+    await tester.ensureVisible(cssHeader);
+    await tester.pumpAndSettle();
+    await tester.tap(cssHeader);
+    await tester.pumpAndSettle();
+
+    final field = find.byKey(const ValueKey('stacki-css-code-field'));
+    expect(field, findsOneWidget);
+
+    // Malformed text refuses inline and never stages a plan.
+    await tester.enterText(field, 'margin-top 12px');
+    await tester.pumpAndSettle();
+    final applyCss = find.byKey(const ValueKey('stacki-css-apply'));
+    await tester.ensureVisible(applyCss);
+    await tester.pumpAndSettle();
+    await tester.tap(applyCss);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Missing colon'), findsOneWidget);
+    expect(find.byKey(const ValueKey('stacki2-review-panel')), findsNothing);
+
+    // Valid text parses into typed fields and stages a review plan.
+    await tester.enterText(
+      field,
+      'display: flex; margin-top: 9px; opacity: 0.5; acme-unknown: 3px;',
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(applyCss);
+    await tester.tap(applyCss);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Unknown properties'), findsOneWidget);
+    final applyButton = find.byKey(const ValueKey('stacki2-review-apply'));
+    expect(applyButton, findsOneWidget);
+    await tester.ensureVisible(applyButton);
+    await tester.tap(applyButton);
+    await tester.pumpAndSettle();
+
+    final stored = container.read(documentNodesProvider).single;
+    expect(stored.payload.effectiveStackiStyle.marginTop, 9);
+    expect(stored.payload.effectiveStackiStyle.opacity, 0.5);
+    expect(stored.payload.effectiveStackiStyle.display, StackiDisplay.flex);
+    expect(
+      stored.payload.effectiveStackiStyle.customProperties.single.name,
+      'acme-unknown',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('background layer editor: add gradient + image URL', (
+    tester,
+  ) async {
+    final node = _textNode();
+    final container = _container(node);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+
+    final addLinear = find.byKey(
+      const ValueKey('stacki-add-bg-gradient-linear'),
+    );
+    await tester.ensureVisible(addLinear);
+    await tester.pumpAndSettle();
+    await tester.tap(addLinear);
+    await tester.pumpAndSettle();
+
+    // Each Add tap stages its own review plan from the *committed*
+    // store (review-before-write), so apply after every tap before
+    // adding the next layer — the second tap would otherwise build
+    // its plan from the uncommitted first layer and lose it.
+    Future<void> applyPending() async {
+      final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+      expect(apply, findsOneWidget);
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      final applied = container.read(documentNodesProvider).single;
+      await tester.pumpWidget(_app(container, applied));
+      await tester.pumpAndSettle();
+    }
+
+    await applyPending();
+
+    final addImage = find.byKey(const ValueKey('stacki-add-bg-layer'));
+    await tester.ensureVisible(addImage);
+    await tester.pumpAndSettle();
+    await tester.tap(addImage);
+    await tester.pumpAndSettle();
+
+    await applyPending();
+
+    // Committed layers render their per-kind editors.
+    final committed = container.read(documentNodesProvider).single;
+    expect(
+      committed.payload.effectiveStackiStyle.backgroundLayers,
+      hasLength(2),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('stacki-bg-layer-0-css')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stacki-bg-layer-0-css')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('stacki-bg-layer-1-url')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stacki-bg-layer-1-url')), findsOneWidget);
+
+    // Edit the linear gradient cssText, then commit via Apply.
+    final cssField = find.byKey(const ValueKey('stacki-bg-layer-0-css'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      cssField,
+      'linear-gradient(180deg, #ffffff, #000000)',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    // Focus lost (done): the layer change is staged for review.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+
+    final applyButton = find.byKey(const ValueKey('stacki2-review-apply'));
+    expect(applyButton, findsOneWidget);
+    await tester.ensureVisible(applyButton);
+    await tester.tap(applyButton);
+    await tester.pumpAndSettle();
+
+    final stored = container.read(documentNodesProvider).single;
+    final layers = stored.payload.effectiveStackiStyle.backgroundLayers;
+    expect(layers, hasLength(2));
+    expect(layers[0].kind, 'gradient-linear');
+    expect(layers[0].cssText, contains('linear-gradient'));
+    expect(layers[1].kind, 'image');
     expect(tester.takeException(), isNull);
   });
 

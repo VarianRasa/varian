@@ -323,9 +323,194 @@ phase:
   (Varian follows CSS semantics); subgrid without a laid-out parent
   still falls back to equal tracks.
 
+## 5. Reconciliation with Stacki 1.4.30 (2026-12-11 deep re-study)
+
+A second deep study was run against the installed Stacki build
+(**version 1.4.30**, superseding the 1.4.29 study): static RE of the
+shipped bundle (`app.asar`, 79 MB; partial extract with only
+`node-pty` arm64 prebuilds missing) plus live UI driving of the
+running app. The workflow-produced gap list (22 gaps, 10 high) was
+audited against live code; the Phase 0 correctness subset landed in
+the same pass (§5.1). Claims in §2/§4 that this pass contradicts are
+corrected inline here rather than deleted, so the history stays
+honest.
+
+### 5.1 Fixed in this pass (Phase 0 correctness)
+
+- **Serialization data loss**: `StackiStyle.fromJson` decoded
+  `lineBreakingCss` from the `wordBreakingCss` key (copy-paste bug at
+  `stacki_style.dart:1362`). `toJson` was correct, so every reload
+  bled word-break into white-space and destroyed the stored
+  line-breaking value. Fixed to `json['lineBreakingCss']`; round-trip
+  test with distinct values added.
+- **Pin-to presets were dead**: the store (`pinTo`) and panel wrote
+  nine presets, but `StackiLayoutEngine` never read `pinTo` (engine
+  header claimed otherwise). `_placeOutOfFlow` now anchors
+  absolute children into the frame content box per preset
+  (fill stretches to the content box); explicit insets still win.
+  `StackiStyle.pinToSides` centralizes the preset → sides mapping.
+- **Flex container settings wrote child fields**: Flex settings'
+  Align items / Justify content wrote the frame's own
+  `alignSelf`/`justifySelf`, which the engine ignores for container
+  layout. Dedicated container fields added (`flexDirection`,
+  `flexJustifyContent`, `flexAlignItems`, full JSON + equality +
+  `toCssText` + panel rows), and `_layoutFlex` honors them
+  (including row-reverse/column-reverse child mirroring).
+- **Display `Variable…` option silently rewrote the value to
+  `block`**: removed until a real token picker is wired (see §3,
+  connect-to-variable remains store-only).
+- **`toCssText()` omissions completed**: now emits flex/grid child
+  props (align/justify-self, order, column/row lines), flex
+  container fields, grid templates/areas/auto-flow/gap/justify/
+  align-content, float/clear, `word-break`/`white-space`/
+  `overflow-wrap`, and per-corner radii. The nonstandard
+  `truncate:` declaration is no longer emitted (panel-only field).
+- **Corner radius 0 can now override**: corner fields are nullable
+  (`null` = follow `borderRadius`); legacy numeric corners migrate
+  on load (nonzero carries over, legacy `0` was the follow sentinel).
+  Panel shows the effective radius via `?? borderRadius`.
+- **Transform `else-if` bug**: `StackiTransformValue.toCss()` dropped
+  translateY whenever translateX was set. Both now emit.
+- **Painter fidelity**: dashed/dotted borders and outlines now paint
+  dashed (arc-length dashing); per-side borders paint only the
+  selected sides; `turn`/`grad` angles honored (was `deg`/`rad`
+  only, diverging from the parser); `hsl()`/`hsla()` colors parse;
+  `calc()` lengths evaluate (`+ - * /`, mixed units, precedence);
+  `vh`/`vw` resolve against the given basis; `text-shadow` paints on
+  the direct-paint text path (plain + markdown); `filter:
+  drop-shadow(...)` paints offset blurred silhouettes in the
+  underlay (depth-aware argument scan). Backdrop-filter remains
+  unpainted on canvas (Flutter has no backdrop readback in this
+  path) — the panel row is now labeled accordingly instead of
+  silently no-oping.
+- **Settings-tab controller bug**: `_AttrTextRow` and `_CommentRow`
+  created `TextEditingController`s inside `build()`, dropping
+  cursor/selection on every rebuild. Both are now StatefulWidgets
+  with initState/didUpdateWidget/dispose ownership.
+
+Verification for this pass: `dart analyze` clean on all touched
+files; the six Stacki suites (store, layout engine incl. provider
+reflow, painter, effect editors, panel2, wiring) pass — 104 tests.
+
+### 5.2 Corrected claims
+
+- §4's "`dart analyze lib` — no issues" was stale (the Dec-08
+  `AUDIT_REPORT.md` recorded 27 diagnostics against the same tree).
+  Current state is re-verified in §5.1 for the touched files; a full
+  `flutter analyze` + full test run remains outstanding.
+- §2.4's editors (Custom position/weight, grid tracks+areas, clip,
+  filter/transform/transition/shadow) are Varian-invented
+  CSS-grammar implementations, not pixel-faithful Stacki
+  reproductions (Stacki's real internals differ: list editors,
+  canvas clip handles, grid Configure modal, easing editor — see
+  §3 re-study list). §2.4 already disclosed this; §2.5–§2.7's
+  "complete/end to end" framing should be read with that caveat.
+- "40/40 payload wiring" proves field presence/clone/JSON
+  forwarding, not equal rendering fidelity per payload type.
+- §4 cites `stacki_style_panel_test` /
+  `stacki_review_before_write_test` which were deleted with the old
+  panel (§3 final bullet). The 146/169 counts predate the deletion
+  and are not reproducible as written.
+- Zero golden files exist; painter widget tests assert
+  no-throw, not pixels.
+
+### 5.3 Implemented in batches 1–8 (2026-12-11, second pass)
+
+Batches 1–8 of the gap list closed, each with targeted tests:
+
+1. **Ephemeral live-preview** — `stackiPreviewStyleProvider` channel:
+   pending plans paint/layout pre-Apply in the surface (widget layer
+   + ephemeral `_layoutStyledFrames`), cleared on Apply/Cancel/
+   selection/reject. Review-before-write commit discipline kept.
+2. **Context model** — `contextOverrides` partial layers keyed
+   `breakpoint[|pseudo]` in the store, `effectiveAt` overlay, panel
+   `_ContextBar` (breakpoint/pseudo selects, follow-canvas pin via
+   `stackiContextWidthProvider`, clear-context). Scoped edits diff
+   against base and write partials through the same plan path.
+3. **Provenance/cascade** — `provenanceOf` (own/inherited/bound/
+   unset) + `resetField`; field rows show origin dot + reset-X,
+   wired across Size/Position/Typography/Borders.
+4. **Connect-to-variable** — `resolveBindings` in the store,
+   paint-time resolution in the surface (`_effectivePaintStyle` +
+   engine `resolveToken`), `StackiConnectButton` trailing on the
+   same sections as (3).
+5. **CSS Code editable** — `StackiStyle.applyCssText` (known →
+   typed, unknown → customProperties + reported, malformed →
+   errors; total), editable `_CssCodeSection` with inline parse
+   feedback; **background layer editor** reworked per kind
+   (Color/Image/Linear/Radial, url + cssText editors, add-kind
+   buttons, `background-clip` segmented).
+6. **Canvas chrome** — `StackiCanvasToolbar` (44px): breadcrumb
+   (selection chain, click-to-select), column-guide toggle,
+   Navigator toggle, 5 device presets (resize framed node + pin
+   context width), width field (280–7680), scale %, Fit;
+   `StackiNavigatorPanel` tree (single-select + locate);
+   Stacki-mode shortcuts (bare S/D tabs via `stackiPanelTabProvider`,
+   Mod+Enter focus, 1–5 devices, Shift+G guides) behind the existing
+   text-field guard; `CanvasPainter.showAllFrameGuides` paints
+   guides on all frames.
+7. **Engine/painter fidelity** — flex-wrap multi-line + align-content
+   distribution, shrink distribution (`dontShrinkOrGrow` exempt),
+   cross stretch/baseline resize; grid `minmax()`/`repeat()`/
+   `auto-fill`/`auto-fit` expansion + `auto` child-sized tracks;
+   subgrid parent tracks in the ephemeral surface pass; out-of-flow
+   inset anchoring offset by frame padding; radial-gradient prelude
+   (shape/size/position); background size/position/repeat tiling;
+   `perspective()` + rotatex/y/3d in `applyTransform`; spec blur
+   sigma (radius/2) for filter blur; full-property
+   `transitionedStyle` interpolation (numeric/color lerp, discrete
+   midpoint steps).
+8. **Surfaces** — Settings attributes are inline-editable with a
+   duplicate-key guard (Settings-tab decision documented in code:
+   Varian attrs kept, component-props model deferred as product
+   decision); Stacki tab icon is now the 2×2 grid pictogram;
+   panel strings localized (empty state, review Apply/Cancel via
+   `CreativeStudioLocalizations` en/id); Add-property catalog
+   expanded (~80 properties) with live filtering.
+   Also fixed en route: `StackiFieldRow` overflow in the spacing
+   diagram (flexible value side), background add-kind button row
+   wrap, `applyCssText` error duplication (single-parse).
+
+Verification for batches 1–8: `dart format --set-exit-if-changed`
+clean (1369 files), full `flutter analyze` clean, targeted suites
+pass (store/panel2/engine/painter/effect editors/surface preview),
+markdown link checks clean. Full-suite run: see §4 addendum in the
+session report (one pre-existing
+`workspace_studio_and_morpher_test` overflow failure, proven on
+clean HEAD via stash in the previous pass; not regressed here).
+
+### 5.4 Remaining gaps (still open after batches 1–8)
+
+- Selector/source/embed UX (chips, hide filters, save status, pin);
+  label provenance popover detail (dot + tooltip shipped, full
+  contributors list not);
+- Section completeness: Backgrounds drag/hide/reorder; Typography
+  font catalog + Add-a-font, decoration/columns popovers; Effects
+  list editors (blend picker, opacity slider, easing preview,
+  cursor list); Grid Configure modal polish (auto tracks, areas
+  list editor); Gap linked/unlinked; Size Overflow X/Y + custom
+  aspect + object-position modal; universal chrome (!important,
+  custom-value hatches);
+- Canvas chrome: framed device *resize handles* (width field +
+  device presets ship; drag handles do not), spacing-hover
+  overlays, canvas clip handles, Shift+click section behavior,
+  interact-mode switch, multi-frame mode;
+- Goldens alongside painter items (still zero golden files);
+  direct-paint `CanvasPainter`/`NodePainter` path consumes the
+  committed store only (live preview rides the widget layer +
+  ephemeral layout — documented asymmetry);
+- Surfaces/decisions: Settings component-props model (product
+  decision, deferred); insert palette/context ops; project
+  infrastructure (fonts catalog, stylesheet-sourced variables,
+  selectors keep-list, breakpoint project config); narrow-screen
+  panel sheet fallback; full pictogram conversion (Display/
+  Overflow/Pin-to icon segments — tab icon + navigator/guide
+  toggles converted; segmented enums remain text selects).
+
 ## 4. Verification
 
-- `dart analyze lib` — no issues.
+- `dart analyze lib` — no issues (see §5.2 correction: this line
+  was stale when written; re-verified per §5.1).
 - `flutter test` targeted suites — all passed:
   `stacki_style_store_test` (9), `stacki_style_painter_test` (7 + 5
   new: blendMode, transition interpolation, CSS colors, shadow/

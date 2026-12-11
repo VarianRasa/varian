@@ -51,6 +51,73 @@ void main() {
       );
     });
 
+    test('parseLength evaluates calc/vh/vw', () {
+      expect(StackiStylePainter.parseLength('50vh', 200), 100);
+      expect(StackiStylePainter.parseLength('25vw', 800), 200);
+      expect(StackiStylePainter.parseLength('calc(100% - 20px)', 200), 180);
+      expect(StackiStylePainter.parseLength('calc(2rem + 4px)', 100), 36);
+      expect(StackiStylePainter.parseLength('calc(10px * 3)', 100), 30);
+      expect(StackiStylePainter.parseLength('calc(100px / 4)', 100), 25);
+      // Precedence: * binds tighter than +.
+      expect(StackiStylePainter.parseLength('calc(10px + 2px * 3)', 100), 16);
+      expect(StackiStylePainter.parseLength('calc(bogus)', 100), isNull);
+      expect(StackiStylePainter.parseLength('calc(10px / 0)', 100), isNull);
+    });
+
+    test('parseDropShadows parses filter drop-shadow layers', () {
+      final shadows = StackiStylePainter.parseDropShadows(
+        'blur(2px) drop-shadow(2px 3px 4px rgba(0, 0, 0, 0.5)) drop-shadow(red -1px -1px)',
+      );
+      expect(shadows, hasLength(2));
+      expect(shadows[0].offset, const Offset(2, 3));
+      expect(shadows[0].blurRadius, 4);
+      expect(shadows[0].color, const Color(0x80000000));
+      expect(shadows[1].offset, const Offset(-1, -1));
+      expect(shadows[1].color, const Color(0xFFFF0000));
+      expect(StackiStylePainter.parseDropShadows(null), isEmpty);
+      expect(StackiStylePainter.parseDropShadows('blur(2px)'), isEmpty);
+    });
+
+    test('parseCssColor handles hsl/hsla', () {
+      expect(
+        StackiStylePainter.parseCssColor('hsl(0, 100%, 50%)'),
+        const Color(0xFFFF0000),
+      );
+      expect(
+        StackiStylePainter.parseCssColor('hsl(120, 100%, 50%)'),
+        const Color(0xFF00FF00),
+      );
+      // 0.5 alpha rounds to 128 (0x80).
+      expect(
+        StackiStylePainter.parseCssColor('hsla(240, 100%, 50%, 0.5)'),
+        const Color(0x800000FF),
+      );
+      expect(StackiStylePainter.parseCssColor('bogus'), isNull);
+    });
+
+    test('parseTextShadows parses layers and skips garbage', () {
+      final layers = StackiStylePainter.parseTextShadows(
+        '2px 3px 4px rgba(0, 0, 0, 0.5), -1px -2px red',
+      );
+      expect(layers, hasLength(2));
+      expect(layers[0].offset, const Offset(2, 3));
+      expect(layers[0].blurRadius, 4);
+      expect(layers[0].color, const Color(0x80000000));
+      expect(layers[1].offset, const Offset(-1, -2));
+      expect(layers[1].blurRadius, 0);
+      expect(layers[1].color, const Color(0xFFFF0000));
+      expect(StackiStylePainter.parseTextShadows('none'), isEmpty);
+      expect(StackiStylePainter.parseTextShadows(null), isEmpty);
+      expect(StackiStylePainter.parseTextShadows('garbage'), isEmpty);
+      // Store shadows merge ahead of native payload shadows.
+      const style = StackiStyle(textShadowCss: '1px 1px 0px black');
+      final merged = StackiStylePainter.textShadowsFor(style, [
+        const Shadow(color: Color(0xFF0000FF), offset: Offset(5, 5)),
+      ]);
+      expect(merged, hasLength(2));
+      expect(merged.first.color, const Color(0xFF000000));
+    });
+
     test('clipPathFor builds polygon/inset/circle/ellipse', () {
       const box = Size(200, 100);
       const polygon = StackiStyle(
@@ -351,6 +418,48 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('radial prelude + perspective + bg size paint', (tester) async {
+    final node = _styledNode(
+      const StackiStyle(
+        backgroundLayers: [
+          StackiBackgroundLayer(
+            kind: 'gradient-radial',
+            cssText: 'radial-gradient(circle at 25% 75%, #ffffff, #000000)',
+          ),
+        ],
+        backgroundSizeCss: 'cover',
+        backgroundPositionCss: 'center',
+        backgroundRepeat: StackiBackgroundRepeatMode.noRepeat,
+        transformCss: 'perspective(600px) rotateX(20deg) rotate(5deg)',
+        transitionCss: 'opacity 200ms linear',
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CustomPaint(
+          size: const Size(300, 200),
+          painter: _RecordingNodePainter(node),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+
+    // Transition now interpolates beyond opacity/margins (batch 7).
+    const from = StackiStyle(
+      opacity: 0,
+      borderRadius: 0,
+      transitionCss: 'opacity 200ms linear',
+    );
+    const to = StackiStyle(
+      opacity: 1,
+      borderRadius: 24,
+      transitionCss: 'opacity 200ms linear',
+    );
+    final mid = StackiStylePainter.transitionedStyle(from, to, 0.5);
+    expect(mid.opacity, closeTo(0.5, 0.01));
+    expect(mid.borderRadius, closeTo(12, 0.01));
   });
 }
 
