@@ -197,6 +197,14 @@ settings.
   scoping before `addNode`; drag + tap insert resolution uses an
   explicit insert allowlist (`_atelierInsertActionForName`) so
   undo/redo/paste/view names can never reach the dispatch.
+  Round 2 (4 MEDIUM, all fixed): page-switch and bookmark-apply
+  keep their local view effects under the gate but skip the
+  persisted navigation commit; focus-mode toggle gated at the
+  handler (menu/shortcut/command funnel); bookmark mutations
+  (create/rename/delete/set-start-view) gated in-handler with
+  dialog + minimap wiring included; `_insertSavedTemplateAt` and
+  the frame-preset callback re-check collaboration read-only
+  alongside inspect after every await/dialog.
 - **Batch 9 — Add-panel mirror:** the Insert palette is restructured
   after the studied Webflow Add panel (user screenshot review):
   **Elements | Layouts tabs**, **3-column tile grid** (icon over

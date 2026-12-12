@@ -1457,7 +1457,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _selectCanvasPage(String pageId) {
     if (_navigationState.activePageId == pageId) return;
+    // Page switching is a view action: the local active-page scope
+    // always updates (so nodes render for the chosen page), but the
+    // persisted navigation commit is gated while inspecting or
+    // collaboration-read-only (security review, batch 8 follow-up
+    // round 2) — the persisted activePageId never rewrites under
+    // the gate; the next ungated switch re-syncs it.
     ref.read(documentNodesProvider.notifier).setActivePageId(pageId);
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
     _commitCanvasNavigation(_navigationState.copyWith(activePageId: pageId));
   }
 
@@ -2136,13 +2143,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _toggleCanvasFocusMode() {
+    // Security review (batch 8 follow-up round 2): focusMode is
+    // persisted navigation state — toggling is a mutation, gated
+    // exactly like the sibling navigations (menu, shortcut, and
+    // command all funnel through here).
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
     _commitCanvasNavigation(
       _navigationState.copyWith(focusMode: !_navigationState.focusMode),
     );
   }
 
   Future<ViewportBookmark?> _createViewportBookmark(String name) async {
-    if (_collaborationReadOnly) return null;
+    // Security review (batch 8 follow-up round 2): bookmark
+    // mutations persist navigation state — gate inspect too, not
+    // just collaboration (handler-level, TOCTOU-safe).
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return null;
     final now = DateTime.now().toUtc();
     final bookmark = ViewportBookmark(
       id: const Uuid().v4(),
@@ -2165,7 +2180,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     ViewportBookmark bookmark,
     String name,
   ) async {
-    if (_collaborationReadOnly) return null;
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return null;
     final renamed = bookmark.copyWith(
       name: name,
       updatedAt: DateTime.now().toUtc(),
@@ -2181,7 +2196,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<bool> _deleteViewportBookmark(ViewportBookmark bookmark) async {
-    if (_collaborationReadOnly) return false;
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return false;
     final remaining = _navigationState.bookmarks
         .where((item) => item.id != bookmark.id)
         .toList(growable: false);
@@ -2210,6 +2225,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     if (bookmark.pageId != null &&
         _navigationState.pages.any((page) => page.id == bookmark.pageId)) {
+      // Applying a bookmark is a view action (viewport + selection
+      // above stay live); only the persisted page switch is gated
+      // under inspect/collab (security review round 2).
+      if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
       _commitCanvasNavigation(
         _navigationState.copyWith(activePageId: bookmark.pageId),
       );
@@ -2217,7 +2236,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _setStartViewBookmark(String? bookmarkId) async {
-    if (_collaborationReadOnly) return;
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
     _commitCanvasNavigation(_navigationState.withStartView(bookmarkId));
   }
 
@@ -2228,7 +2247,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _setCurrentViewportAsStartView() {
-    if (!_navigationLoaded || _collaborationReadOnly) return;
+    if (!_navigationLoaded ||
+        _collaborationReadOnly ||
+        _stackiInspectBlocksMutation) {
+      return;
+    }
     unawaited(_createStartViewBookmark());
   }
 
@@ -2240,16 +2263,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   Future<void> _openViewportBookmarks() async {
     if (!_navigationLoaded || !mounted) return;
+    // Security review (batch 8 follow-up round 2): the dialog gate
+    // includes inspect; mutating callbacks null out under it while
+    // onSelect (apply = view action) stays live. The handlers
+    // re-veto at call time (dialog-open TOCTOU).
+    final gated = _collaborationReadOnly || _stackiInspectBlocksMutation;
     await showUiDialog<void>(
       context: context,
       builder: (_) => ViewportBookmarksDialog(
         bookmarks: _navigationState.bookmarks,
         startViewBookmarkId: _navigationState.startViewBookmarkId,
-        readOnly: _collaborationReadOnly,
-        onCreate: _collaborationReadOnly ? null : _createViewportBookmark,
-        onRename: _collaborationReadOnly ? null : _renameViewportBookmark,
-        onDelete: _collaborationReadOnly ? null : _deleteViewportBookmark,
-        onSetStartView: _collaborationReadOnly ? null : _setStartViewBookmark,
+        readOnly: gated,
+        onCreate: gated ? null : _createViewportBookmark,
+        onRename: gated ? null : _renameViewportBookmark,
+        onDelete: gated ? null : _deleteViewportBookmark,
+        onSetStartView: gated ? null : _setStartViewBookmark,
         onSelect: _applyViewportBookmark,
       ),
     );
@@ -10775,6 +10803,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     onSetStartView:
                                                         _navigationLoaded &&
                                                             !_collaborationReadOnly &&
+                                                            !_stackiInspectBlocksMutation &&
                                                             _navigationState
                                                                     .startViewBookmark ==
                                                                 null
@@ -14743,10 +14772,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           context: context,
           builder: (ctx) => FramePresetDialog(
             onSelectPreset: (preset, isLandscape) {
-              // Security review (batch 9, round 6): the preset
-              // dialog is async — re-check the Stacki inspect
-              // veto at selection time, not menu-open time.
-              if (_stackiInspectBlocksMutation) return;
+              // Security review (batch 9, round 6; batch 8
+              // round 2): the preset dialog is async — re-check
+              // BOTH gates at selection time, not menu-open time.
+              if (_stackiInspectBlocksMutation || _collaborationReadOnly) {
+                return;
+              }
               final w = preset.getWidth(isLandscape);
               final h = preset.getHeight(isLandscape);
               final frameNode = CanvasNode(
@@ -25430,17 +25461,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _insertSavedTemplateAt(Offset worldPosition) async {
-    if (_stackiInspectBlocksMutation) return;
+    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
     final catalog = await _loadProjectTemplateCatalog();
-    // Security review (batch 9, round 5): mode may have changed
-    // during the async load/dialog — re-check before inserting.
-    if (!mounted || _stackiInspectBlocksMutation) return;
+    // Security review (batch 9, round 5; batch 8 follow-up round 2):
+    // mode or collaboration may have changed during the async
+    // load/dialog — re-check BOTH gates before inserting.
+    if (!mounted || _stackiInspectBlocksMutation || _collaborationReadOnly) {
+      return;
+    }
     final template = await showUiDialog<ProjectTemplate>(
       context: context,
       builder: (_) => SavedProjectTemplatePickerDialog(catalog: catalog),
     );
     if (!mounted || template == null) return;
-    if (_stackiInspectBlocksMutation) return;
+    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
     final instance = template.instantiate(
       existingNodeIds: ref.read(documentNodesProvider).map((node) => node.id),
       existingEdgeIds: ref.read(documentEdgesProvider).map((edge) => edge.id),
