@@ -689,10 +689,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // comment_attachment_drag_test): a declared role without comment
     // rights vetoes, and a STARTED session must hold verified comment
     // rights — but a collaboration-enabled surface whose session has
-    // not started yet writes comments only to LOCAL scoped storage
-    // (server writes remain gated by session.canComment), so
-    // pre-session commenting stays allowed. Failing closed here broke
-    // local comment attachment on rooms-not-yet-joined surfaces.
+    // not started yet may still draft comments in LOCAL scoped
+    // storage; every server write is gated separately by
+    // _collaborationCanCommentOnServer (round 7). Failing closed here
+    // broke local comment attachment on rooms-not-yet-joined surfaces.
     final role = widget.collaborationRole;
     if (role != null && !CollaborationPermissions(role).canComment) {
       return false;
@@ -702,6 +702,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return session!.hasVerifiedMembership && session.canComment;
     }
     return true;
+  }
+
+  /// Strict server-write comment right (batch 12 round 7): unlike
+  /// [_collaborationCanComment] — which deliberately allows pre-session
+  /// LOCAL drafts — every legacy cloud sync/delete/upload requires a
+  /// started session with verified membership and comment rights, so
+  /// no server write can escape the collaboration session gate.
+  bool get _collaborationCanCommentOnServer {
+    if (widget.readOnly) return false;
+    final role = widget.collaborationRole;
+    if (role != null && !CollaborationPermissions(role).canComment) {
+      return false;
+    }
+    final session = _activeCollaborationSession;
+    return session != null &&
+        session.isStarted &&
+        session.hasVerifiedMembership &&
+        session.canComment;
   }
 
   bool get _collaborationCanManageRoom {
@@ -5305,9 +5323,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!_collaborationCanComment) return;
     final session = _collaborationSession;
     if (session != null && session.isStarted) {
+      // The session controller re-checks its own verified rights.
       session.upsertComment(comment);
       return;
     }
+    // Round 7: the legacy direct-sync fallback is a server write and
+    // requires the strict verified-session predicate; pre-session
+    // comments stay in local scoped storage only.
+    if (!_collaborationCanCommentOnServer) return;
     final sync = ref.read(supabaseSyncServiceProvider);
     if (sync.isConfigured) {
       unawaited(_syncCommentSafely(comment, sync));
@@ -5318,6 +5341,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     CanvasComment comment,
     SupabaseSyncService sync,
   ) async {
+    // Round 7: re-check at await time — rights may have been revoked
+    // between scheduling and execution; drafts (empty text) are never
+    // written to the server.
+    if (!_collaborationCanCommentOnServer || comment.text.trim().isEmpty) {
+      return;
+    }
     try {
       await sync.syncComment(comment, widget.projectId);
       _commentSyncWarningShown = false;
@@ -5534,9 +5563,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   ) async {
     if (!_collaborationCanComment) return null;
     final sync = ref.read(supabaseSyncServiceProvider);
-    final result = await AssetService(
-      sync,
-    ).pickAnyFile(projectId: widget.projectId);
+    // Round 7: only verified commenters on a started session may
+    // upload; everyone else keeps a local-only attachment (bytes
+    // capped at 4 MB below) with no cloud write.
+    final result = await AssetService(sync).pickAnyFile(
+      projectId: _collaborationCanCommentOnServer ? widget.projectId : null,
+    );
     if (result == null) return null;
     final mimeType = inferAssetMimeType(result.name);
     String? resolvedUri = result.remoteUrl ?? result.path;
@@ -6196,9 +6228,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startMatrix2x2InlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! Matrix2x2Payload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! Matrix2x2Payload) {
       return;
     }
     setState(() {
@@ -6218,9 +6248,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startTimelineInlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! TimelinePayload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! TimelinePayload) {
       return;
     }
     setState(() {
@@ -6240,9 +6268,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startComponentInlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! ComponentPayload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! ComponentPayload) {
       return;
     }
     setState(() {
@@ -6262,7 +6288,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startActionButtonInlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
+    if (!_canMutateCanvas ||
         node.locked ||
         node.payload is! ActionButtonPayload) {
       return;
@@ -6284,9 +6310,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startTodoListInlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! TodoListPayload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! TodoListPayload) {
       return;
     }
     setState(() {
@@ -6307,9 +6331,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startTableMatrixInlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! TablePayload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! TablePayload) {
       return;
     }
     setState(() {
@@ -6330,9 +6352,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startColumnInlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! ColumnPayload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! ColumnPayload) {
       return;
     }
     setState(() {
@@ -6353,7 +6373,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startNestedBoardInlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
+    if (!_canMutateCanvas ||
         node.locked ||
         node.payload is! NestedBoardPayload) {
       return;
@@ -6376,9 +6396,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startChartInlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! ChartPayload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! ChartPayload) {
       return;
     }
     setState(() {
@@ -6399,9 +6417,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startMathInlineEdit(CanvasNode node) {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! MathNodePayload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! MathNodePayload) {
       return;
     }
     setState(() {
@@ -6423,7 +6439,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _finishCardEditOverlay() {
     final original = _inlineEditOriginalNode;
-    if (original != null) {
+    if (original != null && !_canMutateCanvas) {
+      // Rights were revoked while editing; discard without writing.
+    } else if (original != null) {
       final current = ref
           .read(documentNodesProvider)
           .where((node) => node.id == original.id)
@@ -6452,6 +6470,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _finishCardInlineEdit(CanvasNode originalNode, NodePayload payload) {
+    // Batch 12 round 7: submit-time combined recheck (TOCTOU).
+    if (!_canMutateCanvas || originalNode.locked) return;
     final latest =
         ref
             .read(documentNodesProvider)
@@ -6481,7 +6501,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _openSketchCardEditor(CanvasNode node) async {
-    if (_collaborationReadOnly || node.locked) return;
+    // Batch 12 round 7: combined predicate on entry + submit recheck.
+    if (!_canMutateCanvas || node.locked) return;
     await _openDockedEditorPanel<void>(
       title: 'Sketch Card',
       icon: LucideIcons.penTool,
@@ -6490,6 +6511,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       builder: (_) => SketchCardEditorDialog(
         node: node,
         onSave: (updatedPayload) {
+          if (!_canMutateCanvas || node.locked) return;
           ref
               .read(documentNodesProvider.notifier)
               .updateNode(node.copyWith(payload: updatedPayload));
@@ -6819,8 +6841,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _openNestedBoardEditor(CanvasNode node) {
-    if (_collaborationReadOnly || node.locked) return;
+    if (!_canMutateCanvas || node.locked) return;
     void onUpdate(CanvasNode updatedNode) {
+      if (!_canMutateCanvas || updatedNode.locked) return;
       ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
     }
 
@@ -6833,9 +6856,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _openMermaidEditor(CanvasNode node) async {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! MermaidPayload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! MermaidPayload) {
       return;
     }
     await _openDockedEditorPanel<void>(
@@ -6845,14 +6866,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       preferredHeight: 500,
       builder: (_) => MermaidEditorDialog(
         node: node,
-        readOnly: _collaborationReadOnly,
+        readOnly: !_canMutateCanvas,
         onSave: (updatedPayload) {
-          if (_collaborationReadOnly) return;
+          if (!_canMutateCanvas) return;
           final current = ref
               .read(documentNodesProvider)
               .where((candidate) => candidate.id == node.id)
               .firstOrNull;
-          if (current == null || current.payload is! MermaidPayload) return;
+          if (current == null ||
+              current.locked ||
+              current.payload is! MermaidPayload) {
+            return;
+          }
           ref
               .read(documentNodesProvider.notifier)
               .updateMermaidSource(current.id, updatedPayload);
@@ -6862,9 +6887,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _openChartDataEditor(CanvasNode node) {
-    if (_collaborationReadOnly ||
-        node.locked ||
-        node.payload is! ChartPayload) {
+    if (!_canMutateCanvas || node.locked || node.payload is! ChartPayload) {
       return;
     }
     final payload = node.payload as ChartPayload;
@@ -6917,6 +6940,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     CanvasNode source, {
     required bool regenerate,
   }) async {
+    // Batch 12 round 7: conversion mutates the node graph.
+    if (!_canMutateCanvas || source.locked) return;
     final notifier = ref.read(documentNodesProvider.notifier);
     final result = regenerate
         ? await notifier.regenerateMermaidNodeAsync(source.id)
@@ -21539,6 +21564,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _deleteCommentReply(CanvasComment parent, CommentReply reply) {
     if (_stackiInspectBlocksMutation) return;
+    if (!_collaborationCanComment) return;
     final session = _collaborationSession;
     if (session != null) {
       session.deleteCommentReply(commentId: parent.id, replyId: reply.id);
@@ -21579,7 +21605,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _cancelCommentDraft(CanvasComment comment) {
-    if (!_stackiInspectBlocksMutation && comment.text.isEmpty) {
+    if (!_stackiInspectBlocksMutation &&
+        _collaborationCanComment &&
+        comment.text.isEmpty) {
       ref
           .read(collaborationCommentsProvider(_projectionScope).notifier)
           .deleteComment(comment.id);
@@ -21594,6 +21622,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _setCommentResolved(CanvasComment comment, bool resolved) {
     if (_stackiInspectBlocksMutation) return;
+    if (!_collaborationCanComment) return;
     final session = _collaborationSession;
     if (session != null) {
       session.setCommentResolved(commentId: comment.id, resolved: resolved);
@@ -21658,6 +21687,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _deleteComment(CanvasComment comment) {
     if (_stackiInspectBlocksMutation) return;
+    if (!_collaborationCanComment) return;
     final session = _collaborationSession;
     if (session != null) {
       session.deleteComment(comment.id);
@@ -21666,6 +21696,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     ref
         .read(collaborationCommentsProvider(_projectionScope).notifier)
         .deleteComment(comment.id);
+    // Round 7: legacy server delete requires the strict predicate.
+    if (!_collaborationCanCommentOnServer) return;
     final sync = ref.read(supabaseSyncServiceProvider);
     if (sync.isConfigured) {
       unawaited(sync.deleteComment(comment.id, widget.projectId));
@@ -21674,6 +21706,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _toggleCommentReaction(CanvasComment comment, String emoji) {
     if (_stackiInspectBlocksMutation) return;
+    if (!_collaborationCanComment) return;
     final session = _collaborationSession;
     final active =
         session?.isCommentReactionActive(

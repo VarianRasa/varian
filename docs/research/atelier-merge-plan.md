@@ -334,6 +334,32 @@ settings.
   rename gate all evaluate `_canMutateCanvas`; the route's local
   rename callback is keyed off the derived fail-closed role.
 
+  **Round 7 (security review):** the pre-session LOCAL comment
+  capability is split from server writes — a new strict
+  `_collaborationCanCommentOnServer` predicate (started session +
+  verified membership + `canComment`, declared role narrows only)
+  gates the legacy direct-sync fallback in `_persistComment`, the
+  await-time recheck and empty-draft guard in `_syncCommentSafely`,
+  the cloud-upload branch of `_pickCommentAttachment` (projectId
+  suppressed → local-only bytes otherwise), and the legacy
+  `sync.deleteComment` fallback. Leaf gates
+  (`if (!_collaborationCanComment) return;`) were missing on
+  `_deleteComment`, `_setCommentResolved`, `_deleteCommentReply`,
+  and `_toggleCommentReaction` and are now present, with
+  `_cancelCommentDraft` gated the same way. Sibling inline editors
+  (`_start*InlineEdit` ×10), the sketch-card / nested-board /
+  mermaid / chart-data editor entries and their save callbacks,
+  `_runMermaidConversion`, and the `_finishCardInlineEdit` /
+  `_finishCardEditOverlay` submit paths all evaluate the combined
+  `_canMutateCanvas` predicate with TOCTOU rechecks. Server-side
+  backstop verified in migrations: `comments` insert/update require
+  `can_comment_project` (owner/editor/commenter, non-anonymous) and
+  delete requires `can_edit_project`. Regression coverage:
+  `comment_server_gate_test.dart` (pre-session drag performs zero
+  legacy sync/delete calls; declared viewer vetoes local comment
+  mutation) alongside the preserved local-only behavior proof in
+  `comment_attachment_drag_test.dart`.
+
 ## 7. Batch 7 string audit (user-visible brand leakage)
 
 Sweep over `lib/` for "Stacki"/"Webflow" in display copy (Text, tooltips,
