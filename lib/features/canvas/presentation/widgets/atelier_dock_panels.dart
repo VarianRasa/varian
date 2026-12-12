@@ -89,6 +89,14 @@ class AtelierPageRowData {
 }
 
 class AtelierPagesPanel extends ConsumerWidget {
+  /// True when mutations are blocked (inspect || collaboration):
+  /// the New page action disables; switching/browse stays allowed.
+  final bool readOnly;
+
+  /// Creates a new canvas page (merge plan, batch 8): surface-owned
+  /// name prompt + order allocation + veto. Null hides the action.
+  final VoidCallback? onCreatePage;
+
   /// Opens/selects a document tab (surface-mediated).
   final ValueChanged<OpenDocumentTab> onOpenDocument;
 
@@ -103,6 +111,8 @@ class AtelierPagesPanel extends ConsumerWidget {
 
   const AtelierPagesPanel({
     super.key,
+    this.readOnly = false,
+    this.onCreatePage,
     required this.navigation,
     required this.onOpenDocument,
     required this.onSelectPage,
@@ -175,11 +185,29 @@ class AtelierPagesPanel extends ConsumerWidget {
               onTap: () => onOpenDocument(tabs[i]),
             ),
         const SizedBox(height: AppSpacing.sm),
-        _PanelSectionLabel('Pages'),
+        // Pages section header with the New page affordance (merge
+        // plan, batch 8): a `+` at the section's right edge, mirroring
+        // the site-builder Pages panel. The surface owns the prompt
+        // and the veto; readOnly disables it.
+        Row(
+          children: [
+            const Expanded(child: _PanelSectionLabel('Pages')),
+            if (onCreatePage != null)
+              _PanelRowAction(
+                keyId: 'atelier-pages-new',
+                icon: LucideIcons.plus,
+                tooltip: 'New page',
+                enabled: !readOnly,
+                onTap: onCreatePage!,
+              ),
+          ],
+        ),
         if (pages.isEmpty)
           _PanelEmptyState(
             icon: LucideIcons.fileText,
-            message: 'This document has no pages yet.',
+            message: readOnly
+                ? 'This document has no pages yet.'
+                : 'This document has no pages yet — add your first page with New page.',
           )
         else
           for (final page in pages)
@@ -320,6 +348,25 @@ class _AtelierComponentsPanelState
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
 
+  Widget _componentMasterRow(AtelierMasterInfo master, AppTokens tokens) {
+    return _PanelRow(
+      keyId: 'atelier-components-master-${master.id}',
+      icon: LucideIcons.component,
+      label: master.name,
+      trailing: _CountBadge(count: master.instanceCount),
+      enabled: !widget.readOnly,
+      trailingAction: widget.readOnly
+          ? null
+          : _PanelRowAction(
+              keyId: 'atelier-components-edit-${master.id}',
+              icon: LucideIcons.pencil,
+              tooltip: 'Edit component',
+              onTap: () => widget.onEditMaster(master.id),
+            ),
+      onTap: widget.readOnly ? null : () => widget.onInsertMaster(master.id),
+    );
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -363,24 +410,63 @@ class _AtelierComponentsPanelState
           )
         else
           for (final master in filtered)
-            _PanelRow(
-              keyId: 'atelier-components-master-${master.id}',
-              icon: LucideIcons.component,
-              label: master.name,
-              trailing: _CountBadge(count: master.instanceCount),
-              enabled: !widget.readOnly,
-              trailingAction: widget.readOnly
-                  ? null
-                  : _PanelRowAction(
-                      keyId: 'atelier-components-edit-${master.id}',
-                      icon: LucideIcons.pencil,
-                      tooltip: 'Edit component',
-                      onTap: () => widget.onEditMaster(master.id),
-                    ),
-              onTap: widget.readOnly
-                  ? null
-                  : () => widget.onInsertMaster(master.id),
+            // Drag source (merge plan, batch 8): dragging a master
+            // onto the canvas spawns an instance at the drop
+            // position on the active page; tap stays the fallback.
+            Draggable<AtelierDragPayload>(
+              data: AtelierDragPayload.master(master.id),
+              feedback: Material(
+                color: tokens.panel,
+                elevation: 6,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 220),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        LucideIcons.component,
+                        size: AppIconSize.regular,
+                        color: tokens.accent,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Flexible(
+                        child: Text(
+                          master.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.text,
+                            fontSize: AppTypography.bodySmallSize,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              childWhenDragging: Opacity(
+                opacity: 0.4,
+                child: _componentMasterRow(master, tokens),
+              ),
+              child: _componentMasterRow(master, tokens),
             ),
+        if (!widget.readOnly && filtered.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              'Drag a component onto the page, or tap to insert it centered.',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+              ),
+            ),
+          ),
         const Divider(height: AppSpacing.lg),
         Row(
           children: [

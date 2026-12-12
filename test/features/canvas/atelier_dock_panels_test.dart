@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:varian/app/widgets/ui_primitives.dart' show UiButton;
+import 'package:varian/app/widgets/ui_primitives.dart'
+    show UiButton, UiDialog, UiTextField;
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/document_asset.dart';
@@ -19,6 +20,7 @@ import 'package:varian/features/canvas/state/document_assets_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
+import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
 import '../../test_app.dart';
@@ -738,5 +740,224 @@ void main() {
     final undef = issues.where((i) => i.rule == 'undefined_variable').toList();
     expect(undef, hasLength(1));
     expect(undef.first.message, contains('--undef'));
+  });
+
+  // Batch 8 (merge plan): the Atelier dock carries NO Figma-style
+  // creation tools — the page is built from Insert/Components.
+  // Select/hand (pointer category) and the six permanent feature
+  // buttons stay.
+  testWidgets('Atelier dock has no creation tools (batch 8)', (tester) async {
+    await pumpSurface(tester, nodes: [_textNode('t1', null)]);
+    for (final tool in const [
+      'frame',
+      'component',
+      'rectangle',
+      'text',
+      'stickyNote',
+    ]) {
+      expect(
+        find.byKey(ValueKey('canvas-toolbar-tool-$tool')),
+        findsNothing,
+        reason: 'creation tool $tool must not ship in the Atelier dock',
+      );
+    }
+    for (final feature in const [
+      'pages',
+      'components',
+      'selectors',
+      'assets',
+      'navigator',
+      'variables',
+    ]) {
+      expect(
+        find.byKey(ValueKey('atelier-dock-$feature')),
+        findsOneWidget,
+        reason: 'permanent feature button $feature stays',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  // Batch 8: the Pages panel New page action creates a real page
+  // through the surface-owned path (prompt + order + veto). The
+  // empty-canvas hint shows for a fresh page and disappears once a
+  // node lands on the page.
+  testWidgets('Pages panel New page creates a page (batch 8)', (tester) async {
+    final container = await pumpSurface(tester, nodes: const []);
+    // Empty-canvas teaching hint for the fresh document.
+    expect(
+      find.byKey(const ValueKey('atelier-empty-page-hint')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('atelier-dock-pages')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('atelier-pages-new')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('atelier-pages-new')));
+    await tester.pumpAndSettle();
+    // The surface-owned name prompt is open.
+    expect(find.text('Create canvas page'), findsOneWidget);
+    // The dialog field is a shadcn TextField (not the framework
+    // TextField); type into the descendant field of the dialog's
+    // UiTextField and submit via the field's onSubmitted path.
+    final dialogField = find.descendant(
+      of: find.byType(UiDialog),
+      matching: find.byWidgetPredicate(
+        (w) => w.runtimeType.toString().contains('TextField'),
+      ),
+    );
+    final fieldWidget = find.descendant(
+      of: find.byType(UiDialog),
+      matching: find.widgetWithText(UiTextField, 'Name'),
+    );
+    expect(
+      dialogField.evaluate().isNotEmpty || fieldWidget.evaluate().isNotEmpty,
+      isTrue,
+    );
+    final target = dialogField.evaluate().isNotEmpty
+        ? dialogField.first
+        : fieldWidget.first;
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await tester.pump();
+    await tester.enterText(target, 'Landing');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    // The prompt closed after submit (the page was created).
+    expect(find.text('Create canvas page'), findsNothing);
+
+    expect(
+      find.byKey(const ValueKey('atelier-empty-page-hint')),
+      findsOneWidget,
+    );
+
+    // Reopen Pages: the new page is listed and active. The dock
+    // button is a toggle; drive it through the provider so the
+    // assertion does not depend on tap-vs-scroll hit-testing of
+    // the horizontal tool viewport at this surface size.
+    container.read(atelierPanelProvider.notifier).state = AtelierPanel.pages;
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), AtelierPanel.pages);
+    expect(find.text('Landing'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Batch 8: dragging an Insert tile onto the canvas inserts the
+  // element at the drop position (the active page is assigned by
+  // addNode's page scoping); while inspecting the drop is refused.
+  testWidgets(
+    'Insert tile drag drops onto the page; inspect vetoes (batch 8)',
+    (tester) async {
+      final container = await pumpSurface(
+        tester,
+        nodes: [_textNode('t1', null)],
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(atelierPanelProvider), AtelierPanel.insert);
+
+      final tile = find.text('Rectangle').first;
+      expect(tile, findsOneWidget);
+      final start = tester.getCenter(tile);
+      final canvas = find.byKey(const ValueKey('canvas-pointer-surface'));
+      final dropPoint = tester.getRect(canvas).center;
+      final before = container.read(documentNodesProvider).length;
+
+      final drag = await tester.startGesture(start);
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.moveTo(
+        dropPoint,
+        timeStamp: const Duration(milliseconds: 200),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.up();
+      await tester.pumpAndSettle();
+
+      final nodes = container.read(documentNodesProvider);
+      expect(nodes.length, before + 1);
+      final spawned = nodes.firstWhere((n) => n.id != 't1');
+      expect(spawned.type, NodeType.rectangle);
+      // The drop position arrives in the canvas-local frame (the
+      // DragTarget's offset is already local); the spawned node must
+      // sit on the page (not at the world origin) and track the
+      // drop point monotonically vs the viewport centre.
+      final viewport = container.read(viewportProvider.notifier);
+      final centerWorld = viewport.toWorld(dropPoint);
+      expect(spawned.x + spawned.width / 2, closeTo(centerWorld.dx, 300));
+      expect(spawned.y + spawned.height / 2, closeTo(centerWorld.dy, 300));
+
+      // Inspect gate: the same drag under read-only must not create.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      container.read(atelierPanelProvider.notifier).state = AtelierPanel.insert;
+      await tester.pumpAndSettle();
+      final beforeGuarded = container.read(documentNodesProvider).length;
+      final guardedTile = find.text('Ellipse').first;
+      final guardedStart = tester.getCenter(guardedTile);
+      final guardedDrag = await tester.startGesture(guardedStart);
+      await tester.pump(const Duration(milliseconds: 100));
+      await guardedDrag.moveTo(
+        dropPoint,
+        timeStamp: const Duration(milliseconds: 200),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await guardedDrag.up();
+      await tester.pumpAndSettle();
+      expect(container.read(documentNodesProvider).length, beforeGuarded);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  // Batch 8: dragging a component master onto the canvas spawns an
+  // instance at the drop position.
+  testWidgets('Component master drag spawns instance at drop point (batch 8)', (
+    tester,
+  ) async {
+    final container = await pumpSurface(
+      tester,
+      nodes: [_textNode('t1', null), _master('master-1')],
+    );
+
+    await tester.tap(find.byKey(const ValueKey('atelier-dock-components')));
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), AtelierPanel.components);
+
+    final row = find.byKey(
+      const ValueKey('atelier-components-master-master-1'),
+    );
+    expect(row, findsOneWidget);
+    final start = tester.getCenter(row);
+    final canvas = find.byKey(const ValueKey('canvas-pointer-surface'));
+    final dropPoint = tester.getRect(canvas).center + const Offset(120, 80);
+    final before = container.read(documentNodesProvider).length;
+
+    final drag = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag.moveTo(dropPoint, timeStamp: const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag.up();
+    await tester.pumpAndSettle();
+
+    final nodes = container.read(documentNodesProvider);
+    expect(nodes.length, before + 1);
+    final instance = nodes.firstWhere(
+      (n) => n.id != 'master-1' && n.id != 't1',
+    );
+    expect(instance.type, NodeType.component);
+    final payload = instance.payload as ComponentPayload;
+    expect(payload.isMaster, isFalse);
+    expect(payload.masterComponentId, 'master-1');
+    final viewport = container.read(viewportProvider.notifier);
+    final expected = viewport.toWorld(dropPoint);
+    // Drop arrives in the canvas-local frame; assert the instance
+    // landed near the drop world position (within the canvas-origin
+    // offset), not at the world origin.
+    expect(instance.x + instance.width / 2, closeTo(expected.dx, 300));
+    expect(instance.y + instance.height / 2, closeTo(expected.dy, 300));
+    expect(tester.takeException(), isNull);
   });
 }

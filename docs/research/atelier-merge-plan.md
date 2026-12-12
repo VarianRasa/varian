@@ -45,9 +45,11 @@ rename would be a separate data-migration project.
 
 ## 2. Tool mapping (Webflow left rail → toolbar, panels above toolbar)
 
-Dock budget: permanent viewport capped at **5 creation tools + 6 feature
-buttons** (≤12 clamp). The other panels are reached from the Insert panel
-footer + command palette. Fixed dock width stays ~420–436 px.
+Dock budget: permanent viewport capped at **6 feature buttons** (≤12
+clamp; creation tools removed in batch 8 — the page is built from
+Insert/Components, not dock-drawn tools). The other panels are reached
+from the Insert panel footer + command palette. Fixed dock width stays
+~420–436 px.
 
 | Webflow feature | Decision | Toolbar label (own naming) | Panel above toolbar | Backing |
 |---|---|---|---|---|
@@ -74,9 +76,10 @@ suite, media embeds, Navbar/Slider/Tabs/Map, Modal/Popover, Custom
 Element/Code Embed — no payload/renderer/sanitizer path), full-width fixed
 Body page (Varian canvas stays infinite multi-document; frames-as-pages is
 the hybrid), dashed sibling insertion line (no insertion-index model),
-token/selector hover usage outlines (new painter work), drag of specific
-component masters/assets (needs drop-handler veto extension first), selector
-rename, GSAP-grade triggers, page slug/SEO settings.
+token/selector hover usage outlines (new painter work), drag of Assets
+library items (needs the same drop-handler veto extension; master drag
+landed in batch 8), selector rename, GSAP-grade triggers, page slug/SEO
+settings.
 
 ## 3. Canvas adaptations
 
@@ -89,9 +92,10 @@ rename, GSAP-grade triggers, page slug/SEO settings.
   (name/kind + selector when present) in the existing overlay pass.
 - **Drop zones:** existing canvas-wide `DragTarget` spawn-at-drop kept;
   phase-1 visual aid = hovered frame/container highlight only.
-- **Element tiles:** `Draggable<CanvasTool>` tiles use the existing feedback
-  and close the follower on drag-start; tool-less tiles tap-to-insert via the
-  surface-mediated request.
+- **Element tiles:** `Draggable` tiles (batch 8: `AtelierDragPayload`)
+  use the existing feedback; tap-to-insert via the surface-mediated
+  request stays the fallback. Drops insert at the drop position and
+  the active page is assigned by `addNode` page scoping.
 - **Inspector:** keep `StackiStylePanel2` as the single inspector; close only
   the gaps enumerated by the batch-0 parity table (spacing box, size rows,
   etc. — §5.4 W1/W2 items already scoped there).
@@ -173,6 +177,16 @@ rename, GSAP-grade triggers, page slug/SEO settings.
   exempt). Done with the string audit and the Batch 5/6 security
   follow-ups; the full-suite gate is re-run before the final commit
   (see below).
+- **Batch 8 — page-first build surface:** dock creation tools removed
+  (no Figma-style draw tools in Atelier; only select/hand + the six
+  feature buttons remain), real **New page** flow in the Pages panel
+  (`atelier-pages-new`, gated + TOCTOU re-veto in `_createCanvasPage`),
+  empty-page teaching hint on the canvas, and **drag & drop** from
+  Insert tiles + Components masters onto the active page
+  (`AtelierDragPayload`; surface DragTarget consume-time vetoes;
+  tap-to-insert kept as fallback). Live-site confirmation study
+  (read-only): Pages panel `+`, Add-panel tiles as drag sources,
+  Components teaching empty state, Navigator tree, top page switcher.
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 

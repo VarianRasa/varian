@@ -312,3 +312,31 @@ final class AtelierInteractionEditRequest {
 
 final atelierInteractionEditRequestProvider =
     StateProvider<AtelierInteractionEditRequest?>((ref) => null);
+
+/// Drag payload for Atelier palette/component tiles (merge plan,
+/// batch 8): the Insert palette rows and the Components panel rows
+/// are drag sources onto the canvas; the surface's DragTarget is
+/// the ONLY consumer — it re-vetoes the inspect/collaboration gates
+/// at drop time, then inserts at the drop position (the active page
+/// is assigned by `addNode`'s page scoping). Tap-to-insert at the
+/// viewport centre remains the keyboard/touch fallback.
+final class AtelierDragPayload {
+  /// `CanvasEmptyContextAction` name (insert tiles).
+  final String? actionName;
+
+  /// Component master id (component rows).
+  final String? masterId;
+
+  const AtelierDragPayload.insert(this.actionName) : masterId = null;
+
+  const AtelierDragPayload.master(this.masterId) : actionName = null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AtelierDragPayload &&
+      other.actionName == actionName &&
+      other.masterId == masterId;
+
+  @override
+  int get hashCode => Object.hash(actionName, masterId);
+}

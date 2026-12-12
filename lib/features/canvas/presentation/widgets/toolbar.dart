@@ -464,6 +464,11 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   /// intents; the surface owns document state and vetoes.
   final ValueChanged<OpenDocumentTab>? onAtelierOpenDocument;
   final ValueChanged<String>? onAtelierSelectPage;
+
+  /// Creates a new canvas page (merge plan, batch 8): the Pages
+  /// panel's `+` forwards here; the surface owns the name prompt,
+  /// order allocation, and the inspect/collaboration veto.
+  final VoidCallback? onAtelierCreatePage;
   final ValueChanged<String>? onAtelierFocusFrame;
   final VoidCallback? onAtelierCreateComponent;
   final ValueChanged<String>? onAtelierEditComponent;
@@ -505,6 +510,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.onAtelierInsertRequested,
     this.onAtelierOpenDocument,
     this.onAtelierSelectPage,
+    this.onAtelierCreatePage,
     this.onAtelierFocusFrame,
     this.onAtelierCreateComponent,
     this.onAtelierEditComponent,
@@ -1030,13 +1036,14 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         CanvasTool.chart,
         CanvasTool.fileCard,
       ],
-      WorkspaceStudioMode.atelier => <CanvasTool>[
-        CanvasTool.frame,
-        CanvasTool.component,
-        CanvasTool.rectangle,
-        CanvasTool.text,
-        CanvasTool.stickyNote,
-      ],
+      // Atelier has NO dock creation tools on purpose (merge plan,
+      // batch 8): the page is built like a site builder builds a
+      // page — elements and components are click-inserted or
+      // drag-dropped from the Insert/Components panels onto the
+      // active page, never drawn with Figma-style tools. Only the
+      // base pointer-category tools (select/hand) plus the six
+      // permanent feature buttons remain (see _atelierFeatureItems).
+      WorkspaceStudioMode.atelier => const <CanvasTool>[],
       WorkspaceStudioMode.canvas => const <CanvasTool>[],
     };
 
@@ -1045,9 +1052,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
 
   /// Permanent Atelier feature buttons (merge plan, batch 2): dock
   /// actions that open follower panels above the toolbar (or toggle
-  /// existing surfaces). Six permanent slots + the five creation
-  /// tools above keep the viewport at 11 items (≤12 clamp); the
-  /// remaining panels (Interactions, Code & attributes, Project
+  /// existing surfaces). Six permanent slots (batch 8 removed the
+  /// creation tools, so they are the only mode items; ≤12 clamp);
+  /// the remaining panels (Interactions, Code & attributes, Project
   /// settings, Audit, Help) are reached from the Insert footer.
   static const List<({AtelierPanel panel, IconData icon, String tooltip})>
   _atelierFeatureItems = [
@@ -2113,9 +2120,16 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                     ),
                                     child: atelierPanel == AtelierPanel.pages
                                         ? AtelierPagesPanel(
+                                            readOnly:
+                                                widget.atelierPanelReadOnly,
                                             navigation:
                                                 widget.atelierNavigation ??
                                                 const CanvasNavigationState(),
+                                            onCreatePage: () {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierCreatePage
+                                                  ?.call();
+                                            },
                                             onOpenDocument: (tab) {
                                               _closeAtelierPanel();
                                               widget.onAtelierOpenDocument

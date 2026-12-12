@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
 import '../../../../app/theme.dart';
+import '../../state/stacki_preview_provider.dart' show AtelierDragPayload;
 import 'canvas_context_menu_primitives.dart';
 import 'canvas_empty_context_menu.dart';
 
@@ -450,7 +451,7 @@ class _PaletteRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    return Semantics(
+    final row = Semantics(
       button: true,
       enabled: enabled,
       label: entry.label,
@@ -485,6 +486,47 @@ class _PaletteRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+    // Drag source (merge plan, batch 8): dragging a tile onto the
+    // canvas inserts at the drop position on the active page; the
+    // surface's DragTarget consumes. Tap-to-insert stays the
+    // fallback. Disabled while inspecting (mutationsDisabled).
+    if (!enabled) return row;
+    return Draggable<AtelierDragPayload>(
+      data: AtelierDragPayload.insert(entry.action.name),
+      feedback: Material(
+        color: tokens.panel,
+        elevation: 6,
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 220),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(entry.icon, size: AppIconSize.regular, color: tokens.accent),
+              const SizedBox(width: AppSpacing.sm),
+              Flexible(
+                child: Text(
+                  entry.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: AppTypography.bodySmallSize,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: 0.4, child: row),
+      child: row,
     );
   }
 }

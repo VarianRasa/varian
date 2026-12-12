@@ -1530,6 +1530,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (_collaborationReadOnly) return;
     final name = await _promptCanvasName(title: 'Create canvas page');
     if (!mounted || name == null) return;
+    // Atelier Batch 8: the inspect gate can flip while the prompt is
+    // open (same TOCTOU discipline as the inspector dialog parity
+    // fixes) — re-veto before committing the new page.
+    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
     final page = CanvasPage(
       id: const Uuid().v4(),
       name: name,
@@ -8765,6 +8769,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     );
                   },
                   onAtelierSelectPage: _selectCanvasPage,
+                  // Atelier Pages panel New page (merge plan,
+                  // batch 8): the surface owns the prompt, order,
+                  // and veto (inspect || collab) at consume time.
+                  onAtelierCreatePage: () {
+                    if (_stackiInspectBlocksMutation ||
+                        _collaborationReadOnly) {
+                      return;
+                    }
+                    unawaited(_createCanvasPage());
+                  },
                   onAtelierFocusFrame: (nodeId) {
                     final nodes = ref.read(documentNodesProvider);
                     CanvasNode? target;
@@ -9125,7 +9139,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                       !_collaborationReadOnly &&
                                       (details.data is DiagramShapeDefinition ||
                                           details.data is ChartType ||
-                                          details.data is CanvasTool),
+                                          details.data is CanvasTool ||
+                                          // Atelier palette/component
+                                          // drags (merge plan, batch 8);
+                                          // vetoed explicitly in the
+                                          // handler while inspecting.
+                                          details.data is AtelierDragPayload),
                                   onAcceptWithDetails: _handleCanvasObjectDrop,
                                   builder: (context, candidates, _) => Stack(
                                     fit: StackFit.expand,
@@ -9886,6 +9905,43 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           ),
                                                     );
                                                   },
+                                                ),
+                                              // Atelier empty-page
+                                              // affordance (merge plan,
+                                              // batch 8): a fresh
+                                              // page shows WHY it is
+                                              // empty and offers New
+                                              // page + the Insert drag
+                                              // path — the panel `+`
+                                              // and drag are owned by
+                                              // the surface (vetoes at
+                                              // consume time).
+                                              if (studioMode ==
+                                                      WorkspaceStudioMode
+                                                          .atelier &&
+                                                  _navigationLoaded &&
+                                                  CanvasNavigationMath.nodesForPage(
+                                                    displayNodes,
+                                                    _navigationState
+                                                        .activePageId,
+                                                  ).isEmpty)
+                                                Center(
+                                                  child: _AtelierEmptyPageHint(
+                                                    pageName:
+                                                        _activeCanvasPage?.name,
+                                                    readOnly:
+                                                        _collaborationReadOnly ||
+                                                        _stackiInspectBlocksMutation,
+                                                    onCreatePage: () {
+                                                      if (_stackiInspectBlocksMutation ||
+                                                          _collaborationReadOnly) {
+                                                        return;
+                                                      }
+                                                      unawaited(
+                                                        _createCanvasPage(),
+                                                      );
+                                                    },
+                                                  ),
                                                 ),
                                               Positioned.fill(
                                                 child: CanvasRulersAndGuidesOverlay(
@@ -11688,10 +11744,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // (shape/chart/tool/comment/paper) are vetoed while inspecting;
     // _spawnNodeAt re-checks at its choke point as well.
     // Merge plan, batch 6: the veto is now payload-class based, not
-    // tool based. ANY payload that is not one of the three known
-    // drop kinds (CanvasTool / DiagramShapeDefinition / ChartType)
-    // is refused while inspecting — a future master/asset drag
-    // payload type cannot slip through as droppedTool == null.
+    // tool based. ANY payload that is not one of the known drop
+    // kinds (CanvasTool / DiagramShapeDefinition / ChartType /
+    // AtelierDragPayload) is refused while inspecting — a future
+    // master/asset drag payload type cannot slip through as
+    // droppedTool == null.
+    // Merge plan, batch 8: AtelierDragPayload is an explicit branch
+    // below — insert actions route through the same vetoed empty-
+    // context dispatch as the palette tap; masters spawn through
+    // ComponentInstanceFactory at the drop position. Both are
+    // vetoed explicitly while inspecting (they create nodes).
     final droppedTool = details.data is CanvasTool
         ? details.data as CanvasTool
         : details.data is DiagramShapeDefinition
@@ -11702,7 +11764,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (droppedTool != null && _stackiBlocksCreation(droppedTool)) {
       return;
     }
-    if (droppedTool == null && _stackiInspectBlocksMutation) return;
+    final isAtelierDrag = details.data is AtelierDragPayload;
+    if (isAtelierDrag && _stackiInspectBlocksMutation) return;
+    if (droppedTool == null && !isAtelierDrag && _stackiInspectBlocksMutation) {
+      return;
+    }
     final renderObject = _canvasKey.currentContext?.findRenderObject();
     final localPosition = renderObject is RenderBox
         ? renderObject.globalToLocal(details.offset)
@@ -11725,6 +11791,42 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         _placeDrawingPaperAt(worldPosition);
       } else {
         unawaited(_spawnNodeAt(data, worldPosition));
+      }
+    } else if (data is AtelierDragPayload) {
+      if (data.actionName != null) {
+        CanvasEmptyContextAction? action;
+        for (final candidate in CanvasEmptyContextAction.values) {
+          if (candidate.name == data.actionName) {
+            action = candidate;
+            break;
+          }
+        }
+        if (action != null) {
+          _dispatchEmptyContextAction(action, worldPosition);
+        }
+      } else if (data.masterId != null) {
+        final nodes = ref.read(documentNodesProvider);
+        CanvasNode? master;
+        for (final node in nodes) {
+          if (node.id == data.masterId &&
+              node.type == NodeType.component &&
+              node.payload is ComponentPayload &&
+              (node.payload as ComponentPayload).isMaster) {
+            master = node;
+            break;
+          }
+        }
+        if (master != null) {
+          final instance = ComponentInstanceFactory.createInstance(
+            master,
+            origin: Offset(
+              worldPosition.dx - master.width / 2,
+              worldPosition.dy - master.height / 2,
+            ),
+          );
+          ref.read(documentNodesProvider.notifier).addNode(instance);
+          ref.read(selectionProvider.notifier).select(instance.id);
+        }
       }
     } else {
       return;
@@ -25353,6 +25455,92 @@ class _AtelierSelectionTag extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Atelier empty-page hint (merge plan, batch 8): teaching empty
+/// state for a page with no nodes in Atelier mode. Unlike a silent
+/// blank canvas it names the next actions: create a page (the Pages
+/// panel `+` shares the same surface-owned path) or drag elements
+/// from Insert onto the page. [onCreatePage] is surface-owned and
+/// re-vetoed there; [readOnly] disables the button.
+class _AtelierEmptyPageHint extends StatelessWidget {
+  final String? pageName;
+  final bool readOnly;
+  final VoidCallback onCreatePage;
+
+  const _AtelierEmptyPageHint({
+    required this.pageName,
+    required this.readOnly,
+    required this.onCreatePage,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final trimmedName = pageName?.trim();
+    final title = (trimmedName == null || trimmedName.isEmpty)
+        ? 'This page is empty'
+        : '$trimmedName is empty';
+    return Semantics(
+      label:
+          '$title. Drag elements from Insert onto the page, or create a new page.',
+      child: Container(
+        key: const ValueKey('atelier-empty-page-hint'),
+        constraints: const BoxConstraints(maxWidth: 360),
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        decoration: BoxDecoration(
+          color: tokens.panelElevated,
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  LucideIcons.fileText,
+                  size: AppIconSize.regular,
+                  color: tokens.accent,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      color: tokens.text,
+                      fontSize: AppTypography.sectionSize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              readOnly
+                  ? 'This page is read-only while inspecting. Turn off Inspect to build it.'
+                  : 'Drag elements or components from Insert onto this page, or press + in the toolbar to insert at the center.',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.bodySmallSize,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            UiButton(
+              key: const ValueKey('atelier-empty-page-new'),
+              onPressed: readOnly ? null : onCreatePage,
+              variant: UiButtonVariant.primary,
+              size: UiButtonSize.sm,
+              child: const Text('New page'),
+            ),
+          ],
         ),
       ),
     );
