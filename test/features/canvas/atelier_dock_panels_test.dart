@@ -784,11 +784,11 @@ void main() {
   // node lands on the page.
   testWidgets('Pages panel New page creates a page (batch 8)', (tester) async {
     final container = await pumpSurface(tester, nodes: const []);
-    // Empty-canvas teaching hint for the fresh document.
-    expect(
-      find.byKey(const ValueKey('atelier-empty-page-hint')),
-      findsOneWidget,
-    );
+    // Batch 10: a fresh document is born with the Body/Header/Main
+    // skeleton, so the empty-page teaching hint is absent on the
+    // initial page; it appears on the newly created empty page
+    // below (asserted there).
+    expect(find.byKey(const ValueKey('atelier-empty-page-hint')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('atelier-dock-pages')));
     await tester.pumpAndSettle();
@@ -1080,4 +1080,73 @@ void main() {
     expect(container.read(documentNodesProvider).length, beforeGuarded);
     expect(tester.takeException(), isNull);
   });
+
+  // Batch 10 (merge plan): a brand-new document is born with the
+  // site-builder skeleton Body > Header + drop-zone Main already
+  // on the canvas — never the empty "Page 1 is empty" card.
+  testWidgets('New document is born with Body/Header/Main (batch 10)', (
+    tester,
+  ) async {
+    final container = await pumpSurface(tester, nodes: const []);
+    final nodes = container.read(documentNodesProvider);
+    expect(nodes.length, 3);
+    final byName = {for (final n in nodes) n.name: n};
+    expect(byName.keys, containsAll(<String?>['Body', 'Header', 'Main']));
+    final body = byName['Body']!;
+    final header = byName['Header']!;
+    final main = byName['Main']!;
+    expect(header.parentId, body.id);
+    expect(main.parentId, body.id);
+    expect(
+      header.payload.effectiveStackiStyle.settingsAttributes.tag,
+      'header',
+    );
+    expect(main.payload.effectiveStackiStyle.settingsAttributes.tag, 'main');
+    expect(header.width, body.width);
+    expect(main.y, header.y + header.height);
+    // The empty-page hint no longer claims the page is empty.
+    expect(find.byKey(const ValueKey('atelier-empty-page-hint')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Batch 10: the Layouts-tab Page structure tile inserts the same
+  // skeleton at the viewport centre; mediated insertPageStructure
+  // under inspect creates nothing.
+  testWidgets(
+    'Page structure tile inserts skeleton; inspect vetoes (batch 10)',
+    (tester) async {
+      final container = await pumpSurface(
+        tester,
+        nodes: [_textNode('t1', null)],
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('stacki-insert-tab-layouts')));
+      await tester.pumpAndSettle();
+      final before = container.read(documentNodesProvider).length;
+      await tester.ensureVisible(find.text('Page structure').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Page structure').first);
+      await tester.pumpAndSettle();
+
+      final nodes = container.read(documentNodesProvider);
+      expect(nodes.length, before + 3);
+      final names = nodes.map((n) => n.name).toSet();
+      expect(names, containsAll(<String?>['Body', 'Header', 'Main']));
+
+      // Inspect: mediated skeleton request must be vetoed.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      final beforeGuarded = container.read(documentNodesProvider).length;
+      final seq = container.read(atelierInsertRequestProvider)?.seq ?? 0;
+      container.read(atelierInsertRequestProvider.notifier).state =
+          AtelierInsertRequest('insertPageStructure', seq + 1);
+      await tester.pumpAndSettle();
+      expect(container.read(documentNodesProvider).length, beforeGuarded);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -1440,4 +1440,114 @@ void main() {
     expect(restored.payload.effectiveStackiStyle.gridColumns, 3);
     expect(restored.payload.effectiveStackiStyle.gridGap, 8);
   });
+
+  // Batch 10 (merge plan): Settings tab mirrors the studied
+  // right-panel Settings — ID field, Tag dropdown with per-tag
+  // descriptions, Visible/Hidden, Advanced flags. Writes flow
+  // through the same plan->Apply path; visibility goes through
+  // the surface-owned toggle.
+  testWidgets('Settings tab: ID/tag dropdown/visibility/advanced (batch 10)', (
+    tester,
+  ) async {
+    final node = _frameNode();
+    final container = _container(node);
+    var toggledTo = <bool>[];
+    await tester.pumpWidget(
+      testApp(
+        UncontrolledProviderScope(
+          container: container,
+          child: StackiStylePanel2(
+            selectedNode: node,
+            onToggleNodeVisible: toggledTo.add,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+
+    // ID field with the in-page-linking hint.
+    expect(find.byKey(const ValueKey('stacki-settings-id')), findsOneWidget);
+    expect(find.text('For in-page linking'), findsOneWidget);
+    // Tag dropdown exists (not bare free text).
+    expect(find.byKey(const ValueKey('stacki-settings-tag')), findsOneWidget);
+    // Visibility select + Advanced flags.
+    expect(
+      find.byKey(const ValueKey('stacki-settings-visibility')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('stacki-settings-keep-in-html')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('stacki-settings-allow-edit')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('stacki-settings-exclude-search')),
+      findsOneWidget,
+    );
+
+    // Visibility writes go through the surface-owned toggle only.
+    final visibility = find.byKey(const ValueKey('stacki-settings-visibility'));
+    await tester.ensureVisible(visibility);
+    await tester.tap(visibility);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hidden').last);
+    await tester.pumpAndSettle();
+    expect(toggledTo, [false]);
+
+    // Advanced flag write via plan->Apply.
+    final keepRow = find.byKey(const ValueKey('stacki-settings-keep-in-html'));
+    await tester.ensureVisible(keepRow);
+    await tester.tap(keepRow);
+    await tester.pumpAndSettle();
+    final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+    expect(apply, findsOneWidget);
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    final stored = container.read(documentNodesProvider).single;
+    expect(
+      stored.payload.effectiveStackiStyle.settingsAttributes.keepInHtml,
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  // Batch 10 model: htmlId sanitization + mutual exclusion with
+  // the generic attributes list, JSON round-trip, legacy default
+  // for allowEditInEditor.
+  test(
+    'settingsAttributes htmlId/advanced sanitize + round-trip (batch 10)',
+    () {
+      const base = StackiSettingsAttributes();
+      expect(base.allowEditInEditor, isTrue);
+      expect(base.keepInHtml, isFalse);
+      expect(base.excludeFromSearch, isFalse);
+
+      final withId = base.copyWith(
+        htmlId: ' hero-main ',
+        attributes: const [MapEntry('id', 'stale'), MapEntry('data-x', '1')],
+      );
+      expect(withId.htmlId, 'hero-main');
+      expect(withId.attributes.map((e) => e.key), ['data-x']);
+
+      final invalid = base.copyWith(htmlId: 'bad id!<script>');
+      expect(invalid.htmlId, '');
+
+      final restored = StackiSettingsAttributes.fromJson(withId.toJson());
+      expect(restored.htmlId, 'hero-main');
+      expect(restored.allowEditInEditor, isTrue);
+
+      // Legacy JSON without the new keys keeps builder defaults.
+      final legacy = StackiSettingsAttributes.fromJson(const {});
+      expect(legacy.htmlId, '');
+      expect(legacy.allowEditInEditor, isTrue);
+      expect(legacy.keepInHtml, isFalse);
+    },
+  );
 }

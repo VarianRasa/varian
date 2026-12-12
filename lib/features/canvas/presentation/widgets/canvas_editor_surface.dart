@@ -1356,6 +1356,34 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           : pages.first.id;
       final wasLoaded = _navigationLoaded;
       if (!mounted) return;
+      // Atelier page-first birth (merge plan, batch 10): a brand-new
+      // document (no persisted pages AND no nodes anywhere) is born
+      // with the site-builder skeleton Body > Header + drop-zone
+      // Main already on the canvas — never a blank "Page 1 is
+      // empty" card. Gated by the same inspect/collab vetoes as
+      // every creation path; existing documents are untouched.
+      // Atelier-only: the skeleton is an Atelier/website concept
+      // (Body/Header/Main landmarks) — seeding it in Canvas, Drawing
+      // or Decks would pollute those modes (Decks would count Body
+      // as a slide; a freehand frame would land inside Body).
+      if (loaded.pages.isEmpty &&
+          ref.read(workspaceStudioModeProvider) ==
+              WorkspaceStudioMode.atelier &&
+          !_collaborationReadOnly &&
+          !_stackiInspectBlocksMutation) {
+        final existingNodes = ref.read(documentNodesProvider);
+        if (existingNodes.isEmpty) {
+          // Scope the skeleton to the seeded first page BEFORE
+          // inserting: addNode only stamps pageId on page-less nodes
+          // when an active page is already set, and nodesForPage
+          // shows page-less nodes on EVERY page — an unscoped birth
+          // skeleton would leak Body/Header/Main onto later pages.
+          ref
+              .read(documentNodesProvider.notifier)
+              .setActivePageId(activePageId);
+          _insertPageStructure(const Offset(720, 408));
+        }
+      }
       ref.read(documentNodesProvider.notifier).setActivePageId(activePageId);
       final next = loaded.copyWith(pages: pages, activePageId: activePageId);
       _autosaveController?.updateNavigation(next, scheduleSave: false);
@@ -3955,6 +3983,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ref.read(stackiPreviewStyleProvider.notifier).state = style == null
           ? null
           : StackiPreviewStyle(nodeId: nodeId, style: style),
+      // Settings Visible/Hidden (batch 10): surface-owned layer-eye
+      // door with consume-time vetoes + latest-node re-fetch
+      // (inspector dialog-write parity discipline).
+      onToggleNodeVisible: (visible) {
+        if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+        final id = selectedNode?.id;
+        if (id == null) return;
+        final latest = ref
+            .read(documentNodesProvider)
+            .where((n) => n.id == id)
+            .firstOrNull;
+        if (latest == null || latest.locked || latest.visible == visible) {
+          return;
+        }
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(latest.copyWith(visible: visible));
+      },
     );
   }
 
@@ -14636,6 +14682,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       'addTextLink': CanvasEmptyContextAction.addTextLink,
       'addButton': CanvasEmptyContextAction.addButton,
       'addCollectionList': CanvasEmptyContextAction.addCollectionList,
+      'addHeaderBlock': CanvasEmptyContextAction.addHeaderBlock,
+      'addMainBlock': CanvasEmptyContextAction.addMainBlock,
+      'addFooterBlock': CanvasEmptyContextAction.addFooterBlock,
+      'insertPageStructure': CanvasEmptyContextAction.insertPageStructure,
       'insertFlowchartTemplate':
           CanvasEmptyContextAction.insertFlowchartTemplate,
       'insertSavedTemplate': CanvasEmptyContextAction.insertSavedTemplate,
@@ -14664,6 +14714,106 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
     ref.read(documentNodesProvider.notifier).addNode(node);
     ref.read(selectionProvider.notifier).select(node.id);
+  }
+
+  /// Builds a page-structure block frame (merge plan, batch 10):
+  /// a `NodeType.frame` named after its landmark with the semantic
+  /// tag baked into `settingsAttributes.tag` (e.g. `header`), a
+  /// transparent blueprint fill so child blocks/elements read as
+  /// one structure, and a vertical-flow header so children stack.
+  CanvasNode _pageStructureBlock({
+    required String id,
+    required String name,
+    required String tag,
+    required Offset topLeft,
+    required Size size,
+    String? parentId,
+  }) {
+    return CanvasNode(
+      id: id,
+      type: NodeType.frame,
+      name: name,
+      x: topLeft.dx,
+      y: topLeft.dy,
+      width: size.width,
+      height: size.height,
+      parentId: parentId,
+      payload:
+          FramePayload(
+            name: name,
+            background: const Color(0x00000000),
+            borderColor: _canvasObjectDefaults.inkMuted,
+            borderWidth: 1,
+            isDashedBorder: true,
+            // The skeleton is edge-to-edge (Batch 10): zero the
+            // FramePayload defaults (16px padding / spacing) so the
+            // styled-children reflow in StackiLayoutEngine's block
+            // path — which every tagged block triggers — stacks
+            // Header flush at the Body edge instead of 16px inside.
+            paddingLeft: 0,
+            paddingTop: 0,
+            paddingRight: 0,
+            paddingBottom: 0,
+            itemSpacing: 0,
+          ).withStackiStyle(
+            StackiStyle(settingsAttributes: StackiSettingsAttributes(tag: tag)),
+          ),
+    );
+  }
+
+  /// Inserts the page-structure skeleton (merge plan, batch 10):
+  /// a full-width stretched **Body** frame (tag `body`) containing
+  /// **Header** (tag `header`, 96 px) and an empty dashed-drop
+  /// **Main** region (tag `main`) — the same birth structure a
+  /// site-builder page has (screenshot-confirmed: Body > Header
+  /// selected in Navigator, dashed drop zone inside Main). The
+  /// whole skeleton lands as ONE undo transaction. Vetoes: the
+  /// dispatch's inspect set + per-case collab check above.
+  void _insertPageStructure(Offset center) {
+    final bodyWidth = 1440.0;
+    final headerHeight = 96.0;
+    final mainHeight = 720.0;
+    final bodyHeight = headerHeight + mainHeight;
+    final bodyTopLeft = Offset(
+      center.dx - bodyWidth / 2,
+      center.dy - bodyHeight / 2,
+    );
+    final bodyId = const Uuid().v4();
+    final headerId = const Uuid().v4();
+    final mainId = const Uuid().v4();
+    final notifier = ref.read(documentNodesProvider.notifier);
+    notifier.beginTransaction(name: 'Insert page structure');
+    notifier.addNode(
+      _pageStructureBlock(
+        id: bodyId,
+        name: 'Body',
+        tag: 'body',
+        topLeft: bodyTopLeft,
+        size: Size(bodyWidth, bodyHeight),
+      ),
+    );
+    notifier.addNode(
+      _pageStructureBlock(
+        id: headerId,
+        name: 'Header',
+        tag: 'header',
+        topLeft: bodyTopLeft,
+        size: Size(bodyWidth, headerHeight),
+        parentId: bodyId,
+      ),
+    );
+    notifier.addNode(
+      _pageStructureBlock(
+        id: mainId,
+        name: 'Main',
+        tag: 'main',
+        topLeft: Offset(bodyTopLeft.dx, bodyTopLeft.dy + headerHeight),
+        size: Size(bodyWidth, mainHeight),
+        parentId: bodyId,
+      ),
+    );
+    notifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(headerId);
   }
 
   /// Dispatches an empty-canvas context action (extracted so the
@@ -14710,6 +14860,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         CanvasEmptyContextAction.addTextLink,
         CanvasEmptyContextAction.addButton,
         CanvasEmptyContextAction.addCollectionList,
+        // Page-structure blocks (batch 10) are creations too.
+        CanvasEmptyContextAction.addHeaderBlock,
+        CanvasEmptyContextAction.addMainBlock,
+        CanvasEmptyContextAction.addFooterBlock,
+        CanvasEmptyContextAction.insertPageStructure,
         CanvasEmptyContextAction.insertFlowchartTemplate,
         CanvasEmptyContextAction.insertSavedTemplate,
         CanvasEmptyContextAction.pasteHere,
@@ -14978,6 +15133,80 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             borderColor: _canvasObjectDefaults.inkMuted,
           ),
         );
+        break;
+      // Page-structure blocks (batch 10): Header/Main/Footer are
+      // standalone landmark frames (tag baked in); the skeleton
+      // action inserts Body > Header + drop-zone Main in one
+      // transaction. All in the inspect veto set above.
+      case CanvasEmptyContextAction.addHeaderBlock:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.frame,
+          size: const Size(1440, 96),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Header',
+                background: const Color(0x00000000),
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                isDashedBorder: true,
+              ).withStackiStyle(
+                StackiStyle(
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'header',
+                  ),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.addMainBlock:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.frame,
+          size: const Size(1440, 720),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Main',
+                background: const Color(0x00000000),
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                isDashedBorder: true,
+              ).withStackiStyle(
+                StackiStyle(
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'main',
+                  ),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.addFooterBlock:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.frame,
+          size: const Size(1440, 160),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Footer',
+                background: const Color(0x00000000),
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                isDashedBorder: true,
+              ).withStackiStyle(
+                StackiStyle(
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'footer',
+                  ),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.insertPageStructure:
+        if (_collaborationReadOnly) break;
+        _insertPageStructure(worldPos);
         break;
       case CanvasEmptyContextAction.insertFlowchartTemplate:
         if (_collaborationReadOnly) break;

@@ -301,6 +301,40 @@ const List<_PaletteEntry> _entries = [
 /// the search hint changes to "Search all libraries" to match the
 /// studied surface.
 const List<_PaletteEntry> _layoutEntries = [
+  // Page structure (merge plan, batch 10): the full skeleton a
+  // site-builder page is born with — Body > Header + drop-zone
+  // Main — plus the individual landmark blocks, in the Layouts
+  // tab beside the template inserts (screenshot-confirmed page
+  // birth structure; the single blocks cover header/footer
+  // composition without forcing the whole skeleton).
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.insertPageStructure,
+    label: 'Page structure',
+    group: 'Starter library',
+    icon: Icons.view_agenda_outlined,
+    keywords: ['page', 'body', 'header', 'main', 'structure', 'skeleton'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addHeaderBlock,
+    label: 'Header block',
+    group: 'Starter library',
+    icon: Icons.view_headline,
+    keywords: ['header', 'top', 'banner'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addMainBlock,
+    label: 'Main block',
+    group: 'Starter library',
+    icon: Icons.view_module_outlined,
+    keywords: ['main', 'body', 'content'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addFooterBlock,
+    label: 'Footer block',
+    group: 'Starter library',
+    icon: Icons.view_stream_outlined,
+    keywords: ['footer', 'bottom'],
+  ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.insertFlowchartTemplate,
     label: 'Starter flowchart',

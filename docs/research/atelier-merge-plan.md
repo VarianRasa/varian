@@ -73,9 +73,8 @@ locale content model), Video tutorials (no hosted pipeline), CMS workspace +
 Collection List (no collections model), Add-panel AI banner (no grounded
 section generator behind the hardened AI gate), unsupported tiles (Forms
 suite, media embeds, Navbar/Slider/Tabs/Map, Modal/Popover, Custom
-Element/Code Embed — no payload/renderer/sanitizer path), full-width fixed
-Body page (Varian canvas stays infinite multi-document; frames-as-pages is
-the hybrid), dashed sibling insertion line (no insertion-index model),
+Element/Code Embed — no payload/renderer/sanitizer path), dashed
+sibling insertion line (no insertion-index model),
 token/selector hover usage outlines (new painter work), drag of Assets
 library items (needs the same drop-handler veto extension; master drag
 landed in batch 8), selector rename, GSAP-grade triggers, page slug/SEO
@@ -223,6 +222,42 @@ settings.
   (no component-slot page model) and the "Add a section" AI banner
   (no grounded generator behind the hardened AI gate) — neither is
   a facade button.
+- **Batch 10 — page-structure birth + Settings parity:** a brand-new
+  document opened **in Atelier mode** is born with the site-builder
+  skeleton (Body 1440×816 tag `body` > Header 96 tag `header` +
+  drop-zone Main 720 tag `main`, page-scoped to the seeded first
+  page, one undo transaction, inspect/collab vetoed) instead of a
+  blank "Page 1 is empty" card; Navigator/breadcrumb then read
+  `Body > Header` from real parented frames. Seeding is
+  **Atelier-only** — Canvas/Drawing/Decks keep the blank birth
+  (skeleton frames would count as Decks slides and capture freehand
+  draws). Manual inserts: Layouts-tab "Page structure" tile +
+  standalone Header/Main/Footer block tiles (tap = viewport centre,
+  drag = drop point; `_insertPageStructure`, all inside the inspect
+  veto set + insert allowlist). Skeleton frames are edge-to-edge
+  (zero padding/itemSpacing) so the Stacki block reflow that every
+  tagged child triggers stacks them flush. Settings tab mirrors
+  the studied right panel: **ID** field ("For in-page linking",
+  sanitized, mutually exclusive with a literal `id` attribute),
+  **Tag dropdown** (Div/Header/Footer/Nav/Main/Section/Article/
+  Aside/Address/Figure + custom tags; per-tag description under
+  the dropdown; fx-expression toggle kept), **Visibility**
+  Visible/Hidden (node layer visibility via the surface-owned
+  toggle, never a direct write), per-tag **Header/Footer settings**
+  Text row, and **Advanced** flags (keep-in-HTML-when-hidden,
+  allow-edit, exclude-from-search) in `StackiSettingsAttributes`
+  with total JSON round-trip and legacy defaults. Also fixed:
+  `UiSelect` now caps its field width when dropped into an
+  unbounded-width slot (Row child / horizontal scroll) instead of
+  throwing on infinite width — bounded slots unchanged.
+  **Honesty remainders:** tag/id/advanced flags are stored but not
+  yet consumed by dev codegen markup emission; htmlId uniqueness
+  across the document is not validated; the per-tag Text row is
+  stored as the `data-text` attribute (displayed exactly as stored);
+  Page Slot tile remains absent. The hands-on Webflow Designer study (agent-browser)
+  is still blocked on the user's logged-in browser (bot challenge);
+  this batch implements from the screenshot-documented Settings
+  model and reconciles when the try-out completes.
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 

@@ -46,6 +46,16 @@ enum CanvasEmptyContextAction {
   addTextLink,
   addButton,
   addCollectionList,
+
+  /// Page-structure blocks (merge plan, batch 10): a site-builder
+  /// page is born with Body > Header (+ drop targets); these
+  /// actions insert the landmark blocks (Header / Main / Footer)
+  /// and the full skeleton. Blocks are frames carrying semantic
+  /// Settings tags so Navigator/breadcrumb read Body > Header.
+  addHeaderBlock,
+  addMainBlock,
+  addFooterBlock,
+  insertPageStructure,
   insertFlowchartTemplate,
   insertSavedTemplate,
   pasteHere,

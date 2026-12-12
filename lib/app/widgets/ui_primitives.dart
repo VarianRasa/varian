@@ -2378,7 +2378,6 @@ class _UiSelectState<T> extends State<UiSelect<T>> {
         readOnly: true,
       );
     }
-    final tokens = context.appTokens;
     final screenHeight = MediaQuery.sizeOf(context).height;
     final menuMaxHeight = math.max(
       0.0,
@@ -2393,155 +2392,175 @@ class _UiSelectState<T> extends State<UiSelect<T>> {
     }
 
     final menuWidth = math.min(320.0, MediaQuery.sizeOf(context).width - 32);
+    // Bounded-width safety (batch 10): a UiSelect dropped into an
+    // unbounded-width slot (a plain Row child, a horizontal scroll
+    // viewport) used to lay out its stretch Column at infinite width
+    // and throw. When the incoming width is unbounded, cap the field
+    // at the menu width so intrinsic sizing has a finite ceiling;
+    // bounded slots (Column stretch, Expanded, dialogs) pass through.
     return _buildInsetControl(
       context,
-      MenuAnchor(
-        controller: _menuController,
-        childFocusNode: _focusNode,
-        style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(tokens.panelElevated),
-          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-          minimumSize: WidgetStatePropertyAll(
-            Size(math.min(160.0, menuWidth), 0),
-          ),
-          maximumSize: WidgetStatePropertyAll(Size(menuWidth, menuMaxHeight)),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(tokens.panelRadius),
-              side: BorderSide(
-                color: tokens.panelBorder,
-                width: AppBorder.thin,
+      LayoutBuilder(
+        builder: (context, constraints) => constraints.maxWidth.isFinite
+            ? _buildMenuAnchor(menuWidth, menuMaxHeight, selectedLabel)
+            : SizedBox(
+                width: menuWidth,
+                child: _buildMenuAnchor(
+                  menuWidth,
+                  menuMaxHeight,
+                  selectedLabel,
+                ),
               ),
-            ),
+      ),
+    );
+  }
+
+  Widget _buildMenuAnchor(
+    double menuWidth,
+    double menuMaxHeight,
+    String? selectedLabel,
+  ) {
+    final tokens = context.appTokens;
+    return MenuAnchor(
+      controller: _menuController,
+      childFocusNode: _focusNode,
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(tokens.panelElevated),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        minimumSize: WidgetStatePropertyAll(
+          Size(math.min(160.0, menuWidth), 0),
+        ),
+        maximumSize: WidgetStatePropertyAll(Size(menuWidth, menuMaxHeight)),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(tokens.panelRadius),
+            side: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
           ),
         ),
-        menuChildren: [
-          for (final item in widget.items.entries)
-            MenuItemButton(
-              leadingIcon: SizedBox(
-                width: AppControlSize.extraSmall,
-                child: item.value == _selectedValue
-                    ? Icon(
-                        shadcn.LucideIcons.check,
-                        size: AppIconSize.regular,
-                        color: tokens.accent,
-                      )
-                    : null,
-              ),
-              onPressed: widget.enabled ? () => _selectValue(item.value) : null,
-              child: Text(item.key, softWrap: true),
+      ),
+      menuChildren: [
+        for (final item in widget.items.entries)
+          MenuItemButton(
+            leadingIcon: SizedBox(
+              width: AppControlSize.extraSmall,
+              child: item.value == _selectedValue
+                  ? Icon(
+                      shadcn.LucideIcons.check,
+                      size: AppIconSize.regular,
+                      color: tokens.accent,
+                    )
+                  : null,
             ),
-        ],
-        builder: (context, controller, _) {
-          final toggleMenu = widget.enabled
-              ? () {
-                  if (controller.isOpen) {
-                    controller.close();
-                  } else {
-                    controller.open();
-                  }
+            onPressed: widget.enabled ? () => _selectValue(item.value) : null,
+            child: Text(item.key, softWrap: true),
+          ),
+      ],
+      builder: (context, controller, _) {
+        final toggleMenu = widget.enabled
+            ? () {
+                if (controller.isOpen) {
+                  controller.close();
+                } else {
+                  controller.open();
                 }
-              : null;
-          return Semantics(
-            button: true,
-            label: widget.label ?? selectedLabel ?? widget.hint,
-            value: selectedLabel ?? widget.hint,
-            expanded: controller.isOpen,
-            enabled: widget.enabled,
-            onTap: toggleMenu,
-            child: ExcludeSemantics(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.label != null) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-                      child: Text(
-                        widget.label!,
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(color: tokens.textMuted),
+              }
+            : null;
+        return Semantics(
+          button: true,
+          label: widget.label ?? selectedLabel ?? widget.hint,
+          value: selectedLabel ?? widget.hint,
+          expanded: controller.isOpen,
+          enabled: widget.enabled,
+          onTap: toggleMenu,
+          child: ExcludeSemantics(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.label != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                    child: Text(
+                      widget.label!,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.textMuted,
                       ),
                     ),
-                  ],
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: widget.enabled
-                          ? tokens.panelElevated
-                          : tokens.panel,
-                      borderRadius: BorderRadius.circular(tokens.controlRadius),
-                      border: Border.all(
-                        color: controller.isOpen || _hasFocus
-                            ? tokens.selection
-                            : tokens.panelBorder,
-                        width: controller.isOpen || _hasFocus
-                            ? AppBorder.focus
-                            : AppBorder.thin,
-                      ),
+                  ),
+                ],
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: widget.enabled ? tokens.panelElevated : tokens.panel,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
+                      color: controller.isOpen || _hasFocus
+                          ? tokens.selection
+                          : tokens.panelBorder,
+                      width: controller.isOpen || _hasFocus
+                          ? AppBorder.focus
+                          : AppBorder.thin,
                     ),
-                    child: _ensureShadcnTheme(
-                      context,
-                      shadcn.Button(
-                        style: _bareShadcnButtonStyle,
-                        focusNode: _focusNode,
-                        onFocus: (focused) {
-                          if (_hasFocus != focused) {
-                            setState(() => _hasFocus = focused);
-                          }
-                        },
-                        onPressed: toggleMenu,
-                        alignment: AlignmentDirectional.centerStart,
-                        disableFocusOutline: true,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            minHeight: AppControlSize.input,
+                  ),
+                  child: _ensureShadcnTheme(
+                    context,
+                    shadcn.Button(
+                      style: _bareShadcnButtonStyle,
+                      focusNode: _focusNode,
+                      onFocus: (focused) {
+                        if (_hasFocus != focused) {
+                          setState(() => _hasFocus = focused);
+                        }
+                      },
+                      onPressed: toggleMenu,
+                      alignment: AlignmentDirectional.centerStart,
+                      disableFocusOutline: true,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minHeight: AppControlSize.input,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: AppSpacing.sm,
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.md,
-                              vertical: AppSpacing.sm,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    selectedLabel ?? widget.hint ?? '',
-                                    softWrap: true,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(
-                                          color: widget.enabled
-                                              ? (selectedLabel == null
-                                                    ? tokens.textMuted
-                                                    : tokens.text)
-                                              : tokens.textMuted.withValues(
-                                                  alpha: AppOpacity.disabled,
-                                                ),
-                                        ),
-                                  ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  selectedLabel ?? widget.hint ?? '',
+                                  softWrap: true,
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: widget.enabled
+                                            ? (selectedLabel == null
+                                                  ? tokens.textMuted
+                                                  : tokens.text)
+                                            : tokens.textMuted.withValues(
+                                                alpha: AppOpacity.disabled,
+                                              ),
+                                      ),
                                 ),
-                                const SizedBox(width: AppSpacing.sm),
-                                Icon(
-                                  controller.isOpen
-                                      ? shadcn.LucideIcons.chevronUp
-                                      : shadcn.LucideIcons.chevronDown,
-                                  size: AppIconSize.regular,
-                                  color: tokens.textMuted,
-                                ),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(width: AppSpacing.sm),
+                              Icon(
+                                controller.isOpen
+                                    ? shadcn.LucideIcons.chevronUp
+                                    : shadcn.LucideIcons.chevronDown,
+                                size: AppIconSize.regular,
+                                color: tokens.textMuted,
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }

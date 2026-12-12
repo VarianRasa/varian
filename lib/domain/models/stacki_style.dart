@@ -1009,6 +1009,25 @@ class StackiSettingsAttributes {
   final bool hasComment;
   final String comment;
 
+  /// Dedicated HTML id for in-page linking (site-builder Settings
+  /// "ID — For in-page linking" field). Validated like a tag
+  /// identifier (`^[A-Za-z][A-Za-z0-9_-]*$`, max 64) and kept
+  /// mutually exclusive with a literal `id` entry in [attributes]:
+  /// on write the dedicated field wins and the attribute entry is
+  /// dropped, so export/restore can never carry two ids.
+  final String htmlId;
+
+  /// Advanced export flags (site-builder Settings → Advanced):
+  /// - [keepInHtml]: keep the element in exported HTML even when
+  ///   hidden (default false — hidden elements are omitted).
+  /// - [allowEditInEditor]: allow users to edit this element in
+  ///   editor mode (default true — matches the builder default).
+  /// - [excludeFromSearch]: exclude this element's content from
+  ///   site search results (default false).
+  final bool keepInHtml;
+  final bool allowEditInEditor;
+  final bool excludeFromSearch;
+
   const StackiSettingsAttributes({
     this.tag = '',
     this.cssClass = '',
@@ -1019,7 +1038,21 @@ class StackiSettingsAttributes {
     this.attributes = const [],
     this.hasComment = false,
     this.comment = '',
+    this.htmlId = '',
+    this.keepInHtml = false,
+    this.allowEditInEditor = true,
+    this.excludeFromSearch = false,
   });
+
+  /// Sanitizes [raw] as an HTML id: trimmed empty stays empty;
+  /// otherwise must match `^[A-Za-z][A-Za-z0-9_-]*$` within 64
+  /// chars — anything else (spaces, quotes, markup, breakout
+  /// probes) is refused to ''.
+  static String sanitizeHtmlId(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty || t.length > 64) return '';
+    return RegExp(r'^[A-Za-z][A-Za-z0-9_-]*$').hasMatch(t) ? t : '';
+  }
 
   Map<String, dynamic> toJson() => {
     'tag': tag,
@@ -1031,6 +1064,10 @@ class StackiSettingsAttributes {
     'attributes': {for (final entry in attributes) entry.key: entry.value},
     'hasComment': hasComment,
     'comment': comment,
+    'htmlId': htmlId,
+    'keepInHtml': keepInHtml,
+    'allowEditInEditor': allowEditInEditor,
+    'excludeFromSearch': excludeFromSearch,
   };
 
   factory StackiSettingsAttributes.fromJson(Map<String, dynamic> json) {
@@ -1056,6 +1093,16 @@ class StackiSettingsAttributes {
     String classOf(Object? v) =>
         v is String ? (stackiSafePathText(v, maxLength: 256) ?? '') : '';
 
+    // Dedicated htmlId (batch 10): sanitized; when present it wins
+    // over a literal `id` attribute entry (mutual exclusion on the
+    // restore path, mirroring copyWith).
+    final htmlId = json['htmlId'] is String
+        ? StackiSettingsAttributes.sanitizeHtmlId(json['htmlId'] as String)
+        : '';
+    final keptAttrs = htmlId.isEmpty
+        ? attrs
+        : attrs.where((e) => e.key.toLowerCase() != 'id').toList();
+
     return StackiSettingsAttributes(
       tag: tagOf(json['tag']),
       cssClass: classOf(json['class']),
@@ -1065,9 +1112,15 @@ class StackiSettingsAttributes {
       tagIsExpression: json['tagIsExpression'] == true,
       classIsExpression: json['classIsExpression'] == true,
       styleIsExpression: json['styleIsExpression'] == true,
-      attributes: List<MapEntry<String, String>>.unmodifiable(attrs),
+      attributes: List<MapEntry<String, String>>.unmodifiable(keptAttrs),
       hasComment: json['hasComment'] == true,
       comment: json['comment'] as String? ?? '',
+      htmlId: htmlId,
+      keepInHtml: json['keepInHtml'] == true,
+      // Absent key (legacy documents) defaults to true — the
+      // builder default; only an explicit false turns it off.
+      allowEditInEditor: json['allowEditInEditor'] != false,
+      excludeFromSearch: json['excludeFromSearch'] == true,
     );
   }
 
@@ -1081,6 +1134,10 @@ class StackiSettingsAttributes {
     List<MapEntry<String, String>>? attributes,
     bool? hasComment,
     String? comment,
+    String? htmlId,
+    bool? keepInHtml,
+    bool? allowEditInEditor,
+    bool? excludeFromSearch,
   }) => StackiSettingsAttributes(
     // Write-path sanitization (security review, batch 9 round 7):
     // copyWith mirrors fromJson so panel edits can never store an
@@ -1099,18 +1156,40 @@ class StackiSettingsAttributes {
     tagIsExpression: tagIsExpression ?? this.tagIsExpression,
     classIsExpression: classIsExpression ?? this.classIsExpression,
     styleIsExpression: styleIsExpression ?? this.styleIsExpression,
-    attributes: attributes == null
-        ? this.attributes
+    // htmlId/attributes mutual exclusion (batch 10): the resolved
+    // id (new write wins over the stored one, sanitized) drops any
+    // literal `id` attribute entry in the resolved list.
+    attributes: _resolveAttributes(attributes, htmlId),
+    hasComment: hasComment ?? this.hasComment,
+    comment: comment ?? this.comment,
+    htmlId: htmlId == null ? this.htmlId : sanitizeHtmlId(htmlId),
+    keepInHtml: keepInHtml ?? this.keepInHtml,
+    allowEditInEditor: allowEditInEditor ?? this.allowEditInEditor,
+    excludeFromSearch: excludeFromSearch ?? this.excludeFromSearch,
+  );
+
+  List<MapEntry<String, String>> _resolveAttributes(
+    List<MapEntry<String, String>>? attributes,
+    String? htmlIdWrite,
+  ) {
+    final source = attributes ?? this.attributes;
+    final resolvedId = htmlIdWrite == null
+        ? htmlId
+        : sanitizeHtmlId(htmlIdWrite);
+    final sanitized = attributes == null
+        ? source
         : List<MapEntry<String, String>>.unmodifiable(
             [
-              for (final e in attributes)
+              for (final e in source)
                 if (_isSafeAttrName(e.key))
                   MapEntry(e.key.trim(), _safeAttrValue(e.value)),
             ].take(32),
-          ),
-    hasComment: hasComment ?? this.hasComment,
-    comment: comment ?? this.comment,
-  );
+          );
+    if (resolvedId.isEmpty) return sanitized;
+    return List<MapEntry<String, String>>.unmodifiable(
+      sanitized.where((e) => e.key.toLowerCase() != 'id'),
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -1123,7 +1202,11 @@ class StackiSettingsAttributes {
       other.styleIsExpression == styleIsExpression &&
       _mapEntriesEqual(other.attributes, attributes) &&
       other.hasComment == hasComment &&
-      other.comment == comment;
+      other.comment == comment &&
+      other.htmlId == htmlId &&
+      other.keepInHtml == keepInHtml &&
+      other.allowEditInEditor == allowEditInEditor &&
+      other.excludeFromSearch == excludeFromSearch;
 
   @override
   int get hashCode => Object.hash(
@@ -1136,6 +1219,10 @@ class StackiSettingsAttributes {
     Object.hashAll(attributes.map((e) => Object.hash(e.key, e.value))),
     hasComment,
     comment,
+    htmlId,
+    keepInHtml,
+    allowEditInEditor,
+    excludeFromSearch,
   );
 
   static bool _mapEntriesEqual(
@@ -2934,6 +3021,11 @@ class StackiStyle {
         ? this.settingsAttributes
         : settingsAttributes.copyWith(
             attributes: settingsAttributes.attributes,
+            // Batch 10: re-sanitization must not drop the incoming
+            // htmlId/tag the copyWith sanitizes itself; passing the
+            // incoming values lets the mutual-exclusion resolver in
+            // StackiSettingsAttributes.copyWith keep exactly one id.
+            htmlId: settingsAttributes.htmlId,
           ),
   );
 

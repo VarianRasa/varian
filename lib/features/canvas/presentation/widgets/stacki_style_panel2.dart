@@ -86,11 +86,18 @@ class StackiStylePanel2 extends ConsumerStatefulWidget {
   /// then left untouched.
   final void Function(String nodeId, StackiStyle? next)? onPreviewStyle;
 
+  /// Settings-tab Visible/Hidden toggle (batch 10): flips the
+  /// selected node's layer visibility through the surface-owned
+  /// door (the panel never writes nodes directly). Receives the
+  /// TARGET visibility. Null disables the control (embedded/tests).
+  final ValueChanged<bool>? onToggleNodeVisible;
+
   const StackiStylePanel2({
     super.key,
     required this.selectedNode,
     this.readOnly = false,
     this.onPreviewStyle,
+    this.onToggleNodeVisible,
   });
 
   @override
@@ -851,6 +858,18 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
       update(style.copyWith(settingsAttributes: next));
     }
 
+    // Site-builder Settings parity (merge plan, batch 10): ID,
+    // Tag dropdown with per-tag descriptions, Visible/Hidden,
+    // per-tag settings text, Advanced export flags. All writes go
+    // through the same plan->Apply updater as the existing rows;
+    // visibility writes go through the node's layer eye state via
+    // [onToggleNodeVisible] (surface-owned, supplied by the host).
+    final tagOptions = [
+      ..._semanticTagOptions,
+      if (!_semanticTagNames.contains(attrs.tag) && attrs.tag.isNotEmpty)
+        attrs.tag,
+    ];
+    final tagDescription = _semanticTagDescriptions[attrs.tag.toLowerCase()];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -860,7 +879,9 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             const SizedBox(width: AppSpacing.xs),
             Expanded(
               child: Text(
-                attrs.tag.isEmpty ? node.type.name : attrs.tag,
+                attrs.tag.isEmpty
+                    ? node.type.name
+                    : '${_capitalizeTag(attrs.tag)}${attrs.htmlId.isEmpty ? '' : ' #${attrs.htmlId}'}',
                 style: TextStyle(
                   color: context.appTokens.text,
                   fontSize: AppTypography.labelSize,
@@ -875,9 +896,19 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
           heading: 'Settings',
           children: [
             _AttrTextRow(
-              key: const ValueKey('stacki-settings-tag'),
-              label: 'Tag',
+              key: const ValueKey('stacki-settings-id'),
+              label: 'ID',
+              value: attrs.htmlId,
+              isExpression: false,
+              onChanged: update == null
+                  ? null
+                  : (v) => su(attrs.copyWith(htmlId: v)),
+              onToggleExpression: null,
+              hint: 'For in-page linking',
+            ),
+            _SettingsTagRow(
               value: attrs.tag,
+              options: tagOptions,
               isExpression: attrs.tagIsExpression,
               onChanged: update == null
                   ? null
@@ -886,6 +917,77 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
                   ? null
                   : (v) => su(attrs.copyWith(tagIsExpression: v)),
             ),
+            if (tagDescription != null && !attrs.tagIsExpression)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xxs),
+                child: Text(
+                  tagDescription,
+                  style: TextStyle(
+                    color: context.appTokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Visibility',
+                    style: TextStyle(
+                      color: context.appTokens.textMuted,
+                      fontSize: AppTypography.labelSize,
+                    ),
+                  ),
+                ),
+                UiSelect<String>(
+                  key: const ValueKey('stacki-settings-visibility'),
+                  label: null,
+                  value: node.visible ? 'visible' : 'hidden',
+                  items: const {'Visible': 'visible', 'Hidden': 'hidden'},
+                  enabled: widget.onToggleNodeVisible != null,
+                  onChanged: (v) {
+                    if (v == null || widget.onToggleNodeVisible == null) {
+                      return;
+                    }
+                    widget.onToggleNodeVisible!(v == 'visible');
+                  },
+                ),
+              ],
+            ),
+            if (attrs.tag.toLowerCase() == 'header' ||
+                attrs.tag.toLowerCase() == 'footer')
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _tagSettingsHeader(attrs),
+                    const SizedBox(height: AppSpacing.xs),
+                    _AttrTextRow(
+                      key: ValueKey(
+                        'stacki-settings-${attrs.tag.toLowerCase()}-text',
+                      ),
+                      label: 'Text',
+                      // Single source of truth: the stored data-text
+                      // attribute (same value the field writes). The
+                      // node name is NOT seeded here — showing one
+                      // value while storing another would mislead.
+                      value: _tagTextValue(attrs),
+                      isExpression: false,
+                      onChanged: update == null
+                          ? null
+                          : (v) => su(
+                              attrs.copyWith(
+                                attributes: _withTagTextAttribute(attrs, v),
+                              ),
+                            ),
+                      onToggleExpression: null,
+                    ),
+                  ],
+                ),
+              ),
             _AttrTextRow(
               key: const ValueKey('stacki-settings-class'),
               label: 'class',
@@ -915,9 +1017,289 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
               onChanged: update == null ? null : su,
             ),
             _CommentRow(attrs: attrs, onChanged: update == null ? null : su),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              'ADVANCED',
+              style: TextStyle(
+                color: context.appTokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+                fontWeight: FontWeight.w600,
+                letterSpacing: AppTypography.menuSectionTracking,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xxs),
+            _SettingsAdvancedRow(
+              keyId: 'stacki-settings-keep-in-html',
+              label: _tagSettingsLabel(attrs, 'Keep in HTML when hidden'),
+              value: attrs.keepInHtml,
+              onChanged: update == null
+                  ? null
+                  : (v) => su(attrs.copyWith(keepInHtml: v)),
+            ),
+            _SettingsAdvancedRow(
+              keyId: 'stacki-settings-allow-edit',
+              label: 'Allow users to edit this element in editor mode',
+              value: attrs.allowEditInEditor,
+              onChanged: update == null
+                  ? null
+                  : (v) => su(attrs.copyWith(allowEditInEditor: v)),
+            ),
+            _SettingsAdvancedRow(
+              keyId: 'stacki-settings-exclude-search',
+              label: _tagSettingsLabel(
+                attrs,
+                'Exclude from site search results',
+              ),
+              value: attrs.excludeFromSearch,
+              onChanged: update == null
+                  ? null
+                  : (v) => su(attrs.copyWith(excludeFromSearch: v)),
+            ),
           ],
         ),
       ],
+    );
+  }
+}
+
+/// Semantic tag options for the Settings Tag dropdown (batch 10,
+/// screenshot-confirmed list order from the studied builder):
+/// Div, Header, Footer, Nav, Main, Section, Article, Aside,
+/// Address, Figure — plus the empty (unset) choice.
+const List<String> _semanticTagOptions = [
+  '',
+  'div',
+  'header',
+  'footer',
+  'nav',
+  'main',
+  'section',
+  'article',
+  'aside',
+  'address',
+  'figure',
+];
+
+const Set<String> _semanticTagNames = {
+  '',
+  'div',
+  'header',
+  'footer',
+  'nav',
+  'main',
+  'section',
+  'article',
+  'aside',
+  'address',
+  'figure',
+};
+
+/// Per-tag descriptions shown under the dropdown (batch 10):
+/// header's text is screenshot-confirmed ("Specifies a header for
+/// a document or section"); the rest are the standard HTML
+/// semantics for each element (supplierthical descriptions, own
+/// wording — generic HTML knowledge, no copied product copy).
+const Map<String, String> _semanticTagDescriptions = {
+  'div': 'Generic container with no special meaning.',
+  'header': 'Specifies a header for a document or section.',
+  'footer': 'Specifies a footer for its nearest sectioning content or page.',
+  'nav': 'Defines a set of navigation links.',
+  'main': 'Specifies the main content of the document (one per page).',
+  'section': 'Defines a thematic section of content.',
+  'article': 'Specifies independent, self-contained content.',
+  'aside': 'Specifies content tangentially related to the surrounding content.',
+  'address': 'Specifies contact information for the author or owner.',
+  'figure': 'Specifies self-contained media, optionally with a caption.',
+};
+
+String _capitalizeTag(String tag) =>
+    tag.isEmpty ? tag : '${tag[0].toUpperCase()}${tag.substring(1)}';
+
+/// Per-tag settings header label (batch 10): "Header settings" /
+/// "Footer settings" sections in the studied Settings tab.
+String _tagSettingsHeading(String tag) =>
+    '${_capitalizeTag(tag.toLowerCase())} settings';
+
+/// Reads the per-tag Text value (batch 10) back from the stored
+/// `data-text` attribute — the same source the field writes, so
+/// the shown value always equals the stored value.
+String _tagTextValue(StackiSettingsAttributes attrs) {
+  for (final entry in attrs.attributes) {
+    if (entry.key.toLowerCase() == 'data-text') return entry.value;
+  }
+  return '';
+}
+
+/// Stores the per-tag Text value (batch 10) as a `data-text`
+/// attribute so it round-trips through the sanitized attributes
+/// list instead of inventing a parallel field. Empty removes it.
+List<MapEntry<String, String>> _withTagTextAttribute(
+  StackiSettingsAttributes attrs,
+  String value,
+) {
+  final kept = attrs.attributes
+      .where((e) => e.key.toLowerCase() != 'data-text')
+      .toList();
+  final text = value.trim();
+  if (text.isEmpty) return kept;
+  return [...kept, MapEntry('data-text', text)];
+}
+
+/// Tag row for the Settings tab (batch 10): dropdown over the
+/// semantic tag list (custom typed tags still listed) with the
+/// per-tag description below, plus the fx-expression toggle the
+/// free-text row used to carry. Expression mode disables the
+/// dropdown (the tag is computed, not chosen).
+class _SettingsTagRow extends StatelessWidget {
+  final String value;
+  final List<String> options;
+  final bool isExpression;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<bool>? onToggleExpression;
+
+  const _SettingsTagRow({
+    required this.value,
+    required this.options,
+    required this.isExpression,
+    required this.onChanged,
+    required this.onToggleExpression,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            isExpression ? 'Tag (expression)' : 'Tag',
+            style: TextStyle(
+              color: tokens.textMuted,
+              fontSize: AppTypography.labelSize,
+            ),
+          ),
+        ),
+        if (onToggleExpression != null)
+          UiIconButton(
+            key: const ValueKey('stacki-attr-fx-Tag'),
+            tooltip: 'Write an expression',
+            icon: LucideIcons.squareFunction,
+            onPressed: () => onToggleExpression!(!isExpression),
+          ),
+        UiSelect<String>(
+          key: const ValueKey('stacki-settings-tag'),
+          label: null,
+          value: isExpression ? '' : value,
+          items: {
+            for (final option in options)
+              if (option.isEmpty)
+                '(unset)': ''
+              else
+                _capitalizeTag(option): option,
+          },
+          enabled: onChanged != null && !isExpression,
+          onChanged: (v) {
+            if (v == null || onChanged == null) return;
+            onChanged!(v);
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Per-tag settings section header (batch 10): uppercase section
+/// label used by the header/footer settings blocks.
+Widget _tagSettingsHeader(StackiSettingsAttributes attrs) {
+  return Builder(
+    builder: (context) {
+      final tokens = context.appTokens;
+      return Text(
+        _tagSettingsHeading(attrs.tag).toUpperCase(),
+        style: TextStyle(
+          color: tokens.textMuted,
+          fontSize: AppTypography.metadataSize,
+          fontWeight: FontWeight.w600,
+          letterSpacing: AppTypography.menuSectionTracking,
+        ),
+      );
+    },
+  );
+}
+
+/// Advanced labels interpolate the element's tag name the way the
+/// studied Settings tab does ("Exclude Header's content from site
+/// search results"); untagged elements keep the generic label.
+String _tagSettingsLabel(StackiSettingsAttributes attrs, String generic) {
+  final tag = attrs.tag.trim();
+  if (tag.isEmpty) return generic;
+  if (generic.startsWith('Keep in HTML')) {
+    return 'Keep in HTML when hidden';
+  }
+  if (generic.startsWith('Exclude from')) {
+    return "Exclude ${_capitalizeTag(tag)}'s content from site search results";
+  }
+  return generic;
+}
+
+/// Advanced export-flag checkbox row (batch 10): label + checkbox
+/// bound to [StackiSettingsAttributes] booleans via the host's
+/// Settings mutation updater. Disabled under readOnly (onChanged
+/// null), 44px hit target.
+class _SettingsAdvancedRow extends StatelessWidget {
+  final String keyId;
+  final String label;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  const _SettingsAdvancedRow({
+    required this.keyId,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Semantics(
+      toggled: value,
+      enabled: onChanged != null,
+      label: label,
+      child: InkWell(
+        key: ValueKey(keyId),
+        onTap: onChanged == null ? null : () => onChanged!(!value),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: AppControlSize.minimumHitTarget,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                value ? LucideIcons.squareCheckBig : LucideIcons.square,
+                size: AppIconSize.compact,
+                color: onChanged == null
+                    ? tokens.textMuted.withValues(alpha: 0.4)
+                    : value
+                    ? tokens.accent
+                    : tokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: onChanged == null
+                        ? tokens.textMuted.withValues(alpha: 0.55)
+                        : tokens.text,
+                    fontSize: AppTypography.labelSize,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -5687,6 +6069,10 @@ class _AttrTextRow extends StatefulWidget {
   final ValueChanged<String>? onChanged;
   final ValueChanged<bool>? onToggleExpression;
 
+  /// Optional placeholder shown in the field (batch 10: the ID
+  /// field's "For in-page linking" hint from the studied panel).
+  final String? hint;
+
   const _AttrTextRow({
     super.key,
     required this.label,
@@ -5694,6 +6080,7 @@ class _AttrTextRow extends StatefulWidget {
     required this.isExpression,
     required this.onChanged,
     required this.onToggleExpression,
+    this.hint,
   });
 
   @override
@@ -5763,6 +6150,7 @@ class _AttrTextRowState extends State<_AttrTextRow> {
           key: ValueKey('stacki-attr-field-$label'),
           controller: _controller,
           label: null,
+          hint: widget.hint,
           showVisibleLabel: false,
           enabled: onChanged != null,
           onSubmitted: onChanged,
