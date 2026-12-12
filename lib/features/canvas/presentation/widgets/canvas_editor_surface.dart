@@ -645,7 +645,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool get _collaborationReadOnly {
     if (widget.readOnly) return true;
     final session = _activeCollaborationSession;
-    return session?.isStarted == true && !session!.canEditCanvas;
+    if (session == null) return false;
+    // Round 10: a revoked membership stays read-only even after
+    // leave() flips isStarted back to false.
+    if (session.isMembershipRevoked) return true;
+    return session.isStarted && !session.canEditCanvas;
+  }
+
+  /// Positive room-context evidence (batch 12 round 10): the host
+  /// declared a (server-joined) role, OR the live session has
+  /// reached a room-connected state (`connecting`/`catchingUp`/
+  /// `live`) or carries verified membership. Round 9 inferred
+  /// "solo" from null role alone — a cloud-backed project whose
+  /// room restore merely hadn't finished could slip through. A
+  /// room-less solo project's session sits in `disconnected` with
+  /// no verified membership and no declared role, so it never
+  /// trips this evidence (the deploy-2/3 E2E regression stays
+  /// fixed), while an errored connection AFTER verified membership
+  /// stays room-gated: evidence is sticky via hasVerifiedMembership.
+  bool get _hasRoomContextEvidence {
+    if (widget.collaborationRole != null) return true;
+    final session = _activeCollaborationSession;
+    if (session == null) return false;
+    if (session.hasVerifiedMembership) return true;
+    if (!session.isStarted) return false;
+    switch (session.connectionState) {
+      case CollaborationConnectionState.connecting:
+      case CollaborationConnectionState.catchingUp:
+      case CollaborationConnectionState.live:
+        return true;
+      case CollaborationConnectionState.disconnected:
+      case CollaborationConnectionState.offline:
+      case CollaborationConnectionState.error:
+        return false;
+    }
   }
 
   /// Declared-role edit right, independent of the live session
@@ -682,9 +715,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         !CollaborationPermissions(declaredRole).canEditCanvas) {
       return false;
     }
-    if (!widget.services.enableCollaboration) return true;
     final session = _activeCollaborationSession;
-    if (declaredRole != null || (session?.isStarted ?? false)) {
+    // Round 10: revocation vetoes in every branch.
+    if (session?.isMembershipRevoked ?? false) return false;
+    if (!widget.services.enableCollaboration) return true;
+    if (_hasRoomContextEvidence) {
       return session != null &&
           session.isStarted &&
           session.hasVerifiedMembership &&
@@ -716,20 +751,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return false;
     }
     final session = _activeCollaborationSession;
-    // Round 9: verification is required only in a room context
-    // (declared role present). A started LOCAL session on a solo
-    // surface (transport unconfigured — the session still starts)
-    // must not lock the owner out of local comments; if such a
-    // session somehow holds verified membership, its own rights
-    // still decide. Declared commenter+ roles were narrowed above;
-    // the server predicate separately gates cloud writes.
-    if (session?.isStarted == true) {
-      if (widget.collaborationRole != null) {
-        return session!.hasVerifiedMembership && session.canComment;
-      }
-      if (session!.hasVerifiedMembership && !session.canComment) {
-        return false;
-      }
+    if (session?.isMembershipRevoked ?? false) return false;
+    // Round 10: verification is required in a room context (see
+    // _hasRoomContextEvidence). A started LOCAL session on a solo
+    // surface (transport unconfigured — the session still starts,
+    // connection disconnected, no verified membership) must not
+    // lock the owner out of local comments. Declared commenter+
+    // roles were narrowed above; the server predicate separately
+    // gates cloud writes.
+    if (session?.isStarted == true && _hasRoomContextEvidence) {
+      return session!.hasVerifiedMembership && session.canComment;
     }
     return true;
   }
@@ -758,10 +789,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // `enableCollaboration == false`; this covers collaboration-
     // enabled solo surfaces once the local capability holds.
     if (!widget.services.enableCollaboration) return true;
+    // Round 10: solo evidence is positive, not inferred — a
+    // declared-role-free surface whose session is running without
+    // any room connection (disconnected/offline/error, no verified
+    // membership; round-9 E2E shape) may use the RLS-backed legacy
+    // sync; the comment right itself is consulted via the local
+    // capability. Room contexts require the verified branch above.
     if (widget.collaborationRole == null &&
         session != null &&
         session.isStarted &&
-        !_collaborationReadOnly) {
+        !session.isMembershipRevoked &&
+        !_hasRoomContextEvidence &&
+        _collaborationCanComment) {
       return true;
     }
     // Round 8: solo surfaces (collaboration disabled in services)
@@ -782,14 +821,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (role != null && !CollaborationPermissions(role).canManageRoom) {
       return false;
     }
-    if (widget.services.enableCollaboration) {
-      final session = _activeCollaborationSession;
-      if (role != null || (session?.isStarted ?? false)) {
-        return session != null &&
-            session.isStarted &&
-            session.hasVerifiedMembership &&
-            session.permissions.canManageRoom;
-      }
+    final session = _activeCollaborationSession;
+    if (session?.isMembershipRevoked ?? false) return false;
+    if (widget.services.enableCollaboration && _hasRoomContextEvidence) {
+      return session != null &&
+          session.isStarted &&
+          session.hasVerifiedMembership &&
+          session.permissions.canManageRoom;
     }
     return true;
   }
@@ -12937,7 +12975,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _openColorSwatchPicker(CanvasNode node) async {
-    if (node.locked || _collaborationReadOnly) return;
+    // Round 10: combined predicate on entry + color callback.
+    if (node.locked || !_canMutateCanvas) return;
     final payload = node.payload;
     if (payload is! ColorSwatchPayload) return;
     await showUiDialog<void>(
@@ -12952,7 +12991,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               .read(documentNodesProvider)
               .where((candidate) => candidate.id == node.id)
               .firstOrNull;
-          if (latest == null || latest.payload is! ColorSwatchPayload) return;
+          if (latest == null ||
+              latest.locked ||
+              !_canMutateCanvas ||
+              latest.payload is! ColorSwatchPayload) {
+            return;
+          }
           final current = latest.payload as ColorSwatchPayload;
           ref
               .read(documentNodesProvider.notifier)
@@ -19777,7 +19821,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _openMapViewer(CanvasNode node) {
-    if (_collaborationReadOnly || node.locked) return;
+    // Round 10: combined predicate on entry + save recheck.
+    if (!_canMutateCanvas || node.locked) return;
     final payload = node.payload as MapPayload;
     Widget buildViewer(MapPayload initialPayload) => MapViewerScreen(
       initialPayload: initialPayload,
@@ -19788,6 +19833,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               (candidate) => candidate.id == node.id,
               orElse: () => node,
             );
+        if (!_canMutateCanvas || current.locked) return;
         ref
             .read(documentNodesProvider.notifier)
             .updateNode(current.copyWith(payload: updated));
@@ -20009,7 +20055,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _applyEmbedUrl(CanvasNode node, String submitted) {
-    if (_collaborationReadOnly || node.locked) return;
+    // Round 10: combined predicate on entry (body re-reads stored).
+    if (!_canMutateCanvas || node.locked) return;
     try {
       final info = parseEmbedUrl(submitted);
       final latest = ref
@@ -20036,7 +20083,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _applyFileUrl(CanvasNode node, String submitted) {
-    if (_collaborationReadOnly || node.locked) return;
+    if (!_canMutateCanvas || node.locked) return;
     try {
       final uri = normalizeLinkUrl(submitted);
       final segment = uri.pathSegments.isNotEmpty

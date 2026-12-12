@@ -400,6 +400,24 @@ settings.
   before any server write. `_collaborationCanComment` and
   `_collaborationCanManageRoom` received the same room-context
   recalibration. All Batch 12 viewer-veto regressions stay green.
+  **Round 10 (security review):** round 9 inferred "solo" from a
+  null declared role plus session-started alone, which a
+  cloud-backed project whose room restore hadn't finished could
+  satisfy. Room context is now POSITIVE evidence
+  (`_hasRoomContextEvidence`): a declared role, verified
+  membership, or a room-connected session state
+  (`connecting`/`catchingUp`/`live`) — sticky through
+  `hasVerifiedMembership` once earned, so an errored connection
+  after verification stays gated. A room-less solo session
+  (`disconnected`, unverified, no declared role) never trips it,
+  preserving the round-9 E2E fix. Revocation vetoes in every
+  branch, including after `leave()` (`_collaborationReadOnly`,
+  edit, comment, manage, and the server-comment predicate — the
+  last now also consults the comment right itself rather than the
+  edit-flavored read-only getter). The remaining sibling editors
+  (`_applyEmbedUrl`, `_applyFileUrl`, `_openMapViewer`,
+  `_openColorSwatchPicker`) moved to the combined predicate with
+  stored-node rechecks at submit time.
 
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
