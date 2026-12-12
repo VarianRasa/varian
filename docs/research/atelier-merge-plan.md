@@ -306,6 +306,18 @@ settings.
   `ProjectRouteScreen` now prefers the server-verified room role over
   the URL `?role=` hint (URL plumbing remains a join-classification
   hint only).
+  **Round 4 (security review):** declared role may only narrow, never
+  substitute for verification — on collaboration-enabled surfaces
+  `_declaredRoleCanEditCanvas` now also requires verified session
+  membership + `session.canEditCanvas`; `_collaborationCanComment`
+  mirrors the same fail-closed shape. Sink vetoes (`_canMutateCanvas`)
+  added at `_spawnNodeAt`, `_pasteClipboard`, `_placeDrawingPaperAt`,
+  `_insertFlowchartTemplate`, and all `_insertSavedTemplateAt`
+  rechecks; every combined inspect/collab gate in the surface now
+  evaluates the combined predicate (navigation mutations included,
+  `_selectCanvasPage` keeps its documented local-view effect with a
+  gated persisted commit). The URL role no longer falls back into the
+  surface role at all.
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 

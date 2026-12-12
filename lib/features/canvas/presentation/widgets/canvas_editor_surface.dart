@@ -649,30 +649,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   /// Declared-role edit right, independent of the live session
-  /// (security review, batch 12 round 2): [_collaborationReadOnly] is
-  /// fail-open before the collaboration session starts
+  /// (security review, batch 12 rounds 2-4): [_collaborationReadOnly]
+  /// is fail-open before the collaboration session starts
   /// (`isStarted == false`), so load-time mutations must additionally
   /// require the role the host declared — the same predicate the
-  /// autosave gate uses (`shouldInitAutosave`). Once the session has
-  /// started, `session.canEditCanvas` already requires verified
-  /// membership, and the sink veto in [_insertPageStructure] re-checks
-  /// both layers.
+  /// autosave gate uses (`shouldInitAutosave`).
+  ///
+  /// Round 4: the declared role may only NARROW rights, never
+  /// substitute for verification. On a collaboration-enabled surface
+  /// the live session must have verified membership AND canvas edit
+  /// rights regardless of any declared role; a declared role without
+  /// edit rights vetoes even a verified session. Solo/local surfaces
+  /// (collaboration disabled) keep null-means-allowed.
   bool get _declaredRoleCanEditCanvas {
     if (widget.readOnly) return false;
     final role = widget.collaborationRole;
-    if (role != null) {
-      return CollaborationPermissions(role).canEditCanvas;
-    }
-    // Fail closed when this surface is collaboration-bound but no
-    // role has been declared/verified yet (batch 12 round 3): while
-    // collaboration services are enabled and the live session has not
-    // verified membership, an absent role must not read as an edit
-    // right. Solo/local surfaces (collaboration disabled) keep the
-    // historical null-means-allowed behavior.
+    final declaredCanEdit =
+        role == null || CollaborationPermissions(role).canEditCanvas;
+    if (!declaredCanEdit) return false;
     if (widget.services.enableCollaboration) {
       final session = _activeCollaborationSession;
-      if (session == null || !session.hasVerifiedMembership) return false;
-      return session.canEditCanvas;
+      return session != null &&
+          session.hasVerifiedMembership &&
+          session.canEditCanvas;
     }
     return true;
   }
@@ -686,8 +685,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   bool get _collaborationCanComment {
     if (widget.readOnly) return false;
-    final session = _activeCollaborationSession;
-    return session == null || !session.isStarted || session.canComment;
+    // Batch 12 round 4: mirror the edit gate — a declared role may
+    // only narrow (viewer = no comments), and on collaboration-enabled
+    // surfaces membership must be verified before commenting. The
+    // fail-open true remains only for solo/local surfaces.
+    final role = widget.collaborationRole;
+    if (role != null && !CollaborationPermissions(role).canComment) {
+      return false;
+    }
+    if (widget.services.enableCollaboration) {
+      final session = _activeCollaborationSession;
+      return session != null &&
+          session.hasVerifiedMembership &&
+          session.canComment;
+    }
+    return true;
   }
 
   bool get _collaborationCanManageRoom {
@@ -1536,7 +1548,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // round 2) — the persisted activePageId never rewrites under
     // the gate; the next ungated switch re-syncs it.
     ref.read(documentNodesProvider.notifier).setActivePageId(pageId);
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     _commitCanvasNavigation(_navigationState.copyWith(activePageId: pageId));
   }
 
@@ -1657,7 +1669,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _renameActiveCanvasPage() async {
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final page = _activeCanvasPage;
     if (page == null) return;
     final name = await _promptCanvasName(
@@ -1668,7 +1680,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // Security review (batch 8 follow-up): re-veto after the
     // prompt, mirroring _createCanvasPage (inspect can flip while
     // the dialog is open).
-    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     _commitCanvasNavigation(
       _navigationState.copyWith(
         pages: _navigationState.pages
@@ -1681,7 +1693,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _archiveActiveCanvasPage() async {
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final page = _activeCanvasPage;
     final pages = _navigationState.pages
         .where((item) => !item.archived)
@@ -1706,12 +1718,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _createCanvasSection() async {
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final name = await _promptCanvasName(title: 'Create canvas section');
     if (!mounted || name == null) return;
     // Security review (batch 8 follow-up): TOCTOU re-veto after the
     // prompt, mirroring _createCanvasPage.
-    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     final section = CanvasSection(
       id: const Uuid().v4(),
       name: name,
@@ -1727,7 +1739,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _renameCanvasSection(String sectionId) async {
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final section = _navigationState.sections
         .where((item) => item.id == sectionId)
         .firstOrNull;
@@ -1738,7 +1750,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
     if (!mounted || name == null) return;
     // Security review (batch 8 follow-up): TOCTOU re-veto.
-    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     _commitCanvasNavigation(
       _navigationState.copyWith(
         sections: _navigationState.sections
@@ -1751,7 +1763,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _moveActiveCanvasPageToSection(String? sectionId) {
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final page = _activeCanvasPage;
     if (page == null || page.sectionId == sectionId) return;
     _commitCanvasNavigation(
@@ -2246,7 +2258,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // persisted navigation state — toggling is a mutation, gated
     // exactly like the sibling navigations (menu, shortcut, and
     // command all funnel through here).
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     _commitCanvasNavigation(
       _navigationState.copyWith(focusMode: !_navigationState.focusMode),
     );
@@ -2256,7 +2268,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // Security review (batch 8 follow-up round 2): bookmark
     // mutations persist navigation state — gate inspect too, not
     // just collaboration (handler-level, TOCTOU-safe).
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return null;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return null;
     final now = DateTime.now().toUtc();
     final bookmark = ViewportBookmark(
       id: const Uuid().v4(),
@@ -2279,7 +2291,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     ViewportBookmark bookmark,
     String name,
   ) async {
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return null;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return null;
     final renamed = bookmark.copyWith(
       name: name,
       updatedAt: DateTime.now().toUtc(),
@@ -2295,7 +2307,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<bool> _deleteViewportBookmark(ViewportBookmark bookmark) async {
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return false;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return false;
     final remaining = _navigationState.bookmarks
         .where((item) => item.id != bookmark.id)
         .toList(growable: false);
@@ -2327,7 +2339,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // Applying a bookmark is a view action (viewport + selection
       // above stay live); only the persisted page switch is gated
       // under inspect/collab (security review round 2).
-      if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+      if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
       _commitCanvasNavigation(
         _navigationState.copyWith(activePageId: bookmark.pageId),
       );
@@ -2335,7 +2347,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _setStartViewBookmark(String? bookmarkId) async {
-    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     _commitCanvasNavigation(_navigationState.withStartView(bookmarkId));
   }
 
@@ -2366,7 +2378,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // includes inspect; mutating callbacks null out under it while
     // onSelect (apply = view action) stays live. The handlers
     // re-veto at call time (dialog-open TOCTOU).
-    final gated = _collaborationReadOnly || _stackiInspectBlocksMutation;
+    final gated = !_canMutateCanvas || _stackiInspectBlocksMutation;
     await showUiDialog<void>(
       context: context,
       builder: (_) => ViewportBookmarksDialog(
@@ -4058,7 +4070,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // door with consume-time vetoes + latest-node re-fetch
       // (inspector dialog-write parity discipline).
       onToggleNodeVisible: (visible) {
-        if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
+        if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
         final id = selectedNode?.id;
         if (id == null) return;
         final latest = ref
@@ -7706,7 +7718,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (next == null || next == previous) return;
       ref.read(atelierInsertRequestProvider.notifier).state = null;
       if (!mounted) return;
-      if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+      if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
       // Security review (batch 8 follow-up): same explicit insert
       // allowlist as the drag path — a request naming undo/redo/
       // paste/view actions resolves to null here.
@@ -7726,7 +7738,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         if (next == null || next == previous) return;
         ref.read(atelierComponentSpawnRequestProvider.notifier).state = null;
         if (!mounted) return;
-        if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+        if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
         final nodes = ref.read(documentNodesProvider);
         CanvasNode? master;
         for (final node in nodes) {
@@ -7776,7 +7788,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (next == null || next == previous) return;
       ref.read(atelierAssetInsertRequestProvider.notifier).state = null;
       if (!mounted) return;
-      if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+      if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
       if (next.fromDocument) {
         _insertDocumentAssetClone(next.itemId);
         return;
@@ -7792,7 +7804,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         if (next == null || next == previous) return;
         ref.read(atelierInteractionEditRequestProvider.notifier).state = null;
         if (!mounted) return;
-        if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+        if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
         unawaited(_openPrototypeEditorForNode(next.nodeId));
       },
     );
@@ -12998,10 +13010,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     // gate so the inspector's write paths are live —
                     // the captured default (false) previously left
                     // inspect-mode writes ungated from this popover.
-                    readOnly:
-                        _collaborationReadOnly || _stackiInspectBlocksMutation,
+                    readOnly: !_canMutateCanvas || _stackiInspectBlocksMutation,
                     mutationBlocked: () =>
-                        _collaborationReadOnly || _stackiInspectBlocksMutation,
+                        !_canMutateCanvas || _stackiInspectBlocksMutation,
                     projectId: widget.projectId,
                     imageArtifactStore: _imageArtifactStore,
                     fileArtifactStore: _fileArtifactStore,
@@ -14473,7 +14484,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _createComponentFromSelection(List<String> selectedIds) {
     // Both halves of the mutation gate at the sink: inspect blocks
     // Atelier edits, collaboration read-only blocks every write.
-    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     if (selectedIds.isEmpty) return;
     final allNodes = ref.read(documentNodesProvider);
     final selectedNodes = allNodes
@@ -15062,7 +15073,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               // Security review (batch 9, round 6; batch 8
               // round 2): the preset dialog is async — re-check
               // BOTH gates at selection time, not menu-open time.
-              if (_stackiInspectBlocksMutation || _collaborationReadOnly) {
+              if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
                 return;
               }
               final w = preset.getWidth(isLandscape);
@@ -18360,7 +18371,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // BOTH gate halves apply — previously only collaboration
     // read-only was passed, letting inspect mode mutate through the
     // full library dialog (command palette + Assets footer entry).
-    bool blocked() => _collaborationReadOnly || _stackiInspectBlocksMutation;
+    bool blocked() => !_canMutateCanvas || _stackiInspectBlocksMutation;
     showUiDialog(
       context: context,
       builder: (_) => AssetLibraryDialog(
@@ -18551,7 +18562,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return;
     }
     if (item == null || !mounted) return;
-    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     try {
       final AssetLibraryItem saved;
       if (item.source == AssetLibrarySource.bundled) {
@@ -18560,7 +18571,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         saved = await repository.saveProviderItem(item);
       }
       if (!mounted) return;
-      if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+      if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
       if (!saved.isInsertable) return;
       await insertAssetLibraryItem(saved);
     } catch (_) {
@@ -18595,7 +18606,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       nodes: nodes,
     );
     if (edited == null || !mounted) return;
-    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     final current = ref.read(documentNodesProvider);
     CanvasNode? latest;
     for (final candidate in current) {
@@ -18808,7 +18819,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     showUiDialog(
       context: context,
       builder: (_) => DesignTokenManagerDialog(
-        readOnly: _collaborationReadOnly || _stackiInspectBlocksMutation,
+        readOnly: !_canMutateCanvas || _stackiInspectBlocksMutation,
       ),
     );
   }
@@ -19138,7 +19149,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // inserts nodes — both halves of the mutation gate apply, and
     // the callbacks re-check at call time because inspect/collab
     // state can flip while the dialog is open (TOCTOU).
-    bool blocked() => _collaborationReadOnly || _stackiInspectBlocksMutation;
+    bool blocked() => !_canMutateCanvas || _stackiInspectBlocksMutation;
     showUiDialog(
       context: context,
       builder: (_) => ComponentLibraryDialog(
@@ -21769,7 +21780,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _pasteClipboard({Offset? targetWorldCenter}) {
     if (_stackiInspectBlocksMutation) return;
-    if (_collaborationReadOnly || _clipboardNodes.isEmpty) return;
+    // Batch 12 round 4: combined predicate (covers the fail-open
+    // pre-session window the bare getter misses).
+    if (!_canMutateCanvas || _clipboardNodes.isEmpty) return;
 
     final Offset pasteDelta;
     if (targetWorldCenter != null) {
@@ -21861,7 +21874,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   );
 
   void _placeDrawingPaperAt(Offset worldPosition) {
-    if (_collaborationReadOnly) return;
+    // Batch 12 round 4: combined predicate (see _pasteClipboard).
+    if (!_canMutateCanvas) return;
 
     final preset = _selectedDrawingPaperPreset;
     final payload = DrawingPaperPayload(
@@ -21924,7 +21938,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // Security review (batch 9, round 2): single choke point for all
     // spawn paths (tap, quick-create, drag-drop, pan-end, toolbar).
     // In Stacki inspect mode creation tools are vetoed here.
+    // Batch 12 round 4: the combined mutation predicate is enforced
+    // here too — the inspect choke point alone does not cover
+    // collaboration/declared-role gating for tools that are not
+    // inspect-gated (e.g. in non-Atelier studios).
     if (_stackiBlocksCreation(tool)) return;
+    if (!_canMutateCanvas) return;
     final id = const Uuid().v4();
     CanvasNode? newNode;
     DocumentAsset? pendingAsset;
@@ -25716,6 +25735,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _insertFlowchartTemplate() {
     if (_stackiInspectBlocksMutation) return;
+    // Batch 12 round 4: combined predicate (see _pasteClipboard).
+    if (!_canMutateCanvas) return;
     final (tplNodes, tplEdges) = DiagramTemplates.createFlowchart();
     for (final node in tplNodes) {
       ref.read(documentNodesProvider.notifier).addNode(node);
@@ -25822,12 +25843,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _insertSavedTemplateAt(Offset worldPosition) async {
-    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    // Batch 12 round 4: combined predicate at entry and at every
+    // post-await recheck (was the bare fail-open getter).
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     final catalog = await _loadProjectTemplateCatalog();
     // Security review (batch 9, round 5; batch 8 follow-up round 2):
     // mode or collaboration may have changed during the async
     // load/dialog — re-check BOTH gates before inserting.
-    if (!mounted || _stackiInspectBlocksMutation || _collaborationReadOnly) {
+    if (!mounted || _stackiInspectBlocksMutation || !_canMutateCanvas) {
       return;
     }
     final template = await showUiDialog<ProjectTemplate>(
@@ -25835,7 +25858,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       builder: (_) => SavedProjectTemplatePickerDialog(catalog: catalog),
     );
     if (!mounted || template == null) return;
-    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     final instance = template.instantiate(
       existingNodeIds: ref.read(documentNodesProvider).map((node) => node.id),
       existingEdgeIds: ref.read(documentEdgesProvider).map((edge) => edge.id),
