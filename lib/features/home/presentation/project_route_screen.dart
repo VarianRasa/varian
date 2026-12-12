@@ -851,7 +851,11 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
               captureHandoff: metadata.isCollaborationRoom || role != null
                   ? null
                   : widget.captureHandoff,
-              onProjectNameChanged: metadata.collaborationRole == null
+              // Batch 12 round 6: key the rename callback off the
+              // derived fail-closed role, not the raw wire string —
+              // only genuinely solo/local projects (role == null) may
+              // rename through this local path.
+              onProjectNameChanged: role == null
                   ? (name) async {
                       await ref
                           .read(homeProjectsProvider.notifier)

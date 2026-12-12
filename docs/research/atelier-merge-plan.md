@@ -327,6 +327,12 @@ settings.
   `_collaborationReadOnly` sites are UI-offer/gesture gates whose
   executions are already sink-vetoed above (documented remainder,
   defense-in-depth).
+  **Round 6 (security review):** deck mutations (`_addDeckPresetFrame`,
+  `_duplicateSelectedDeckSlide`, `_tidyDeckFrames`), drawing-studio
+  open + submit-time save recheck, adjacent-drawing-paper insert, the
+  second AI-panel `canEditCanvas` instance, and the document-title
+  rename gate all evaluate `_canMutateCanvas`; the route's local
+  rename callback is keyed off the derived fail-closed role.
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 

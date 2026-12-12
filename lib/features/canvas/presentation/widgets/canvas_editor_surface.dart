@@ -4994,8 +4994,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       ),
     );
     final textScaler = MediaQuery.textScalerOf(context);
-    final canRename =
-        !_collaborationReadOnly && widget.onProjectNameChanged != null;
+    // Batch 12 round 6: combined predicate — a declared viewer must
+    // not rename even if a rename callback was supplied.
+    final canRename = _canMutateCanvas && widget.onProjectNameChanged != null;
     final titlePainter = TextPainter(
       text: TextSpan(text: _documentTitle, style: titleStyle),
       textAlign: defaultTextStyle.textAlign ?? TextAlign.start,
@@ -6552,7 +6553,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _openDrawingPaperStudio(CanvasNode node) {
-    if (_collaborationReadOnly || node.locked) return;
+    // Batch 12 round 6: combined predicate (bare getter fail-open).
+    if (!_canMutateCanvas || node.locked) return;
     final payload = node.payload as DrawingPaperPayload;
     VoidCallback? flushDraft;
     Widget buildStudio(
@@ -6612,7 +6614,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _addDeckPresetFrame(WorkspaceDeckFormat format) {
-    if (_collaborationReadOnly) return;
+    // Batch 12 round 6: combined predicate.
+    if (!_canMutateCanvas) return;
     final pageId = _navigationLoaded ? _navigationState.activePageId : null;
     final pageNodes = CanvasNavigationMath.nodesForPage(
       ref.read(documentNodesProvider),
@@ -6646,7 +6649,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _duplicateSelectedDeckSlide(List<CanvasNode> pageNodes) {
-    if (_collaborationReadOnly) return;
+    // Batch 12 round 6: combined predicate.
+    if (!_canMutateCanvas) return;
     final frames = _sortedDeckFrames(pageNodes);
     if (frames.isEmpty) return;
     final selectedIds = ref.read(selectionProvider);
@@ -6666,7 +6670,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _tidyDeckFrames(List<CanvasNode> pageNodes) {
-    if (_collaborationReadOnly) return;
+    // Batch 12 round 6: combined predicate.
+    if (!_canMutateCanvas) return;
     final moves = DeckTemplateComposer.computeTidyMoves(pageNodes);
     if (moves.isEmpty) return;
     ref
@@ -9237,9 +9242,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                     child: AIPanel(
                                       projectId: widget.projectId,
                                       onNodeCreated: _focusCreatedAiNode,
+                                      // Batch 12 round 6: combined
+                                      // predicate (this instance was
+                                      // missed by the round-5 pass due
+                                      // to deeper indentation).
                                       canEditCanvas: () =>
                                           mounted &&
-                                          !_collaborationReadOnly &&
+                                          _canMutateCanvas &&
                                           !_stackiInspectBlocksMutation,
                                       borderOnRight: true,
                                       promptFocusNode: _aiPromptFocusNode,
@@ -14570,6 +14579,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     DrawingPaperPayload originalPayload,
     DrawingPaperPayload updatedPayload,
   ) {
+    // Batch 12 round 6: submit-time recheck — rights may have changed
+    // while the studio was open (TOCTOU, mirroring template/AI gates).
+    if (!_canMutateCanvas) return;
     final originalBounds = DrawingPaperRenderer.workspaceBounds(
       originalPayload,
     );
@@ -14592,7 +14604,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _addAdjacentDrawingPaper(CanvasNode source, Offset direction) {
-    if (_collaborationReadOnly) return;
+    // Batch 12 round 6: combined predicate.
+    if (!_canMutateCanvas) return;
     final payload = source.payload;
     if (payload is! DrawingPaperPayload) return;
 
