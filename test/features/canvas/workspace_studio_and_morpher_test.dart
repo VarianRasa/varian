@@ -353,7 +353,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1 slides'), findsOneWidget);
 
-      // Switching to Atelier keeps Canvas & dock with the Atelier tool set.
+      // Switching to Atelier keeps Canvas & dock with the Atelier
+      // page-first tool set (merge plan, batch 8): only the base
+      // pointer tools stay in the dock — creation happens from the
+      // Insert/Components panels, never Figma-style dock tools.
       await tester.tap(
         find.byKey(const ValueKey('workspace-studio-tab-atelier')),
       );
@@ -369,7 +372,7 @@ void main() {
           reason: 'Expected Atelier dock tool $expectedTool',
         );
       }
-      for (final expectedTool in const [
+      for (final removedTool in const [
         'frame',
         'component',
         'rectangle',
@@ -377,9 +380,9 @@ void main() {
         'stickyNote',
       ]) {
         expect(
-          find.byKey(ValueKey('canvas-toolbar-tool-$expectedTool')),
-          findsOneWidget,
-          reason: 'Expected Stacki dock tool $expectedTool',
+          find.byKey(ValueKey('canvas-toolbar-tool-$removedTool')),
+          findsNothing,
+          reason: 'Atelier dock must not ship creation tool $removedTool',
         );
       }
 
