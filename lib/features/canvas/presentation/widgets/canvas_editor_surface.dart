@@ -652,6 +652,58 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return session.isStarted && !session.canEditCanvas;
   }
 
+  /// Round 11: cached verdict of the last asynchronous metadata
+  /// probe for this project (true = room metadata exists locally).
+  /// Null until the probe completes — gates treat null as
+  /// room-context (fail closed) once a session has started.
+  bool? _projectHasRoomMetadata;
+
+  void _refreshProjectRoomMetadata() {
+    unawaited(_loadProjectRoomMetadata());
+  }
+
+  Future<void> _loadProjectRoomMetadata() async {
+    try {
+      final projects = ref.read(homeProjectsProvider).asData?.value;
+      bool? hasRoom;
+      if (projects != null) {
+        hasRoom = projects.any(
+          (project) =>
+              project.id == widget.projectId && project.isCollaborationRoom,
+        );
+      } else {
+        final cached = await CollaborationRoomCache.read(widget.projectId);
+        hasRoom = cached != null;
+      }
+      if (!mounted ||
+          !identical(_activeCollaborationSession, _collaborationSession)) {
+        return;
+      }
+      if (_projectHasRoomMetadata != hasRoom) {
+        _projectHasRoomMetadata = hasRoom;
+        if (mounted) setState(() {});
+      }
+    } catch (_) {
+      // Probe failures stay unknown (null = fail closed in room
+      // contexts); never invent solo evidence from an exception.
+    }
+  }
+
+  /// Corroborated solo evidence (batch 12 round 11): no declared
+  /// role, room metadata positively absent locally, and the
+  /// collaboration transport unconfigured (or collaboration
+  /// disabled in services). Independent of connection state —
+  /// a disconnected session can still be a room member whose
+  /// restore failed, and the metadata/transport signals are what
+  /// separate that shape from a genuinely local project.
+  bool get _isCorroboratedSoloSurface {
+    if (widget.collaborationRole != null) return false;
+    if (_projectHasRoomMetadata != false) return false;
+    final session = _activeCollaborationSession;
+    if (!widget.services.enableCollaboration) return true;
+    return session != null && !session.isTransportConfigured;
+  }
+
   /// Positive room-context evidence (batch 12 round 10): the host
   /// declared a (server-joined) role, OR the live session has
   /// reached a room-connected state (`connecting`/`catchingUp`/
@@ -666,9 +718,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool get _hasRoomContextEvidence {
     if (widget.collaborationRole != null) return true;
     final session = _activeCollaborationSession;
-    if (session == null) return false;
+    if (session == null) return _projectHasRoomMetadata ?? false;
     if (session.hasVerifiedMembership) return true;
-    if (!session.isStarted) return false;
+    // Round 11: corroborated solo clears every inference below.
+    if (_isCorroboratedSoloSurface) return false;
+    if (!session.isStarted) return _projectHasRoomMetadata ?? false;
+    if (session.hasRoomRestoreAttempt) return true;
     switch (session.connectionState) {
       case CollaborationConnectionState.connecting:
       case CollaborationConnectionState.catchingUp:
@@ -677,9 +732,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CollaborationConnectionState.disconnected:
       case CollaborationConnectionState.offline:
       case CollaborationConnectionState.error:
-        return false;
+        // Round 11: started + unverified + no room connection is
+        // NOT solo evidence by itself — it is also the
+        // failed-restore room shape. Fail closed (room context)
+        // unless solo was corroborated above.
+        return true;
     }
   }
+
+  /// Whether the combined predicate must demand verified
+  /// membership right now (round 11): room-context evidence, or a
+  /// started session that isn't corroborated solo. Pre-session
+  /// solo surfaces (not started, no evidence) stay editable.
+  bool get _requiresVerifiedMembership =>
+      _hasRoomContextEvidence ||
+      ((_activeCollaborationSession?.isStarted ?? false) &&
+          !_isCorroboratedSoloSurface);
 
   /// Declared-role edit right, independent of the live session
   /// (security review, batch 12 rounds 2-4): [_collaborationReadOnly]
@@ -719,7 +787,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // Round 10: revocation vetoes in every branch.
     if (session?.isMembershipRevoked ?? false) return false;
     if (!widget.services.enableCollaboration) return true;
-    if (_hasRoomContextEvidence) {
+    if (_requiresVerifiedMembership) {
       return session != null &&
           session.isStarted &&
           session.hasVerifiedMembership &&
@@ -759,7 +827,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // lock the owner out of local comments. Declared commenter+
     // roles were narrowed above; the server predicate separately
     // gates cloud writes.
-    if (session?.isStarted == true && _hasRoomContextEvidence) {
+    if (session?.isStarted == true && _requiresVerifiedMembership) {
       return session!.hasVerifiedMembership && session.canComment;
     }
     return true;
@@ -795,11 +863,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // membership; round-9 E2E shape) may use the RLS-backed legacy
     // sync; the comment right itself is consulted via the local
     // capability. Room contexts require the verified branch above.
-    if (widget.collaborationRole == null &&
+    if (_isCorroboratedSoloSurface &&
         session != null &&
         session.isStarted &&
         !session.isMembershipRevoked &&
-        !_hasRoomContextEvidence &&
         _collaborationCanComment) {
       return true;
     }
@@ -823,7 +890,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     final session = _activeCollaborationSession;
     if (session?.isMembershipRevoked ?? false) return false;
-    if (widget.services.enableCollaboration && _hasRoomContextEvidence) {
+    if (widget.services.enableCollaboration && _requiresVerifiedMembership) {
       return session != null &&
           session.isStarted &&
           session.hasVerifiedMembership &&
@@ -1333,6 +1400,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           _canEditCaptureTarget();
       if (widget.services.enableCollaboration && !isLocalCaptureHandoffTarget) {
         _initCollaboration();
+        // Round 11: corroborate (or refute) solo status from local
+        // project metadata / room cache, independent of the
+        // session's connection state.
+        _refreshProjectRoomMetadata();
       }
       if (shouldInitAutosave) {
         _autosaveController?.init(

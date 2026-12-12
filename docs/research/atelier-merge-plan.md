@@ -418,6 +418,22 @@ settings.
   (`_applyEmbedUrl`, `_applyFileUrl`, `_openMapViewer`,
   `_openColorSwatchPicker`) moved to the combined predicate with
   stored-node rechecks at submit time.
+  **Round 11 (security review):** round 10 still inferred "solo"
+  from started+unverified+disconnected/offline/error — the exact
+  shape of a failed room restore. Solo status now requires
+  corroborating evidence independent of connection state
+  (`_isCorroboratedSoloSurface`): no declared role, room metadata
+  positively absent for this project (probed from the home project
+  catalog, falling back to `CollaborationRoomCache`; unknown stays
+  fail-closed), and the collaboration transport unconfigured (or
+  collaboration disabled). The session exposes
+  `isTransportConfigured` plus sticky `hasRoomRestoreAttempt` /
+  `hasReachedRoomConnection`, so a failed restore — disconnected
+  but restore-attempted — is room context, and every gate demands
+  verified membership via `_requiresVerifiedMembership`. The
+  genuine solo shapes never trip it: unconfigured-transport local
+  sessions (corroborated) and pre-session surfaces with no room
+  evidence (the round-9 E2E shape, now with positive metadata).
 
 
 ## 7. Batch 7 string audit (user-visible brand leakage)

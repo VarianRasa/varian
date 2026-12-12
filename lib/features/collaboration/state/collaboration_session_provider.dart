@@ -306,6 +306,8 @@ class CollaborationSessionController
   final Map<String, DateTime> _remotePresenceSeenAt = {};
   bool _presenceSending = false;
   bool _started = false;
+  bool _roomRestoreAttempted = false;
+  bool _reachedRoomConnection = false;
   bool _leaving = false;
   bool _disposed = false;
   bool _discardCloudStateOnDispose = false;
@@ -543,6 +545,9 @@ class CollaborationSessionController
     }
 
     try {
+      // Round 11: entering the configured-transport path means a
+      // room restore is attempted for this project (sticky).
+      _roomRestoreAttempted = true;
       final restoredRoom = await _restoreRoomMembership(
         generation: operationGeneration,
       );
@@ -2948,6 +2953,13 @@ class CollaborationSessionController
     if (_disposed || _discardCloudStateOnDispose || _suppressStateUpdates) {
       return;
     }
+    // Round 11: connecting/catchingUp/live are only reachable after
+    // a verified room join, so record the sticky evidence here.
+    if (connection == CollaborationConnectionState.connecting ||
+        connection == CollaborationConnectionState.catchingUp ||
+        connection == CollaborationConnectionState.live) {
+      _reachedRoomConnection = true;
+    }
     state = state.copyWith(
       connection: connection,
       errorMessage: error?.toString(),
@@ -2958,6 +2970,23 @@ class CollaborationSessionController
   bool get isStarted => _started;
   bool get hasVerifiedMembership => _hasVerifiedMembership;
   bool get isMembershipRevoked => _membershipRevoked;
+
+  /// Batch 12 round 11: whether the collaboration transport has a
+  /// configured client. The canvas surface uses this as
+  /// corroborating solo evidence — an unconfigured transport can
+  /// never join a room, so its started-but-unverified session is a
+  /// genuinely local one.
+  bool get isTransportConfigured => _transport.isConfigured;
+
+  /// Batch 12 round 11: sticky proof this session entered (or
+  /// attempted to enter) a room — a room restore was attempted, or
+  /// the connection ever reached a room-connected state. Stays
+  /// true across later offline/error transitions, unlike the
+  /// current connectionState.
+  bool get hasRoomRestoreAttempt =>
+      _roomRestoreAttempted || _reachedRoomConnection;
+
+  bool get hasReachedRoomConnection => _reachedRoomConnection;
 
   String? get lastErrorMessage => state.errorMessage;
 
