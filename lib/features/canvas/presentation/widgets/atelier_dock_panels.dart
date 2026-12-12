@@ -413,49 +413,56 @@ class _AtelierComponentsPanelState
             // Drag source (merge plan, batch 8): dragging a master
             // onto the canvas spawns an instance at the drop
             // position on the active page; tap stays the fallback.
-            Draggable<AtelierDragPayload>(
-              data: AtelierDragPayload.master(master.id),
-              feedback: Material(
-                color: tokens.panel,
-                elevation: 6,
-                borderRadius: BorderRadius.circular(tokens.controlRadius),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 220),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        LucideIcons.component,
-                        size: AppIconSize.regular,
-                        color: tokens.accent,
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Flexible(
-                        child: Text(
-                          master.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: tokens.text,
-                            fontSize: AppTypography.bodySmallSize,
-                            fontWeight: FontWeight.w500,
+            // Security review (batch 8 follow-up): the drag source
+            // is gated exactly like the tap — under readOnly the
+            // row renders plain (no Draggable); the surface
+            // re-vetoes at drop time as the second layer.
+            if (widget.readOnly)
+              _componentMasterRow(master, tokens)
+            else
+              Draggable<AtelierDragPayload>(
+                data: AtelierDragPayload.master(master.id),
+                feedback: Material(
+                  color: tokens.panel,
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 220),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.sm,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.component,
+                          size: AppIconSize.regular,
+                          color: tokens.accent,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Flexible(
+                          child: Text(
+                            master.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.text,
+                              fontSize: AppTypography.bodySmallSize,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              childWhenDragging: Opacity(
-                opacity: 0.4,
+                childWhenDragging: Opacity(
+                  opacity: 0.4,
+                  child: _componentMasterRow(master, tokens),
+                ),
                 child: _componentMasterRow(master, tokens),
               ),
-              child: _componentMasterRow(master, tokens),
-            ),
         if (!widget.readOnly && filtered.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: AppSpacing.xs),

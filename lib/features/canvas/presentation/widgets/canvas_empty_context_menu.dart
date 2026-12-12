@@ -28,6 +28,24 @@ enum CanvasEmptyContextAction {
   addColorSwatch,
   addFileCard,
   addLinkCard,
+
+  /// Webflow-mirror insert presets (merge plan, batch 9): the
+  /// Add-panel tiles (Box / Quick Stack / Heading / Paragraph /
+  /// Block Quote / Rich Text / Link Block / Text Link / Button /
+  /// Collection List) map onto existing node kinds with preset
+  /// sizes/payloads. Page Slot and the AI section banner stay
+  /// honestly absent (no component-slot page model / guarded AI
+  /// generator behind the inspect gate).
+  addBox,
+  addQuickStack,
+  addHeading,
+  addParagraph,
+  addBlockQuote,
+  addRichText,
+  addLinkBlock,
+  addTextLink,
+  addButton,
+  addCollectionList,
   insertFlowchartTemplate,
   insertSavedTemplate,
   pasteHere,

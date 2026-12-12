@@ -77,142 +77,253 @@ class _PaletteEntry {
   });
 }
 
+/// Palette catalogue (merge plan, batch 9: restructured to mirror
+/// the site-builder Add panel). Elements groups mirror the live
+/// study's Structure / Typography / Links groups with Varian's own
+/// names (no borrowed labels beyond generic element nouns); Media
+/// keeps the studio-native tiles. `CanvasEmptyContextAction` has no
+/// Page Slot (no component-slot page model) and no AI section
+/// banner (the AI composer stays behind its hardened inspect gate)
+/// — both are honestly absent rather than facades.
 const List<_PaletteEntry> _entries = [
+  // Structure — page boxes/stacks (Webflow: Box, Quick Stack;
+  // Page Slot has no Varian equivalent and is omitted honestly).
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addBox,
+    label: 'Box',
+    group: 'Structure',
+    icon: Icons.crop_square,
+    keywords: ['div', 'container', 'shape', 'rectangle'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addQuickStack,
+    label: 'Quick Stack',
+    group: 'Structure',
+    icon: Icons.view_column_outlined,
+    keywords: ['stack', 'column', 'layout'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addFrame,
+    label: 'Frame',
+    group: 'Structure',
+    icon: Icons.crop_outlined,
+    keywords: ['artboard', 'container'],
+  ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addRectangle,
     label: 'Rectangle',
-    group: 'Shapes & Flow',
+    group: 'Structure',
     icon: Icons.rectangle_outlined,
     keywords: ['box', 'shape'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addEllipse,
     label: 'Ellipse',
-    group: 'Shapes & Flow',
+    group: 'Structure',
     icon: Icons.circle_outlined,
     keywords: ['oval', 'circle'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addDiamond,
     label: 'Diamond',
-    group: 'Shapes & Flow',
+    group: 'Structure',
     icon: Icons.diamond_outlined,
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addCylinder,
     label: 'Database',
-    group: 'Shapes & Flow',
+    group: 'Structure',
     icon: Icons.storage_outlined,
     keywords: ['cylinder', 'db'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addDiagramShape,
     label: 'Diagram Shape',
-    group: 'Shapes & Flow',
+    group: 'Structure',
     icon: Icons.pentagon_outlined,
   ),
   _PaletteEntry(
-    action: CanvasEmptyContextAction.addText,
-    label: 'Text',
-    group: 'Notes & Blocks',
-    icon: Icons.text_fields,
-    keywords: ['type', 'label'],
+    action: CanvasEmptyContextAction.addColumnContainer,
+    label: 'Column Card',
+    group: 'Structure',
+    icon: Icons.view_column_outlined,
+    keywords: ['kanban', 'column'],
+  ),
+  // Typography — heading/text presets, notes and rich content.
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addHeading,
+    label: 'Heading',
+    group: 'Typography',
+    icon: Icons.title,
+    keywords: ['h1', 'title', 'heading'],
   ),
   _PaletteEntry(
-    action: CanvasEmptyContextAction.addStickyNote,
-    label: 'Sticky Note',
-    group: 'Notes & Blocks',
-    icon: Icons.sticky_note_2_outlined,
-    keywords: ['note', 'post-it'],
+    action: CanvasEmptyContextAction.addText,
+    label: 'Text Block',
+    group: 'Typography',
+    icon: Icons.text_fields,
+    keywords: ['type', 'label', 'text'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addParagraph,
+    label: 'Paragraph',
+    group: 'Typography',
+    icon: Icons.subject,
+    keywords: ['body', 'paragraph'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addBlockQuote,
+    label: 'Block Quote',
+    group: 'Typography',
+    icon: Icons.format_quote,
+    keywords: ['quote'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addRichText,
+    label: 'Rich Text',
+    group: 'Typography',
+    icon: Icons.article_outlined,
+    keywords: ['rich', 'document', 'article'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addDocument,
     label: 'Document',
-    group: 'Notes & Blocks',
+    group: 'Typography',
     icon: Icons.description_outlined,
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addStickyNote,
+    label: 'Sticky Note',
+    group: 'Typography',
+    icon: Icons.sticky_note_2_outlined,
+    keywords: ['note', 'post-it'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addTodoList,
+    label: 'To-do List',
+    group: 'Typography',
+    icon: Icons.checklist,
+    keywords: ['todo', 'tasks'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addCodeBlock,
     label: 'Code Block',
-    group: 'Notes & Blocks',
+    group: 'Typography',
     icon: Icons.code,
     keywords: ['code', 'snippet'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addMathNode,
     label: 'Math Card',
-    group: 'Notes & Blocks',
+    group: 'Typography',
     icon: Icons.functions,
     keywords: ['math', 'equation'],
   ),
+  // Links — link block / text link / button presets.
   _PaletteEntry(
-    action: CanvasEmptyContextAction.addFrame,
-    label: 'Frame',
-    group: 'Layout & Data',
-    icon: Icons.crop_outlined,
-    keywords: ['artboard', 'container'],
+    action: CanvasEmptyContextAction.addLinkBlock,
+    label: 'Link Block',
+    group: 'Links',
+    icon: Icons.link,
+    keywords: ['url', 'link'],
   ),
   _PaletteEntry(
-    action: CanvasEmptyContextAction.addTodoList,
-    label: 'To-do List',
-    group: 'Layout & Data',
-    icon: Icons.checklist,
-    keywords: ['todo', 'tasks'],
+    action: CanvasEmptyContextAction.addTextLink,
+    label: 'Text Link',
+    group: 'Links',
+    icon: Icons.format_underlined,
+    keywords: ['text', 'link', 'anchor'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addButton,
+    label: 'Button',
+    group: 'Links',
+    icon: Icons.smart_button_outlined,
+    keywords: ['cta', 'button'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addLinkCard,
+    label: 'Link Bookmark',
+    group: 'Links',
+    icon: Icons.bookmark_outline,
+    keywords: ['bookmark', 'url'],
+  ),
+  // Media & data — studio-native tiles + the static collection
+  // stand-in table (no CMS collections model yet).
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addCollectionList,
+    label: 'Collection List',
+    group: 'Media & Data',
+    icon: Icons.view_list_outlined,
+    keywords: ['collection', 'list', 'cms'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addTableGrid,
     label: 'Table Matrix',
-    group: 'Layout & Data',
+    group: 'Media & Data',
     icon: Icons.table_chart_outlined,
     keywords: ['table', 'grid'],
   ),
   _PaletteEntry(
-    action: CanvasEmptyContextAction.addColumnContainer,
-    label: 'Column Card',
-    group: 'Layout & Data',
-    icon: Icons.view_column_outlined,
-    keywords: ['kanban', 'column'],
-  ),
-  _PaletteEntry(
     action: CanvasEmptyContextAction.addChart,
     label: 'Chart',
-    group: 'Layout & Data',
+    group: 'Media & Data',
     icon: Icons.bar_chart,
     keywords: ['graph', 'data'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addDrawingPaper,
     label: 'Drawing Paper',
-    group: 'Media & Studio',
+    group: 'Media & Data',
     icon: Icons.draw_outlined,
     keywords: ['sketch', 'paper'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addColorSwatch,
     label: 'Color Swatch',
-    group: 'Media & Studio',
+    group: 'Media & Data',
     icon: Icons.palette_outlined,
     keywords: ['color', 'swatch'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addFileCard,
     label: 'File Card',
-    group: 'Media & Studio',
+    group: 'Media & Data',
     icon: Icons.insert_drive_file_outlined,
     keywords: ['file', 'upload'],
   ),
+];
+
+/// Layouts-tab entries (merge plan, batch 9): ready-made template
+/// inserts the surface already dispatches (flowchart template +
+/// saved templates). The site-builder "Starter library" has no
+/// Varian equivalent backend, so the tab hosts these real actions;
+/// the search hint changes to "Search all libraries" to match the
+/// studied surface.
+const List<_PaletteEntry> _layoutEntries = [
   _PaletteEntry(
-    action: CanvasEmptyContextAction.addLinkCard,
-    label: 'Link Bookmark',
-    group: 'Media & Studio',
-    icon: Icons.link,
-    keywords: ['url', 'bookmark'],
+    action: CanvasEmptyContextAction.insertFlowchartTemplate,
+    label: 'Starter flowchart',
+    group: 'Starter library',
+    icon: Icons.account_tree_outlined,
+    keywords: ['starter', 'flowchart', 'template'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.insertSavedTemplate,
+    label: 'Saved template',
+    group: 'Starter library',
+    icon: Icons.library_books_outlined,
+    keywords: ['saved', 'template', 'library'],
   ),
 ];
 
 class _StackiInsertPaletteState extends State<StackiInsertPalette> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+
+  /// Active palette tab (merge plan, batch 9): Elements (default,
+  /// mirrors the studied Add panel) vs Layouts (template inserts).
+  bool _layoutsTab = false;
 
   @override
   void dispose() {
@@ -231,7 +342,8 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final filtered = _entries.where(_matches).toList(growable: false);
+    final source = _layoutsTab ? _layoutEntries : _entries;
+    final filtered = source.where(_matches).toList(growable: false);
     final groups = <String, List<_PaletteEntry>>{};
     for (final e in filtered) {
       groups.putIfAbsent(e.group, () => []).add(e);
@@ -280,6 +392,35 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
                 ],
               ),
             ),
+            // Elements | Layouts tabs (merge plan, batch 9),
+            // mirroring the studied Add panel's tab pattern.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                0,
+                AppSpacing.md,
+                AppSpacing.sm,
+              ),
+              child: Row(
+                children: [
+                  _PaletteTab(
+                    keyId: 'stacki-insert-tab-elements',
+                    label: 'Elements',
+                    selected: !_layoutsTab,
+                    tokens: tokens,
+                    onTap: () => setState(() => _layoutsTab = false),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  _PaletteTab(
+                    keyId: 'stacki-insert-tab-layouts',
+                    label: 'Layouts',
+                    selected: _layoutsTab,
+                    tokens: tokens,
+                    onTap: () => setState(() => _layoutsTab = true),
+                  ),
+                ],
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
               child: TextField(
@@ -287,10 +428,12 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
                 controller: _searchController,
                 autofocus: widget.autofocusSearch,
                 enabled: !widget.mutationsDisabled,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  hintText: 'Search elements…',
-                  prefixIcon: Icon(Icons.search, size: 16),
+                  hintText: _layoutsTab
+                      ? 'Search all libraries…'
+                      : 'Search elements…',
+                  prefixIcon: const Icon(Icons.search, size: 16),
                 ),
                 onChanged: (v) => setState(() => _query = v.trim()),
               ),
@@ -330,12 +473,30 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
                                 ),
                               ),
                             ),
-                            for (final entry in group.value)
-                              _PaletteRow(
-                                entry: entry,
-                                enabled: !widget.mutationsDisabled,
-                                onTap: () => widget.onInsert(entry.action),
+                            // 3-column tile grid (merge plan,
+                            // batch 9) mirroring the studied Add
+                            // panel; the dialog path (340 px) gets
+                            // the same grid via the width-driven
+                            // column count.
+                            GridView.count(
+                              crossAxisCount: 3,
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              mainAxisSpacing: AppSpacing.sm,
+                              crossAxisSpacing: AppSpacing.sm,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.md,
                               ),
+                              childAspectRatio: 0.92,
+                              children: [
+                                for (final entry in group.value)
+                                  _PaletteTile(
+                                    entry: entry,
+                                    enabled: !widget.mutationsDisabled,
+                                    onTap: () => widget.onInsert(entry.action),
+                                  ),
+                              ],
+                            ),
                           ],
                         ],
                       ),
@@ -437,12 +598,70 @@ const List<_FooterEntry> _footerEntries = [
   ),
 ];
 
-class _PaletteRow extends StatelessWidget {
+/// Palette tab (merge plan, batch 9): Elements | Layouts with a
+/// selected-underline treatment on the panel surface, 44 px targets.
+class _PaletteTab extends StatelessWidget {
+  final String keyId;
+  final String label;
+  final bool selected;
+  final AppTokens tokens;
+  final VoidCallback onTap;
+
+  const _PaletteTab({
+    required this.keyId,
+    required this.label,
+    required this.selected,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: InkWell(
+        key: ValueKey(keyId),
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(
+            minHeight: AppControlSize.minimumHitTarget,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? tokens.accent : Colors.transparent,
+                width: AppBorder.thin,
+              ),
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? tokens.text : tokens.textMuted,
+              fontSize: AppTypography.labelSize,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One palette tile (merge plan, batch 9): icon-over-label tile in
+/// the 3-column grid, mirroring the studied Add panel. Tap inserts;
+/// drag inserts at the drop position on the active page. 44 px
+/// minimum targets; disabled tiles dim and refuse both gestures.
+class _PaletteTile extends StatelessWidget {
   final _PaletteEntry entry;
   final bool enabled;
   final VoidCallback onTap;
 
-  const _PaletteRow({
+  const _PaletteTile({
     required this.entry,
     required this.enabled,
     required this.onTap,
@@ -451,16 +670,28 @@ class _PaletteRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final row = Semantics(
+    final tile = Semantics(
       button: true,
       enabled: enabled,
       label: entry.label,
       child: InkWell(
         onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
         child: Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-          child: Row(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.xxs,
+            vertical: AppSpacing.sm,
+          ),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
                 entry.icon,
@@ -469,17 +700,16 @@ class _PaletteRow extends StatelessWidget {
                     ? tokens.textMuted
                     : tokens.textMuted.withValues(alpha: 0.4),
               ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Text(
-                  entry.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: enabled ? tokens.text : tokens.textMuted,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                  ),
+              const SizedBox(height: AppSpacing.xxs),
+              Text(
+                entry.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: enabled ? tokens.text : tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
@@ -491,7 +721,7 @@ class _PaletteRow extends StatelessWidget {
     // canvas inserts at the drop position on the active page; the
     // surface's DragTarget consumes. Tap-to-insert stays the
     // fallback. Disabled while inspecting (mutationsDisabled).
-    if (!enabled) return row;
+    if (!enabled) return tile;
     return Draggable<AtelierDragPayload>(
       data: AtelierDragPayload.insert(entry.action.name),
       feedback: Material(
@@ -525,8 +755,8 @@ class _PaletteRow extends StatelessWidget {
           ),
         ),
       ),
-      childWhenDragging: Opacity(opacity: 0.4, child: row),
-      child: row,
+      childWhenDragging: Opacity(opacity: 0.4, child: tile),
+      child: tile,
     );
   }
 }

@@ -1551,7 +1551,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _renameActiveCanvasPage() async {
-    if (_collaborationReadOnly) return;
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
     final page = _activeCanvasPage;
     if (page == null) return;
     final name = await _promptCanvasName(
@@ -1559,6 +1559,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       initialName: page.name,
     );
     if (!mounted || name == null) return;
+    // Security review (batch 8 follow-up): re-veto after the
+    // prompt, mirroring _createCanvasPage (inspect can flip while
+    // the dialog is open).
+    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
     _commitCanvasNavigation(
       _navigationState.copyWith(
         pages: _navigationState.pages
@@ -1571,7 +1575,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _archiveActiveCanvasPage() async {
-    if (_collaborationReadOnly) return;
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
     final page = _activeCanvasPage;
     final pages = _navigationState.pages
         .where((item) => !item.archived)
@@ -1596,9 +1600,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _createCanvasSection() async {
-    if (_collaborationReadOnly) return;
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
     final name = await _promptCanvasName(title: 'Create canvas section');
     if (!mounted || name == null) return;
+    // Security review (batch 8 follow-up): TOCTOU re-veto after the
+    // prompt, mirroring _createCanvasPage.
+    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
     final section = CanvasSection(
       id: const Uuid().v4(),
       name: name,
@@ -1614,7 +1621,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _renameCanvasSection(String sectionId) async {
-    if (_collaborationReadOnly) return;
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
     final section = _navigationState.sections
         .where((item) => item.id == sectionId)
         .firstOrNull;
@@ -1624,6 +1631,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       initialName: section.name,
     );
     if (!mounted || name == null) return;
+    // Security review (batch 8 follow-up): TOCTOU re-veto.
+    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
     _commitCanvasNavigation(
       _navigationState.copyWith(
         sections: _navigationState.sections
@@ -1636,7 +1645,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _moveActiveCanvasPageToSection(String? sectionId) {
-    if (_collaborationReadOnly) return;
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) return;
     final page = _activeCanvasPage;
     if (page == null || page.sectionId == sectionId) return;
     _commitCanvasNavigation(
@@ -1678,7 +1687,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         selected: _navigationState.focusMode,
       ),
     ];
-    if (_navigationLoaded && !_collaborationReadOnly) {
+    // Security review (batch 8 follow-up): navigation *mutations*
+    // are hidden while inspecting (the handlers re-veto too);
+    // view-only items above (zoom/bookmarks/focus) stay available.
+    if (_navigationLoaded &&
+        !_collaborationReadOnly &&
+        !_stackiInspectBlocksMutation) {
       items.addAll([
         const UiMenuAction<String>(
           value: 'new_page',
@@ -7548,13 +7562,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       ref.read(atelierInsertRequestProvider.notifier).state = null;
       if (!mounted) return;
       if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
-      CanvasEmptyContextAction? action;
-      for (final candidate in CanvasEmptyContextAction.values) {
-        if (candidate.name == next.actionName) {
-          action = candidate;
-          break;
-        }
-      }
+      // Security review (batch 8 follow-up): same explicit insert
+      // allowlist as the drag path — a request naming undo/redo/
+      // paste/view actions resolves to null here.
+      final action = _atelierInsertActionForName(next.actionName);
       if (action == null) return;
       final viewportSize = MediaQuery.sizeOf(context);
       final centerWorld = ref
@@ -7594,7 +7605,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             centerWorld.dy - master.height / 2,
           ),
         );
-        ref.read(documentNodesProvider.notifier).addNode(instance);
+        // Security review (batch 8 follow-up): clear inherited
+        // page/parent/variant scoping so addNode assigns the active
+        // page (mirroring _spawnNodeAt-constructed nodes).
+        ref
+            .read(documentNodesProvider.notifier)
+            .addNode(
+              instance.copyWith(
+                pageId: null,
+                parentId: null,
+                variantOfNodeId: null,
+              ),
+            );
         ref.read(selectionProvider.notifier).select(instance.id);
       },
     );
@@ -11794,13 +11816,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
     } else if (data is AtelierDragPayload) {
       if (data.actionName != null) {
-        CanvasEmptyContextAction? action;
-        for (final candidate in CanvasEmptyContextAction.values) {
-          if (candidate.name == data.actionName) {
-            action = candidate;
-            break;
-          }
-        }
+        // Security review (batch 8 follow-up): resolve against the
+        // explicit insert allowlist — a drag payload naming undo/
+        // redo/paste/view actions can never reach the dispatch.
+        final action = _atelierInsertActionForName(data.actionName!);
         if (action != null) {
           _dispatchEmptyContextAction(action, worldPosition);
         }
@@ -11824,7 +11843,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               worldPosition.dy - master.height / 2,
             ),
           );
-          ref.read(documentNodesProvider.notifier).addNode(instance);
+          // Security review (batch 8 follow-up): clear inherited
+          // scoping so the instance lands on the active page at
+          // the drop point, not on the master's page/parent.
+          ref
+              .read(documentNodesProvider.notifier)
+              .addNode(
+                instance.copyWith(
+                  pageId: null,
+                  parentId: null,
+                  variantOfNodeId: null,
+                ),
+              );
           ref.read(selectionProvider.notifier).select(instance.id);
         }
       }
@@ -14540,6 +14570,73 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
   }
 
+  /// Resolves an Atelier insert-request action name against the
+  /// explicit insert allowlist (merge plan, batch 9; security
+  /// review batch 8 follow-up): only creation actions carried by
+  /// the Insert palette tiles resolve — undo/redo/paste and view
+  /// actions return null even if a stale/forged request names them.
+  /// The dispatch's inspect veto set remains defense-in-depth.
+  CanvasEmptyContextAction? _atelierInsertActionForName(String name) {
+    const insertActions = <String, CanvasEmptyContextAction>{
+      'addDrawingPaper': CanvasEmptyContextAction.addDrawingPaper,
+      'addRectangle': CanvasEmptyContextAction.addRectangle,
+      'addEllipse': CanvasEmptyContextAction.addEllipse,
+      'addDiamond': CanvasEmptyContextAction.addDiamond,
+      'addCylinder': CanvasEmptyContextAction.addCylinder,
+      'addDiagramShape': CanvasEmptyContextAction.addDiagramShape,
+      'addText': CanvasEmptyContextAction.addText,
+      'addStickyNote': CanvasEmptyContextAction.addStickyNote,
+      'addDocument': CanvasEmptyContextAction.addDocument,
+      'addCodeBlock': CanvasEmptyContextAction.addCodeBlock,
+      'addMathNode': CanvasEmptyContextAction.addMathNode,
+      'addFrame': CanvasEmptyContextAction.addFrame,
+      'addTodoList': CanvasEmptyContextAction.addTodoList,
+      'addTableGrid': CanvasEmptyContextAction.addTableGrid,
+      'addColumnContainer': CanvasEmptyContextAction.addColumnContainer,
+      'addChart': CanvasEmptyContextAction.addChart,
+      'addColorSwatch': CanvasEmptyContextAction.addColorSwatch,
+      'addFileCard': CanvasEmptyContextAction.addFileCard,
+      'addLinkCard': CanvasEmptyContextAction.addLinkCard,
+      'addBox': CanvasEmptyContextAction.addBox,
+      'addQuickStack': CanvasEmptyContextAction.addQuickStack,
+      'addHeading': CanvasEmptyContextAction.addHeading,
+      'addParagraph': CanvasEmptyContextAction.addParagraph,
+      'addBlockQuote': CanvasEmptyContextAction.addBlockQuote,
+      'addRichText': CanvasEmptyContextAction.addRichText,
+      'addLinkBlock': CanvasEmptyContextAction.addLinkBlock,
+      'addTextLink': CanvasEmptyContextAction.addTextLink,
+      'addButton': CanvasEmptyContextAction.addButton,
+      'addCollectionList': CanvasEmptyContextAction.addCollectionList,
+      'insertFlowchartTemplate':
+          CanvasEmptyContextAction.insertFlowchartTemplate,
+      'insertSavedTemplate': CanvasEmptyContextAction.insertSavedTemplate,
+    };
+    return insertActions[name];
+  }
+
+  /// Spawns a Webflow-mirror insert preset node centered on [center]
+  /// (merge plan, batch 9): same `addNode` page scoping as every
+  /// other creation path (active page assigned by the notifier);
+  /// the inspect/collab vetoes happen in the dispatch above.
+  void _spawnInsertPresetNode({
+    required NodeType type,
+    required Size size,
+    required Offset center,
+    required NodePayload payload,
+  }) {
+    final node = CanvasNode(
+      id: const Uuid().v4(),
+      type: type,
+      x: center.dx - size.width / 2,
+      y: center.dy - size.height / 2,
+      width: size.width,
+      height: size.height,
+      payload: payload,
+    );
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+  }
+
   /// Dispatches an empty-canvas context action (extracted so the
   /// Stacki insert palette shares the exact same mutation path
   /// — including the inspect veto — as the context menu).
@@ -14573,6 +14670,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         CanvasEmptyContextAction.addColorSwatch,
         CanvasEmptyContextAction.addFileCard,
         CanvasEmptyContextAction.addLinkCard,
+        // Webflow-mirror presets (batch 9) are creations too.
+        CanvasEmptyContextAction.addBox,
+        CanvasEmptyContextAction.addQuickStack,
+        CanvasEmptyContextAction.addHeading,
+        CanvasEmptyContextAction.addParagraph,
+        CanvasEmptyContextAction.addBlockQuote,
+        CanvasEmptyContextAction.addRichText,
+        CanvasEmptyContextAction.addLinkBlock,
+        CanvasEmptyContextAction.addTextLink,
+        CanvasEmptyContextAction.addButton,
+        CanvasEmptyContextAction.addCollectionList,
         CanvasEmptyContextAction.insertFlowchartTemplate,
         CanvasEmptyContextAction.insertSavedTemplate,
         CanvasEmptyContextAction.pasteHere,
@@ -14689,6 +14797,156 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addLinkCard:
         if (_collaborationReadOnly) break;
         _spawnNodeAt(CanvasTool.linkCard, worldPos);
+        break;
+      // Webflow-mirror insert presets (merge plan, batch 9): same
+      // surface-mediated spawn path, preset sizes/payloads. All are
+      // in the inspect veto set above; collab checked per-case.
+      case CanvasEmptyContextAction.addBox:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.rectangle,
+          size: const Size(240, 160),
+          center: worldPos,
+          payload: ShapePayload(
+            fill: _canvasObjectDefaults.shapeFill,
+            stroke: _canvasObjectDefaults.shapeStroke,
+            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
+          ),
+        );
+        break;
+      case CanvasEmptyContextAction.addQuickStack:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.columnContainer,
+          size: const Size(360, 240),
+          center: worldPos,
+          // Quick Stack: a column-container stack (same kind the
+          // existing Column Card entry spawns, page-box size).
+          payload: ColumnPayload(
+            headerTitle: 'Quick Stack',
+            headerColor: _canvasObjectDefaults.ink,
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            borderColor: _canvasObjectDefaults.ink,
+            itemTitles: const ['Item one', 'Item two'],
+          ),
+        );
+        break;
+      case CanvasEmptyContextAction.addHeading:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.text,
+          size: const Size(480, 72),
+          center: worldPos,
+          payload: TextPayload(
+            text: 'Heading',
+            fontSize: 36,
+            fontWeight: FontWeight.w700,
+            lineHeight: 1.2,
+          ),
+        );
+        break;
+      case CanvasEmptyContextAction.addParagraph:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.text,
+          size: const Size(480, 96),
+          center: worldPos,
+          payload: TextPayload(
+            text:
+                'Lorem ipsum dolor sit amet, consectetur adipiscing elit. '
+                'Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.',
+            fontSize: 16,
+            lineHeight: 1.5,
+          ),
+        );
+        break;
+      case CanvasEmptyContextAction.addBlockQuote:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.text,
+          size: const Size(480, 96),
+          center: worldPos,
+          payload:
+              TextPayload(
+                text:
+                    '“Design is not just what it looks like. Design is how it works.”',
+                fontSize: 20,
+                fontStyle: FontStyle.italic,
+                lineHeight: 1.4,
+              ).withStackiStyle(
+                // Left accent rule: no per-side border fields on
+                // StackiStyle, so the quote marker is a solid border
+                // (the italic payload carries the quote read).
+                StackiStyle(
+                  borderWidthAll: 4,
+                  borderStyle: StackiBorderStyleMode.solid,
+                  borderColor: const Color(0xFF0099FF),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.addRichText:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.document,
+          size: const Size(480, 240),
+          center: worldPos,
+          payload: DocumentPayload(),
+        );
+        break;
+      case CanvasEmptyContextAction.addLinkBlock:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.linkCard,
+          size: const Size(280, 120),
+          center: worldPos,
+          payload: LinkPayload(title: 'Link', url: ''),
+        );
+        break;
+      case CanvasEmptyContextAction.addTextLink:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.linkCard,
+          size: const Size(200, 48),
+          center: worldPos,
+          payload: LinkPayload(title: 'Text link', url: ''),
+        );
+        break;
+      case CanvasEmptyContextAction.addButton:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.linkCard,
+          size: const Size(200, 56),
+          center: worldPos,
+          payload: LinkPayload(title: 'Button', url: '').withStackiStyle(
+            StackiStyle(
+              backgroundColor: const Color(0xFF0099FF),
+              textColor: const Color(0xFFFFFFFF),
+            ),
+          ),
+        );
+        break;
+      case CanvasEmptyContextAction.addCollectionList:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.tableGrid,
+          size: const Size(360, 240),
+          center: worldPos,
+          // Collection List: a static table stand-in (there is no
+          // CMS collections model yet — honest tile, real node).
+          payload: TablePayload(
+            columns: const ['Item', 'Title', 'Status'],
+            rows: const [
+              ['1', 'Untitled', 'Draft'],
+              ['2', 'Untitled', 'Draft'],
+            ],
+            headerBgColor: _canvasObjectDefaults.cardHeaderBackground,
+            headerTextColor: _canvasObjectDefaults.ink,
+            backgroundColor: _canvasObjectDefaults.cardBackground,
+            zebraColor: _canvasObjectDefaults.cardZebraBackground,
+            borderColor: _canvasObjectDefaults.inkMuted,
+          ),
+        );
         break;
       case CanvasEmptyContextAction.insertFlowchartTemplate:
         if (_collaborationReadOnly) break;

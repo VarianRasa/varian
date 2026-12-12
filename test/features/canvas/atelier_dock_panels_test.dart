@@ -862,18 +862,25 @@ void main() {
 
       final tile = find.text('Rectangle').first;
       expect(tile, findsOneWidget);
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
       final start = tester.getCenter(tile);
       final canvas = find.byKey(const ValueKey('canvas-pointer-surface'));
       final dropPoint = tester.getRect(canvas).center;
       final before = container.read(documentNodesProvider).length;
 
+      // Multi-step drag (grid tiles live inside a scroll view; a
+      // single jump can be claimed by the scroll recognizer).
       final drag = await tester.startGesture(start);
       await tester.pump(const Duration(milliseconds: 100));
-      await drag.moveTo(
-        dropPoint,
-        timeStamp: const Duration(milliseconds: 200),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
+      final steps = 8;
+      for (var i = 1; i <= steps; i++) {
+        await drag.moveTo(
+          Offset.lerp(start, dropPoint, i / steps)!,
+          timeStamp: Duration(milliseconds: 100 + i * 40),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+      }
       await drag.up();
       await tester.pumpAndSettle();
 
@@ -897,14 +904,18 @@ void main() {
       await tester.pumpAndSettle();
       final beforeGuarded = container.read(documentNodesProvider).length;
       final guardedTile = find.text('Ellipse').first;
+      await tester.ensureVisible(guardedTile);
+      await tester.pumpAndSettle();
       final guardedStart = tester.getCenter(guardedTile);
       final guardedDrag = await tester.startGesture(guardedStart);
       await tester.pump(const Duration(milliseconds: 100));
-      await guardedDrag.moveTo(
-        dropPoint,
-        timeStamp: const Duration(milliseconds: 200),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
+      for (var i = 1; i <= 8; i++) {
+        await guardedDrag.moveTo(
+          Offset.lerp(guardedStart, dropPoint, i / 8)!,
+          timeStamp: Duration(milliseconds: 100 + i * 40),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+      }
       await guardedDrag.up();
       await tester.pumpAndSettle();
       expect(container.read(documentNodesProvider).length, beforeGuarded);
@@ -958,6 +969,115 @@ void main() {
     // offset), not at the world origin.
     expect(instance.x + instance.width / 2, closeTo(expected.dx, 300));
     expect(instance.y + instance.height / 2, closeTo(expected.dy, 300));
+    expect(tester.takeException(), isNull);
+  });
+
+  // Batch 9 (merge plan): the Insert palette mirrors the studied
+  // Add panel — Elements | Layouts tabs, 3-column tile grid,
+  // Structure/Typography/Links groups with the Webflow-mirror
+  // presets (Box, Quick Stack, Heading, Paragraph, Block Quote,
+  // Rich Text, Link Block, Text Link, Button, Collection List).
+  // Tapping a preset inserts the mapped node kind at the centre.
+  testWidgets('Insert palette Webflow-mirror tiles insert presets (batch 9)', (
+    tester,
+  ) async {
+    final container = await pumpSurface(tester, nodes: [_textNode('t1', null)]);
+
+    await tester.tap(
+      find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(atelierPanelProvider), AtelierPanel.insert);
+    expect(
+      find.byKey(const ValueKey('stacki-insert-tab-elements')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('stacki-insert-tab-layouts')),
+      findsOneWidget,
+    );
+
+    // Box preset -> rectangle node (240x160) at the page centre.
+    final before = container.read(documentNodesProvider).length;
+    await tester.ensureVisible(find.text('Box').first);
+    await tester.tap(find.text('Box').first);
+    await tester.pumpAndSettle();
+    var nodes = container.read(documentNodesProvider);
+    expect(nodes.length, before + 1);
+    final box = nodes.firstWhere((n) => n.id != 't1');
+    expect(box.type, NodeType.rectangle);
+    expect(box.width, 240);
+    expect(box.height, 160);
+
+    // Button preset -> linkCard node with the accent style.
+    await tester.tap(
+      find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Button').first);
+    await tester.tap(find.text('Button').first);
+    await tester.pumpAndSettle();
+    nodes = container.read(documentNodesProvider);
+    expect(nodes.length, before + 2);
+    final button = nodes.lastWhere((n) => n.id != box.id && n.id != 't1');
+    expect(button.type, NodeType.linkCard);
+    expect(
+      button.payload.effectiveStackiStyle.backgroundColor,
+      const Color(0xFF0099FF),
+    );
+
+    // Layouts tab hosts the template inserts (real actions).
+    await tester.tap(
+      find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('stacki-insert-tab-layouts')));
+    await tester.pumpAndSettle();
+    expect(find.text('Starter flowchart'), findsOneWidget);
+    expect(find.text('Saved template'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Batch 9: a preset drag inserts at the drop position; the same
+  // drag under inspect creates nothing (consume-time veto covers
+  // the new actions too).
+  testWidgets('Preset drag drops; inspect vetoes presets (batch 9)', (
+    tester,
+  ) async {
+    final container = await pumpSurface(tester, nodes: [_textNode('t1', null)]);
+
+    await tester.tap(
+      find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Heading').first);
+    final start = tester.getCenter(find.text('Heading').first);
+    final canvas = find.byKey(const ValueKey('canvas-pointer-surface'));
+    final dropPoint = tester.getRect(canvas).center;
+    final before = container.read(documentNodesProvider).length;
+
+    final drag = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag.moveTo(dropPoint, timeStamp: const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag.up();
+    await tester.pumpAndSettle();
+
+    final nodes = container.read(documentNodesProvider);
+    expect(nodes.length, before + 1);
+    final heading = nodes.firstWhere((n) => n.id != 't1');
+    expect(heading.type, NodeType.text);
+    expect((heading.payload as TextPayload).text, 'Heading');
+
+    // Inspect: mediated preset request must be vetoed.
+    container.read(stackiInteractModeProvider.notifier).state = false;
+    await tester.pumpAndSettle();
+    final beforeGuarded = container.read(documentNodesProvider).length;
+    final seq = container.read(atelierInsertRequestProvider)?.seq ?? 0;
+    container.read(atelierInsertRequestProvider.notifier).state =
+        AtelierInsertRequest('addParagraph', seq + 1);
+    await tester.pumpAndSettle();
+    expect(container.read(documentNodesProvider).length, beforeGuarded);
     expect(tester.takeException(), isNull);
   });
 }

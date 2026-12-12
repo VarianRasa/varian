@@ -2275,7 +2275,15 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                             key: const ValueKey(
                                               'atelier-insert-palette',
                                             ),
-                                            mutationsDisabled: false,
+                                            // Security review (batch 8
+                                            // follow-up): fail closed —
+                                            // tiles/drag sources disable
+                                            // under inspect||collab like
+                                            // every sibling panel; the
+                                            // surface re-vetoes at
+                                            // consume time regardless.
+                                            mutationsDisabled:
+                                                widget.atelierPanelReadOnly,
                                             autofocusSearch: false,
                                             onInsert: (action) {
                                               _closeAtelierPanel();

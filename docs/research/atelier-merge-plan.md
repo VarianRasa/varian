@@ -187,6 +187,34 @@ settings.
   tap-to-insert kept as fallback). Live-site confirmation study
   (read-only): Pages panel `+`, Add-panel tiles as drag sources,
   Components teaching empty state, Navigator tree, top page switcher.
+  Security follow-up (5 MEDIUM, all fixed): drag sources gated like taps
+  (Components rows render plain under readOnly; palette
+  `mutationsDisabled` now comes from `atelierPanelReadOnly`
+  instead of hardcoded `false`); TOCTOU re-vetoes extended to the
+  sibling navigation mutations (rename/archive page, create/rename
+  section, move page) + menu items hidden under inspect; dropped/
+  tapped master instances clear inherited page/parent/variant
+  scoping before `addNode`; drag + tap insert resolution uses an
+  explicit insert allowlist (`_atelierInsertActionForName`) so
+  undo/redo/paste/view names can never reach the dispatch.
+- **Batch 9 — Add-panel mirror:** the Insert palette is restructured
+  after the studied Webflow Add panel (user screenshot review):
+  **Elements | Layouts tabs**, **3-column tile grid** (icon over
+  label, 44 px targets), groups **Structure / Typography / Links /
+  Media & Data**. New preset actions map onto existing node kinds
+  (`_spawnInsertPresetNode`, preset sizes/payloads, all inside the
+  inspect veto set + insert allowlist): Box (rectangle 240×160),
+  Quick Stack (columnContainer page-box), Heading (text 36/w700),
+  Paragraph (text 16/1.5 + lorem), Block Quote (italic text + solid
+  border style), Rich Text (document), Link Block / Text Link /
+  Button (linkCard; Button carries accent background + white text
+  via `StackiStyle`), Collection List (static `TablePayload`
+  stand-in — no CMS model yet). Layouts tab hosts the real template
+  inserts (Starter flowchart, Saved template) with the studied
+  "Search all libraries…" hint. **Honestly absent:** Page Slot tile
+  (no component-slot page model) and the "Add a section" AI banner
+  (no grounded generator behind the hardened AI gate) — neither is
+  a facade button.
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 

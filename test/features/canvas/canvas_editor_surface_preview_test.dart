@@ -1052,7 +1052,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(atelierPanelProvider), AtelierPanel.insert);
     final before = container.read(documentNodesProvider).length;
-    await tester.tap(find.text('Rectangle'));
+    // Batch 9: palette tiles now live in a 3-column scroll grid;
+    // scroll the Rectangle tile into view before tapping.
+    final rectangleTile = find.text('Rectangle').first;
+    await tester.ensureVisible(rectangleTile);
+    await tester.pumpAndSettle();
+    await tester.tap(rectangleTile);
     await tester.pumpAndSettle();
     expect(container.read(documentNodesProvider).length, before + 1);
     expect(container.read(atelierPanelProvider), isNull);
