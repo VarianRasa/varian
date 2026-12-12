@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/widgets/ui_primitives.dart'
     show UiButton, UiDialog, UiTextField;
+import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/document_asset.dart';
@@ -83,6 +84,7 @@ void main() {
     bool interact = true,
     bool enableAi = false,
     CanvasNavigationState navigation = const CanvasNavigationState(),
+    CollaborationRole? collaborationRole,
   }) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1;
@@ -107,6 +109,7 @@ void main() {
         child: testApp(
           CanvasEditorSurface(
             projectId: 'atelier-panels-test',
+            collaborationRole: collaborationRole,
             services: CanvasEditorServices(
               showProjectHeader: true,
               showLayersByDefault: false,
@@ -1213,4 +1216,49 @@ void main() {
     expect(structureButton.onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
+
+  // Batch 12 round 2 (security review): the load-time seed runs
+  // BEFORE the collaboration session starts, when
+  // _collaborationReadOnly is fail-open. A declared viewer/commenter
+  // role must therefore refuse the seed even with Interact on and no
+  // live session — the declared-role predicate gates it.
+  testWidgets('Load seed refused for declared viewer role (batch 12 r2)', (
+    tester,
+  ) async {
+    final savedNavigation = CanvasNavigationState(
+      pages: const [CanvasPage(id: 'page-1', name: 'Page 1', order: 0)],
+      activePageId: 'page-1',
+    );
+    final container = await pumpSurface(
+      tester,
+      nodes: const [],
+      interact: true,
+      navigation: savedNavigation,
+      collaborationRole: CollaborationRole.viewer,
+    );
+    expect(container.read(documentNodesProvider), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Batch 12 round 2: the sink veto in _insertPageStructure refuses
+  // the mediated skeleton insert for a declared viewer role even
+  // though Interact is on (no live session to fail closed).
+  testWidgets(
+    'Skeleton insert refused for declared viewer role (batch 12 r2)',
+    (tester) async {
+      final container = await pumpSurface(
+        tester,
+        nodes: [_textNode('t1', null)],
+        interact: true,
+        collaborationRole: CollaborationRole.viewer,
+      );
+      final before = container.read(documentNodesProvider).length;
+      final seq = container.read(atelierInsertRequestProvider)?.seq ?? 0;
+      container.read(atelierInsertRequestProvider.notifier).state =
+          AtelierInsertRequest('insertPageStructure', seq + 1);
+      await tester.pumpAndSettle();
+      expect(container.read(documentNodesProvider).length, before);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

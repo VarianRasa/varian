@@ -648,6 +648,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return session?.isStarted == true && !session!.canEditCanvas;
   }
 
+  /// Declared-role edit right, independent of the live session
+  /// (security review, batch 12 round 2): [_collaborationReadOnly] is
+  /// fail-open before the collaboration session starts
+  /// (`isStarted == false`), so load-time mutations must additionally
+  /// require the role the host declared — the same predicate the
+  /// autosave gate uses (`shouldInitAutosave`). Once the session has
+  /// started, `session.canEditCanvas` already requires verified
+  /// membership, and the sink veto in [_insertPageStructure] re-checks
+  /// both layers.
+  bool get _declaredRoleCanEditCanvas {
+    if (widget.readOnly) return false;
+    final role = widget.collaborationRole;
+    return role == null || CollaborationPermissions(role).canEditCanvas;
+  }
+
   bool get _collaborationCanComment {
     if (widget.readOnly) return false;
     final session = _activeCollaborationSession;
@@ -1374,6 +1389,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (ref.read(workspaceStudioModeProvider) ==
               WorkspaceStudioMode.atelier &&
           !_collaborationReadOnly &&
+          _declaredRoleCanEditCanvas &&
           !_stackiInspectBlocksMutation) {
         final existingNodes = ref.read(documentNodesProvider);
         if (CanvasNavigationMath.nodesForPage(
@@ -1596,8 +1612,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // must hand-build. The inspect/collab vetoes above already
     // returned for gated callers; scope the skeleton to the new page
     // BEFORE inserting (addNode stamps pageId only when an active
-    // page is set).
-    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier) {
+    // page is set). Round 2: re-check consume-time gates at the sink
+    // (declared-role edit right included) so no path can insert
+    // without verified edit rights.
+    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier &&
+        !_collaborationReadOnly &&
+        _declaredRoleCanEditCanvas &&
+        !_stackiInspectBlocksMutation) {
       ref.read(documentNodesProvider.notifier).setActivePageId(page.id);
       final viewportSize = _canvasKey.currentContext?.size;
       final center = viewportSize == null || viewportSize.isEmpty
@@ -14832,8 +14853,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// site-builder page has (screenshot-confirmed: Body > Header
   /// selected in Navigator, dashed drop zone inside Main). The
   /// whole skeleton lands as ONE undo transaction. Vetoes: the
-  /// dispatch's inspect set + per-case collab check above.
+  /// dispatch's inspect set + per-case collab check above, plus the
+  /// sink veto below (batch 12 round 2) so direct callers (load-time
+  /// seed, create-page birth) are covered even before the
+  /// collaboration session has started.
   void _insertPageStructure(Offset center) {
+    // Sink veto (security review, batch 12 round 2): never insert
+    // without verified edit rights — live session read-only, declared
+    // role without canvas edit rights, or Atelier Inspect active all
+    // refuse here regardless of the caller.
+    if (_collaborationReadOnly ||
+        !_declaredRoleCanEditCanvas ||
+        _stackiInspectBlocksMutation) {
+      return;
+    }
     final bodyWidth = 1440.0;
     final headerHeight = 96.0;
     final mainHeight = 720.0;

@@ -289,6 +289,13 @@ settings.
   fixed: `AtelierPagesPanel` content is now scrollable under the 360px
   popover cap — its Frames list grows by 3 rows per skeleton-born page
   and overflowed the follower (caught by the updated Batch-8 test).
+  **Round 2 (security review):** the load-time seed runs before the
+  collaboration session starts, when `_collaborationReadOnly` is
+  fail-open — a declared viewer/commenter role could auto-insert.
+  `_insertPageStructure` now carries a sink veto (live read-only OR
+  declared role without canvas edit rights OR Inspect), and both the
+  load seed and create-page birth re-check the declared-role predicate
+  (`_declaredRoleCanEditCanvas`, mirroring `shouldInitAutosave`).
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 
