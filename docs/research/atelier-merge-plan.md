@@ -274,6 +274,21 @@ settings.
   Body root / row eyes / page-filtered roots, Pages-panel
   search+groups, Page Slot, CMS/Forms/Media tiles, GSAP triggers,
   slug/SEO. Gates, sanitizers, and plan→Apply unchanged.
+- **Batch 12 — every empty page is born with structure:** user report
+  (live screenshot): an existing local document opened in Atelier
+  Inspect showed a blank "Page 1 is empty" canvas with a disabled-only
+  hint and no page structure. Batch 10's load-time seed only fired for
+  documents with no persisted navigation, and pages created later were
+  born blank. Fixes: the load-time seed now keys off the **active page
+  being node-less** (any document, Atelier-only, collab/inspect vetoed —
+  Inspect never mutates on its own); `_createCanvasPage` inserts the
+  skeleton into the new page in Atelier mode (post-commit, page-scoped
+  before insert); the empty-page hint gains an **"Add page structure"**
+  action through the standard insert dispatch (disabled under
+  readOnly) and its read-only copy now names the Interact toggle. Also
+  fixed: `AtelierPagesPanel` content is now scrollable under the 360px
+  popover cap — its Frames list grows by 3 rows per skeleton-born page
+  and overflowed the follower (caught by the updated Batch-8 test).
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 

@@ -1356,23 +1356,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           : pages.first.id;
       final wasLoaded = _navigationLoaded;
       if (!mounted) return;
-      // Atelier page-first birth (merge plan, batch 10): a brand-new
-      // document (no persisted pages AND no nodes anywhere) is born
-      // with the site-builder skeleton Body > Header + drop-zone
-      // Main already on the canvas — never a blank "Page 1 is
-      // empty" card. Gated by the same inspect/collab vetoes as
-      // every creation path; existing documents are untouched.
+      // Atelier page-first birth (merge plan, batch 10; widened in
+      // batch 12): when the ACTIVE page holds no nodes at all, it is
+      // born with the site-builder skeleton Body > Header + drop-zone
+      // Main — never a blank "Page 1 is empty" card. Batch 10 gated
+      // this to documents with no persisted navigation; batch 12
+      // widened it to ANY empty active page (an existing document
+      // whose first page was created outside Atelier, or left blank,
+      // gets the same birth structure). Gated by the same
+      // inspect/collab vetoes as every creation path — Inspect mode
+      // never mutates on its own; the empty-page hint offers the
+      // explicit "Add page structure" action instead.
       // Atelier-only: the skeleton is an Atelier/website concept
       // (Body/Header/Main landmarks) — seeding it in Canvas, Drawing
       // or Decks would pollute those modes (Decks would count Body
       // as a slide; a freehand frame would land inside Body).
-      if (loaded.pages.isEmpty &&
-          ref.read(workspaceStudioModeProvider) ==
+      if (ref.read(workspaceStudioModeProvider) ==
               WorkspaceStudioMode.atelier &&
           !_collaborationReadOnly &&
           !_stackiInspectBlocksMutation) {
         final existingNodes = ref.read(documentNodesProvider);
-        if (existingNodes.isEmpty) {
+        if (CanvasNavigationMath.nodesForPage(
+          existingNodes,
+          activePageId,
+        ).isEmpty) {
           // Scope the skeleton to the seeded first page BEFORE
           // inserting: addNode only stamps pageId on page-less nodes
           // when an active page is already set, and nodesForPage
@@ -1583,6 +1590,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         activePageId: page.id,
       ),
     );
+    // Batch 12: in Atelier mode a new page is BORN with the
+    // site-builder skeleton (Body > Header + Main), matching the
+    // load-time birth for empty pages — never a blank page the user
+    // must hand-build. The inspect/collab vetoes above already
+    // returned for gated callers; scope the skeleton to the new page
+    // BEFORE inserting (addNode stamps pageId only when an active
+    // page is set).
+    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier) {
+      ref.read(documentNodesProvider.notifier).setActivePageId(page.id);
+      final viewportSize = _canvasKey.currentContext?.size;
+      final center = viewportSize == null || viewportSize.isEmpty
+          ? const Offset(720, 408)
+          : ref
+                .read(viewportProvider.notifier)
+                .toWorld(
+                  Offset(viewportSize.width / 2, viewportSize.height / 2),
+                );
+      _insertPageStructure(center);
+    }
   }
 
   Future<void> _renameActiveCanvasPage() async {
@@ -10035,6 +10061,44 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       }
                                                       unawaited(
                                                         _createCanvasPage(),
+                                                      );
+                                                    },
+                                                    // Batch 12: the
+                                                    // same insert
+                                                    // dispatch the
+                                                    // palette tiles use
+                                                    // (inspect veto set
+                                                    // + collab check
+                                                    // inside), centered
+                                                    // on the viewport.
+                                                    onAddPageStructure: () {
+                                                      if (_stackiInspectBlocksMutation ||
+                                                          _collaborationReadOnly) {
+                                                        return;
+                                                      }
+                                                      final viewportSize =
+                                                          MediaQuery.sizeOf(
+                                                            context,
+                                                          );
+                                                      final centerWorld = ref
+                                                          .read(
+                                                            viewportProvider
+                                                                .notifier,
+                                                          )
+                                                          .toWorld(
+                                                            Offset(
+                                                              viewportSize
+                                                                      .width /
+                                                                  2,
+                                                              viewportSize
+                                                                      .height /
+                                                                  2,
+                                                            ),
+                                                          );
+                                                      _dispatchEmptyContextAction(
+                                                        CanvasEmptyContextAction
+                                                            .insertPageStructure,
+                                                        centerWorld,
                                                       );
                                                     },
                                                   ),
@@ -25982,21 +26046,25 @@ class _AtelierSelectionTag extends StatelessWidget {
   }
 }
 
-/// Atelier empty-page hint (merge plan, batch 8): teaching empty
-/// state for a page with no nodes in Atelier mode. Unlike a silent
-/// blank canvas it names the next actions: create a page (the Pages
-/// panel `+` shares the same surface-owned path) or drag elements
-/// from Insert onto the page. [onCreatePage] is surface-owned and
-/// re-vetoed there; [readOnly] disables the button.
+/// Atelier empty-page hint (merge plan, batch 8; page-structure
+/// action added batch 12): teaching empty state for a page with no
+/// nodes in Atelier mode. Unlike a silent blank canvas it names the
+/// next actions: add the page-structure skeleton (Body > Header +
+/// Main, via the same insert dispatch as the palette tiles), create
+/// a page (the Pages panel `+` shares the same surface-owned path),
+/// or drag elements from Insert onto the page. Both callbacks are
+/// surface-owned and re-vetoed there; [readOnly] disables them.
 class _AtelierEmptyPageHint extends StatelessWidget {
   final String? pageName;
   final bool readOnly;
   final VoidCallback onCreatePage;
+  final VoidCallback onAddPageStructure;
 
   const _AtelierEmptyPageHint({
     required this.pageName,
     required this.readOnly,
     required this.onCreatePage,
+    required this.onAddPageStructure,
   });
 
   @override
@@ -26018,50 +26086,68 @@ class _AtelierEmptyPageHint extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppRadius.panel),
           border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  LucideIcons.fileText,
-                  size: AppIconSize.regular,
-                  color: tokens.accent,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      color: tokens.text,
-                      fontSize: AppTypography.sectionSize,
-                      fontWeight: FontWeight.w600,
+        // Batch 12: scrollable content — the two-action hint (structure
+        // + new page) must never overflow its centered slot on short
+        // canvases.
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    LucideIcons.fileText,
+                    size: AppIconSize.regular,
+                    color: tokens.accent,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        color: tokens.text,
+                        fontSize: AppTypography.sectionSize,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              readOnly
-                  ? 'This page is read-only while inspecting. Turn off Inspect to build it.'
-                  : 'Drag elements or components from Insert onto this page, or press + in the toolbar to insert at the center.',
-              style: TextStyle(
-                color: tokens.textMuted,
-                fontSize: AppTypography.bodySmallSize,
-                height: 1.4,
+                ],
               ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            UiButton(
-              key: const ValueKey('atelier-empty-page-new'),
-              onPressed: readOnly ? null : onCreatePage,
-              variant: UiButtonVariant.primary,
-              size: UiButtonSize.sm,
-              child: const Text('New page'),
-            ),
-          ],
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                readOnly
+                    ? 'This page is read-only while Inspect is on. Turn on Interact in the toolbar to build it.'
+                    : 'Add the page structure, drag elements or components from Insert onto this page, or press + in the toolbar to insert at the center.',
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.bodySmallSize,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  UiButton(
+                    key: const ValueKey('atelier-empty-page-structure'),
+                    onPressed: readOnly ? null : onAddPageStructure,
+                    variant: UiButtonVariant.primary,
+                    size: UiButtonSize.sm,
+                    child: const Text('Add page structure'),
+                  ),
+                  UiButton(
+                    key: const ValueKey('atelier-empty-page-new'),
+                    onPressed: readOnly ? null : onCreatePage,
+                    variant: UiButtonVariant.secondary,
+                    size: UiButtonSize.sm,
+                    child: const Text('New page'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

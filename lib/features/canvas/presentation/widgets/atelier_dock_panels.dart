@@ -157,85 +157,94 @@ class AtelierPagesPanel extends ConsumerWidget {
         ),
     ];
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _PanelSectionLabel('Documents'),
-        if (documents.isEmpty)
-          _PanelEmptyState(
-            icon: LucideIcons.files,
-            message: 'No other documents are open.',
-          )
-        else
-          for (var i = 0; i < tabs.length; i++)
-            _PanelRow(
-              keyId: 'atelier-pages-doc-${documents[i].id}',
-              icon: documents[i].isNote
-                  ? LucideIcons.fileText
-                  : LucideIcons.layoutGrid,
-              label: documents[i].name,
-              trailing: documents[i].isActive
-                  ? Icon(
-                      LucideIcons.check,
-                      size: AppIconSize.compact,
-                      color: tokens.accent,
-                    )
-                  : null,
-              onTap: () => onOpenDocument(tabs[i]),
-            ),
-        const SizedBox(height: AppSpacing.sm),
-        // Pages section header with the New page affordance (merge
-        // plan, batch 8): a `+` at the section's right edge, mirroring
-        // the site-builder Pages panel. The surface owns the prompt
-        // and the veto; readOnly disables it.
-        Row(
+    // Batch 12: the panel content is scrollable under the popover
+    // max-height (360, design law). The Frames list grows with every
+    // frame node on every page (each page now born with a 3-frame
+    // skeleton), so an unbounded Column overflowed the follower.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 360),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Expanded(child: _PanelSectionLabel('Pages')),
-            if (onCreatePage != null)
-              _PanelRowAction(
-                keyId: 'atelier-pages-new',
-                icon: LucideIcons.plus,
-                tooltip: 'New page',
-                enabled: !readOnly,
-                onTap: onCreatePage!,
-              ),
+            _PanelSectionLabel('Documents'),
+            if (documents.isEmpty)
+              _PanelEmptyState(
+                icon: LucideIcons.files,
+                message: 'No other documents are open.',
+              )
+            else
+              for (var i = 0; i < tabs.length; i++)
+                _PanelRow(
+                  keyId: 'atelier-pages-doc-${documents[i].id}',
+                  icon: documents[i].isNote
+                      ? LucideIcons.fileText
+                      : LucideIcons.layoutGrid,
+                  label: documents[i].name,
+                  trailing: documents[i].isActive
+                      ? Icon(
+                          LucideIcons.check,
+                          size: AppIconSize.compact,
+                          color: tokens.accent,
+                        )
+                      : null,
+                  onTap: () => onOpenDocument(tabs[i]),
+                ),
+            const SizedBox(height: AppSpacing.sm),
+            // Pages section header with the New page affordance (merge
+            // plan, batch 8): a `+` at the section's right edge, mirroring
+            // the site-builder Pages panel. The surface owns the prompt
+            // and the veto; readOnly disables it.
+            Row(
+              children: [
+                const Expanded(child: _PanelSectionLabel('Pages')),
+                if (onCreatePage != null)
+                  _PanelRowAction(
+                    keyId: 'atelier-pages-new',
+                    icon: LucideIcons.plus,
+                    tooltip: 'New page',
+                    enabled: !readOnly,
+                    onTap: onCreatePage!,
+                  ),
+              ],
+            ),
+            if (pages.isEmpty)
+              _PanelEmptyState(
+                icon: LucideIcons.fileText,
+                message: readOnly
+                    ? 'This document has no pages yet.'
+                    : 'This document has no pages yet — add your first page with New page.',
+              )
+            else
+              for (final page in pages)
+                _PanelRow(
+                  keyId: 'atelier-pages-page-${page.id}',
+                  icon: LucideIcons.fileText,
+                  label: page.name,
+                  trailing: _CountBadge(count: page.nodeCount),
+                  selected: page.isActive,
+                  onTap: () => onSelectPage(page.id),
+                ),
+            const SizedBox(height: AppSpacing.sm),
+            _PanelSectionLabel('Frames'),
+            if (frames.isEmpty)
+              _PanelEmptyState(
+                icon: LucideIcons.focus,
+                message: 'No frames on this canvas. Add one from Insert.',
+              )
+            else
+              for (final frame in frames)
+                _PanelRow(
+                  keyId: 'atelier-pages-frame-${frame.id}',
+                  icon: LucideIcons.focus,
+                  label: frame.name,
+                  trailing: _WidthBadge(width: frame.width),
+                  onTap: () => onFocusFrame(frame.id),
+                ),
           ],
         ),
-        if (pages.isEmpty)
-          _PanelEmptyState(
-            icon: LucideIcons.fileText,
-            message: readOnly
-                ? 'This document has no pages yet.'
-                : 'This document has no pages yet — add your first page with New page.',
-          )
-        else
-          for (final page in pages)
-            _PanelRow(
-              keyId: 'atelier-pages-page-${page.id}',
-              icon: LucideIcons.fileText,
-              label: page.name,
-              trailing: _CountBadge(count: page.nodeCount),
-              selected: page.isActive,
-              onTap: () => onSelectPage(page.id),
-            ),
-        const SizedBox(height: AppSpacing.sm),
-        _PanelSectionLabel('Frames'),
-        if (frames.isEmpty)
-          _PanelEmptyState(
-            icon: LucideIcons.focus,
-            message: 'No frames on this canvas. Add one from Insert.',
-          )
-        else
-          for (final frame in frames)
-            _PanelRow(
-              keyId: 'atelier-pages-frame-${frame.id}',
-              icon: LucideIcons.focus,
-              label: frame.name,
-              trailing: _WidthBadge(width: frame.width),
-              onTap: () => onFocusFrame(frame.id),
-            ),
-      ],
+      ),
     );
   }
 }

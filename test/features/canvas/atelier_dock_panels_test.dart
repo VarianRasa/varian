@@ -779,15 +779,14 @@ void main() {
   });
 
   // Batch 8: the Pages panel New page action creates a real page
-  // through the surface-owned path (prompt + order + veto). The
-  // empty-canvas hint shows for a fresh page and disappears once a
-  // node lands on the page.
+  // through the surface-owned path (prompt + order + veto). Batch 12:
+  // in Atelier mode the new page is BORN with the Body/Header/Main
+  // skeleton, so the empty-page teaching hint never appears for it.
   testWidgets('Pages panel New page creates a page (batch 8)', (tester) async {
     final container = await pumpSurface(tester, nodes: const []);
     // Batch 10: a fresh document is born with the Body/Header/Main
     // skeleton, so the empty-page teaching hint is absent on the
-    // initial page; it appears on the newly created empty page
-    // below (asserted there).
+    // initial page (and, since batch 12, on every new page too).
     expect(find.byKey(const ValueKey('atelier-empty-page-hint')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('atelier-dock-pages')));
@@ -827,9 +826,21 @@ void main() {
     // The prompt closed after submit (the page was created).
     expect(find.text('Create canvas page'), findsNothing);
 
+    // Batch 12: the new page is born WITH the skeleton (Body tagged
+    // body, scoped to the new page) — no empty-page hint.
+    expect(find.byKey(const ValueKey('atelier-empty-page-hint')), findsNothing);
+    final landingNodes = container
+        .read(documentNodesProvider)
+        .where(
+          (n) =>
+              n.payload.effectiveStackiStyle.settingsAttributes.tag == 'body',
+        );
+    expect(landingNodes.length, 2); // initial Page 1 skeleton + Landing
     expect(
-      find.byKey(const ValueKey('atelier-empty-page-hint')),
-      findsOneWidget,
+      landingNodes.any(
+        (n) => n.pageId != null && n.id != landingNodes.first.id,
+      ),
+      isTrue,
     );
 
     // Reopen Pages: the new page is listed and active. The dock
@@ -1149,4 +1160,57 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  // Batch 12: an EXISTING document whose saved first page is empty
+  // (created outside Atelier, or left blank) is born with the same
+  // skeleton on load when Interact is on — the widened load-time seed
+  // keys off the active page being node-less, not off the document
+  // having no persisted navigation. Under Inspect nothing is
+  // written; the empty-page hint shows with its actions disabled.
+  testWidgets('Saved empty page is born with skeleton on load (batch 12)', (
+    tester,
+  ) async {
+    final savedNavigation = CanvasNavigationState(
+      pages: const [CanvasPage(id: 'page-1', name: 'Page 1', order: 0)],
+      activePageId: 'page-1',
+    );
+    final container = await pumpSurface(
+      tester,
+      nodes: const [],
+      interact: true,
+      navigation: savedNavigation,
+    );
+    final nodes = container.read(documentNodesProvider);
+    expect(nodes.length, 3);
+    final scoped = nodes.where((n) => n.pageId == 'page-1').length;
+    expect(scoped, 3);
+    expect(find.byKey(const ValueKey('atelier-empty-page-hint')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Saved empty page stays empty under Inspect (batch 12)', (
+    tester,
+  ) async {
+    final savedNavigation = CanvasNavigationState(
+      pages: const [CanvasPage(id: 'page-1', name: 'Page 1', order: 0)],
+      activePageId: 'page-1',
+    );
+    final container = await pumpSurface(
+      tester,
+      nodes: const [],
+      interact: false,
+      navigation: savedNavigation,
+    );
+    expect(container.read(documentNodesProvider), isEmpty);
+    expect(
+      find.byKey(const ValueKey('atelier-empty-page-hint')),
+      findsOneWidget,
+    );
+    // The structure action exists but is disabled while inspecting.
+    final structureButton = tester.widget<UiButton>(
+      find.byKey(const ValueKey('atelier-empty-page-structure')),
+    );
+    expect(structureButton.onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
 }
