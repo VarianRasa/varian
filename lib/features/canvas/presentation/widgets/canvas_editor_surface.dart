@@ -704,10 +704,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   bool get _collaborationCanManageRoom {
     if (widget.readOnly) return false;
-    final session = _activeCollaborationSession;
-    if (session?.isStarted == true) return session!.permissions.canManageRoom;
+    // Batch 12 round 5: same narrowing shape as the edit/comment
+    // gates — a declared role can only veto (owner required), and on
+    // collaboration-enabled surfaces the verified session decides.
     final role = widget.collaborationRole;
-    return role == null || CollaborationPermissions(role).canManageRoom;
+    if (role != null && !CollaborationPermissions(role).canManageRoom) {
+      return false;
+    }
+    if (widget.services.enableCollaboration) {
+      final session = _activeCollaborationSession;
+      return session != null &&
+          session.hasVerifiedMembership &&
+          session.permissions.canManageRoom;
+    }
+    return true;
   }
 
   String get _commentNotificationUserId {
@@ -6486,7 +6496,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _openOrCreateDrawingPaperStudio() {
-    if (_collaborationReadOnly) return;
+    // Batch 12 round 5: combined predicate (bare getter is fail-open
+    // pre-session).
+    if (!_canMutateCanvas) return;
     final visibleNodes = CanvasNavigationMath.nodesForPage(
       ref.read(documentNodesProvider),
       _navigationLoaded ? _navigationState.activePageId : null,
@@ -6689,7 +6701,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     WorkspaceDevFramework framework,
     DevUiBlueprint blueprint,
   ) {
-    if (_collaborationReadOnly) return;
+    // Batch 12 round 5: combined predicate.
+    if (!_canMutateCanvas) return;
     final viewportSize = MediaQuery.sizeOf(context);
     final centerWorld = ref
         .read(viewportProvider.notifier)
@@ -6714,7 +6727,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _renderDevCodeToCanvas(WorkspaceDevFramework framework, String code) {
-    if (_collaborationReadOnly) return;
+    // Batch 12 round 5: combined predicate.
+    if (!_canMutateCanvas) return;
     final viewportSize = MediaQuery.sizeOf(context);
     final centerWorld = ref
         .read(viewportProvider.notifier)
@@ -9108,9 +9122,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       // Security review (Batch 5 round 2): live
                       // inspect check at submit time, not just the
                       // visibility gate.
+                      // Batch 12 round 5: combined predicate so the
+                      // declared-role veto + verified membership apply
+                      // to AI-driven mutations identically.
                       canEditCanvas: () =>
                           mounted &&
-                          !_collaborationReadOnly &&
+                          _canMutateCanvas &&
                           !_stackiInspectBlocksMutation,
                       promptFocusNode: _aiPromptFocusNode,
                       onClose: _toggleAiComposer,

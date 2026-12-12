@@ -818,13 +818,22 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     }
 
     final metadata = _metadata!;
-    // Security review (batch 12 rounds 3-4): the surface's declared
+    // Security review (batch 12 rounds 3-5): the surface's declared
     // role comes ONLY from the server-verified room role seeded into
-    // metadata at load. The URL ?role= hint is used solely for
-    // join classification above and never becomes the surface role —
-    // a forged query value cannot widen gating rights.
+    // metadata at load. The URL ?role= hint is used solely for join
+    // classification above and never becomes the surface role — a
+    // forged query value cannot widen gating rights. When this route
+    // IS a collaboration context (URL hint, room flag/code, or a
+    // verified role string) but no server role was seeded, fail
+    // closed as viewer instead of null (null would read as solo);
+    // genuinely solo/local projects keep null.
+    final isCollaborationContext =
+        widget.collaborationRole != null ||
+        metadata.isCollaborationRoom ||
+        (metadata.collaborationRoomCode?.trim().isNotEmpty ?? false) ||
+        metadata.collaborationRole != null;
     final role = metadata.collaborationRole == null
-        ? null
+        ? (isCollaborationContext ? CollaborationRole.viewer : null)
         : CollaborationRole.fromWire(metadata.collaborationRole);
     final editor = widget.editorBuilder?.call(metadata.id, metadata.name, role);
     return KeyedSubtree(

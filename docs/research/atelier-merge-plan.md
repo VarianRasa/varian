@@ -318,6 +318,15 @@ settings.
   `_selectCanvasPage` keeps its documented local-view effect with a
   gated persisted commit). The URL role no longer falls back into the
   surface role at all.
+  **Round 5 (security review):** remaining direct-mutation siblings
+  moved to the combined predicate — drawing-paper studio open, dev
+  blueprint/code insert, both AI-panel `canEditCanvas` callbacks;
+  `_collaborationCanManageRoom` mirrors the narrowing shape;
+  `ProjectRouteScreen` fails closed to `viewer` when the route is a
+  collaboration context without a server-seeded role. Remaining bare
+  `_collaborationReadOnly` sites are UI-offer/gesture gates whose
+  executions are already sink-vetoed above (documented remainder,
+  defense-in-depth).
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 
