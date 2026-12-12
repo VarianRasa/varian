@@ -359,6 +359,48 @@ settings.
   legacy sync/delete calls; declared viewer vetoes local comment
   mutation) alongside the preserved local-only behavior proof in
   `comment_attachment_drag_test.dart`.
+  **Round 8 (security review):** sibling mutation paths that still
+  relied on the bare fail-open `_collaborationReadOnly` getter moved
+  to the combined `_canMutateCanvas` predicate with TOCTOU rechecks —
+  the generic inline-edit funnel (`_startInlineEdit`,
+  `_updateInlineEditTransient`, `_commitInlineEdit`,
+  `_triggerPrimaryEditForNode`), quick-style/formatting applies,
+  `_openDocumentEditor` (entry + both saves), the URL functions
+  (`_submitLinkUrl`, `_applyEmbedUrl`, `_applyFileUrl`,
+  `_promptEmbedUrl`, `_promptFileUrl`, `_promptLinkUrl` with
+  post-dialog rechecks and stored-lock checks),
+  `_pickFileForExistingNode` (entry gate, gated `projectId` for both
+  the injected and default pickers, post-pick recheck, stored-lock
+  recheck), PDF annotation writes, the Math `onSwitchToWorkflow`
+  callback, the mermaid-conversion result surface, and latest-node
+  lock checks in `_finishCardInlineEdit` / `_finishCardEditOverlay`
+  / sketch / nested-board saves. `_collaborationCanCommentOnServer`
+  gained its solo branch (collaboration-disabled surfaces keep the
+  RLS-backed legacy sync/delete; collaboration-enabled pre-session
+  surfaces stay local-only, proven by
+  `comment_server_gate_test.dart` including the solo positive case),
+  and `_pickCommentAttachment` re-evaluates the server predicate
+  after the picker await, downgrading cloud references to
+  local-only when rights were revoked mid-pick.
+  **Round 9 (CI E2E regression):** deploy-2/deploy-3 Browser E2E
+  failed at the Math flow (`getByText('Title')` timeout — no Math
+  node/editor ever appeared). Root cause: the round-4 shape of
+  `_declaredRoleCanEditCanvas` required verified membership on
+  every collaboration-enabled surface, but solo projects opened via
+  `CanvasEditorServices.root` have no room — `start(
+  requireExistingRoom: true)` exits `_started == false` with no
+  verified membership forever, so the whole canvas silently read
+  as read-only (autosave had already treated the same state as
+  editable). The combined predicate now requires verified
+  membership exactly in a room context: a declared role present
+  (the route passes only the server-joined role) OR a session that
+  actually started (which must then hold verified membership, no
+  revocation, and `canEditCanvas`); pre-session solo surfaces edit
+  locally and the session/CRDT + RLS layers enforce membership
+  before any server write. `_collaborationCanComment` and
+  `_collaborationCanManageRoom` received the same room-context
+  recalibration. All Batch 12 viewer-veto regressions stay green.
+
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 

@@ -656,21 +656,39 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// autosave gate uses (`shouldInitAutosave`).
   ///
   /// Round 4: the declared role may only NARROW rights, never
-  /// substitute for verification. On a collaboration-enabled surface
-  /// the live session must have verified membership AND canvas edit
-  /// rights regardless of any declared role; a declared role without
-  /// edit rights vetoes even a verified session. Solo/local surfaces
-  /// (collaboration disabled) keep null-means-allowed.
+  /// substitute for verification. A declared role without edit
+  /// rights vetoes even a verified session.
+  ///
+  /// Round 9 (E2E regression): requiring verified membership on
+  /// EVERY collaboration-enabled surface breaks solo/local projects
+  /// opened through [CanvasEditorServices.root]. Those projects have
+  /// no room to join — `start(requireExistingRoom: true)` exits with
+  /// `_started == false` and `_hasVerifiedMembership == false`
+  /// forever — so the canvas became read-only (CI E2E could not even
+  /// create a Math node) while the same project's autosave already
+  /// treated it as locally editable. Verification is therefore
+  /// required exactly when there is positive evidence of a live
+  /// collaboration membership: (a) the host declared a role (the
+  /// route passes the server-joined role only — never the raw URL
+  /// hint), or (b) the session actually started. A started session
+  /// must hold verified membership + `canEditCanvas`; a pre-session
+  /// solo surface with no declared role may edit locally, and the
+  /// CRDT/RLS layer enforces membership before anything reaches the
+  /// server (session mutations already re-check `_canEditCanvas`).
   bool get _declaredRoleCanEditCanvas {
     if (widget.readOnly) return false;
-    final role = widget.collaborationRole;
-    final declaredCanEdit =
-        role == null || CollaborationPermissions(role).canEditCanvas;
-    if (!declaredCanEdit) return false;
-    if (widget.services.enableCollaboration) {
-      final session = _activeCollaborationSession;
+    final declaredRole = widget.collaborationRole;
+    if (declaredRole != null &&
+        !CollaborationPermissions(declaredRole).canEditCanvas) {
+      return false;
+    }
+    if (!widget.services.enableCollaboration) return true;
+    final session = _activeCollaborationSession;
+    if (declaredRole != null || (session?.isStarted ?? false)) {
       return session != null &&
+          session.isStarted &&
           session.hasVerifiedMembership &&
+          !session.isMembershipRevoked &&
           session.canEditCanvas;
     }
     return true;
@@ -698,8 +716,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return false;
     }
     final session = _activeCollaborationSession;
+    // Round 9: verification is required only in a room context
+    // (declared role present). A started LOCAL session on a solo
+    // surface (transport unconfigured — the session still starts)
+    // must not lock the owner out of local comments; if such a
+    // session somehow holds verified membership, its own rights
+    // still decide. Declared commenter+ roles were narrowed above;
+    // the server predicate separately gates cloud writes.
     if (session?.isStarted == true) {
-      return session!.hasVerifiedMembership && session.canComment;
+      if (widget.collaborationRole != null) {
+        return session!.hasVerifiedMembership && session.canComment;
+      }
+      if (session!.hasVerifiedMembership && !session.canComment) {
+        return false;
+      }
     }
     return true;
   }
@@ -716,26 +746,50 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return false;
     }
     final session = _activeCollaborationSession;
-    return session != null &&
+    if (session != null &&
         session.isStarted &&
         session.hasVerifiedMembership &&
-        session.canComment;
+        session.canComment) {
+      return true;
+    }
+    // Round 9: on a solo surface whose locally-started session holds
+    // no verified role, cloud writes are still safe — RLS decides
+    // (`can_comment_project`). The solo branch below already covers
+    // `enableCollaboration == false`; this covers collaboration-
+    // enabled solo surfaces once the local capability holds.
+    if (!widget.services.enableCollaboration) return true;
+    if (widget.collaborationRole == null &&
+        session != null &&
+        session.isStarted &&
+        !_collaborationReadOnly) {
+      return true;
+    }
+    // Round 8: solo surfaces (collaboration disabled in services)
+    // have no session to gate on; the RLS-backed legacy sync/delete
+    // is their only persistence path, so the local capability plus
+    // declared-role narrowing above is the correct gate there.
+    return !widget.services.enableCollaboration;
   }
 
   bool get _collaborationCanManageRoom {
     if (widget.readOnly) return false;
     // Batch 12 round 5: same narrowing shape as the edit/comment
-    // gates — a declared role can only veto (owner required), and on
-    // collaboration-enabled surfaces the verified session decides.
+    // gates — a declared role can only veto (owner required).
+    // Round 9: a live collaboration membership is required only in
+    // a room context (declared role present) or when a session
+    // actually started; solo surfaces keep the local manage path.
     final role = widget.collaborationRole;
     if (role != null && !CollaborationPermissions(role).canManageRoom) {
       return false;
     }
     if (widget.services.enableCollaboration) {
       final session = _activeCollaborationSession;
-      return session != null &&
-          session.hasVerifiedMembership &&
-          session.permissions.canManageRoom;
+      if (role != null || (session?.isStarted ?? false)) {
+        return session != null &&
+            session.isStarted &&
+            session.hasVerifiedMembership &&
+            session.permissions.canManageRoom;
+      }
     }
     return true;
   }
@@ -5570,8 +5624,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       projectId: _collaborationCanCommentOnServer ? widget.projectId : null,
     );
     if (result == null) return null;
+    // Round 8: rights may have been revoked while the picker was
+    // open; if so, downgrade the pick to local-only bytes (drop any
+    // cloud reference minted during selection).
+    final mayReferenceCloud = _collaborationCanCommentOnServer;
     final mimeType = inferAssetMimeType(result.name);
-    String? resolvedUri = result.remoteUrl ?? result.path;
+    String? resolvedUri = mayReferenceCloud
+        ? (result.remoteUrl ?? result.path)
+        : result.path;
     if ((resolvedUri == null || resolvedUri.trim().isEmpty) &&
         result.bytes != null &&
         result.bytes!.isNotEmpty &&
@@ -5583,7 +5643,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       name: result.name,
       mimeType: mimeType,
       sizeBytes: result.size ?? result.bytes?.lengthInBytes ?? 0,
-      assetId: result.remoteUrl,
+      assetId: mayReferenceCloud ? result.remoteUrl : null,
       uri: resolvedUri,
       createdAt: DateTime.now(),
     );
@@ -6447,6 +6507,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           .where((node) => node.id == original.id)
           .firstOrNull;
       if (current != null &&
+          !current.locked &&
           current.toJson().toString() != original.toJson().toString()) {
         ref
             .read(documentNodesProvider.notifier)
@@ -6471,13 +6532,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _finishCardInlineEdit(CanvasNode originalNode, NodePayload payload) {
     // Batch 12 round 7: submit-time combined recheck (TOCTOU).
-    if (!_canMutateCanvas || originalNode.locked) return;
+    // Round 8: the stored node decides the lock — the caller's
+    // snapshot may be stale.
+    if (!_canMutateCanvas) return;
     final latest =
         ref
             .read(documentNodesProvider)
             .where((node) => node.id == originalNode.id)
             .firstOrNull ??
         originalNode;
+    if (latest.locked) return;
     ref
         .read(documentNodesProvider.notifier)
         .updateNode(
@@ -6511,7 +6575,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       builder: (_) => SketchCardEditorDialog(
         node: node,
         onSave: (updatedPayload) {
-          if (!_canMutateCanvas || node.locked) return;
+          // Round 8: re-read the stored node — the entry snapshot's
+          // lock state may be stale.
+          final stored = ref
+              .read(documentNodesProvider)
+              .where((candidate) => candidate.id == node.id)
+              .firstOrNull;
+          if (!_canMutateCanvas || stored == null || stored.locked) return;
           ref
               .read(documentNodesProvider.notifier)
               .updateNode(node.copyWith(payload: updatedPayload));
@@ -6843,7 +6913,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _openNestedBoardEditor(CanvasNode node) {
     if (!_canMutateCanvas || node.locked) return;
     void onUpdate(CanvasNode updatedNode) {
-      if (!_canMutateCanvas || updatedNode.locked) return;
+      // Round 8: the stored node's lock decides at submit time.
+      final stored = ref
+          .read(documentNodesProvider)
+          .where((candidate) => candidate.id == updatedNode.id)
+          .firstOrNull;
+      if (!_canMutateCanvas || updatedNode.locked || stored?.locked == true) {
+        return;
+      }
       ref.read(documentNodesProvider.notifier).updateNode(updatedNode);
     }
 
@@ -6946,7 +7023,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final result = regenerate
         ? await notifier.regenerateMermaidNodeAsync(source.id)
         : await notifier.convertMermaidNodeAsync(source.id);
-    if (mounted) _showMermaidConversionResult(result);
+    // Round 8: rights may have changed during the async conversion;
+    // the notifier already re-validates the stored node before
+    // committing, so here we only suppress the result surface.
+    if (mounted && _canMutateCanvas) _showMermaidConversionResult(result);
   }
 
   List<Widget> _buildCanvasNodeLayers({
@@ -12704,7 +12784,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _triggerPrimaryEditForNode(CanvasNode node) {
-    if (node.locked || _collaborationReadOnly) return;
+    // Batch 12 round 8: combined predicate at the edit funnel.
+    if (node.locked || !_canMutateCanvas) return;
     if (node.type == NodeType.frame) {
       _startInlineEdit(node, frameLabel: true);
       return;
@@ -13379,6 +13460,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             onCancel: _finishCardEditOverlay,
             onSave: (updated) => _finishCardInlineEdit(node, updated),
             onSwitchToWorkflow: (updated) {
+              // Round 8: submit-time combined recheck (TOCTOU).
+              if (!_canMutateCanvas || node.locked) return;
               final nextHeight = MathNodeEngine.recommendedHeightFor(updated);
               final latest =
                   ref
@@ -15547,7 +15630,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final latestNode = ref
           .read(documentNodesProvider)
           .firstWhere((n) => n.id == node.id, orElse: () => node);
-      if (_collaborationReadOnly || latestNode.locked) return;
+      if (!_canMutateCanvas || latestNode.locked) return;
       final latestPayload = latestNode.payload is FilePayload
           ? latestNode.payload as FilePayload
           : payload;
@@ -15560,7 +15643,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           );
     }
 
-    final annotationsCallback = (_collaborationReadOnly || node.locked)
+    final annotationsCallback = (!_canMutateCanvas || node.locked)
         ? null
         : onAnnotationsChanged;
 
@@ -15596,7 +15679,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ? latestNode.payload as FilePayload
             : payload;
         final expandAnnotationsCallback =
-            (_collaborationReadOnly || latestNode.locked)
+            (!_canMutateCanvas || latestNode.locked)
             ? null
             : onAnnotationsChanged;
         unawaited(
@@ -19529,7 +19612,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   };
 
   void _openDocumentEditor(CanvasNode node) {
-    if (_collaborationReadOnly || node.locked) return;
+    // Batch 12 round 8: combined predicate on entry + saves.
+    if (!_canMutateCanvas || node.locked) return;
     final payload = node.payload as DocumentPayload;
     VoidCallback? flushDraft;
     Widget buildEditor(
@@ -19542,6 +19626,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         final latestNode = ref
             .read(documentNodesProvider)
             .firstWhere((n) => n.id == node.id, orElse: () => node);
+        if (!_canMutateCanvas || latestNode.locked) return;
         ref
             .read(documentNodesProvider.notifier)
             .updateNode(
@@ -19552,6 +19637,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         final latestNode = ref
             .read(documentNodesProvider)
             .firstWhere((n) => n.id == node.id, orElse: () => node);
+        if (!_canMutateCanvas || latestNode.locked) return;
         ref
             .read(documentNodesProvider.notifier)
             .updateNode(
@@ -19929,7 +20015,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final latest = ref
           .read(documentNodesProvider)
           .firstWhere((n) => n.id == node.id, orElse: () => node);
-      if (latest.payload is! EmbedPayload) return;
+      if (latest.locked || latest.payload is! EmbedPayload) return;
       final current = latest.payload as EmbedPayload;
       ref
           .read(documentNodesProvider.notifier)
@@ -19963,7 +20049,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final latest = ref
           .read(documentNodesProvider)
           .firstWhere((n) => n.id == node.id, orElse: () => node);
-      if (latest.payload is! FilePayload) return;
+      if (latest.locked || latest.payload is! FilePayload) return;
       final current = latest.payload as FilePayload;
       ref
           .read(documentNodesProvider.notifier)
@@ -19993,7 +20079,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _promptEmbedUrl(CanvasNode node) async {
-    if (_collaborationReadOnly || node.locked) return;
+    if (!_canMutateCanvas || node.locked) return;
     final payload = node.payload;
     if (payload is! EmbedPayload) return;
     final submitted = await _promptUrlDialog(
@@ -20003,12 +20089,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       placeholder: 'https://www.youtube.com/watch?v=... or https://example.com',
     );
     if (submitted == null || submitted.isEmpty || !mounted) return;
+    // Round 8: re-check after the awaited dialog (TOCTOU).
+    if (!_canMutateCanvas) return;
     try {
       final info = parseEmbedUrl(submitted);
       final latest = ref
           .read(documentNodesProvider)
           .firstWhere((n) => n.id == node.id, orElse: () => node);
-      if (latest.payload is! EmbedPayload) return;
+      if (latest.locked || latest.payload is! EmbedPayload) return;
       final current = latest.payload as EmbedPayload;
       ref
           .read(documentNodesProvider.notifier)
@@ -20029,7 +20117,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _promptFileUrl(CanvasNode node) async {
-    if (_collaborationReadOnly || node.locked) return;
+    if (!_canMutateCanvas || node.locked) return;
     final payload = node.payload;
     if (payload is! FilePayload) return;
     final submitted = await _promptUrlDialog(
@@ -20039,6 +20127,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       placeholder: 'https://example.com/document.pdf',
     );
     if (submitted == null || submitted.isEmpty || !mounted) return;
+    if (!_canMutateCanvas) return;
     try {
       final uri = normalizeLinkUrl(submitted);
       final segment = uri.pathSegments.isNotEmpty
@@ -20051,7 +20140,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final latest = ref
           .read(documentNodesProvider)
           .firstWhere((n) => n.id == node.id, orElse: () => node);
-      if (latest.payload is! FilePayload) return;
+      if (latest.locked || latest.payload is! FilePayload) return;
       final current = latest.payload as FilePayload;
       ref
           .read(documentNodesProvider.notifier)
@@ -20081,7 +20170,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _promptLinkUrl(CanvasNode node) async {
-    if (_collaborationReadOnly || node.locked) return;
+    if (!_canMutateCanvas || node.locked) return;
     final payload = node.payload;
     if (payload is! LinkPayload) return;
     final submitted = await _promptUrlDialog(
@@ -20090,11 +20179,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       initialValue: payload.url,
     );
     if (submitted == null || submitted.isEmpty || !mounted) return;
+    if (!_canMutateCanvas) return;
     await _submitLinkUrl(node, submitted);
   }
 
   Future<void> _pickFileForExistingNode(CanvasNode node) async {
-    if (_collaborationReadOnly || node.locked) return;
+    // Batch 12 round 8: combined predicate at entry; the stored
+    // node's lock is re-checked after every await below.
+    if (!_canMutateCanvas || node.locked) return;
     final capturedNode = ref
         .read(documentNodesProvider)
         .where((candidate) => candidate.id == node.id)
@@ -20107,9 +20199,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final accountId = sync.currentUserId;
     try {
       final picker = AssetService(sync);
+      // Round 8: only a currently-authorized editor may mint a cloud
+      // storage reference; otherwise the pick stays local-only. The
+      // injected services picker receives the same gated projectId.
+      final uploadProjectId = _canMutateCanvas ? projectId : null;
       final picked =
-          await (widget.services.pickAnyFile?.call(projectId: projectId) ??
-              picker.pickAnyFile(projectId: projectId));
+          await (widget.services.pickAnyFile?.call(
+                projectId: uploadProjectId,
+              ) ??
+              picker.pickAnyFile(projectId: uploadProjectId));
       if (!_isArtifactOperationCurrent(
             generation: operationGeneration,
             projectId: projectId,
@@ -20118,6 +20216,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           picked == null) {
         return;
       }
+      // Round 8: rights may have changed while the picker was open.
+      if (!_canMutateCanvas) return;
 
       final bytes = picked.bytes;
       final fileName = picked.name.trim().isEmpty
@@ -20155,7 +20255,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           .read(documentNodesProvider)
           .where((candidate) => candidate.id == capturedNode.id)
           .firstOrNull;
-      if (current == null || current.payload is! FilePayload) return;
+      if (current == null ||
+          current.locked ||
+          current.payload is! FilePayload) {
+        return;
+      }
       if (!canCommitDocumentAssetReplacement(
         capturedNode: capturedNode,
         currentNode: current,
@@ -20591,6 +20695,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _startInlineEdit(CanvasNode node, {required bool frameLabel}) {
+    // Batch 12 round 8: funnel guard — every inline-edit entry
+    // (double-tap, primary edit, creation) passes through here.
+    if (!_canMutateCanvas || node.locked) return;
     String initialText = '';
     if (frameLabel) {
       initialText =
@@ -20691,6 +20798,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _updateInlineEditTransient(String text) {
+    // Round 8: transient writes are node mutations too.
+    if (!_canMutateCanvas) return;
     final nodeId = _editingNodeId;
     if (nodeId == null) return;
     final nodes = ref.read(documentNodesProvider);
@@ -20739,11 +20848,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _commitInlineEdit() {
     final nodeId = _editingNodeId;
     if (nodeId == null) return;
+    // Round 8: submit-time combined recheck — close the editor
+    // without writing when rights were revoked mid-edit.
+    if (!_canMutateCanvas) {
+      setState(() {
+        _editingNodeId = null;
+        _inlineEditOriginalNode = null;
+      });
+      return;
+    }
     final nodes = ref.read(documentNodesProvider);
     final match = nodes.where((n) => n.id == nodeId).toList();
     final text = _editController.text;
     if (match.isNotEmpty) {
       final node = match.first;
+      // Round 8: the stored node's lock decides at submit time.
+      if (node.locked) {
+        setState(() {
+          _editingNodeId = null;
+          _inlineEditOriginalNode = null;
+        });
+        return;
+      }
       if (_editingFrameLabel) {
         ref
             .read(documentNodesProvider.notifier)
@@ -20837,6 +20963,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     CanvasNode node,
     TextPayload Function(TextPayload p) updater,
   ) {
+    // Round 8: formatting buttons mutate the node — combined gate.
+    if (!_canMutateCanvas || node.locked) return;
     if (node.payload is! TextPayload) return;
     final currentPayload = node.payload as TextPayload;
     final updatedPayload = updater(currentPayload);
@@ -20852,6 +20980,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required String formatType,
     required TextPayload Function(TextPayload p) nodeFallback,
   }) {
+    if (!_canMutateCanvas || node.locked) return;
     if (node.payload is! TextPayload) return;
     final payload = node.payload as TextPayload;
     final text = _editController.text;

@@ -64,6 +64,7 @@ void main() {
     WidgetTester tester, {
     required _CountingCommentSync sync,
     CollaborationRole? role,
+    bool enableCollaboration = true,
   }) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
@@ -108,12 +109,12 @@ void main() {
               updatedAt: DateTime.utc(2026),
             ),
             initialComments: [comment],
-            services: const CanvasEditorServices(
+            services: CanvasEditorServices(
               showProjectHeader: false,
               showLayersByDefault: false,
               enableAutosave: false,
               enableCloudSync: false,
-              enableCollaboration: true,
+              enableCollaboration: enableCollaboration,
               enableAiStudio: false,
               trackVideoObjectUrls: false,
             ),
@@ -126,12 +127,14 @@ void main() {
     // drafts only). With a declared role the session starts in the
     // local transport but holds no verified membership, so the strict
     // server gate still refuses every legacy write.
-    final session = container.read(
-      collaborationSessionProvider(projectId).notifier,
-    );
-    expect(session.hasVerifiedMembership, isFalse);
-    if (role == null) {
-      expect(session.isStarted, isFalse);
+    if (enableCollaboration) {
+      final session = container.read(
+        collaborationSessionProvider(projectId).notifier,
+      );
+      expect(session.hasVerifiedMembership, isFalse);
+      if (role == null) {
+        expect(session.isStarted, isFalse);
+      }
     }
     return container;
   }
@@ -200,4 +203,37 @@ void main() {
     expect(sync.deleteCommentCalls, 0);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'solo configured sync receives exactly one legacy sync call (round 8)',
+    (tester) async {
+      final sync = _CountingCommentSync();
+      addTearDown(sync.dispose);
+      final container = await pumpSurface(
+        tester,
+        sync: sync,
+        enableCollaboration: false,
+      );
+
+      final pin = find.byKey(const ValueKey('canvas-comment-anchor-comment'));
+      final shape = find.byKey(const ValueKey('canvas-node-layer-shape'));
+      final gesture = await tester.startGesture(tester.getCenter(pin));
+      await gesture.moveBy(const Offset(25, 0));
+      await tester.pump();
+      await gesture.moveTo(tester.getCenter(shape));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      final attached = container
+          .read(collaborationCommentsProvider(scope))
+          .singleWhere((candidate) => candidate.id == 'comment');
+      expect(attached.nodeId, 'shape');
+      // Solo surfaces have no session gate; the RLS-backed legacy
+      // sync is the persistence path and must fire exactly once.
+      expect(sync.syncCommentCalls, 1);
+      expect(sync.deleteCommentCalls, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
