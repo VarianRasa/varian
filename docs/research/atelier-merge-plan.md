@@ -434,6 +434,20 @@ settings.
   genuine solo shapes never trip it: unconfigured-transport local
   sessions (corroborated) and pre-session surfaces with no room
   evidence (the round-9 E2E shape, now with positive metadata).
+  **Round 12 (security review):** the round-11 probe conflated
+  "row absent" with "row present, no room code" — a missing
+  catalog row (stale/filtered snapshot, not-yet-loaded catalog)
+  manufactured solo evidence from absence. The probe now reads
+  the durable local catalog directly and only a present row
+  without a room code proves solo; row-absent/cache-absent and
+  probe failures stay unknown (fail-closed), and a cached room
+  still proves room context. The probe re-runs on every home
+  catalog emission and resets+re-probes on project/role switches
+  in `didUpdateWidget`, discarding results whose captured
+  projectId no longer matches. Solo corroboration must also agree
+  with the sync service the legacy sinks actually use: a throwing
+  or configured `supabaseSyncServiceProvider` defeats the solo
+  branch, matching the transport check.
 
 
 ## 7. Batch 7 string audit (user-visible brand leakage)

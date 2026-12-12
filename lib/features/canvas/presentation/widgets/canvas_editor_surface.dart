@@ -663,29 +663,35 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _loadProjectRoomMetadata() async {
+    // Round 12: capture identity before any await and discard the
+    // result if the surface moved to another project meanwhile.
+    final probeProjectId = widget.projectId;
+    bool? hasRoom;
     try {
-      final projects = ref.read(homeProjectsProvider).asData?.value;
-      bool? hasRoom;
-      if (projects != null) {
-        hasRoom = projects.any(
-          (project) =>
-              project.id == widget.projectId && project.isCollaborationRoom,
-        );
+      // Prefer the durable local catalog (the same source the
+      // session's room restore reads); the home provider snapshot
+      // can be stale or filtered. Only a row that EXISTS for this
+      // project can prove solo (row present, no room code);
+      // row-absent stays unknown (null = fail closed).
+      final projects = await ref
+          .read(localStorageServiceProvider)
+          .getProjects();
+      final row = projects
+          .where((project) => project.id == probeProjectId)
+          .firstOrNull;
+      if (row != null) {
+        hasRoom = row.isCollaborationRoom;
       } else {
-        final cached = await CollaborationRoomCache.read(widget.projectId);
-        hasRoom = cached != null;
-      }
-      if (!mounted ||
-          !identical(_activeCollaborationSession, _collaborationSession)) {
-        return;
-      }
-      if (_projectHasRoomMetadata != hasRoom) {
-        _projectHasRoomMetadata = hasRoom;
-        if (mounted) setState(() {});
+        final cached = await CollaborationRoomCache.read(probeProjectId);
+        hasRoom = cached != null ? true : null;
       }
     } catch (_) {
-      // Probe failures stay unknown (null = fail closed in room
-      // contexts); never invent solo evidence from an exception.
+      hasRoom = null;
+    }
+    if (!mounted || widget.projectId != probeProjectId) return;
+    if (_projectHasRoomMetadata != hasRoom) {
+      _projectHasRoomMetadata = hasRoom;
+      if (mounted) setState(() {});
     }
   }
 
@@ -701,7 +707,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (_projectHasRoomMetadata != false) return false;
     final session = _activeCollaborationSession;
     if (!widget.services.enableCollaboration) return true;
-    return session != null && !session.isTransportConfigured;
+    if (session == null || session.isTransportConfigured) return false;
+    // Round 12: the legacy sync/delete/upload sinks key off the
+    // sync service, so solo corroboration must agree with it — a
+    // configured sync service can reach the server even when the
+    // collaboration transport cannot.
+    try {
+      if (ref.read(supabaseSyncServiceProvider).isConfigured) return false;
+    } catch (_) {
+      return false;
+    }
+    return true;
   }
 
   /// Positive room-context evidence (batch 12 round 10): the host
@@ -1235,6 +1251,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
       }
     }, fireImmediately: true);
+    // Round 12: room metadata can appear/disappear while the
+    // surface lives (join/leave room, adoption) — re-probe on
+    // every catalog emission instead of trusting a one-shot read.
+    ref.listenManual<AsyncValue<List<LocalProjectMetadata>>>(
+      homeProjectsProvider,
+      (_, next) {
+        if (next.asData != null) _refreshProjectRoomMetadata();
+      },
+      fireImmediately: false,
+    );
     ref.listenManual<CanvasPanelPreferences>(
       canvasPanelPreferencesProvider,
       (_, next) => _closeDisabledPanels(next),
@@ -2604,6 +2630,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   @override
   void didUpdateWidget(covariant CanvasEditorSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.projectId != widget.projectId ||
+        oldWidget.collaborationRole != widget.collaborationRole) {
+      // Round 12: the previous project's metadata verdict must not
+      // leak into the new surface identity.
+      _projectHasRoomMetadata = null;
+      _refreshProjectRoomMetadata();
+    }
     if (oldWidget.projectId != widget.projectId) {
       _stylusPreviousTool = null;
       _minimapPinned = false;
