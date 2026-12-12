@@ -660,8 +660,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool get _declaredRoleCanEditCanvas {
     if (widget.readOnly) return false;
     final role = widget.collaborationRole;
-    return role == null || CollaborationPermissions(role).canEditCanvas;
+    if (role != null) {
+      return CollaborationPermissions(role).canEditCanvas;
+    }
+    // Fail closed when this surface is collaboration-bound but no
+    // role has been declared/verified yet (batch 12 round 3): while
+    // collaboration services are enabled and the live session has not
+    // verified membership, an absent role must not read as an edit
+    // right. Solo/local surfaces (collaboration disabled) keep the
+    // historical null-means-allowed behavior.
+    if (widget.services.enableCollaboration) {
+      final session = _activeCollaborationSession;
+      if (session == null || !session.hasVerifiedMembership) return false;
+      return session.canEditCanvas;
+    }
+    return true;
   }
+
+  /// Combined mutation right (batch 12 round 3): live session not
+  /// read-only AND declared/verified role may edit the canvas. Use at
+  /// mutation entries and TOCTOU re-vetoes so no sibling path relies
+  /// on the fail-open pre-session getter alone.
+  bool get _canMutateCanvas =>
+      !_collaborationReadOnly && _declaredRoleCanEditCanvas;
 
   bool get _collaborationCanComment {
     if (widget.readOnly) return false;
@@ -1585,13 +1606,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _createCanvasPage({String? sectionId}) async {
-    if (_collaborationReadOnly) return;
+    // Batch 12 round 3: entry + TOCTOU re-veto use the combined
+    // predicate so the persisted navigation commit below can never
+    // happen for a declared/verified viewer (the pre-session
+    // _collaborationReadOnly getter alone is fail-open).
+    if (!_canMutateCanvas) return;
     final name = await _promptCanvasName(title: 'Create canvas page');
     if (!mounted || name == null) return;
     // Atelier Batch 8: the inspect gate can flip while the prompt is
     // open (same TOCTOU discipline as the inspector dialog parity
     // fixes) — re-veto before committing the new page.
-    if (_stackiInspectBlocksMutation || _collaborationReadOnly) return;
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     final page = CanvasPage(
       id: const Uuid().v4(),
       name: name,
@@ -1616,8 +1641,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // (declared-role edit right included) so no path can insert
     // without verified edit rights.
     if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier &&
-        !_collaborationReadOnly &&
-        _declaredRoleCanEditCanvas &&
+        _canMutateCanvas &&
         !_stackiInspectBlocksMutation) {
       ref.read(documentNodesProvider.notifier).setActivePageId(page.id);
       final viewportSize = _canvasKey.currentContext?.size;
@@ -9008,7 +9032,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     }
                   },
                   atelierPanelReadOnly:
-                      _collaborationReadOnly || _stackiInspectBlocksMutation,
+                      _collaborationReadOnly ||
+                      !_declaredRoleCanEditCanvas ||
+                      _stackiInspectBlocksMutation,
                   atelierNavigation: _navigationState,
                   // Atelier secondary panels (merge plan, batch 5).
                   // All callbacks are surface-mediated; the toolbar
@@ -10074,6 +10100,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                         _activeCanvasPage?.name,
                                                     readOnly:
                                                         _collaborationReadOnly ||
+                                                        !_declaredRoleCanEditCanvas ||
                                                         _stackiInspectBlocksMutation,
                                                     onCreatePage: () {
                                                       if (_stackiInspectBlocksMutation ||
@@ -14781,13 +14808,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// Spawns a Webflow-mirror insert preset node centered on [center]
   /// (merge plan, batch 9): same `addNode` page scoping as every
   /// other creation path (active page assigned by the notifier);
-  /// the inspect/collab vetoes happen in the dispatch above.
+  /// the inspect/collab vetoes happen in the dispatch above, plus a
+  /// sink veto here (batch 12 round 3) so no direct caller can spawn
+  /// without verified edit rights.
   void _spawnInsertPresetNode({
     required NodeType type,
     required Size size,
     required Offset center,
     required NodePayload payload,
   }) {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final node = CanvasNode(
       id: const Uuid().v4(),
       type: type,
@@ -14925,50 +14955,55 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // regardless of UI state at open time (TOCTOU-safe). View
     // actions (zoom/grid/search/select-all/AI prompt focus) fall
     // through below.
-    if (_stackiInspectBlocksMutation) {
-      const mutationActions = {
-        CanvasEmptyContextAction.addDrawingPaper,
-        CanvasEmptyContextAction.addRectangle,
-        CanvasEmptyContextAction.addEllipse,
-        CanvasEmptyContextAction.addDiamond,
-        CanvasEmptyContextAction.addCylinder,
-        CanvasEmptyContextAction.addDiagramShape,
-        CanvasEmptyContextAction.addText,
-        CanvasEmptyContextAction.addStickyNote,
-        CanvasEmptyContextAction.addDocument,
-        CanvasEmptyContextAction.addCodeBlock,
-        CanvasEmptyContextAction.addMathNode,
-        CanvasEmptyContextAction.addFrame,
-        CanvasEmptyContextAction.addTodoList,
-        CanvasEmptyContextAction.addTableGrid,
-        CanvasEmptyContextAction.addColumnContainer,
-        CanvasEmptyContextAction.addChart,
-        CanvasEmptyContextAction.addColorSwatch,
-        CanvasEmptyContextAction.addFileCard,
-        CanvasEmptyContextAction.addLinkCard,
-        // Webflow-mirror presets (batch 9) are creations too.
-        CanvasEmptyContextAction.addBox,
-        CanvasEmptyContextAction.addQuickStack,
-        CanvasEmptyContextAction.addHeading,
-        CanvasEmptyContextAction.addParagraph,
-        CanvasEmptyContextAction.addBlockQuote,
-        CanvasEmptyContextAction.addRichText,
-        CanvasEmptyContextAction.addLinkBlock,
-        CanvasEmptyContextAction.addTextLink,
-        CanvasEmptyContextAction.addButton,
-        CanvasEmptyContextAction.addCollectionList,
-        // Page-structure blocks (batch 10) are creations too.
-        CanvasEmptyContextAction.addHeaderBlock,
-        CanvasEmptyContextAction.addMainBlock,
-        CanvasEmptyContextAction.addFooterBlock,
-        CanvasEmptyContextAction.insertPageStructure,
-        CanvasEmptyContextAction.insertFlowchartTemplate,
-        CanvasEmptyContextAction.insertSavedTemplate,
-        CanvasEmptyContextAction.pasteHere,
-        CanvasEmptyContextAction.undo,
-        CanvasEmptyContextAction.redo,
-      };
-      if (mutationActions.contains(choice)) return;
+    // Batch 12 round 3: the same mutation set is ALSO refused when the
+    // declared/verified role may not edit the canvas — this layer is
+    // independent of Inspect and closes the fail-open pre-session
+    // window for every per-case `_collaborationReadOnly` check below.
+    const mutationActions = {
+      CanvasEmptyContextAction.addDrawingPaper,
+      CanvasEmptyContextAction.addRectangle,
+      CanvasEmptyContextAction.addEllipse,
+      CanvasEmptyContextAction.addDiamond,
+      CanvasEmptyContextAction.addCylinder,
+      CanvasEmptyContextAction.addDiagramShape,
+      CanvasEmptyContextAction.addText,
+      CanvasEmptyContextAction.addStickyNote,
+      CanvasEmptyContextAction.addDocument,
+      CanvasEmptyContextAction.addCodeBlock,
+      CanvasEmptyContextAction.addMathNode,
+      CanvasEmptyContextAction.addFrame,
+      CanvasEmptyContextAction.addTodoList,
+      CanvasEmptyContextAction.addTableGrid,
+      CanvasEmptyContextAction.addColumnContainer,
+      CanvasEmptyContextAction.addChart,
+      CanvasEmptyContextAction.addColorSwatch,
+      CanvasEmptyContextAction.addFileCard,
+      CanvasEmptyContextAction.addLinkCard,
+      // Webflow-mirror presets (batch 9) are creations too.
+      CanvasEmptyContextAction.addBox,
+      CanvasEmptyContextAction.addQuickStack,
+      CanvasEmptyContextAction.addHeading,
+      CanvasEmptyContextAction.addParagraph,
+      CanvasEmptyContextAction.addBlockQuote,
+      CanvasEmptyContextAction.addRichText,
+      CanvasEmptyContextAction.addLinkBlock,
+      CanvasEmptyContextAction.addTextLink,
+      CanvasEmptyContextAction.addButton,
+      CanvasEmptyContextAction.addCollectionList,
+      // Page-structure blocks (batch 10) are creations too.
+      CanvasEmptyContextAction.addHeaderBlock,
+      CanvasEmptyContextAction.addMainBlock,
+      CanvasEmptyContextAction.addFooterBlock,
+      CanvasEmptyContextAction.insertPageStructure,
+      CanvasEmptyContextAction.insertFlowchartTemplate,
+      CanvasEmptyContextAction.insertSavedTemplate,
+      CanvasEmptyContextAction.pasteHere,
+      CanvasEmptyContextAction.undo,
+      CanvasEmptyContextAction.redo,
+    };
+    if (mutationActions.contains(choice) &&
+        (_stackiInspectBlocksMutation || !_declaredRoleCanEditCanvas)) {
+      return;
     }
     switch (choice) {
       case CanvasEmptyContextAction.openAiPrompt:

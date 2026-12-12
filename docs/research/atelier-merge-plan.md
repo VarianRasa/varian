@@ -296,6 +296,16 @@ settings.
   declared role without canvas edit rights OR Inspect), and both the
   load seed and create-page birth re-check the declared-role predicate
   (`_declaredRoleCanEditCanvas`, mirroring `shouldInitAutosave`).
+  **Round 3 (security review):** the declared-role gate is extended to
+  sibling paths — a combined `_canMutateCanvas` predicate now gates
+  `_createCanvasPage` (entry + TOCTOU, before the persisted commit),
+  the whole dispatch mutation set (independently of Inspect), the
+  `_spawnInsertPresetNode` sink, `atelierPanelReadOnly`, and the
+  empty-page hint; `_declaredRoleCanEditCanvas` fails closed while a
+  collaboration-enabled surface has no verified membership.
+  `ProjectRouteScreen` now prefers the server-verified room role over
+  the URL `?role=` hint (URL plumbing remains a join-classification
+  hint only).
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 

@@ -1261,4 +1261,29 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  // Batch 12 round 3: EVERY dispatch mutation case (not just the
+  // skeleton) is refused for a declared viewer/commenter role — the
+  // dispatch veto set now also checks the declared-role predicate
+  // independently of Inspect, closing the fail-open pre-session
+  // window for sibling paths.
+  testWidgets('Dispatch inserts refused for declared viewer (batch 12 r3)', (
+    tester,
+  ) async {
+    final container = await pumpSurface(
+      tester,
+      nodes: [_textNode('t1', null)],
+      interact: true,
+      collaborationRole: CollaborationRole.commenter,
+    );
+    final before = container.read(documentNodesProvider).length;
+    for (final action in ['addRectangle', 'addHeading', 'addBox']) {
+      final seq = container.read(atelierInsertRequestProvider)?.seq ?? 0;
+      container.read(atelierInsertRequestProvider.notifier).state =
+          AtelierInsertRequest(action, seq + 1);
+      await tester.pumpAndSettle();
+      expect(container.read(documentNodesProvider).length, before);
+    }
+    expect(tester.takeException(), isNull);
+  });
 }

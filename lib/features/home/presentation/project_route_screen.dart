@@ -818,11 +818,16 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     }
 
     final metadata = _metadata!;
+    // Security review (batch 12 round 3): the server-verified room
+    // role (seeded into metadata from room.role at load) outranks the
+    // URL-supplied role — a forged ?role= must never widen the rights
+    // the editor surface gates on. The URL role remains only a
+    // classification hint for joining (handled above).
     final role =
-        widget.collaborationRole ??
         (metadata.collaborationRole == null
             ? null
-            : CollaborationRole.fromWire(metadata.collaborationRole));
+            : CollaborationRole.fromWire(metadata.collaborationRole)) ??
+        widget.collaborationRole;
     final editor = widget.editorBuilder?.call(metadata.id, metadata.name, role);
     return KeyedSubtree(
       // Keep the stable route marker for diagnostics and tests, while the
