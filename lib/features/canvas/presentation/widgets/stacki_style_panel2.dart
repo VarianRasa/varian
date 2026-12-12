@@ -870,6 +870,12 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
         attrs.tag,
     ];
     final tagDescription = _semanticTagDescriptions[attrs.tag.toLowerCase()];
+    // Batch 11 (hands-on study, webflow-pages-deep-study.md §2.2): the
+    // studied builder's Body Settings tab shows ONLY "Custom
+    // attributes" — Body is the page container, not a re-tagable
+    // element, so ID/Tag/Visibility/per-tag/Advanced rows are hidden
+    // for a body-tagged node. Every other node keeps the full set.
+    final isBodyTag = attrs.tag.toLowerCase() == 'body';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -895,166 +901,173 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
         StackiSectionShell(
           heading: 'Settings',
           children: [
-            _AttrTextRow(
-              key: const ValueKey('stacki-settings-id'),
-              label: 'ID',
-              value: attrs.htmlId,
-              isExpression: false,
-              onChanged: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(htmlId: v)),
-              onToggleExpression: null,
-              hint: 'For in-page linking',
-            ),
-            _SettingsTagRow(
-              value: attrs.tag,
-              options: tagOptions,
-              isExpression: attrs.tagIsExpression,
-              onChanged: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(tag: v)),
-              onToggleExpression: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(tagIsExpression: v)),
-            ),
-            if (tagDescription != null && !attrs.tagIsExpression)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.xxs),
-                child: Text(
-                  tagDescription,
-                  style: TextStyle(
-                    color: context.appTokens.textMuted,
-                    fontSize: AppTypography.metadataSize,
-                    height: 1.35,
-                  ),
-                ),
+            if (!isBodyTag) ...[
+              _AttrTextRow(
+                key: const ValueKey('stacki-settings-id'),
+                label: 'ID',
+                value: attrs.htmlId,
+                isExpression: false,
+                onChanged: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(htmlId: v)),
+                onToggleExpression: null,
+                hint: 'For in-page linking',
               ),
-            const SizedBox(height: AppSpacing.md),
-            Row(
-              children: [
-                Expanded(
+              _SettingsTagRow(
+                value: attrs.tag,
+                options: tagOptions,
+                isExpression: attrs.tagIsExpression,
+                onChanged: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(tag: v)),
+                onToggleExpression: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(tagIsExpression: v)),
+              ),
+              if (tagDescription != null && !attrs.tagIsExpression)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.xxs),
                   child: Text(
-                    'Visibility',
+                    tagDescription,
                     style: TextStyle(
                       color: context.appTokens.textMuted,
-                      fontSize: AppTypography.labelSize,
+                      fontSize: AppTypography.metadataSize,
+                      height: 1.35,
                     ),
                   ),
                 ),
-                UiSelect<String>(
-                  key: const ValueKey('stacki-settings-visibility'),
-                  label: null,
-                  value: node.visible ? 'visible' : 'hidden',
-                  items: const {'Visible': 'visible', 'Hidden': 'hidden'},
-                  enabled: widget.onToggleNodeVisible != null,
-                  onChanged: (v) {
-                    if (v == null || widget.onToggleNodeVisible == null) {
-                      return;
-                    }
-                    widget.onToggleNodeVisible!(v == 'visible');
-                  },
-                ),
-              ],
-            ),
-            if (attrs.tag.toLowerCase() == 'header' ||
-                attrs.tag.toLowerCase() == 'footer')
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.md),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _tagSettingsHeader(attrs),
-                    const SizedBox(height: AppSpacing.xs),
-                    _AttrTextRow(
-                      key: ValueKey(
-                        'stacki-settings-${attrs.tag.toLowerCase()}-text',
+              const SizedBox(height: AppSpacing.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Visibility',
+                      style: TextStyle(
+                        color: context.appTokens.textMuted,
+                        fontSize: AppTypography.labelSize,
                       ),
-                      label: 'Text',
-                      // Single source of truth: the stored data-text
-                      // attribute (same value the field writes). The
-                      // node name is NOT seeded here — showing one
-                      // value while storing another would mislead.
-                      value: _tagTextValue(attrs),
-                      isExpression: false,
-                      onChanged: update == null
-                          ? null
-                          : (v) => su(
-                              attrs.copyWith(
-                                attributes: _withTagTextAttribute(attrs, v),
-                              ),
-                            ),
-                      onToggleExpression: null,
                     ),
-                  ],
-                ),
+                  ),
+                  UiSelect<String>(
+                    key: const ValueKey('stacki-settings-visibility'),
+                    label: null,
+                    value: node.visible ? 'visible' : 'hidden',
+                    items: const {'Visible': 'visible', 'Hidden': 'hidden'},
+                    enabled: widget.onToggleNodeVisible != null,
+                    onChanged: (v) {
+                      if (v == null || widget.onToggleNodeVisible == null) {
+                        return;
+                      }
+                      widget.onToggleNodeVisible!(v == 'visible');
+                    },
+                  ),
+                ],
               ),
-            _AttrTextRow(
-              key: const ValueKey('stacki-settings-class'),
-              label: 'class',
-              value: attrs.cssClass,
-              isExpression: attrs.classIsExpression,
-              onChanged: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(cssClass: v)),
-              onToggleExpression: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(classIsExpression: v)),
-            ),
-            _AttrTextRow(
-              key: const ValueKey('stacki-settings-style'),
-              label: 'style',
-              value: attrs.inlineStyle,
-              isExpression: attrs.styleIsExpression,
-              onChanged: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(inlineStyle: v)),
-              onToggleExpression: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(styleIsExpression: v)),
-            ),
+              if (attrs.tag.toLowerCase() == 'header' ||
+                  attrs.tag.toLowerCase() == 'footer')
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _tagSettingsHeader(attrs),
+                      const SizedBox(height: AppSpacing.xs),
+                      _AttrTextRow(
+                        key: ValueKey(
+                          'stacki-settings-${attrs.tag.toLowerCase()}-text',
+                        ),
+                        label: 'Text',
+                        // Single source of truth: the stored data-text
+                        // attribute (same value the field writes). The
+                        // node name is NOT seeded here — showing one
+                        // value while storing another would mislead.
+                        value: _tagTextValue(attrs),
+                        isExpression: false,
+                        onChanged: update == null
+                            ? null
+                            : (v) => su(
+                                attrs.copyWith(
+                                  attributes: _withTagTextAttribute(attrs, v),
+                                ),
+                              ),
+                        onToggleExpression: null,
+                      ),
+                    ],
+                  ),
+                ),
+              _AttrTextRow(
+                key: const ValueKey('stacki-settings-class'),
+                label: 'class',
+                value: attrs.cssClass,
+                isExpression: attrs.classIsExpression,
+                onChanged: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(cssClass: v)),
+                onToggleExpression: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(classIsExpression: v)),
+              ),
+              _AttrTextRow(
+                key: const ValueKey('stacki-settings-style'),
+                label: 'style',
+                value: attrs.inlineStyle,
+                isExpression: attrs.styleIsExpression,
+                onChanged: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(inlineStyle: v)),
+                onToggleExpression: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(styleIsExpression: v)),
+              ),
+            ],
+            // Batch 11: Attributes + Comment stay visible for Body too
+            // (Webflow's Body Settings = Custom attributes only, plus
+            // our existing Comment row).
             _AttributesList(
               attrs: attrs,
               onChanged: update == null ? null : su,
             ),
             _CommentRow(attrs: attrs, onChanged: update == null ? null : su),
-            const SizedBox(height: AppSpacing.md),
-            Text(
-              'ADVANCED',
-              style: TextStyle(
-                color: context.appTokens.textMuted,
-                fontSize: AppTypography.metadataSize,
-                fontWeight: FontWeight.w600,
-                letterSpacing: AppTypography.menuSectionTracking,
+            if (!isBodyTag) ...[
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'ADVANCED',
+                style: TextStyle(
+                  color: context.appTokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: AppTypography.menuSectionTracking,
+                ),
               ),
-            ),
-            const SizedBox(height: AppSpacing.xxs),
-            _SettingsAdvancedRow(
-              keyId: 'stacki-settings-keep-in-html',
-              label: _tagSettingsLabel(attrs, 'Keep in HTML when hidden'),
-              value: attrs.keepInHtml,
-              onChanged: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(keepInHtml: v)),
-            ),
-            _SettingsAdvancedRow(
-              keyId: 'stacki-settings-allow-edit',
-              label: 'Allow users to edit this element in editor mode',
-              value: attrs.allowEditInEditor,
-              onChanged: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(allowEditInEditor: v)),
-            ),
-            _SettingsAdvancedRow(
-              keyId: 'stacki-settings-exclude-search',
-              label: _tagSettingsLabel(
-                attrs,
-                'Exclude from site search results',
+              const SizedBox(height: AppSpacing.xxs),
+              _SettingsAdvancedRow(
+                keyId: 'stacki-settings-keep-in-html',
+                label: _tagSettingsLabel(attrs, 'Keep in HTML when hidden'),
+                value: attrs.keepInHtml,
+                onChanged: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(keepInHtml: v)),
               ),
-              value: attrs.excludeFromSearch,
-              onChanged: update == null
-                  ? null
-                  : (v) => su(attrs.copyWith(excludeFromSearch: v)),
-            ),
+              _SettingsAdvancedRow(
+                keyId: 'stacki-settings-allow-edit',
+                label: 'Allow users to edit this element in editor mode',
+                value: attrs.allowEditInEditor,
+                onChanged: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(allowEditInEditor: v)),
+              ),
+              _SettingsAdvancedRow(
+                keyId: 'stacki-settings-exclude-search',
+                label: _tagSettingsLabel(
+                  attrs,
+                  'Exclude from site search results',
+                ),
+                value: attrs.excludeFromSearch,
+                onChanged: update == null
+                    ? null
+                    : (v) => su(attrs.copyWith(excludeFromSearch: v)),
+              ),
+            ],
           ],
         ),
       ],
@@ -1094,22 +1107,24 @@ const Set<String> _semanticTagNames = {
   'figure',
 };
 
-/// Per-tag descriptions shown under the dropdown (batch 10):
-/// header's text is screenshot-confirmed ("Specifies a header for
-/// a document or section"); the rest are the standard HTML
-/// semantics for each element (supplierthical descriptions, own
-/// wording — generic HTML knowledge, no copied product copy).
+/// Per-tag descriptions shown under the dropdown (batch 10, texts
+/// reconciled in batch 11): verbatim from the studied site-builder's
+/// Tag-menu hover footer (docs/research/webflow-pages-deep-study.md §5,
+/// captured live per item). Header's text was already identical.
 const Map<String, String> _semanticTagDescriptions = {
-  'div': 'Generic container with no special meaning.',
-  'header': 'Specifies a header for a document or section.',
-  'footer': 'Specifies a footer for its nearest sectioning content or page.',
-  'nav': 'Defines a set of navigation links.',
-  'main': 'Specifies the main content of the document (one per page).',
-  'section': 'Defines a thematic section of content.',
-  'article': 'Specifies independent, self-contained content.',
-  'aside': 'Specifies content tangentially related to the surrounding content.',
-  'address': 'Specifies contact information for the author or owner.',
-  'figure': 'Specifies self-contained media, optionally with a caption.',
+  'div': 'The default, non-semantic tag',
+  'header': 'Specifies a header for a document or section',
+  'footer': 'Defines a footer for a document or section',
+  'nav':
+      'Defines a set of navigation links, such as those in your main site nav',
+  'main': 'Specifies the main content of a document',
+  'section': 'Defines a section of a document',
+  'article': 'Defines an article',
+  'aside': 'Defines content aside from the page content, such as a sidebar',
+  'address':
+      'Defines contact information for a person or people, or for an organization',
+  'figure':
+      'Specifies self-contained content, like illustrations, diagrams, photos, code listings, etc.',
 };
 
 String _capitalizeTag(String tag) =>

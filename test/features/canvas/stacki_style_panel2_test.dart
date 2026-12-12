@@ -1550,4 +1550,121 @@ void main() {
       expect(legacy.keepInHtml, isFalse);
     },
   );
+
+  // Batch 11 (hands-on study, webflow-pages-deep-study.md §2.2): a
+  // body-tagged node's Settings tab shows ONLY Custom attributes
+  // (plus our Comment row) — no ID/Tag/Visibility/Advanced, exactly
+  // like the studied builder's Body Settings observed live.
+  testWidgets(
+    'Settings tab: body tag hides ID/tag/visibility/advanced (batch 11)',
+    (tester) async {
+      final node = CanvasNode(
+        id: 'stacki2-body-1',
+        type: NodeType.frame,
+        name: 'Body',
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 816,
+        payload: FramePayload(name: 'Body').withStackiStyle(
+          const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(tag: 'body'),
+          ),
+        ),
+      );
+      final container = _container(node);
+      await tester.pumpWidget(
+        testApp(
+          UncontrolledProviderScope(
+            container: container,
+            child: StackiStylePanel2(
+              selectedNode: node,
+              onToggleNodeVisible: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings').last);
+      await tester.pumpAndSettle();
+
+      // Hidden for Body: ID, Tag, Visibility, Advanced rows.
+      expect(find.byKey(const ValueKey('stacki-settings-id')), findsNothing);
+      expect(find.byKey(const ValueKey('stacki-settings-tag')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('stacki-settings-visibility')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-settings-keep-in-html')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-settings-allow-edit')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-settings-exclude-search')),
+        findsNothing,
+      );
+      // Kept for Body: Custom attributes (add button is the telltale).
+      expect(
+        find.byKey(const ValueKey('stacki-add-attribute')),
+        findsOneWidget,
+      );
+      expect(find.text('Attributes'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  // Batch 11: tag descriptions are the studied builder's verbatim
+  // hover-footer texts (webflow-pages-deep-study.md §5) — no trailing
+  // period, exact MDN-style wording for nav/address/figure.
+  testWidgets('Settings tab: verbatim tag descriptions (batch 11)', (
+    tester,
+  ) async {
+    final node = CanvasNode(
+      id: 'stacki2-header-1',
+      type: NodeType.frame,
+      name: 'Header',
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 96,
+      payload: FramePayload(name: 'Header').withStackiStyle(
+        const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(tag: 'header'),
+        ),
+      ),
+    );
+    final container = _container(node);
+    await tester.pumpWidget(
+      testApp(
+        UncontrolledProviderScope(
+          container: container,
+          child: StackiStylePanel2(
+            selectedNode: node,
+            onToggleNodeVisible: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+
+    // Non-body tags keep the full row set.
+    expect(find.byKey(const ValueKey('stacki-settings-id')), findsOneWidget);
+    expect(find.byKey(const ValueKey('stacki-settings-tag')), findsOneWidget);
+    // Verbatim description (no trailing period).
+    expect(
+      find.text('Specifies a header for a document or section'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Specifies a header for a document or section.'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

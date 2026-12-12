@@ -254,10 +254,26 @@ settings.
   yet consumed by dev codegen markup emission; htmlId uniqueness
   across the document is not validated; the per-tag Text row is
   stored as the `data-text` attribute (displayed exactly as stored);
-  Page Slot tile remains absent. The hands-on Webflow Designer study (agent-browser)
-  is still blocked on the user's logged-in browser (bot challenge);
-  this batch implements from the screenshot-documented Settings
-  model and reconciles when the try-out completes.
+  Page Slot tile remains absent. The hands-on Webflow Designer study
+  (agent-browser) completed in batch 11 below; its per-feature diff
+  lives in [webflow-pages-deep-study.md](./webflow-pages-deep-study.md).
+- **Batch 11 — hands-on reconciliation:** the Webflow Designer
+  page-design surface was tried live (read-only; see
+  [webflow-pages-deep-study.md](./webflow-pages-deep-study.md) §1–§6 for
+  the full tried inventory + per-feature diff vs Atelier). Two
+  divergences are reconciled now: **verbatim tag descriptions** —
+  `_semanticTagDescriptions` now carry the studied Tag-menu hover
+  texts exactly (all 10 captured live; header's was already
+  identical); **Body-reduced Settings** — a `body`-tagged node's
+  Settings tab renders only Custom attributes (+ Comment), matching
+  the studied Body tab which has no ID/Tag/Visibility/Advanced.
+  Documented honest remainders from the diff (not facade buttons):
+  Tag dropdown hover-footer behaviour (ours shows the selected tag's
+  description statically under the field), codegen consumption of
+  tag/id/flags, htmlId document-wide uniqueness, Navigator synthetic
+  Body root / row eyes / page-filtered roots, Pages-panel
+  search+groups, Page Slot, CMS/Forms/Media tiles, GSAP triggers,
+  slug/SEO. Gates, sanitizers, and plan→Apply unchanged.
 
 ## 7. Batch 7 string audit (user-visible brand leakage)
 
