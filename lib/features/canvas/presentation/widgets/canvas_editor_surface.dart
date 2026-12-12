@@ -685,19 +685,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   bool get _collaborationCanComment {
     if (widget.readOnly) return false;
-    // Batch 12 round 4: mirror the edit gate — a declared role may
-    // only narrow (viewer = no comments), and on collaboration-enabled
-    // surfaces membership must be verified before commenting. The
-    // fail-open true remains only for solo/local surfaces.
+    // Batch 12 rounds 4-5 (corrected by the full-suite regression in
+    // comment_attachment_drag_test): a declared role without comment
+    // rights vetoes, and a STARTED session must hold verified comment
+    // rights — but a collaboration-enabled surface whose session has
+    // not started yet writes comments only to LOCAL scoped storage
+    // (server writes remain gated by session.canComment), so
+    // pre-session commenting stays allowed. Failing closed here broke
+    // local comment attachment on rooms-not-yet-joined surfaces.
     final role = widget.collaborationRole;
     if (role != null && !CollaborationPermissions(role).canComment) {
       return false;
     }
-    if (widget.services.enableCollaboration) {
-      final session = _activeCollaborationSession;
-      return session != null &&
-          session.hasVerifiedMembership &&
-          session.canComment;
+    final session = _activeCollaborationSession;
+    if (session?.isStarted == true) {
+      return session!.hasVerifiedMembership && session.canComment;
     }
     return true;
   }
