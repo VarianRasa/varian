@@ -1699,4 +1699,424 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Selectors panel: cleans up unused kept selectors, renames across carrier nodes & contextOverrides in one undo step, and honors Inspect/TOCTOU veto',
+    (tester) async {
+      final n1 = _textNode('t1', '.hero');
+      final n2 = CanvasNode(
+        id: 't2',
+        type: NodeType.text,
+        name: 'Override carrier',
+        x: 20,
+        y: 60,
+        width: 200,
+        height: 40,
+        payload: TextPayload(text: 'World').withStackiStyle(
+          const StackiStyle(
+            selectorCss: '.hero',
+            contextOverrides: {'medium': StackiStyle(selectorCss: '.hero')},
+          ),
+        ),
+      );
+      final container = await pumpSurface(tester, nodes: [n1, n2]);
+      final tokenNotifier = container.read(designTokenSetProvider.notifier);
+      tokenNotifier.keepSelector('.hero');
+      tokenNotifier.keepSelector('.unused-a');
+      tokenNotifier.keepSelector('.unused-b');
+
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-selectors')));
+      await tester.pumpAndSettle();
+      expect(container.read(atelierPanelProvider), AtelierPanel.selectors);
+
+      // Clean up unused kept selectors: removes .unused-a and .unused-b, keeps .hero.
+      await tester.tap(find.byKey(const ValueKey('atelier-selectors-cleanup')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(designTokenSetProvider).stackiProject.selectorKeepList,
+        ['.hero'],
+      );
+      expect(
+        find.text('Removed 2 unused selector(s) from keep-list.'),
+        findsOneWidget,
+      );
+
+      // Rename .hero -> .hero-v2 via pencil action.
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-selectors-rename-.hero')),
+      );
+      await tester.pumpAndSettle();
+      final renameField = find.descendant(
+        of: find.byType(UiDialog),
+        matching: find.byType(EditableText),
+      );
+      expect(renameField, findsOneWidget);
+      await tester.tap(renameField);
+      await tester.pump();
+      await tester.enterText(renameField, '.hero-v2');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      var nodes = container.read(documentNodesProvider);
+      expect(
+        nodes
+            .firstWhere((n) => n.id == 't1')
+            .payload
+            .effectiveStackiStyle
+            .selectorCss,
+        '.hero-v2',
+      );
+      final updatedN2Style = nodes
+          .firstWhere((n) => n.id == 't2')
+          .payload
+          .effectiveStackiStyle;
+      expect(updatedN2Style.selectorCss, '.hero-v2');
+      expect(
+        updatedN2Style.contextOverrides['medium']?.selectorCss,
+        '.hero-v2',
+      );
+      expect(
+        container.read(designTokenSetProvider).stackiProject.selectorKeepList,
+        ['.hero-v2'],
+      );
+
+      // Single undo restores both carrier nodes back to .hero.
+      container.read(documentNodesProvider.notifier).undo();
+      await tester.pumpAndSettle();
+      nodes = container.read(documentNodesProvider);
+      expect(
+        nodes
+            .firstWhere((n) => n.id == 't1')
+            .payload
+            .effectiveStackiStyle
+            .selectorCss,
+        '.hero',
+      );
+      expect(
+        nodes
+            .firstWhere((n) => n.id == 't2')
+            .payload
+            .effectiveStackiStyle
+            .contextOverrides['medium']
+            ?.selectorCss,
+        '.hero',
+      );
+      container.read(documentNodesProvider.notifier).redo();
+      await tester.pumpAndSettle();
+
+      // Reject invalid selector containing braces.
+      container.read(atelierPanelProvider.notifier).state =
+          AtelierPanel.selectors;
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-selectors-rename-.hero-v2')),
+      );
+      await tester.pumpAndSettle();
+      final invalidField = find.descendant(
+        of: find.byType(UiDialog),
+        matching: find.byType(EditableText),
+      );
+      await tester.tap(invalidField);
+      await tester.pump();
+      await tester.enterText(invalidField, '.bad{color:red}');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 't1')
+            .payload
+            .effectiveStackiStyle
+            .selectorCss,
+        '.hero-v2',
+      );
+
+      // TOCTOU: open rename dialog, flip Inspect ON mid-dialog, save -> vetoed.
+      container.read(atelierPanelProvider.notifier).state =
+          AtelierPanel.selectors;
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-selectors-rename-.hero-v2')),
+      );
+      await tester.pumpAndSettle();
+      final toctouField = find.descendant(
+        of: find.byType(UiDialog),
+        matching: find.byType(EditableText),
+      );
+      await tester.tap(toctouField);
+      await tester.pump();
+      await tester.enterText(toctouField, '.tampered');
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 't1')
+            .payload
+            .effectiveStackiStyle
+            .selectorCss,
+        '.hero-v2',
+      );
+
+      // Under Inspect, cleanup and rename actions are disabled.
+      tokenNotifier.keepSelector('.unused-c');
+      container.read(atelierPanelProvider.notifier).state =
+          AtelierPanel.selectors;
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('atelier-selectors-cleanup')));
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-selectors-rename-.hero-v2')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(UiDialog), findsNothing);
+      expect(
+        container
+            .read(designTokenSetProvider)
+            .stackiProject
+            .keepsSelector('.unused-c'),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Document asset drag spawns clone at drop position; Inspect disables drag and vetoes drop',
+    (tester) async {
+      final asset = DocumentAsset(
+        id: 'img-drag-1',
+        kind: DocumentAssetKind.image,
+        storage: DocumentAssetStorage.local,
+        name: 'Hero Photo',
+        mimeType: 'image/png',
+        durableReference: 'varian-image://dragphoto0001',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      final container = await pumpSurface(
+        tester,
+        nodes: [_imageNode('n1', 'img-drag-1')],
+      );
+      container
+          .read(documentAssetsProvider.notifier)
+          .setManifest(DocumentAssetManifest(entries: {'img-drag-1': asset}));
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('atelier-dock-assets')),
+      );
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-assets')));
+      await tester.pumpAndSettle();
+      expect(container.read(atelierPanelProvider), AtelierPanel.assets);
+
+      final row = find.byKey(const ValueKey('atelier-assets-doc-img-drag-1'));
+      expect(row, findsOneWidget);
+      expect(
+        find.ancestor(
+          of: row,
+          matching: find.byType(Draggable<AtelierDragPayload>),
+        ),
+        findsOneWidget,
+      );
+
+      final start = tester.getCenter(row);
+      final canvas = find.byKey(const ValueKey('canvas-pointer-surface'));
+      final dropPoint = tester.getRect(canvas).center + const Offset(110, 70);
+      final before = container.read(documentNodesProvider).length;
+
+      final drag = await tester.startGesture(start);
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.moveTo(
+        dropPoint,
+        timeStamp: const Duration(milliseconds: 200),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await drag.up();
+      await tester.pumpAndSettle();
+
+      final nodes = container.read(documentNodesProvider);
+      expect(nodes.length, before + 1);
+      final dropped = nodes.firstWhere((n) => n.id != 'n1');
+      expect(dropped.type, NodeType.image);
+      final payload = dropped.payload as ImagePayload;
+      expect(payload.assetId, isNotNull);
+      expect(payload.assetId, isNot('img-drag-1'));
+      expect(container.read(selectionProvider), {dropped.id});
+      final expected = container
+          .read(viewportProvider.notifier)
+          .toWorld(dropPoint);
+      expect(dropped.x + dropped.width / 2, closeTo(expected.dx, 300));
+      expect(dropped.y + dropped.height / 2, closeTo(expected.dy, 300));
+
+      // Under Inspect: Draggable is absent and direct DragTarget drop is vetoed.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      container.read(atelierPanelProvider.notifier).state = AtelierPanel.assets;
+      await tester.pumpAndSettle();
+      expect(
+        find.ancestor(
+          of: find.byKey(const ValueKey('atelier-assets-doc-img-drag-1')),
+          matching: find.byType(Draggable<AtelierDragPayload>),
+        ),
+        findsNothing,
+      );
+      final dragTarget = tester.widget<DragTarget<Object>>(
+        find.byType(DragTarget<Object>).first,
+      );
+      dragTarget.onAcceptWithDetails?.call(
+        DragTargetDetails<Object>(
+          data: const AtelierDragPayload.asset(
+            'img-drag-1',
+            fromDocument: true,
+          ),
+          offset: dropPoint,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(documentNodesProvider).length, before + 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Insert palette parity: Section, Image, Video, Audio, Map, Embed tiles show tag tooltips, insert real nodes, and respect Inspect veto',
+    (tester) async {
+      final container = await pumpSurface(
+        tester,
+        nodes: [_textNode('t1', null)],
+      );
+
+      Future<void> openPalette() async {
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await openPalette();
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Tooltip && w.message == 'Section <section>',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate((w) => w is Tooltip && w.message == 'Box <div>'),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Tooltip && w.message == 'Image <img>',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Tooltip && w.message == 'Video <video>',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Tooltip && w.message == 'Audio <audio>',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Tooltip && w.message == 'Map <iframe>',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Tooltip && w.message == 'Embed <iframe>',
+        ),
+        findsOneWidget,
+      );
+
+      final expectedSpecs =
+          <({String keyId, NodeType type, Size size, String? tag})>[
+            (
+              keyId: 'stacki-insert-tile-addSection',
+              type: NodeType.frame,
+              size: const Size(1440, 420),
+              tag: 'section',
+            ),
+            (
+              keyId: 'stacki-insert-tile-addImage',
+              type: NodeType.image,
+              size: const Size(320, 220),
+              tag: null,
+            ),
+            (
+              keyId: 'stacki-insert-tile-addVideo',
+              type: NodeType.videoCard,
+              size: const Size(360, 220),
+              tag: null,
+            ),
+            (
+              keyId: 'stacki-insert-tile-addAudio',
+              type: NodeType.audioCard,
+              size: const Size(320, 110),
+              tag: null,
+            ),
+            (
+              keyId: 'stacki-insert-tile-addMap',
+              type: NodeType.mapCard,
+              size: const Size(360, 240),
+              tag: null,
+            ),
+            (
+              keyId: 'stacki-insert-tile-addEmbed',
+              type: NodeType.embed,
+              size: const Size(360, 240),
+              tag: null,
+            ),
+          ];
+
+      var expectedCount = 1;
+      for (final spec in expectedSpecs) {
+        if (container.read(atelierPanelProvider) != AtelierPanel.insert) {
+          await openPalette();
+        }
+        final tile = find.byKey(ValueKey(spec.keyId));
+        await tester.ensureVisible(tile);
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expectedCount += 1;
+        final nodes = container.read(documentNodesProvider);
+        expect(nodes.length, expectedCount);
+        final created = nodes.last;
+        expect(created.type, spec.type);
+        expect(created.width, spec.size.width);
+        expect(created.height, spec.size.height);
+        if (spec.tag != null) {
+          expect(
+            created.payload.effectiveStackiStyle.settingsAttributes.tag,
+            spec.tag,
+          );
+        }
+      }
+
+      // Inspect veto blocks every new action via mediated request.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      for (final name in const [
+        'addSection',
+        'addImage',
+        'addVideo',
+        'addAudio',
+        'addMap',
+        'addEmbed',
+      ]) {
+        final seq = container.read(atelierInsertRequestProvider)?.seq ?? 0;
+        container.read(atelierInsertRequestProvider.notifier).state =
+            AtelierInsertRequest(name, seq + 1);
+        await tester.pumpAndSettle();
+      }
+      expect(container.read(documentNodesProvider).length, expectedCount);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

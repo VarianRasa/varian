@@ -1871,6 +1871,97 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Atelier mode: Ctrl+Shift+A creates a component from selection and is vetoed under Inspect',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final rect = CanvasNode(
+        id: 'comp-src-1',
+        type: NodeType.rectangle,
+        name: 'Card Base',
+        x: 100,
+        y: 120,
+        width: 240,
+        height: 120,
+        payload: ShapePayload(
+          fill: const Color(0xFF1F2937),
+          stroke: const Color(0xFF94A3B8),
+        ),
+      );
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes([rect]);
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.atelier;
+      container.read(stackiInteractModeProvider.notifier).state = true;
+      container.read(selectionProvider.notifier).select(rect.id);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const CanvasEditorSurface(
+              projectId: 'atelier-shortcut-comp-test',
+              services: CanvasEditorServices(
+                showProjectHeader: true,
+                showLayersByDefault: false,
+                enableAutosave: false,
+                enableCloudSync: false,
+                enableCollaboration: false,
+                enableAiStudio: false,
+                trackVideoObjectUrls: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> sendCtrlShiftA() async {
+        await tester.sendKeyDownEvent(
+          LogicalKeyboardKey.controlLeft,
+          character: null,
+        );
+        await tester.sendKeyDownEvent(
+          LogicalKeyboardKey.shiftLeft,
+          character: null,
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA, character: null);
+        await tester.pump();
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      }
+
+      // Inspect ON -> vetoed: selection stays a standalone rectangle.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      await sendCtrlShiftA();
+      expect(
+        container.read(documentNodesProvider).single.type,
+        NodeType.rectangle,
+      );
+
+      // Inspect OFF -> Ctrl+Shift+A converts selection into a component.
+      container.read(stackiInteractModeProvider.notifier).state = true;
+      await tester.pumpAndSettle();
+      await sendCtrlShiftA();
+      final nodes = container.read(documentNodesProvider);
+      expect(nodes.any((n) => n.type == NodeType.component), isTrue);
+      expect(nodes.any((n) => n.id == 'comp-src-1'), isFalse);
+
+      // Components panel displays the Ctrl+Shift+A hint.
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-components')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Shortcut: Ctrl+Shift+A'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 Color _pixel(ByteData data, int width, int x, int y) {

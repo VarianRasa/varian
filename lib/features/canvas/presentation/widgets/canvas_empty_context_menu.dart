@@ -37,6 +37,7 @@ enum CanvasEmptyContextAction {
   /// honestly absent (no component-slot page model / guarded AI
   /// generator behind the inspect gate).
   addBox,
+  addSection,
   addQuickStack,
   addHeading,
   addParagraph,
@@ -46,6 +47,11 @@ enum CanvasEmptyContextAction {
   addTextLink,
   addButton,
   addCollectionList,
+  addImage,
+  addVideo,
+  addAudio,
+  addMap,
+  addEmbed,
 
   /// Page-structure blocks (merge plan, batch 10): a site-builder
   /// page is born with Body > Header (+ drop targets); these

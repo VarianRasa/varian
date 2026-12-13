@@ -313,13 +313,14 @@ final class AtelierInteractionEditRequest {
 final atelierInteractionEditRequestProvider =
     StateProvider<AtelierInteractionEditRequest?>((ref) => null);
 
-/// Drag payload for Atelier palette/component tiles (merge plan,
-/// batch 8): the Insert palette rows and the Components panel rows
-/// are drag sources onto the canvas; the surface's DragTarget is
-/// the ONLY consumer — it re-vetoes the inspect/collaboration gates
-/// at drop time, then inserts at the drop position (the active page
-/// is assigned by `addNode`'s page scoping). Tap-to-insert at the
-/// viewport centre remains the keyboard/touch fallback.
+/// Drag payload for Atelier palette/component/asset tiles (merge plan,
+/// batch 8): the Insert palette rows, Components panel rows, and
+/// document Assets panel rows are drag sources onto the canvas; the
+/// surface's DragTarget is the ONLY consumer — it re-vetoes the
+/// inspect/collaboration gates at drop time, then inserts at the drop
+/// position (the active page is assigned by `addNode`'s page scoping).
+/// Tap-to-insert at the viewport centre remains the keyboard/touch
+/// fallback.
 final class AtelierDragPayload {
   /// `CanvasEmptyContextAction` name (insert tiles).
   final String? actionName;
@@ -327,16 +328,34 @@ final class AtelierDragPayload {
   /// Component master id (component rows).
   final String? masterId;
 
-  const AtelierDragPayload.insert(this.actionName) : masterId = null;
+  /// Document asset id or catalog item id (asset rows).
+  final String? assetId;
 
-  const AtelierDragPayload.master(this.masterId) : actionName = null;
+  /// True when [assetId] names a document manifest entry.
+  final bool fromDocument;
+
+  const AtelierDragPayload.insert(this.actionName)
+    : masterId = null,
+      assetId = null,
+      fromDocument = false;
+
+  const AtelierDragPayload.master(this.masterId)
+    : actionName = null,
+      assetId = null,
+      fromDocument = false;
+
+  const AtelierDragPayload.asset(this.assetId, {this.fromDocument = false})
+    : actionName = null,
+      masterId = null;
 
   @override
   bool operator ==(Object other) =>
       other is AtelierDragPayload &&
       other.actionName == actionName &&
-      other.masterId == masterId;
+      other.masterId == masterId &&
+      other.assetId == assetId &&
+      other.fromDocument == fromDocument;
 
   @override
-  int get hashCode => Object.hash(actionName, masterId);
+  int get hashCode => Object.hash(actionName, masterId, assetId, fromDocument);
 }

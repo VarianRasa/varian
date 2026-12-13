@@ -66,6 +66,7 @@ class _PaletteEntry {
   final String label;
   final String group;
   final IconData icon;
+  final String? htmlTag;
   final List<String> keywords;
 
   const _PaletteEntry({
@@ -73,6 +74,7 @@ class _PaletteEntry {
     required this.label,
     required this.group,
     required this.icon,
+    this.htmlTag,
     this.keywords = const [],
   });
 }
@@ -92,21 +94,32 @@ const List<_PaletteEntry> _entries = [
     action: CanvasEmptyContextAction.addBox,
     label: 'Box',
     group: 'Structure',
-    icon: Icons.crop_square,
+    icon: LucideIcons.square,
+    htmlTag: 'div',
     keywords: ['div', 'container', 'shape', 'rectangle'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addSection,
+    label: 'Section',
+    group: 'Structure',
+    icon: LucideIcons.panelTop,
+    htmlTag: 'section',
+    keywords: ['section', 'band', 'container', 'layout'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addQuickStack,
     label: 'Quick Stack',
     group: 'Structure',
-    icon: Icons.view_column_outlined,
+    icon: LucideIcons.columns3,
+    htmlTag: 'div',
     keywords: ['stack', 'column', 'layout'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addFrame,
     label: 'Frame',
     group: 'Structure',
-    icon: Icons.crop_outlined,
+    icon: LucideIcons.focus,
+    htmlTag: 'div',
     keywords: ['artboard', 'container'],
   ),
   _PaletteEntry(
@@ -155,6 +168,7 @@ const List<_PaletteEntry> _entries = [
     label: 'Heading',
     group: 'Typography',
     icon: Icons.title,
+    htmlTag: 'h1',
     keywords: ['h1', 'title', 'heading'],
   ),
   _PaletteEntry(
@@ -162,6 +176,7 @@ const List<_PaletteEntry> _entries = [
     label: 'Text Block',
     group: 'Typography',
     icon: Icons.text_fields,
+    htmlTag: 'span',
     keywords: ['type', 'label', 'text'],
   ),
   _PaletteEntry(
@@ -169,6 +184,7 @@ const List<_PaletteEntry> _entries = [
     label: 'Paragraph',
     group: 'Typography',
     icon: Icons.subject,
+    htmlTag: 'p',
     keywords: ['body', 'paragraph'],
   ),
   _PaletteEntry(
@@ -176,6 +192,7 @@ const List<_PaletteEntry> _entries = [
     label: 'Block Quote',
     group: 'Typography',
     icon: Icons.format_quote,
+    htmlTag: 'blockquote',
     keywords: ['quote'],
   ),
   _PaletteEntry(
@@ -183,6 +200,7 @@ const List<_PaletteEntry> _entries = [
     label: 'Rich Text',
     group: 'Typography',
     icon: Icons.article_outlined,
+    htmlTag: 'article',
     keywords: ['rich', 'document', 'article'],
   ),
   _PaletteEntry(
@@ -225,6 +243,7 @@ const List<_PaletteEntry> _entries = [
     label: 'Link Block',
     group: 'Links',
     icon: Icons.link,
+    htmlTag: 'a',
     keywords: ['url', 'link'],
   ),
   _PaletteEntry(
@@ -232,6 +251,7 @@ const List<_PaletteEntry> _entries = [
     label: 'Text Link',
     group: 'Links',
     icon: Icons.format_underlined,
+    htmlTag: 'a',
     keywords: ['text', 'link', 'anchor'],
   ),
   _PaletteEntry(
@@ -239,6 +259,7 @@ const List<_PaletteEntry> _entries = [
     label: 'Button',
     group: 'Links',
     icon: Icons.smart_button_outlined,
+    htmlTag: 'button',
     keywords: ['cta', 'button'],
   ),
   _PaletteEntry(
@@ -246,10 +267,51 @@ const List<_PaletteEntry> _entries = [
     label: 'Link Bookmark',
     group: 'Links',
     icon: Icons.bookmark_outline,
+    htmlTag: 'a',
     keywords: ['bookmark', 'url'],
   ),
-  // Media & data — studio-native tiles + the static collection
-  // stand-in table (no CMS collections model yet).
+  // Media & data — studio-native tiles + media elements + static
+  // collection stand-in table.
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addImage,
+    label: 'Image',
+    group: 'Media & Data',
+    icon: LucideIcons.image,
+    htmlTag: 'img',
+    keywords: ['image', 'img', 'photo', 'picture'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addVideo,
+    label: 'Video',
+    group: 'Media & Data',
+    icon: LucideIcons.video,
+    htmlTag: 'video',
+    keywords: ['video', 'movie', 'mp4', 'player'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addAudio,
+    label: 'Audio',
+    group: 'Media & Data',
+    icon: LucideIcons.audioWaveform,
+    htmlTag: 'audio',
+    keywords: ['audio', 'sound', 'mp3', 'music'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addMap,
+    label: 'Map',
+    group: 'Media & Data',
+    icon: LucideIcons.map,
+    htmlTag: 'iframe',
+    keywords: ['map', 'location', 'geo'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addEmbed,
+    label: 'Embed',
+    group: 'Media & Data',
+    icon: LucideIcons.squarePlay,
+    htmlTag: 'iframe',
+    keywords: ['embed', 'iframe', 'html', 'youtube'],
+  ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addCollectionList,
     label: 'Collection List',
@@ -312,6 +374,7 @@ const List<_PaletteEntry> _layoutEntries = [
     label: 'Page structure',
     group: 'Starter library',
     icon: Icons.view_agenda_outlined,
+    htmlTag: 'body',
     keywords: ['page', 'body', 'header', 'main', 'structure', 'skeleton'],
   ),
   _PaletteEntry(
@@ -319,6 +382,7 @@ const List<_PaletteEntry> _layoutEntries = [
     label: 'Header block',
     group: 'Starter library',
     icon: Icons.view_headline,
+    htmlTag: 'header',
     keywords: ['header', 'top', 'banner'],
   ),
   _PaletteEntry(
@@ -326,6 +390,7 @@ const List<_PaletteEntry> _layoutEntries = [
     label: 'Main block',
     group: 'Starter library',
     icon: Icons.view_module_outlined,
+    htmlTag: 'main',
     keywords: ['main', 'body', 'content'],
   ),
   _PaletteEntry(
@@ -333,6 +398,7 @@ const List<_PaletteEntry> _layoutEntries = [
     label: 'Footer block',
     group: 'Starter library',
     icon: Icons.view_stream_outlined,
+    htmlTag: 'footer',
     keywords: ['footer', 'bottom'],
   ),
   _PaletteEntry(
@@ -370,6 +436,7 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
     final q = _query.toLowerCase();
     return e.label.toLowerCase().contains(q) ||
         e.group.toLowerCase().contains(q) ||
+        (e.htmlTag != null && e.htmlTag!.toLowerCase().contains(q)) ||
         e.keywords.any((k) => k.toLowerCase().contains(q));
   }
 
@@ -467,7 +534,7 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
                   hintText: _layoutsTab
                       ? 'Search all libraries…'
                       : 'Search elements…',
-                  prefixIcon: const Icon(Icons.search, size: 16),
+                  prefixIcon: const Icon(LucideIcons.search, size: 16),
                 ),
                 onChanged: (v) => setState(() => _query = v.trim()),
               ),
@@ -704,49 +771,57 @@ class _PaletteTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final tile = Semantics(
-      button: true,
-      enabled: enabled,
-      label: entry.label,
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(tokens.controlRadius),
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.xxs,
-            vertical: AppSpacing.sm,
-          ),
-          decoration: BoxDecoration(
-            color: tokens.panel,
-            borderRadius: BorderRadius.circular(tokens.controlRadius),
-            border: Border.all(
-              color: tokens.panelBorder,
-              width: AppBorder.thin,
+    final tooltipMessage = entry.htmlTag != null
+        ? '${entry.label} <${entry.htmlTag}>'
+        : entry.label;
+    final tile = Tooltip(
+      message: tooltipMessage,
+      waitDuration: const Duration(milliseconds: 350),
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: entry.label,
+        child: InkWell(
+          key: ValueKey('stacki-insert-tile-${entry.action.name}'),
+          onTap: enabled ? onTap : null,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xxs,
+              vertical: AppSpacing.sm,
             ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                entry.icon,
-                size: AppIconSize.regular,
-                color: enabled
-                    ? tokens.textMuted
-                    : tokens.textMuted.withValues(alpha: 0.4),
+            decoration: BoxDecoration(
+              color: tokens.panel,
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
               ),
-              const SizedBox(height: AppSpacing.xxs),
-              Text(
-                entry.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: enabled ? tokens.text : tokens.textMuted,
-                  fontSize: AppTypography.metadataSize,
-                  fontWeight: FontWeight.w500,
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  entry.icon,
+                  size: AppIconSize.regular,
+                  color: enabled
+                      ? tokens.textMuted
+                      : tokens.textMuted.withValues(alpha: 0.4),
                 ),
-              ),
-            ],
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  entry.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: enabled ? tokens.text : tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

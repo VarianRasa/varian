@@ -710,7 +710,8 @@ class _AtelierComponentsPanelState
             icon: LucideIcons.component,
             message: masters.isEmpty
                 ? 'No components yet. Select elements on the canvas, '
-                      'then create a component from them.'
+                      'then create a component from them. '
+                      'Shortcut: Ctrl+Shift+A'
                 : 'No components match your search.',
           )
         else
@@ -819,6 +820,17 @@ class _AtelierComponentsPanelState
               ),
             ),
           ),
+        if (!widget.readOnly)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xxs),
+            child: Text(
+              'Shortcut: Ctrl+Shift+A',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -886,11 +898,16 @@ class AtelierSelectorsPanel extends ConsumerStatefulWidget {
   /// new-selector creation stays on the inspector's plan path).
   final VoidCallback onNewSelector;
 
+  /// Renames a selector across carrier nodes and the keep-list
+  /// (surface callback, gated & transacted).
+  final ValueChanged<String>? onRenameSelector;
+
   const AtelierSelectorsPanel({
     super.key,
     required this.readOnly,
     required this.onSelectSelector,
     required this.onNewSelector,
+    this.onRenameSelector,
   });
 
   @override
@@ -901,6 +918,7 @@ class AtelierSelectorsPanel extends ConsumerStatefulWidget {
 class _AtelierSelectorsPanelState extends ConsumerState<AtelierSelectorsPanel> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  String? _cleanupFeedback;
 
   @override
   void dispose() {
@@ -915,6 +933,11 @@ class _AtelierSelectorsPanelState extends ConsumerState<AtelierSelectorsPanel> {
     final tokenSet = ref.watch(designTokenSetProvider);
     final notifier = ref.read(designTokenSetProvider.notifier);
     final registry = deriveSelectorRegistry(nodes, tokenSet.stackiProject);
+    final usedSelectors = {for (final info in registry) info.selector};
+    final unusedKeptSelectors = [
+      for (final s in tokenSet.stackiProject.selectorKeepList)
+        if (!usedSelectors.contains(s)) s,
+    ];
     final filtered = _query.isEmpty
         ? registry
         : registry
@@ -923,79 +946,120 @@ class _AtelierSelectorsPanelState extends ConsumerState<AtelierSelectorsPanel> {
               )
               .toList(growable: false);
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TextField(
-          key: const ValueKey('atelier-selectors-search'),
-          controller: _searchController,
-          decoration: const InputDecoration(
-            isDense: true,
-            hintText: 'Search selectors',
-            prefixIcon: Icon(LucideIcons.search, size: 16),
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: const ValueKey('atelier-selectors-search'),
+            controller: _searchController,
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'Search selectors',
+              prefixIcon: Icon(LucideIcons.search, size: 16),
+            ),
+            onChanged: (v) => setState(() => _query = v.trim()),
           ),
-          onChanged: (v) => setState(() => _query = v.trim()),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        if (filtered.isEmpty)
-          _PanelEmptyState(
-            icon: LucideIcons.hash,
-            message: registry.isEmpty
-                ? 'No selectors in this document yet. Select an '
-                      'element and set its selector in the Style panel.'
-                : 'No selectors match your search.',
-          )
-        else
-          for (final info in filtered)
-            _PanelRow(
-              keyId: 'atelier-selectors-row-${info.selector}',
+          const SizedBox(height: AppSpacing.sm),
+          if (filtered.isEmpty)
+            _PanelEmptyState(
               icon: LucideIcons.hash,
-              label: info.selector,
-              monospace: true,
-              trailing: _CountBadge(count: info.usageCount),
-              trailingAction: _PanelRowAction(
-                keyId: 'atelier-selectors-pin-${info.selector}',
-                icon: info.kept ? LucideIcons.pin : LucideIcons.pinOff,
-                tooltip: info.kept ? 'Unpin selector' : 'Keep selector',
-                selected: info.kept,
-                enabled: !widget.readOnly,
-                onTap: () {
-                  if (info.kept) {
-                    notifier.unkeepSelector(info.selector);
-                  } else {
-                    notifier.keepSelector(info.selector);
-                  }
-                },
+              message: registry.isEmpty
+                  ? 'No selectors in this document yet. Select an '
+                        'element and set its selector in the Style panel.'
+                  : 'No selectors match your search.',
+            )
+          else
+            for (final info in filtered)
+              _PanelRow(
+                keyId: 'atelier-selectors-row-${info.selector}',
+                icon: LucideIcons.hash,
+                label: info.selector,
+                monospace: true,
+                trailing: _CountBadge(count: info.usageCount),
+                trailingAction: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.onRenameSelector != null)
+                      _PanelRowAction(
+                        keyId: 'atelier-selectors-rename-${info.selector}',
+                        icon: LucideIcons.pencil,
+                        tooltip: 'Rename selector',
+                        enabled: !widget.readOnly,
+                        onTap: () => widget.onRenameSelector!(info.selector),
+                      ),
+                    _PanelRowAction(
+                      keyId: 'atelier-selectors-pin-${info.selector}',
+                      icon: info.kept ? LucideIcons.pin : LucideIcons.pinOff,
+                      tooltip: info.kept ? 'Unpin selector' : 'Keep selector',
+                      selected: info.kept,
+                      enabled: !widget.readOnly,
+                      onTap: () {
+                        if (info.kept) {
+                          notifier.unkeepSelector(info.selector);
+                        } else {
+                          notifier.keepSelector(info.selector);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                onTap: () => widget.onSelectSelector(info.selector),
               ),
-              onTap: () => widget.onSelectSelector(info.selector),
-            ),
-        const Divider(height: AppSpacing.lg),
-        Row(
-          children: [
-            Expanded(
-              child: UiButton(
-                key: const ValueKey('atelier-selectors-new'),
-                onPressed: widget.readOnly ? null : widget.onNewSelector,
-                variant: UiButtonVariant.outline,
-                size: UiButtonSize.sm,
-                child: const Text('New selector in Style panel'),
+          const Divider(height: AppSpacing.lg),
+          UiButton(
+            key: const ValueKey('atelier-selectors-new'),
+            onPressed: widget.readOnly ? null : widget.onNewSelector,
+            variant: UiButtonVariant.outline,
+            size: UiButtonSize.sm,
+            child: const Text('New selector in Style panel'),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          UiButton(
+            key: const ValueKey('atelier-selectors-cleanup'),
+            onPressed: (widget.readOnly || unusedKeptSelectors.isEmpty)
+                ? null
+                : () {
+                    final count = unusedKeptSelectors.length;
+                    for (final selector in unusedKeptSelectors) {
+                      notifier.unkeepSelector(selector);
+                    }
+                    setState(() {
+                      _cleanupFeedback =
+                          'Removed $count unused selector(s) from keep-list.';
+                    });
+                  },
+            variant: UiButtonVariant.outline,
+            size: UiButtonSize.sm,
+            prefix: const Icon(LucideIcons.eraser, size: 16),
+            child: const Text('Clean up unused styles'),
+          ),
+          if (_cleanupFeedback != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                _cleanupFeedback!,
+                key: const ValueKey('atelier-selectors-cleanup-feedback'),
+                style: TextStyle(
+                  color: tokens.accent,
+                  fontSize: AppTypography.metadataSize,
+                ),
               ),
             ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.xs),
-          child: Text(
-            'Pinned selectors stay visible even when global selectors '
-            'are hidden in the Style panel.',
-            style: TextStyle(
-              color: tokens.textMuted,
-              fontSize: AppTypography.metadataSize,
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              'Pinned selectors stay visible even when global selectors '
+              'are hidden in the Style panel.',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1455,7 +1519,29 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
     );
   }
 
+  Widget _documentAssetRow(DocumentAsset asset, int usageCount) {
+    final canInsert = !widget.readOnly && asset.hasDurableReference;
+    return _PanelRow(
+      keyId: 'atelier-assets-doc-${asset.id}',
+      icon: _iconForDocumentKind(asset.kind),
+      label: asset.name,
+      trailing: _CountBadge(count: usageCount),
+      enabled: canInsert,
+      trailingAction: _PanelRowAction(
+        keyId: 'atelier-assets-doc-insert-${asset.id}',
+        icon: LucideIcons.plus,
+        tooltip: asset.hasDurableReference
+            ? 'Insert a copy'
+            : 'Asset has no durable reference',
+        enabled: canInsert,
+        onTap: () => widget.onInsertAsset(asset.id, true),
+      ),
+      onTap: canInsert ? () => widget.onInsertAsset(asset.id, true) : null,
+    );
+  }
+
   Widget _buildDocumentTab(BuildContext context) {
+    final tokens = context.appTokens;
     final manifest = ref.watch(documentAssetsProvider);
     final nodes = ref.watch(documentNodesProvider);
     final usage = <String, int>{};
@@ -1480,24 +1566,62 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final asset in entries)
-          _PanelRow(
-            keyId: 'atelier-assets-doc-${asset.id}',
-            icon: _iconForDocumentKind(asset.kind),
-            label: asset.name,
-            trailing: _CountBadge(count: usage[asset.id] ?? 0),
-            enabled: !widget.readOnly && asset.hasDurableReference,
-            trailingAction: _PanelRowAction(
-              keyId: 'atelier-assets-doc-insert-${asset.id}',
-              icon: LucideIcons.plus,
-              tooltip: asset.hasDurableReference
-                  ? 'Insert a copy'
-                  : 'Asset has no durable reference',
-              enabled: !widget.readOnly && asset.hasDurableReference,
-              onTap: () => widget.onInsertAsset(asset.id, true),
+          if (widget.readOnly || !asset.hasDurableReference)
+            _documentAssetRow(asset, usage[asset.id] ?? 0)
+          else
+            Draggable<AtelierDragPayload>(
+              data: AtelierDragPayload.asset(asset.id, fromDocument: true),
+              feedback: Material(
+                color: tokens.panel,
+                elevation: 6,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 220),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _iconForDocumentKind(asset.kind),
+                        size: AppIconSize.regular,
+                        color: tokens.accent,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Flexible(
+                        child: Text(
+                          asset.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.text,
+                            fontSize: AppTypography.bodySmallSize,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              childWhenDragging: Opacity(
+                opacity: 0.4,
+                child: _documentAssetRow(asset, usage[asset.id] ?? 0),
+              ),
+              child: _documentAssetRow(asset, usage[asset.id] ?? 0),
             ),
-            onTap: (!widget.readOnly && asset.hasDurableReference)
-                ? () => widget.onInsertAsset(asset.id, true)
-                : null,
+        if (!widget.readOnly)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              'Drag an asset onto the page, or tap to insert it centered.',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+              ),
+            ),
           ),
       ],
     );

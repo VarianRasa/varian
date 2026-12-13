@@ -1774,6 +1774,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Future<String?> _promptCanvasName({
     required String title,
     String initialName = '',
+    String label = 'Name',
+    String hint = 'Enter a name',
   }) async {
     final controller = TextEditingController(text: initialName);
     final result = await showUiDialog<String>(
@@ -1791,8 +1793,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               UiTextField(
                 controller: controller,
                 autofocus: true,
-                label: 'Name',
-                hint: 'Enter a name',
+                label: label,
+                hint: hint,
                 onSubmitted: (_) {
                   final value = controller.text.trim();
                   if (value.isNotEmpty) Navigator.pop(dialogContext, value);
@@ -4777,6 +4779,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // bare keys stay behind the single-character shortcut preference
     // in non-Stacki modes — here they are panel chrome, not tools.
     if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier) {
+      if (primaryModifier && shift && !alt && key == LogicalKeyboardKey.keyA) {
+        if (!_canMutateCanvas || _stackiInspectBlocksMutation) {
+          return true;
+        }
+        final ids = ref.read(selectionProvider).toList();
+        if (ids.isNotEmpty) {
+          _createComponentFromSelection(ids);
+        }
+        return true;
+      }
       if (!primaryModifier && !alt && key == LogicalKeyboardKey.keyS) {
         ref.read(stackiPanelTabProvider.notifier).state = 0;
         return true;
@@ -8409,12 +8421,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (next == null || next == previous) return;
       ref.read(atelierAssetInsertRequestProvider.notifier).state = null;
       if (!mounted) return;
-      if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
-      if (next.fromDocument) {
-        _insertDocumentAssetClone(next.itemId);
-        return;
-      }
-      unawaited(_insertCatalogItemForAtelier(next.itemId));
+      _insertAtelierAsset(next.itemId, fromDocument: next.fromDocument);
     });
     // Atelier Interactions panel (merge plan, batch 5): consume
     // interaction-edit requests with the same vetoes, then open the
@@ -9728,6 +9735,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     if (ids.isNotEmpty) {
                       ref.read(selectionProvider.notifier).selectAll(ids);
                     }
+                  },
+                  onAtelierRenameSelector: (selector) {
+                    if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                      return;
+                    }
+                    unawaited(_renameAtelierSelector(selector));
                   },
                   atelierPanelReadOnly:
                       _collaborationReadOnly ||
@@ -12723,7 +12736,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final localPosition = renderObject is RenderBox
         ? renderObject.globalToLocal(details.offset)
         : details.offset;
-    if (_collaborationReadOnly) return;
+    if (_collaborationReadOnly || !_canMutateCanvas) return;
     final worldPosition = ref
         .read(viewportProvider.notifier)
         .toWorld(localPosition);
@@ -12785,6 +12798,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               );
           ref.read(selectionProvider.notifier).select(instance.id);
         }
+      } else if (data.assetId != null) {
+        if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+        _insertAtelierAsset(
+          data.assetId!,
+          fromDocument: data.fromDocument,
+          position: worldPosition,
+        );
       }
     } else {
       return;
@@ -15447,6 +15467,92 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return false;
   }
 
+  /// Renames [oldSelector] across all carrier nodes (base style +
+  /// context overrides) in one undo transaction, and updates the
+  /// project selector keep-list if [oldSelector] was kept.
+  Future<void> _renameAtelierSelector(String oldSelector) async {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final trimmedOld = oldSelector.trim();
+    if (trimmedOld.isEmpty) return;
+
+    final rawNewSelector = await _promptCanvasName(
+      title: 'Rename selector',
+      initialName: trimmedOld,
+      label: 'Selector',
+      hint: '.hero-card',
+    );
+    if (!mounted || rawNewSelector == null) return;
+    // TOCTOU re-check after awaiting the modal prompt.
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+
+    final sanitized = stackiSafeSelectorText(rawNewSelector);
+    if (sanitized == null || sanitized.isEmpty || sanitized.length > 256) {
+      showUiToast(
+        context,
+        'Enter a valid selector without braces or scripts.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+    if (sanitized == trimmedOld) return;
+
+    final nodes = ref.read(documentNodesProvider);
+    final updates = <CanvasNode>[];
+    for (final node in nodes) {
+      final style = node.payload.effectiveStackiStyle;
+      final baseMatches = style.selectorCss?.trim() == trimmedOld;
+      var overridesChanged = false;
+      Map<String, StackiStyle>? nextOverrides;
+      if (style.contextOverrides.isNotEmpty) {
+        final updatedMap = <String, StackiStyle>{};
+        for (final entry in style.contextOverrides.entries) {
+          if (entry.value.selectorCss?.trim() == trimmedOld) {
+            overridesChanged = true;
+            updatedMap[entry.key] = entry.value.copyWith(
+              selectorCss: sanitized,
+            );
+          } else {
+            updatedMap[entry.key] = entry.value;
+          }
+        }
+        if (overridesChanged) {
+          nextOverrides = Map<String, StackiStyle>.unmodifiable(updatedMap);
+        }
+      }
+      if (!baseMatches && !overridesChanged) continue;
+      var nextStyle = baseMatches
+          ? style.copyWith(selectorCss: sanitized)
+          : style;
+      if (overridesChanged) {
+        nextStyle = nextStyle.copyWith(contextOverrides: nextOverrides);
+      }
+      updates.add(
+        node.copyWith(payload: node.payload.withStackiStyle(nextStyle)),
+      );
+    }
+
+    if (updates.isNotEmpty) {
+      final notifier = ref.read(documentNodesProvider.notifier);
+      notifier.beginTransaction(name: 'Rename selector');
+      try {
+        for (final updated in updates) {
+          notifier.updateNode(updated);
+        }
+      } finally {
+        notifier.commitTransaction();
+      }
+    }
+
+    final tokenNotifier = ref.read(designTokenSetProvider.notifier);
+    if (ref
+        .read(designTokenSetProvider)
+        .stackiProject
+        .keepsSelector(trimmedOld)) {
+      tokenNotifier.unkeepSelector(trimmedOld);
+      tokenNotifier.keepSelector(sanitized);
+    }
+  }
+
   Future<void> _showStackiInsertPalette(
     Offset screenPos,
     Offset worldPos,
@@ -15538,6 +15644,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       'addFileCard': CanvasEmptyContextAction.addFileCard,
       'addLinkCard': CanvasEmptyContextAction.addLinkCard,
       'addBox': CanvasEmptyContextAction.addBox,
+      'addSection': CanvasEmptyContextAction.addSection,
       'addQuickStack': CanvasEmptyContextAction.addQuickStack,
       'addHeading': CanvasEmptyContextAction.addHeading,
       'addParagraph': CanvasEmptyContextAction.addParagraph,
@@ -15547,6 +15654,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       'addTextLink': CanvasEmptyContextAction.addTextLink,
       'addButton': CanvasEmptyContextAction.addButton,
       'addCollectionList': CanvasEmptyContextAction.addCollectionList,
+      'addImage': CanvasEmptyContextAction.addImage,
+      'addVideo': CanvasEmptyContextAction.addVideo,
+      'addAudio': CanvasEmptyContextAction.addAudio,
+      'addMap': CanvasEmptyContextAction.addMap,
+      'addEmbed': CanvasEmptyContextAction.addEmbed,
       'addHeaderBlock': CanvasEmptyContextAction.addHeaderBlock,
       'addMainBlock': CanvasEmptyContextAction.addMainBlock,
       'addFooterBlock': CanvasEmptyContextAction.addFooterBlock,
@@ -15747,6 +15859,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       CanvasEmptyContextAction.addLinkCard,
       // Webflow-mirror presets (batch 9) are creations too.
       CanvasEmptyContextAction.addBox,
+      CanvasEmptyContextAction.addSection,
       CanvasEmptyContextAction.addQuickStack,
       CanvasEmptyContextAction.addHeading,
       CanvasEmptyContextAction.addParagraph,
@@ -15756,6 +15869,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       CanvasEmptyContextAction.addTextLink,
       CanvasEmptyContextAction.addButton,
       CanvasEmptyContextAction.addCollectionList,
+      CanvasEmptyContextAction.addImage,
+      CanvasEmptyContextAction.addVideo,
+      CanvasEmptyContextAction.addAudio,
+      CanvasEmptyContextAction.addMap,
+      CanvasEmptyContextAction.addEmbed,
       // Page-structure blocks (batch 10) are creations too.
       CanvasEmptyContextAction.addHeaderBlock,
       CanvasEmptyContextAction.addMainBlock,
@@ -15898,6 +16016,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         );
         break;
+      case CanvasEmptyContextAction.addSection:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.frame,
+          size: const Size(1440, 420),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Section',
+                background: const Color(0x00000000),
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                isDashedBorder: true,
+              ).withStackiStyle(
+                StackiStyle(
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'section',
+                  ),
+                ),
+              ),
+        );
+        break;
       case CanvasEmptyContextAction.addQuickStack:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
@@ -16030,6 +16170,51 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             zebraColor: _canvasObjectDefaults.cardZebraBackground,
             borderColor: _canvasObjectDefaults.inkMuted,
           ),
+        );
+        break;
+      case CanvasEmptyContextAction.addImage:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.image,
+          size: const Size(320, 220),
+          center: worldPos,
+          payload: ImagePayload(),
+        );
+        break;
+      case CanvasEmptyContextAction.addVideo:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.videoCard,
+          size: const Size(360, 220),
+          center: worldPos,
+          payload: VideoPayload(),
+        );
+        break;
+      case CanvasEmptyContextAction.addAudio:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.audioCard,
+          size: const Size(320, 110),
+          center: worldPos,
+          payload: AudioPayload(),
+        );
+        break;
+      case CanvasEmptyContextAction.addMap:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.mapCard,
+          size: const Size(360, 240),
+          center: worldPos,
+          payload: MapPayload(),
+        );
+        break;
+      case CanvasEmptyContextAction.addEmbed:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          type: NodeType.embed,
+          size: const Size(360, 240),
+          center: worldPos,
+          payload: EmbedPayload(),
         );
         break;
       // Page-structure blocks (batch 10): Header/Main/Footer are
@@ -19153,12 +19338,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  /// Shared helper for both tap-insert (`atelierAssetInsertRequestProvider`)
+  /// and drag-drop (`_handleCanvasObjectDrop`) from the Atelier Assets panel.
+  void _insertAtelierAsset(
+    String itemId, {
+    required bool fromDocument,
+    Offset? position,
+  }) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    if (fromDocument) {
+      _insertDocumentAssetClone(itemId, position: position);
+      return;
+    }
+    unawaited(_insertCatalogItemForAtelier(itemId, position: position));
+  }
+
   /// Inserts a clone of a manifest entry (merge plan, batch 5):
   /// the This-document tab of the Assets follower. Reuses the same
   /// stable-id + publish contract as the catalog path so a clone
   /// never shares an entry another node still renders. Only called
-  /// after the consume-time veto in the insert listener.
-  void _insertDocumentAssetClone(String sourceAssetId) {
+  /// after the consume-time veto in the insert/drop handlers.
+  void _insertDocumentAssetClone(String sourceAssetId, {Offset? position}) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
     final manifest = ref.read(documentAssetsProvider);
     final source = manifest[sourceAssetId];
     // Security review (Batch 6R): one validated reference drives
@@ -19175,13 +19376,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       ownerNodeId: generatedIdentity,
       fallback: generatedIdentity,
     );
-    final position = _assetLibraryInsertionPosition();
+    final resolvedPosition = position ?? _assetLibraryInsertionPosition();
     final node = _nodeForDocumentAssetClone(
       source: source,
       reference: reference,
       nodeId: assetId,
       assetId: assetId,
-      position: position,
+      position: resolvedPosition,
     );
     if (node == null) return;
     final clone = source.copyWith(
@@ -19301,7 +19502,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// Resolves a catalog item by id and runs the existing
   /// spawn+BIND sequence (merge plan, batch 5). Provider items are
   /// persisted to the catalog first, mirroring the dialog path.
-  Future<void> _insertCatalogItemForAtelier(String itemId) async {
+  Future<void> _insertCatalogItemForAtelier(
+    String itemId, {
+    Offset? position,
+  }) async {
     final repository = ref.read(
       assetLibraryRepositoryProvider(widget.projectId),
     );
@@ -19328,7 +19532,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (!mounted) return;
       if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
       if (!saved.isInsertable) return;
-      await insertAssetLibraryItem(saved);
+      await insertAssetLibraryItem(saved, position: position);
     } catch (_) {
       // insertAssetLibraryItem reports failures via toast; catalog
       // persistence failures surface the same way here.
@@ -19382,7 +19586,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   @visibleForTesting
-  Future<void> insertAssetLibraryItem(AssetLibraryItem item) async {
+  Future<void> insertAssetLibraryItem(
+    AssetLibraryItem item, {
+    Offset? position,
+  }) async {
     // Security review (Batch 6R): the sink itself carries both gate
     // halves so every caller (dialog, Atelier follower, tests)
     // inherits the veto — mirroring _duplicateNodesAndTrackUsage.
@@ -19447,12 +19654,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             checksum: materialized.checksum,
             mimeType: materialized.mimeType,
           );
-    final position = _assetLibraryInsertionPosition();
+    final resolvedPosition = position ?? _assetLibraryInsertionPosition();
     final node = AssetLibraryNodeFactory.create(
       item: materializedItem,
       nodeId: nodeId,
       assetId: assetId,
-      position: position,
+      position: resolvedPosition,
       imageArtifactReference:
           materialized == null || !_isImageLibraryKind(item.kind)
           ? null

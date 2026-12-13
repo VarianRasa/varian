@@ -479,6 +479,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final VoidCallback? onAtelierOpenComponentLibrary;
   final ValueChanged<String>? onAtelierInsertComponent;
   final ValueChanged<String>? onAtelierSelectSelector;
+  final ValueChanged<String>? onAtelierRenameSelector;
 
   /// Atelier secondary-panel callbacks (merge plan, batch 5). All
   /// surface-mediated; the toolbar only forwards intents.
@@ -525,6 +526,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.onAtelierOpenComponentLibrary,
     this.onAtelierInsertComponent,
     this.onAtelierSelectSelector,
+    this.onAtelierRenameSelector,
     this.onAtelierInsertAsset,
     this.atelierProjectId = '',
     this.atelierAiEnabled = false,
@@ -2214,6 +2216,16 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                               widget.onAtelierSelectSelector
                                                   ?.call(selector);
                                             },
+                                            onRenameSelector:
+                                                widget.onAtelierRenameSelector ==
+                                                    null
+                                                ? null
+                                                : (selector) {
+                                                    _closeAtelierPanel();
+                                                    widget
+                                                        .onAtelierRenameSelector
+                                                        ?.call(selector);
+                                                  },
                                             onNewSelector: () {
                                               _closeAtelierPanel();
                                               _revealAtelierStylePanel(context);
