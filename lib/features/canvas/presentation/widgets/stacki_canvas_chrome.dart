@@ -45,45 +45,56 @@ class StackiDevicePreset {
   });
 }
 
-/// The five live-seen device switches (§5.12.2): Desktop / Laptop
-/// (1023) / Tablet (767) / Phone (479) / Canvas (multi-frame). Keys
-/// 1–5 in names are hints in Stacki; Varian binds them for real in
-/// Stacki mode (see the surface key handler).
+/// Keep the original five shortcuts and extend them for larger desktops.
 const List<StackiDevicePreset> stackiDevicePresets = [
   StackiDevicePreset(
     breakpoint: StackiBreakpointContext.main,
-    widthPx: 1440,
+    widthPx: StackiBreakpointContext.desktopWidth,
     label: 'Desktop',
     shortcut: '1',
-    tooltip: 'Desktop — Base breakpoint (1)',
+    tooltip: 'Desktop base, 992-1279px (1)',
   ),
   StackiDevicePreset(
     breakpoint: StackiBreakpointContext.large,
-    widthPx: 1023,
-    label: 'Laptop',
+    widthPx: 1280,
+    label: '1280',
     shortcut: '2',
-    tooltip: 'Laptop — 1023px and down (2)',
+    tooltip: '1280px and up (2)',
   ),
   StackiDevicePreset(
     breakpoint: StackiBreakpointContext.medium,
-    widthPx: 767,
+    widthPx: 820,
     label: 'Tablet',
     shortcut: '3',
-    tooltip: 'Tablet — 767px and down (3)',
+    tooltip: 'Tablet, 768-991px (3)',
   ),
   StackiDevicePreset(
     breakpoint: StackiBreakpointContext.small,
-    widthPx: 479,
-    label: 'Phone',
+    widthPx: 667,
+    label: 'Landscape',
     shortcut: '4',
-    tooltip: 'Phone — 479px and down (4)',
+    tooltip: 'Mobile landscape, 480-767px (4)',
   ),
   StackiDevicePreset(
     breakpoint: StackiBreakpointContext.tiny,
-    widthPx: 360,
-    label: 'Canvas',
+    widthPx: 375,
+    label: 'Portrait',
     shortcut: '5',
-    tooltip: 'Canvas — 360px (5)',
+    tooltip: 'Mobile portrait, up to 479px (5)',
+  ),
+  StackiDevicePreset(
+    breakpoint: StackiBreakpointContext.xl,
+    widthPx: 1440,
+    label: '1440',
+    shortcut: '6',
+    tooltip: '1440px and up (6)',
+  ),
+  StackiDevicePreset(
+    breakpoint: StackiBreakpointContext.xxl,
+    widthPx: 1920,
+    label: '1920',
+    shortcut: '7',
+    tooltip: '1920px and up (7)',
   ),
 ];
 
@@ -91,13 +102,10 @@ const List<StackiDevicePreset> stackiDevicePresets = [
 const double stackiMinCanvasWidthPx = 280;
 const double stackiMaxCanvasWidthPx = 7680;
 
-/// Nearest device preset for [width] (used to highlight the active
-/// device switch). Null when no preset is within 2px.
-StackiDevicePreset? stackiDevicePresetForWidth(double width) {
-  for (final preset in stackiDevicePresets) {
-    if ((preset.widthPx - width).abs() <= 2) return preset;
-  }
-  return null;
+/// Highlight the active range even after dragging or typing a custom width.
+StackiDevicePreset stackiDevicePresetForWidth(double width) {
+  final bp = StackiBreakpointContext.forWidth(width);
+  return stackiDevicePresets.firstWhere((preset) => preset.breakpoint == bp);
 }
 
 /// The Stacki preview toolbar (44px, study §5.11.4): breadcrumb,
@@ -139,6 +147,18 @@ class StackiCanvasToolbar extends ConsumerWidget {
     final frameWidth = node == null
         ? null
         : (frameWidthPxOf?.call(node) ?? node.width);
+    // Selection, undo and remote edits can change the frame independently
+    // of the width field. Avoid overwriting a more recent device action.
+    if (frameWidth != null &&
+        frameWidth.isFinite &&
+        frameWidth != contextWidth) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted &&
+            ref.read(stackiContextWidthProvider) == contextWidth) {
+          ref.read(stackiContextWidthProvider.notifier).state = frameWidth;
+        }
+      });
+    }
     final activePreset = stackiDevicePresetForWidth(frameWidth ?? contextWidth);
     final guidesOn = ref.watch(stackiGuidesVisibleProvider);
     final navigatorOn = ref.watch(stackiNavigatorVisibleProvider);
@@ -802,6 +822,11 @@ class _DeviceButton extends StatelessWidget {
         (preset.shortcut == null
             ? preset.label
             : '${preset.label} (${preset.shortcut})');
+    final ink = !enabled
+        ? tokens.textMuted
+        : active
+        ? tokens.accent
+        : tokens.text;
     return Tooltip(
       message: hint,
       child: InkWell(
@@ -821,18 +846,30 @@ class _DeviceButton extends StatelessWidget {
               width: AppBorder.thin,
             ),
           ),
-          child: Text(
-            preset.label,
-            style: TextStyle(
-              color: !enabled
-                  ? tokens.textMuted
-                  : active
-                  ? tokens.accent
-                  : tokens.text,
-              fontSize: AppTypography.metadataSize,
-              fontWeight: active ? FontWeight.w600 : FontWeight.normal,
-            ),
-          ),
+          child: preset.breakpoint.minWidthPx != null
+              ? Text(
+                  preset.label,
+                  style: TextStyle(
+                    fontSize: AppTypography.metadataSize,
+                    color: ink,
+                  ),
+                )
+              : RotatedBox(
+                  quarterTurns:
+                      preset.breakpoint == StackiBreakpointContext.small
+                      ? 1
+                      : 0,
+                  child: Icon(
+                    switch (preset.breakpoint) {
+                      StackiBreakpointContext.main => LucideIcons.monitor,
+                      StackiBreakpointContext.medium => LucideIcons.tablet,
+                      _ => LucideIcons.smartphone,
+                    },
+                    semanticLabel: preset.label,
+                    size: AppIconSize.regular,
+                    color: ink,
+                  ),
+                ),
         ),
       ),
     );

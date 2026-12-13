@@ -18,6 +18,18 @@ import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
 import 'package:varian/features/mutation_review/domain/mutation_plan.dart';
 import 'stacki_style_sections.dart';
 
+// Only exact class chains participate. IDs, complex selectors and pseudo
+// expressions cannot safely be treated as a shared element class.
+final _classSelector = RegExp(r'^(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)+$');
+
+String? _activeClass(StackiStyle style) {
+  final name = style.selectorCss?.trim();
+  if (!style.selectorActive || name == null || !_classSelector.hasMatch(name)) {
+    return null;
+  }
+  return name;
+}
+
 /// Reads a style layer's selector chips (batch 9): the active
 /// selector first, then the raw selector text as one chip when set.
 /// Empty for unstyled nodes, so the Base section renders clean.
@@ -96,6 +108,7 @@ class StackiStylePanel2 extends ConsumerStatefulWidget {
   /// Interactions-tab editor callback: opens the prototype
   /// interaction editor dialog for the selected node.
   final VoidCallback? onEditInteractions;
+  final VoidCallback? onEditLink;
 
   /// Settings-tab Page settings callback: opens the active page's
   /// settings dialog.
@@ -111,6 +124,7 @@ class StackiStylePanel2 extends ConsumerStatefulWidget {
     this.onPreviewStyle,
     this.onToggleNodeVisible,
     this.onEditInteractions,
+    this.onEditLink,
     this.onOpenPageSettings,
     this.onOpenVariables,
   });
@@ -161,10 +175,8 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
   /// reset on selection change (Stacki remounts per selection).
   StackiStyleContext _context = StackiStyleContext.base;
 
-  /// Follow-canvas pin (Stacki `0` toggle): when on, the active
-  /// breakpoint tracks the context-width provider instead of the
-  /// manual select. Off by default (manual Base).
-  bool _followCanvas = false;
+  // Follow the active device until the user explicitly pins a context.
+  bool _followCanvas = true;
 
   bool get _editable =>
       !widget.readOnly && !(widget.selectedNode?.locked ?? false);
@@ -189,7 +201,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
       _rejection = null;
       _reviewEpoch++;
       _context = StackiStyleContext.base;
-      _followCanvas = false;
+      _followCanvas = true;
       // Clear the previous node's preview. Deferred: didUpdateWidget
       // runs before build, and writing a watched provider mid-build
       // would trip Riverpod's build-phase guard.
@@ -213,6 +225,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     if (!_editable) return null;
     return (next, native) => _requestCombinedChange(
       node.id,
+      next,
       (current) => native(current.withStackiStyle(next)),
     );
   }
@@ -229,7 +242,11 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
   }
 
   void _requestStyleChange(String nodeId, StackiStyle next) {
-    _requestCombinedChange(nodeId, (current) => current.withStackiStyle(next));
+    _requestCombinedChange(
+      nodeId,
+      next,
+      (current) => current.withStackiStyle(next),
+    );
   }
 
   /// Builds one review plan that applies [apply] to the live payload.
@@ -242,13 +259,43 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
   /// rejected plans clear it, and Apply/Cancel/selection-change do.
   void _requestCombinedChange(
     String nodeId,
+    StackiStyle after,
     NodePayload Function(NodePayload current) apply,
   ) {
+    final nodes = ref.read(documentNodesProvider);
+    final changes = [
+      CanvasNodePayloadChange(nodeId: nodeId, applyPayload: apply),
+    ];
+    final source = nodes.where((n) => n.id == nodeId).firstOrNull;
+    final before = source?.payload.effectiveStackiStyle;
+    final name = before == null ? null : _activeClass(before);
+    if (source != null &&
+        before != null &&
+        name != null &&
+        !source.locked &&
+        !widget.readOnly &&
+        _activeClass(after) == name) {
+      for (final peer in nodes) {
+        if (peer.id == nodeId) continue;
+        final style = peer.payload.effectiveStackiStyle;
+        if (_activeClass(style) != name) continue;
+        final merged = style.applyClassChanges(before, after);
+        if (merged == style) continue;
+        changes.add(
+          CanvasNodePayloadChange(
+            nodeId: peer.id,
+            applyPayload: (payload) => payload.withStackiStyle(merged),
+          ),
+        );
+      }
+    }
     final result = CanvasStyleMutationPlanner.buildPlan(
-      currentNodes: ref.read(documentNodesProvider),
+      currentNodes: nodes,
       readOnly: widget.readOnly,
-      label: 'Style change',
-      changes: [CanvasNodePayloadChange(nodeId: nodeId, applyPayload: apply)],
+      label: changes.length > 1
+          ? '$name on ${changes.length} elements'
+          : 'Style change',
+      changes: changes,
     );
     switch (result) {
       case MutationPlanReady<MutationPlanNodeBinding> ready:
@@ -508,7 +555,13 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     // The diff is computed against the base style, so switching back
     // to Base shows committed values and switching to a breakpoint
     // shows its effective layer (base + override).
-    final context = _context;
+    final context = _followCanvas
+        ? _context.copyWith(
+            breakpoint: StackiBreakpointContext.forWidth(
+              ref.watch(stackiContextWidthProvider),
+            ),
+          )
+        : _context;
     final isBase = context.isBase;
     final baseStyle = style;
     final scopedStyle = isBase
@@ -525,12 +578,20 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
           update(next);
           return;
         }
-        // `next` was computed by a section from `scopedStyle` (via
-        // `upd`) or from the current field value (via `update`).
-        // Diff against the base to build the partial, then commit
-        // the scoped write through the same plan path.
-        final partial = _diffPartial(baseStyle, next);
-        update(baseStyle.withContextOverride(context, partial));
+        // Keep inherited values live when changing an unrelated field.
+        final inherited = baseStyle
+            .withContextOverride(context, null)
+            .effectiveAt(
+              width: _contextWidthFor(context.breakpoint),
+              pseudo: context.pseudo,
+            );
+        final partial = next.differencesFrom(inherited);
+        update(
+          baseStyle.withContextOverride(
+            context,
+            partial == StackiStyle.empty ? null : partial,
+          ),
+        );
       };
     }
 
@@ -542,7 +603,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     // Provenance + reset helpers (batch 3): dot state per field at the
     // active context; reset writes the type default through the same
     // plan path.
-    StackiFieldProvenance prov(String fieldKey) => scopedStyle.provenanceOf(
+    StackiFieldProvenance prov(String fieldKey) => baseStyle.provenanceOf(
       fieldKey,
       width: _contextWidthFor(context.breakpoint),
       pseudo: context.pseudo,
@@ -576,9 +637,13 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
           context: context,
           followCanvas: _followCanvas,
           onContextChanged: (bp, pseudo) => setState(() {
+            if (bp != context.breakpoint) _followCanvas = false;
             _context = StackiStyleContext(breakpoint: bp, pseudo: pseudo);
           }),
-          onFollowChanged: (v) => setState(() => _followCanvas = v),
+          onFollowChanged: (v) => setState(() {
+            _context = context;
+            _followCanvas = v;
+          }),
           hasOverride:
               !isBase && style.contextOverrides.containsKey(context.key),
           onClearContext: scopedUpdate == null
@@ -591,9 +656,10 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
           key: _sectionKeys['Base'],
           child: _BaseSection(
             node: node,
-            style: scopedStyle,
-            upd: upd,
-            fullStyle: style,
+            // Class membership belongs to the element at every width.
+            style: baseStyle,
+            upd: (change) => update?.call(change(baseStyle)),
+            editable: update != null,
             hasPendingChanges: _pendingPlan != null,
             onOpenVariables: widget.onOpenVariables,
           ),
@@ -710,194 +776,13 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
   }
 
   /// Representative width used to resolve the active context layer
-  /// for display (the breakpoint's own boundary). Base → infinite.
+  /// for display (the breakpoint's own boundary). Base uses a width outside all media queries.
   double _contextWidthFor(StackiBreakpointContext bp) {
     final min = bp.minWidthPx;
     if (min != null) return min;
     final max = bp.maxWidthPx;
     if (max != null) return max;
-    return 1440;
-  }
-
-  /// Partial of [next] relative to [base]: only fields whose values
-  /// differ from the base are carried. Built via [StackiStyle.partial]
-  /// so the overlay rule (non-default wins) applies consistently.
-  StackiStyle _diffPartial(StackiStyle base, StackiStyle next) {
-    final changed = <String>{};
-    void diff(String name, Object? a, Object? b) {
-      if (a != b) changed.add(name);
-    }
-
-    diff('display', base.display, next.display);
-    diff('flexChildSizing', base.flexChildSizing, next.flexChildSizing);
-    diff(
-      'flexChildCustomize',
-      base.flexChildCustomize,
-      next.flexChildCustomize,
-    );
-    diff('alignSelf', base.alignSelf, next.alignSelf);
-    diff('justifySelf', base.justifySelf, next.justifySelf);
-    diff('order', base.order, next.order);
-    diff('columnStart', base.columnStart, next.columnStart);
-    diff('columnEnd', base.columnEnd, next.columnEnd);
-    diff('rowStart', base.rowStart, next.rowStart);
-    diff('rowEnd', base.rowEnd, next.rowEnd);
-    diff('gridColumns', base.gridColumns, next.gridColumns);
-    diff('gridRows', base.gridRows, next.gridRows);
-    diff('gridDirection', base.gridDirection, next.gridDirection);
-    diff('flexDirection', base.flexDirection, next.flexDirection);
-    diff(
-      'flexJustifyContent',
-      base.flexJustifyContent,
-      next.flexJustifyContent,
-    );
-    diff('flexAlignItems', base.flexAlignItems, next.flexAlignItems);
-    diff('gridDense', base.gridDense, next.gridDense);
-    diff('gridGap', base.gridGap, next.gridGap);
-    diff(
-      'gridJustifyContent',
-      base.gridJustifyContent,
-      next.gridJustifyContent,
-    );
-    diff('gridAlignContent', base.gridAlignContent, next.gridAlignContent);
-    diff('inlineAlignY', base.inlineAlignY, next.inlineAlignY);
-    diff('gridColumnsMode', base.gridColumnsMode, next.gridColumnsMode);
-    diff('gridRowsMode', base.gridRowsMode, next.gridRowsMode);
-    diff('gridColumnTracks', base.gridColumnTracks, next.gridColumnTracks);
-    diff('gridRowTracks', base.gridRowTracks, next.gridRowTracks);
-    diff('gridAreaCells', base.gridAreaCells, next.gridAreaCells);
-    diff('gridAreasCss', base.gridAreasCss, next.gridAreasCss);
-    diff(
-      'centerHorizontally',
-      base.centerHorizontally,
-      next.centerHorizontally,
-    );
-    diff('marginTop', base.marginTop, next.marginTop);
-    diff('marginRight', base.marginRight, next.marginRight);
-    diff('marginBottom', base.marginBottom, next.marginBottom);
-    diff('marginLeft', base.marginLeft, next.marginLeft);
-    diff('paddingTop', base.paddingTop, next.paddingTop);
-    diff('paddingRight', base.paddingRight, next.paddingRight);
-    diff('paddingBottom', base.paddingBottom, next.paddingBottom);
-    diff('paddingLeft', base.paddingLeft, next.paddingLeft);
-    diff('widthCss', base.widthCss, next.widthCss);
-    diff('heightCss', base.heightCss, next.heightCss);
-    diff('minWidthCss', base.minWidthCss, next.minWidthCss);
-    diff('minHeightCss', base.minHeightCss, next.minHeightCss);
-    diff('maxWidthCss', base.maxWidthCss, next.maxWidthCss);
-    diff('maxHeightCss', base.maxHeightCss, next.maxHeightCss);
-    diff('overflow', base.overflow, next.overflow);
-    diff('aspectRatioCss', base.aspectRatioCss, next.aspectRatioCss);
-    diff('boxSizing', base.boxSizing, next.boxSizing);
-    diff('objectFit', base.objectFit, next.objectFit);
-    diff('objectPositionCss', base.objectPositionCss, next.objectPositionCss);
-    diff('position', base.position, next.position);
-    diff('positionCustomCss', base.positionCustomCss, next.positionCustomCss);
-    diff('pinTo', base.pinTo, next.pinTo);
-    diff('insetTopCss', base.insetTopCss, next.insetTopCss);
-    diff('insetRightCss', base.insetRightCss, next.insetRightCss);
-    diff('insetBottomCss', base.insetBottomCss, next.insetBottomCss);
-    diff('insetLeftCss', base.insetLeftCss, next.insetLeftCss);
-    diff('zIndexCss', base.zIndexCss, next.zIndexCss);
-    diff('floatCss', base.floatCss, next.floatCss);
-    diff('clearCss', base.clearCss, next.clearCss);
-    diff('fontFamilyCss', base.fontFamilyCss, next.fontFamilyCss);
-    diff('fontWeight', base.fontWeight, next.fontWeight);
-    diff(
-      'fontWeightCustomCss',
-      base.fontWeightCustomCss,
-      next.fontWeightCustomCss,
-    );
-    diff('fontSizeCss', base.fontSizeCss, next.fontSizeCss);
-    diff('lineHeightCss', base.lineHeightCss, next.lineHeightCss);
-    diff('textColor', base.textColor, next.textColor);
-    diff('textAlign', base.textAlign, next.textAlign);
-    diff('textDecoration', base.textDecoration, next.textDecoration);
-    diff('letterSpacingCss', base.letterSpacingCss, next.letterSpacingCss);
-    diff('textIndentCss', base.textIndentCss, next.textIndentCss);
-    diff('columnsCss', base.columnsCss, next.columnsCss);
-    diff('fontStyle', base.fontStyle, next.fontStyle);
-    diff('textTransform', base.textTransform, next.textTransform);
-    diff('textDirection', base.textDirection, next.textDirection);
-    diff('wordBreakingCss', base.wordBreakingCss, next.wordBreakingCss);
-    diff('lineBreakingCss', base.lineBreakingCss, next.lineBreakingCss);
-    diff('textWrapCss', base.textWrapCss, next.textWrapCss);
-    diff('truncate', base.truncate, next.truncate);
-    diff('textStrokeWidth', base.textStrokeWidth, next.textStrokeWidth);
-    diff('textStrokeColor', base.textStrokeColor, next.textStrokeColor);
-    diff('textShadowCss', base.textShadowCss, next.textShadowCss);
-    diff('backgroundLayers', base.backgroundLayers, next.backgroundLayers);
-    diff('backgroundColor', base.backgroundColor, next.backgroundColor);
-    diff('backgroundClipCss', base.backgroundClipCss, next.backgroundClipCss);
-    diff('borderRadius', base.borderRadius, next.borderRadius);
-    diff(
-      'borderRadiusTopLeft',
-      base.borderRadiusTopLeft,
-      next.borderRadiusTopLeft,
-    );
-    diff(
-      'borderRadiusTopRight',
-      base.borderRadiusTopRight,
-      next.borderRadiusTopRight,
-    );
-    diff(
-      'borderRadiusBottomRight',
-      base.borderRadiusBottomRight,
-      next.borderRadiusBottomRight,
-    );
-    diff(
-      'borderRadiusBottomLeft',
-      base.borderRadiusBottomLeft,
-      next.borderRadiusBottomLeft,
-    );
-    diff('borderSide', base.borderSide, next.borderSide);
-    diff('borderStyle', base.borderStyle, next.borderStyle);
-    diff('borderWidthAll', base.borderWidthAll, next.borderWidthAll);
-    diff('borderColor', base.borderColor, next.borderColor);
-    diff('blendModeCss', base.blendModeCss, next.blendModeCss);
-    diff('opacity', base.opacity, next.opacity);
-    diff('outlineStyle', base.outlineStyle, next.outlineStyle);
-    diff('outlineWidth', base.outlineWidth, next.outlineWidth);
-    diff('outlineOffset', base.outlineOffset, next.outlineOffset);
-    diff('outlineColor', base.outlineColor, next.outlineColor);
-    diff('boxShadowCss', base.boxShadowCss, next.boxShadowCss);
-    diff('transformCss', base.transformCss, next.transformCss);
-    diff('transitionCss', base.transitionCss, next.transitionCss);
-    diff('filterCss', base.filterCss, next.filterCss);
-    diff('backdropFilterCss', base.backdropFilterCss, next.backdropFilterCss);
-    diff('filterFunctions', base.filterFunctions, next.filterFunctions);
-    diff(
-      'backdropFilterFunctions',
-      base.backdropFilterFunctions,
-      next.backdropFilterFunctions,
-    );
-    diff('clipCss', base.clipCss, next.clipCss);
-    diff('clipMode', base.clipMode, next.clipMode);
-    diff('clipPolygonPoints', base.clipPolygonPoints, next.clipPolygonPoints);
-    diff('clipInsetTop', base.clipInsetTop, next.clipInsetTop);
-    diff('clipInsetRight', base.clipInsetRight, next.clipInsetRight);
-    diff('clipInsetBottom', base.clipInsetBottom, next.clipInsetBottom);
-    diff('clipInsetLeft', base.clipInsetLeft, next.clipInsetLeft);
-    diff('clipRadius', base.clipRadius, next.clipRadius);
-    diff('clipEllipseRx', base.clipEllipseRx, next.clipEllipseRx);
-    diff('clipEllipseRy', base.clipEllipseRy, next.clipEllipseRy);
-    diff('clipShapeCss', base.clipShapeCss, next.clipShapeCss);
-    diff('clipCustomCss', base.clipCustomCss, next.clipCustomCss);
-    diff('cursorCss', base.cursorCss, next.cursorCss);
-    diff('pointerEventsCss', base.pointerEventsCss, next.pointerEventsCss);
-    diff('customProperties', base.customProperties, next.customProperties);
-    diff('selectorCss', base.selectorCss, next.selectorCss);
-    diff('selectorActive', base.selectorActive, next.selectorActive);
-    diff('styleSourceCss', base.styleSourceCss, next.styleSourceCss);
-    diff('selectorPinned', base.selectorPinned, next.selectorPinned);
-    diff('embedCss', base.embedCss, next.embedCss);
-    diff('variableBindings', base.variableBindings, next.variableBindings);
-    diff(
-      'settingsAttributes',
-      base.settingsAttributes,
-      next.settingsAttributes,
-    );
-    return next.partial(changed);
+    return StackiBreakpointContext.desktopWidth;
   }
 
   Widget _buildSettingsTab(
@@ -955,6 +840,12 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
         StackiSectionShell(
           heading: 'Settings',
           children: [
+            if (attrs.tag == 'a' && widget.onEditLink != null)
+              UiButton(
+                onPressed: widget.onEditLink,
+                variant: UiButtonVariant.outline,
+                child: const Text('Link settings'),
+              ),
             if (!isBodyTag) ...[
               _AttrTextRow(
                 key: const ValueKey('stacki-settings-id'),
@@ -2032,20 +1923,6 @@ class _ContextBar extends ConsumerWidget {
     required this.onClearContext,
   });
 
-  StackiBreakpointContext _breakpointForWidth(double width) {
-    for (final bp in const [
-      StackiBreakpointContext.xxl,
-      StackiBreakpointContext.xl,
-      StackiBreakpointContext.large,
-      StackiBreakpointContext.medium,
-      StackiBreakpointContext.small,
-      StackiBreakpointContext.tiny,
-    ]) {
-      if (bp.appliesAtWidth(width)) return bp;
-    }
-    return StackiBreakpointContext.large;
-  }
-
   /// Project-configured breakpoint label/query (batch 9
   /// completion): label override wins for display; bounds override
   /// replaces the built-in queryHint when set. Keys stay enum
@@ -2071,18 +1948,7 @@ class _ContextBar extends ConsumerWidget {
   @override
   Widget build(BuildContext buildContext, WidgetRef ref) {
     final tokens = buildContext.appTokens;
-    final width = ref.watch(stackiContextWidthProvider);
-    final effective = followCanvas
-        ? context.copyWith(breakpoint: _breakpointForWidth(width))
-        : context;
-    // Report the followed breakpoint upward without a rebuild loop:
-    // the parent reads `effective` via this widget only for display;
-    // edits use the parent's `_context`, so when following, sync it.
-    if (followCanvas && effective.breakpoint != context.breakpoint) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        onContextChanged(effective.breakpoint, effective.pseudo);
-      });
-    }
+    final effective = context;
     return Container(
       key: const ValueKey('stacki-context-bar'),
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -2198,9 +2064,7 @@ class _BaseSection extends ConsumerWidget {
   final StackiStyle style;
   final void Function(StackiStyle Function(StackiStyle)) upd;
 
-  /// Full (unscoped) style for selector-source counts and hide
-  /// filters (batch 9). Falls back to [style] when omitted.
-  final StackiStyle? fullStyle;
+  final bool editable;
 
   /// Pending-review flag (batch 9 completion): when the panel holds
   /// an unapplied plan, the selector row shows a dirty dot; with no
@@ -2215,7 +2079,7 @@ class _BaseSection extends ConsumerWidget {
     required this.node,
     required this.style,
     required this.upd,
-    this.fullStyle,
+    required this.editable,
     this.hasPendingChanges = false,
     this.onOpenVariables,
   });
@@ -2224,7 +2088,7 @@ class _BaseSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.appTokens;
     final name = node.name?.trim();
-    final effective = fullStyle ?? style;
+    final effective = style;
     final hideGlobals = ref.watch(stackiHideGlobalSelectorsProvider);
     final hideInherited = ref.watch(stackiHideInheritedStylesProvider);
     final globalCount = stackiGlobalSelectorCount(effective);
@@ -2238,6 +2102,18 @@ class _BaseSection extends ConsumerWidget {
     final projectConfig = tokenSet.stackiProject;
     final tokenCount = tokenSet.entries.length;
     final modeCount = tokenSet.modes.length;
+    final activeClass = _activeClass(style);
+    final classes = <String, StackiStyle>{};
+    var sharedCount = 1;
+    for (final item in ref.watch(documentNodesProvider)) {
+      if (item.id == node.id) continue;
+      final candidate = item.payload.stackiStyle;
+      if (candidate == null) continue;
+      final className = _activeClass(candidate);
+      if (className == null) continue;
+      if (className == activeClass) sharedCount++;
+      classes.putIfAbsent(className, () => candidate);
+    }
     final selectorKept = projectConfig.keepsSelector(style.selectorCss);
     final chips = hideGlobals && !style.selectorPinned && !selectorKept
         ? const <String>[]
@@ -2367,12 +2243,43 @@ class _BaseSection extends ConsumerWidget {
             ),
           ],
         ),
+        if (sharedCount > 1)
+          Text(
+            'Style edits apply to $sharedCount elements on this page.',
+            style: TextStyle(
+              color: tokens.textMuted,
+              fontSize: AppTypography.metadataSize,
+            ),
+          ),
+        if (classes.isNotEmpty)
+          UiSelect<String>(
+            key: const ValueKey('stacki-reuse-class'),
+            hint: 'Reuse class',
+            enabled: editable,
+            items: {for (final key in classes.keys.toList()..sort()) key: key},
+            value: classes.containsKey(activeClass) ? activeClass : null,
+            onChanged: (name) {
+              final source = classes[name];
+              if (source == null || name == activeClass) return;
+              upd(
+                (current) => current
+                    .applyClassChanges(StackiStyle.empty, source)
+                    .copyWith(selectorCss: name, selectorActive: true),
+              );
+            },
+          ),
         StackiCssTextRow(
           label: 'Add a selector',
           value: style.selectorCss,
           hint: '.card:hover',
           fieldKey: 'stacki-selector-field',
-          onChanged: (v) => upd((s) => s.copyWith(selectorCss: v)),
+          onChanged: (v) => upd((s) {
+            final source = classes[v?.trim()];
+            final next = source == null || v?.trim() == activeClass
+                ? s
+                : s.applyClassChanges(StackiStyle.empty, source);
+            return next.copyWith(selectorCss: v, selectorActive: v != null);
+          }),
         ),
         StackiCssTextRow(
           label: 'Style source',

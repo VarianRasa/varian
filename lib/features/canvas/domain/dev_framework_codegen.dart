@@ -1159,8 +1159,14 @@ struct ${componentName}View: View {
     }
 
     final payload = node.payload;
-    if (payload is LinkPayload && tag == 'a') {
-      final safeHref = _sanitizeSafeUrl(payload.url);
+    if (tag == 'a' && (payload is LinkPayload || payload is FramePayload)) {
+      final safeHref = _sanitizeSafeUrl(
+        payload is LinkPayload
+            ? payload.url
+            : StackiSettingsAttributes.safeLinkDestination(
+                attrs.linkDestination,
+              ),
+      );
       if (safeHref != null) {
         parts.add('href="${_escapeAttr(safeHref)}"');
       }
@@ -1202,6 +1208,11 @@ struct ${componentName}View: View {
     final payload = node.payload;
     if (payload is TextPayload) {
       return payload.text.isEmpty ? null : _escapeHtml(payload.text);
+    }
+    if (payload is TablePayload && tag == 'ul' && !hasChildren) {
+      return payload.rows
+          .map((row) => '<li>${_escapeHtml(row.join('  •  '))}</li>')
+          .join();
     }
     if (payload is LinkPayload && !hasChildren) {
       final safeHref = _sanitizeSafeUrl(payload.url);

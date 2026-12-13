@@ -39,6 +39,7 @@ enum CanvasEmptyContextAction {
   addBox,
   addSection,
   addQuickStack,
+  addPageSlot,
   addHeading,
   addParagraph,
   addBlockQuote,

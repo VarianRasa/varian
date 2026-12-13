@@ -41,13 +41,10 @@ final stackiPreviewStyleProvider = StateProvider<StackiPreviewStyle?>(
 
 /// Active breakpoint-context width (px) for scoped style resolution.
 ///
-/// Mirrors Stacki's follow-canvas pin: the canvas width picks the
-/// breakpoint context. Defaults to 1440 (the `large` context is
-/// active) — a desktop-first default matching the panel's live
-/// baseline. The canvas chrome (batch 6) will drive this from the
-/// device frame width; until then it is a plain provider any host
-/// can set.
-final stackiContextWidthProvider = StateProvider<double>((ref) => 1440);
+/// Start in the desktop base range until a frame supplies its width.
+final stackiContextWidthProvider = StateProvider<double>(
+  (ref) => StackiBreakpointContext.desktopWidth,
+);
 
 /// Active pseudo-state for scoped style resolution (hover/focus/
 /// active). Resting by default; host gestures (canvas hover) set it.

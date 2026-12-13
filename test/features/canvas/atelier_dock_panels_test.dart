@@ -231,7 +231,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(documentNodesProvider).length, before);
     expect(tester.takeException(), isNull);
-    expect(container.read(stackiContextWidthProvider), 1440);
+    expect(container.read(stackiContextWidthProvider), 1200);
   });
 
   testWidgets('Selectors panel: counts, pin sanitize, click selects', (
@@ -1031,7 +1031,234 @@ void main() {
   // Structure/Typography/Links groups with the Webflow-mirror
   // presets (Box, Quick Stack, Heading, Paragraph, Block Quote,
   // Rich Text, Link Block, Text Link, Button, Collection List).
-  // Tapping a preset inserts the mapped node kind at the centre.
+  // Page elements use the selected container and the document hierarchy.
+  testWidgets(
+    'Add panel nests Heading in Div, edits h1 and selects ancestors',
+    (tester) async {
+      final body = CanvasNode(
+        id: 'body',
+        name: 'Body',
+        type: NodeType.frame,
+        x: 120,
+        y: 120,
+        width: 700,
+        height: 500,
+        payload:
+            FramePayload(
+              name: 'Body',
+              paddingLeft: 0,
+              paddingRight: 0,
+              paddingTop: 0,
+              paddingBottom: 0,
+              itemSpacing: 0,
+            ).withStackiStyle(
+              const StackiStyle(
+                settingsAttributes: StackiSettingsAttributes(tag: 'body'),
+              ),
+            ),
+      );
+      final container = await pumpSurface(tester, nodes: [body]);
+      Future<CanvasNode> insert(String action) async {
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+        );
+        await tester.pumpAndSettle();
+        final tile = find.byKey(ValueKey('stacki-insert-tile-$action'));
+        await tester.ensureVisible(tile);
+        await tester.pumpAndSettle();
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        return container
+            .read(documentNodesProvider)
+            .firstWhere(
+              (n) => container.read(selectionProvider).contains(n.id),
+            );
+      }
+
+      final div = await insert('addBox');
+      expect(div.parentId, body.id);
+      expect(div.name, 'Div');
+      final heading = await insert('addHeading');
+      expect(heading.parentId, div.id);
+      expect(heading.width, div.width);
+      expect((heading.payload as TextPayload).color, Colors.white);
+      expect(heading.payload.effectiveStackiStyle.settingsAttributes.tag, 'h1');
+      for (final node in [body, div, heading]) {
+        expect(find.byKey(ValueKey('stacki-crumb-${node.id}')), findsOneWidget);
+      }
+      expect(find.text('Heading 1 settings'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('atelier-heading-h3')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('atelier-heading-text')),
+        'New title',
+      );
+      await tester.pumpAndSettle();
+      final edited = container
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == heading.id);
+      expect(edited.name, 'Heading 3');
+      expect(edited.payload.effectiveStackiStyle.settingsAttributes.tag, 'h3');
+      expect((edited.payload as TextPayload).text, 'New title');
+      await tester.tap(find.byKey(const ValueKey('atelier-heading-all')));
+      await tester.pumpAndSettle();
+      expect(container.read(stackiPanelTabProvider), 1);
+      expect(
+        find.byKey(const ValueKey('atelier-heading-settings')),
+        findsNothing,
+      );
+      final paragraph = await insert('addParagraph');
+      expect(paragraph.parentId, div.id);
+      expect(paragraph.y, greaterThanOrEqualTo(edited.y + edited.height));
+      expect(
+        paragraph.payload.effectiveStackiStyle.settingsAttributes.tag,
+        'p',
+      );
+      await tester.tap(find.byKey(ValueKey('stacki-crumb-${div.id}')));
+      await tester.pumpAndSettle();
+      expect(container.read(selectionProvider), {div.id});
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Quick Stack cells undo together and Page Slot accepts an instance',
+    (tester) async {
+      final master = _master('master');
+      final container = await pumpSurface(tester, nodes: [master]);
+      Future<CanvasNode> add(String action) async {
+        container.read(atelierInsertRequestProvider.notifier).state =
+            AtelierInsertRequest(action, 1);
+        await tester.pumpAndSettle();
+        return container
+            .read(documentNodesProvider)
+            .firstWhere(
+              (n) => container.read(selectionProvider).contains(n.id),
+            );
+      }
+
+      final grid = await add('addQuickStack');
+      expect(grid.payload.effectiveStackiStyle.display, StackiDisplay.grid);
+      expect(
+        container
+            .read(documentNodesProvider)
+            .where((n) => n.parentId == grid.id),
+        hasLength(2),
+      );
+      container.read(documentNodesProvider.notifier).undo();
+      await tester.pumpAndSettle();
+      expect(container.read(documentNodesProvider), hasLength(1));
+      final slot = await add('addPageSlot');
+      container.read(atelierComponentSpawnRequestProvider.notifier).state =
+          const AtelierComponentSpawnRequest('master', 1);
+      await tester.pumpAndSettle();
+      final instance = container.read(documentNodesProvider).last;
+      expect(instance.parentId, slot.id);
+      expect(instance.type, NodeType.component);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('locked ancestor prevents insert and heading controls', (
+    tester,
+  ) async {
+    final parent = CanvasNode(
+      id: 'locked',
+      type: NodeType.frame,
+      x: 0,
+      y: 0,
+      width: 500,
+      height: 300,
+      locked: true,
+      payload: FramePayload(name: 'Locked'),
+    );
+    final child = _textNode('child', null).copyWith(
+      parentId: parent.id,
+      payload: TextPayload(
+        stackiStyle: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(tag: 'h1'),
+        ),
+      ),
+    );
+    final container = await pumpSurface(tester, nodes: [parent, child]);
+    container.read(selectionProvider.notifier).select(child.id);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('atelier-heading-toggle')), findsNothing);
+    container.read(atelierInsertRequestProvider.notifier).state =
+        const AtelierInsertRequest('addHeading', 1);
+    await tester.pumpAndSettle();
+    expect(container.read(documentNodesProvider), hasLength(2));
+  });
+
+  testWidgets('first Heading creates a Body on a blank page in one undo', (
+    tester,
+  ) async {
+    final container = await pumpSurface(tester, nodes: []);
+    // Simulate an existing page cleared after its starter layout was created.
+    container.read(selectionProvider.notifier).clear();
+    container.read(documentNodesProvider.notifier).setNodes([]);
+    await tester.pumpAndSettle();
+    container.read(atelierInsertRequestProvider.notifier).state =
+        const AtelierInsertRequest('addHeading', 1);
+    await tester.pumpAndSettle();
+    final nodes = container.read(documentNodesProvider);
+    expect(nodes, hasLength(2));
+    expect(nodes.first.name, 'Body');
+    expect(nodes.last.parentId, nodes.first.id);
+    expect(nodes.last.name, 'Heading 1');
+    expect(
+      find.byKey(const ValueKey('atelier-heading-settings')),
+      findsOneWidget,
+    );
+    container.read(documentNodesProvider.notifier).undo();
+    await tester.pumpAndSettle();
+    expect(container.read(documentNodesProvider), isEmpty);
+  });
+
+  testWidgets('Link Block takes content and rejects nested links', (
+    tester,
+  ) async {
+    final container = await pumpSurface(tester, nodes: []);
+    Future<void> add(String action) async {
+      container.read(atelierInsertRequestProvider.notifier).state =
+          AtelierInsertRequest(action, 1);
+      await tester.pumpAndSettle();
+    }
+
+    CanvasNode selected() => container
+        .read(documentNodesProvider)
+        .firstWhere((n) => container.read(selectionProvider).contains(n.id));
+    await add('addLinkBlock');
+    final block = selected();
+    expect(block.type, NodeType.frame);
+    expect(block.payload.effectiveStackiStyle.settingsAttributes.tag, 'a');
+    await tester.tap(find.byKey(const ValueKey('atelier-link-settings')));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const ValueKey('atelier-link-destination'));
+    final save = find.byKey(const ValueKey('atelier-link-save'));
+    await tester.enterText(input, 'not a website');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Enter an HTTP'), findsOneWidget);
+    await tester.enterText(input, '/pricing');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(
+      selected()
+          .payload
+          .effectiveStackiStyle
+          .settingsAttributes
+          .linkDestination,
+      '/pricing',
+    );
+    final before = container.read(documentNodesProvider).length;
+    await add('addTextLink');
+    expect(container.read(documentNodesProvider), hasLength(before));
+    await add('addHeading');
+    expect(selected().parentId, block.id);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Insert palette Webflow-mirror tiles insert presets (batch 9)', (
     tester,
   ) async {
@@ -1051,7 +1278,7 @@ void main() {
       findsOneWidget,
     );
 
-    // Box preset -> rectangle node (240x160) at the page centre.
+    // Box preset -> div frame (240x160) at the page centre.
     final before = container.read(documentNodesProvider).length;
     await tester.ensureVisible(find.text('Box').first);
     await tester.tap(find.text('Box').first);
@@ -1059,7 +1286,7 @@ void main() {
     var nodes = container.read(documentNodesProvider);
     expect(nodes.length, before + 1);
     final box = nodes.firstWhere((n) => n.id != 't1');
-    expect(box.type, NodeType.rectangle);
+    expect(box.type, NodeType.frame);
     expect(box.width, 240);
     expect(box.height, 160);
 
@@ -1079,6 +1306,30 @@ void main() {
       button.payload.effectiveStackiStyle.backgroundColor,
       const Color(0xFF0099FF),
     );
+
+    expect(button.parentId, box.id);
+    expect(button.payload.effectiveStackiStyle.settingsAttributes.tag, 'a');
+    await tester.tap(find.byKey(const ValueKey('atelier-link-settings')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('atelier-link-label')),
+      'Get started',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('atelier-link-destination')),
+      'https://example.org/start',
+    );
+    await tester.tap(find.byKey(const ValueKey('atelier-link-save')));
+    await tester.pumpAndSettle();
+    final link =
+        container
+                .read(documentNodesProvider)
+                .singleWhere((n) => n.id == button.id)
+                .payload
+            as LinkPayload;
+    expect(link.title, 'Get started');
+    expect(link.url, 'https://example.org/start');
+    expect(find.text('Get started'), findsWidgets);
 
     // Layouts tab hosts the template inserts (real actions).
     await tester.tap(

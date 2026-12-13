@@ -294,7 +294,19 @@ final class StackiLayoutEngine {
       final left = frameStyle.centerHorizontally
           ? centerX + s.marginLeft
           : child.x;
-      result.add(child.copyWith(x: left, y: top));
+      final stretch = s.widthCss == '100%';
+      result.add(
+        child.copyWith(
+          x: stretch ? frame.x + padL + s.marginLeft : left,
+          y: top,
+          width: stretch
+              ? math.max(
+                  1.0,
+                  frame.width - padL - padR - s.marginLeft - s.marginRight,
+                )
+              : child.width,
+        ),
+      );
       cursorY = top + child.height + s.marginBottom + gap;
     }
     return result;

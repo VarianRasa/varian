@@ -283,6 +283,29 @@ enum StackiBreakpointContext {
   small,
   tiny;
 
+  static const desktopWidth = 1200.0;
+
+  // Media rules run from the desktop base outwards in either direction.
+  static const cascade = [large, xl, xxl, medium, small, tiny];
+
+  static StackiBreakpointContext forWidth(double width) =>
+      cascade.lastWhere((bp) => bp.appliesAtWidth(width), orElse: () => main);
+
+  // Pseudo selectors outrank resting rules, even inside media queries.
+  static Iterable<String> matchingKeys(
+    double width,
+    StackiPseudoState pseudo,
+  ) sync* {
+    for (final bp in cascade) {
+      if (bp.appliesAtWidth(width)) yield bp.name;
+    }
+    if (pseudo == StackiPseudoState.none) return;
+    yield 'main|${pseudo.name}';
+    for (final bp in cascade) {
+      if (bp.appliesAtWidth(width)) yield '${bp.name}|${pseudo.name}';
+    }
+  }
+
   /// Minimum canvas width (px) this context applies at, or null for
   /// the base context. Mirrors Stacki's built-in table.
   double? get minWidthPx => switch (this) {
@@ -1000,6 +1023,10 @@ const Object _layerUnset = Object();
 /// Comment note above the element).
 class StackiSettingsAttributes {
   final String tag;
+
+  /// Destination for a frame used as a link block. Raw href attributes
+  /// remain forbidden. The HTML writer validates the URL independently.
+  final String linkDestination;
   final String cssClass;
   final String inlineStyle;
   final bool tagIsExpression;
@@ -1030,6 +1057,7 @@ class StackiSettingsAttributes {
 
   const StackiSettingsAttributes({
     this.tag = '',
+    this.linkDestination = '',
     this.cssClass = '',
     this.inlineStyle = '',
     this.tagIsExpression = false,
@@ -1044,6 +1072,27 @@ class StackiSettingsAttributes {
     this.excludeFromSearch = false,
   });
 
+  static String? safeLinkDestination(String raw) {
+    final value = raw.trim();
+    if (value.isEmpty) return '';
+    if (value.length > 2048 ||
+        RegExp(r'''[\s\x00-\x1f\x7f<>"'\\]''').hasMatch(value)) {
+      return null;
+    }
+    if (value.startsWith('#')) {
+      return sanitizeHtmlId(value.substring(1)).isEmpty ? null : value;
+    }
+    if (value.startsWith('/') && !value.startsWith('//')) return value;
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        !{'http', 'https'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    return value;
+  }
+
   /// Sanitizes [raw] as an HTML id: trimmed empty stays empty;
   /// otherwise must match `^[A-Za-z][A-Za-z0-9_-]*$` within 64
   /// chars — anything else (spaces, quotes, markup, breakout
@@ -1056,6 +1105,7 @@ class StackiSettingsAttributes {
 
   Map<String, dynamic> toJson() => {
     'tag': tag,
+    if (linkDestination.isNotEmpty) 'linkDestination': linkDestination,
     'class': cssClass,
     'style': inlineStyle,
     'tagIsExpression': tagIsExpression,
@@ -1105,6 +1155,9 @@ class StackiSettingsAttributes {
 
     return StackiSettingsAttributes(
       tag: tagOf(json['tag']),
+      linkDestination: json['linkDestination'] is String
+          ? safeLinkDestination(json['linkDestination'] as String) ?? ''
+          : '',
       cssClass: classOf(json['class']),
       inlineStyle: json['style'] is String
           ? (stackiSafeCssValue(json['style'] as String, maxLength: 2048) ?? '')
@@ -1126,6 +1179,7 @@ class StackiSettingsAttributes {
 
   StackiSettingsAttributes copyWith({
     String? tag,
+    String? linkDestination,
     String? cssClass,
     String? inlineStyle,
     bool? tagIsExpression,
@@ -1142,6 +1196,9 @@ class StackiSettingsAttributes {
     // Write-path sanitization (security review, batch 9 round 7):
     // copyWith mirrors fromJson so panel edits can never store an
     // attribute the restore path would refuse.
+    linkDestination: linkDestination == null
+        ? this.linkDestination
+        : safeLinkDestination(linkDestination) ?? '',
     tag: tag == null
         ? this.tag
         : (RegExp(r'^[A-Za-z][A-Za-z0-9-]*$').hasMatch(tag.trim())
@@ -1195,6 +1252,7 @@ class StackiSettingsAttributes {
   bool operator ==(Object other) =>
       other is StackiSettingsAttributes &&
       other.tag == tag &&
+      other.linkDestination == linkDestination &&
       other.cssClass == cssClass &&
       other.inlineStyle == inlineStyle &&
       other.tagIsExpression == tagIsExpression &&
@@ -1211,6 +1269,7 @@ class StackiSettingsAttributes {
   @override
   int get hashCode => Object.hash(
     tag,
+    linkDestination,
     cssClass,
     inlineStyle,
     tagIsExpression,
@@ -1595,262 +1654,241 @@ class StackiStyle {
   ///
   /// [fields] are `StackiStyle` field names (e.g. `'marginTop'`,
   /// `'textColor'`). Unknown names are ignored (total).
-  StackiStyle partial(Set<String> fields) {
-    // Nullable/string/enum fields copy only when listed; numeric
-    // spacing fields copy when listed and may legitimately be 0;
-    // list fields copy (possibly empty) when listed.
+  StackiStyle partial(Set<String> fields) => _project(fields: fields);
+
+  /// Store only differences from the next inherited layer.
+  StackiStyle differencesFrom(StackiStyle inherited) =>
+      _project(before: inherited);
+
+  /// Copy changed CSS properties, keeping element identity, HTML attributes,
+  /// custom embeds and unrelated overrides local to the receiving element.
+  StackiStyle applyClassChanges(StackiStyle before, StackiStyle after) {
+    final layers = {...contextOverrides};
+    for (final key in {
+      ...before.contextOverrides.keys,
+      ...after.contextOverrides.keys,
+    }) {
+      final oldLayer = before.contextOverrides[key] ?? empty;
+      final newLayer = after.contextOverrides[key] ?? empty;
+      if (oldLayer == newLayer) continue;
+      final merged = newLayer._project(
+        before: oldLayer,
+        onto: layers[key] ?? empty,
+        classOnly: true,
+      );
+      if (merged == empty) {
+        layers.remove(key);
+      } else {
+        layers[key] = merged;
+      }
+    }
+    return after
+        ._project(before: before, onto: this, classOnly: true)
+        .copyWith(contextOverrides: Map.unmodifiable(layers));
+  }
+
+  /// A single field list drives both scoped edits and shared class updates.
+  StackiStyle _project({
+    Set<String>? fields,
+    StackiStyle? before,
+    StackiStyle onto = empty,
+    bool classOnly = false,
+  }) {
+    T pick<T>(String name, T Function(StackiStyle) get) {
+      if (fields != null) return fields.contains(name) ? get(this) : get(onto);
+      final a = get(before!);
+      final b = get(this);
+      if (a == b ||
+          (a is List && b is List && _listEquals(a, b)) ||
+          (a is Map<String, dynamic> &&
+              b is Map<String, dynamic> &&
+              _mapEquals(a, b))) {
+        return get(onto);
+      }
+      return b;
+    }
+
     return StackiStyle(
-      display: fields.contains('display') ? display : StackiDisplay.block,
-      flexChildSizing: fields.contains('flexChildSizing')
-          ? flexChildSizing
-          : StackiFlexSizingMode.shrinkIfNeeded,
-      flexChildCustomize: fields.contains('flexChildCustomize')
-          ? flexChildCustomize
-          : false,
-      alignSelf: fields.contains('alignSelf')
-          ? alignSelf
-          : StackiAlignSelfMode.auto,
-      justifySelf: fields.contains('justifySelf')
-          ? justifySelf
-          : StackiJustifySelfMode.auto,
-      order: fields.contains('order') ? order : StackiOrderMode.defaultOrder,
-      columnStart: fields.contains('columnStart') ? columnStart : null,
-      columnEnd: fields.contains('columnEnd') ? columnEnd : null,
-      rowStart: fields.contains('rowStart') ? rowStart : null,
-      rowEnd: fields.contains('rowEnd') ? rowEnd : null,
-      gridColumns: fields.contains('gridColumns') ? gridColumns : null,
-      gridRows: fields.contains('gridRows') ? gridRows : null,
-      gridDirection: fields.contains('gridDirection')
-          ? gridDirection
-          : StackiGridDirectionMode.horizontal,
-      flexDirection: fields.contains('flexDirection')
-          ? flexDirection
-          : StackiFlexDirectionMode.row,
-      flexJustifyContent: fields.contains('flexJustifyContent')
-          ? flexJustifyContent
-          : StackiFlexJustifyContentMode.start,
-      flexAlignItems: fields.contains('flexAlignItems')
-          ? flexAlignItems
-          : StackiFlexAlignItemsMode.auto,
-      flexWrap: fields.contains('flexWrap')
-          ? flexWrap
-          : StackiFlexWrapMode.nowrap,
-      gridDense: fields.contains('gridDense') ? gridDense : false,
-      gridGap: fields.contains('gridGap') ? gridGap : null,
-      gridGapX: fields.contains('gridGapX') ? gridGapX : null,
-      gridGapY: fields.contains('gridGapY') ? gridGapY : null,
-      gridJustifyContent: fields.contains('gridJustifyContent')
-          ? gridJustifyContent
-          : StackiJustifyContentMode.stretch,
-      gridAlignContent: fields.contains('gridAlignContent')
-          ? gridAlignContent
-          : StackiAlignContentMode.stretch,
-      inlineAlignY: fields.contains('inlineAlignY')
-          ? inlineAlignY
-          : StackiAlignSelfMode.auto,
-      gridColumnsMode: fields.contains('gridColumnsMode')
-          ? gridColumnsMode
-          : StackiGridTrackMode.count,
-      gridRowsMode: fields.contains('gridRowsMode')
-          ? gridRowsMode
-          : StackiGridTrackMode.count,
-      gridColumnTracks: fields.contains('gridColumnTracks')
-          ? gridColumnTracks
-          : const [],
-      gridRowTracks: fields.contains('gridRowTracks')
-          ? gridRowTracks
-          : const [],
-      gridAreaCells: fields.contains('gridAreaCells')
-          ? gridAreaCells
-          : const [],
-      gridAreasCss: fields.contains('gridAreasCss') ? gridAreasCss : null,
-      centerHorizontally: fields.contains('centerHorizontally')
-          ? centerHorizontally
-          : false,
-      marginTop: fields.contains('marginTop') ? marginTop : 0,
-      marginRight: fields.contains('marginRight') ? marginRight : 0,
-      marginBottom: fields.contains('marginBottom') ? marginBottom : 0,
-      marginLeft: fields.contains('marginLeft') ? marginLeft : 0,
-      paddingTop: fields.contains('paddingTop') ? paddingTop : 0,
-      paddingRight: fields.contains('paddingRight') ? paddingRight : 0,
-      paddingBottom: fields.contains('paddingBottom') ? paddingBottom : 0,
-      paddingLeft: fields.contains('paddingLeft') ? paddingLeft : 0,
-      widthCss: fields.contains('widthCss') ? widthCss : null,
-      heightCss: fields.contains('heightCss') ? heightCss : null,
-      minWidthCss: fields.contains('minWidthCss') ? minWidthCss : null,
-      minHeightCss: fields.contains('minHeightCss') ? minHeightCss : null,
-      maxWidthCss: fields.contains('maxWidthCss') ? maxWidthCss : null,
-      maxHeightCss: fields.contains('maxHeightCss') ? maxHeightCss : null,
-      overflow: fields.contains('overflow') ? overflow : StackiOverflow.visible,
-      overflowX: fields.contains('overflowX') ? overflowX : null,
-      overflowY: fields.contains('overflowY') ? overflowY : null,
-      aspectRatioCss: fields.contains('aspectRatioCss') ? aspectRatioCss : null,
-      boxSizing: fields.contains('boxSizing')
-          ? boxSizing
-          : StackiBoxSizing.borderBox,
-      objectFit: fields.contains('objectFit')
-          ? objectFit
-          : StackiObjectFit.fill,
-      objectPositionCss: fields.contains('objectPositionCss')
-          ? objectPositionCss
-          : null,
-      position: fields.contains('position')
-          ? position
-          : StackiPositionMode.staticMode,
-      positionCustomCss: fields.contains('positionCustomCss')
-          ? positionCustomCss
-          : null,
-      pinTo: fields.contains('pinTo') ? pinTo : StackiPinToMode.topLeft,
-      insetTopCss: fields.contains('insetTopCss') ? insetTopCss : null,
-      insetRightCss: fields.contains('insetRightCss') ? insetRightCss : null,
-      insetBottomCss: fields.contains('insetBottomCss') ? insetBottomCss : null,
-      insetLeftCss: fields.contains('insetLeftCss') ? insetLeftCss : null,
-      zIndexCss: fields.contains('zIndexCss') ? zIndexCss : null,
-      floatCss: fields.contains('floatCss') ? floatCss : null,
-      clearCss: fields.contains('clearCss') ? clearCss : null,
-      fontFamilyCss: fields.contains('fontFamilyCss') ? fontFamilyCss : null,
-      fontWeight: fields.contains('fontWeight') ? fontWeight : null,
-      fontWeightCustomCss: fields.contains('fontWeightCustomCss')
-          ? fontWeightCustomCss
-          : null,
-      fontSizeCss: fields.contains('fontSizeCss') ? fontSizeCss : null,
-      lineHeightCss: fields.contains('lineHeightCss') ? lineHeightCss : null,
-      textColor: fields.contains('textColor') ? textColor : null,
-      textAlign: fields.contains('textAlign')
-          ? textAlign
-          : StackiTextAlignMode.left,
-      textDecoration: fields.contains('textDecoration')
-          ? textDecoration
-          : StackiTextDecorationMode.none,
-      textDecorationLines: fields.contains('textDecorationLines')
-          ? textDecorationLines
-          : const [],
-      letterSpacingCss: fields.contains('letterSpacingCss')
-          ? letterSpacingCss
-          : null,
-      textIndentCss: fields.contains('textIndentCss') ? textIndentCss : null,
-      columnsCss: fields.contains('columnsCss') ? columnsCss : null,
-      fontStyle: fields.contains('fontStyle')
-          ? fontStyle
-          : StackiFontStyleMode.regular,
-      textTransform: fields.contains('textTransform')
-          ? textTransform
-          : StackiTextTransformMode.none,
-      textDirection: fields.contains('textDirection')
-          ? textDirection
-          : StackiTextDirectionMode.ltr,
-      wordBreakingCss: fields.contains('wordBreakingCss')
-          ? wordBreakingCss
-          : null,
-      lineBreakingCss: fields.contains('lineBreakingCss')
-          ? lineBreakingCss
-          : null,
-      textWrapCss: fields.contains('textWrapCss') ? textWrapCss : null,
-      truncate: fields.contains('truncate')
-          ? truncate
-          : StackiTruncateMode.clip,
-      textStrokeWidth: fields.contains('textStrokeWidth') ? textStrokeWidth : 0,
-      textStrokeColor: fields.contains('textStrokeColor')
-          ? textStrokeColor
-          : null,
-      textShadowCss: fields.contains('textShadowCss') ? textShadowCss : null,
-      backgroundLayers: fields.contains('backgroundLayers')
-          ? backgroundLayers
-          : const [],
-      backgroundColor: fields.contains('backgroundColor')
-          ? backgroundColor
-          : null,
-      backgroundClipCss: fields.contains('backgroundClipCss')
-          ? backgroundClipCss
-          : null,
-      backgroundSizeCss: fields.contains('backgroundSizeCss')
-          ? backgroundSizeCss
-          : null,
-      backgroundPositionCss: fields.contains('backgroundPositionCss')
-          ? backgroundPositionCss
-          : null,
-      backgroundRepeat: fields.contains('backgroundRepeat')
-          ? backgroundRepeat
-          : StackiBackgroundRepeatMode.repeat,
-      borderRadius: fields.contains('borderRadius') ? borderRadius : 0,
-      borderRadiusTopLeft: fields.contains('borderRadiusTopLeft')
-          ? borderRadiusTopLeft
-          : null,
-      borderRadiusTopRight: fields.contains('borderRadiusTopRight')
-          ? borderRadiusTopRight
-          : null,
-      borderRadiusBottomRight: fields.contains('borderRadiusBottomRight')
-          ? borderRadiusBottomRight
-          : null,
-      borderRadiusBottomLeft: fields.contains('borderRadiusBottomLeft')
-          ? borderRadiusBottomLeft
-          : null,
-      borderSide: fields.contains('borderSide')
-          ? borderSide
-          : StackiBorderSideMode.all,
-      borderStyle: fields.contains('borderStyle')
-          ? borderStyle
-          : StackiBorderStyleMode.none,
-      borderWidthAll: fields.contains('borderWidthAll') ? borderWidthAll : 0,
-      borderColor: fields.contains('borderColor') ? borderColor : null,
-      blendModeCss: fields.contains('blendModeCss') ? blendModeCss : null,
-      opacity: fields.contains('opacity') ? opacity : 1,
-      outlineStyle: fields.contains('outlineStyle')
-          ? outlineStyle
-          : StackiOutlineStyleMode.none,
-      outlineWidth: fields.contains('outlineWidth') ? outlineWidth : 0,
-      outlineOffset: fields.contains('outlineOffset') ? outlineOffset : 0,
-      outlineColor: fields.contains('outlineColor') ? outlineColor : null,
-      boxShadowCss: fields.contains('boxShadowCss') ? boxShadowCss : null,
-      transformCss: fields.contains('transformCss') ? transformCss : null,
-      transitionCss: fields.contains('transitionCss') ? transitionCss : null,
-      filterCss: fields.contains('filterCss') ? filterCss : null,
-      backdropFilterCss: fields.contains('backdropFilterCss')
-          ? backdropFilterCss
-          : null,
-      filterFunctions: fields.contains('filterFunctions')
-          ? filterFunctions
-          : const [],
-      backdropFilterFunctions: fields.contains('backdropFilterFunctions')
-          ? backdropFilterFunctions
-          : const [],
-      clipCss: fields.contains('clipCss') ? clipCss : null,
-      clipMode: fields.contains('clipMode') ? clipMode : StackiClipMode.none,
-      clipPolygonPoints: fields.contains('clipPolygonPoints')
-          ? clipPolygonPoints
-          : const [],
-      clipInsetTop: fields.contains('clipInsetTop') ? clipInsetTop : 0,
-      clipInsetRight: fields.contains('clipInsetRight') ? clipInsetRight : 0,
-      clipInsetBottom: fields.contains('clipInsetBottom') ? clipInsetBottom : 0,
-      clipInsetLeft: fields.contains('clipInsetLeft') ? clipInsetLeft : 0,
-      clipRadius: fields.contains('clipRadius') ? clipRadius : 50,
-      clipEllipseRx: fields.contains('clipEllipseRx') ? clipEllipseRx : 50,
-      clipEllipseRy: fields.contains('clipEllipseRy') ? clipEllipseRy : 50,
-      clipShapeCss: fields.contains('clipShapeCss') ? clipShapeCss : null,
-      clipCustomCss: fields.contains('clipCustomCss') ? clipCustomCss : null,
-      cursorCss: fields.contains('cursorCss') ? cursorCss : null,
-      pointerEventsCss: fields.contains('pointerEventsCss')
-          ? pointerEventsCss
-          : null,
-      customProperties: fields.contains('customProperties')
-          ? customProperties
-          : const [],
-      selectorCss: fields.contains('selectorCss') ? selectorCss : null,
-      selectorActive: fields.contains('selectorActive') ? selectorActive : true,
-      selectorPinned: fields.contains('selectorPinned')
-          ? selectorPinned
-          : false,
-      embedCss: fields.contains('embedCss') ? embedCss : null,
-      styleSourceCss: fields.contains('styleSourceCss') ? styleSourceCss : null,
-      variableBindings: fields.contains('variableBindings')
-          ? variableBindings
-          : const {},
-      // Partials never nest: a scoped override carries no overrides
-      // of its own (contexts compose base → breakpoint → pseudo).
-      contextOverrides: const {},
-      settingsAttributes: fields.contains('settingsAttributes')
-          ? settingsAttributes
-          : const StackiSettingsAttributes(),
+      display: pick('display', (s) => s.display),
+      flexChildSizing: pick('flexChildSizing', (s) => s.flexChildSizing),
+      flexChildCustomize: pick(
+        'flexChildCustomize',
+        (s) => s.flexChildCustomize,
+      ),
+      alignSelf: pick('alignSelf', (s) => s.alignSelf),
+      justifySelf: pick('justifySelf', (s) => s.justifySelf),
+      order: pick('order', (s) => s.order),
+      columnStart: pick('columnStart', (s) => s.columnStart),
+      columnEnd: pick('columnEnd', (s) => s.columnEnd),
+      rowStart: pick('rowStart', (s) => s.rowStart),
+      rowEnd: pick('rowEnd', (s) => s.rowEnd),
+      gridColumns: pick('gridColumns', (s) => s.gridColumns),
+      gridRows: pick('gridRows', (s) => s.gridRows),
+      gridDirection: pick('gridDirection', (s) => s.gridDirection),
+      flexDirection: pick('flexDirection', (s) => s.flexDirection),
+      flexJustifyContent: pick(
+        'flexJustifyContent',
+        (s) => s.flexJustifyContent,
+      ),
+      flexAlignItems: pick('flexAlignItems', (s) => s.flexAlignItems),
+      flexWrap: pick('flexWrap', (s) => s.flexWrap),
+      gridDense: pick('gridDense', (s) => s.gridDense),
+      gridGap: pick('gridGap', (s) => s.gridGap),
+      gridGapX: pick('gridGapX', (s) => s.gridGapX),
+      gridGapY: pick('gridGapY', (s) => s.gridGapY),
+      gridJustifyContent: pick(
+        'gridJustifyContent',
+        (s) => s.gridJustifyContent,
+      ),
+      gridAlignContent: pick('gridAlignContent', (s) => s.gridAlignContent),
+      inlineAlignY: pick('inlineAlignY', (s) => s.inlineAlignY),
+      gridColumnsMode: pick('gridColumnsMode', (s) => s.gridColumnsMode),
+      gridRowsMode: pick('gridRowsMode', (s) => s.gridRowsMode),
+      gridColumnTracks: pick('gridColumnTracks', (s) => s.gridColumnTracks),
+      gridRowTracks: pick('gridRowTracks', (s) => s.gridRowTracks),
+      gridAreaCells: pick('gridAreaCells', (s) => s.gridAreaCells),
+      gridAreasCss: pick('gridAreasCss', (s) => s.gridAreasCss),
+      centerHorizontally: pick(
+        'centerHorizontally',
+        (s) => s.centerHorizontally,
+      ),
+      marginTop: pick('marginTop', (s) => s.marginTop),
+      marginRight: pick('marginRight', (s) => s.marginRight),
+      marginBottom: pick('marginBottom', (s) => s.marginBottom),
+      marginLeft: pick('marginLeft', (s) => s.marginLeft),
+      paddingTop: pick('paddingTop', (s) => s.paddingTop),
+      paddingRight: pick('paddingRight', (s) => s.paddingRight),
+      paddingBottom: pick('paddingBottom', (s) => s.paddingBottom),
+      paddingLeft: pick('paddingLeft', (s) => s.paddingLeft),
+      widthCss: pick('widthCss', (s) => s.widthCss),
+      heightCss: pick('heightCss', (s) => s.heightCss),
+      minWidthCss: pick('minWidthCss', (s) => s.minWidthCss),
+      minHeightCss: pick('minHeightCss', (s) => s.minHeightCss),
+      maxWidthCss: pick('maxWidthCss', (s) => s.maxWidthCss),
+      maxHeightCss: pick('maxHeightCss', (s) => s.maxHeightCss),
+      overflow: pick('overflow', (s) => s.overflow),
+      overflowX: pick('overflowX', (s) => s.overflowX),
+      overflowY: pick('overflowY', (s) => s.overflowY),
+      aspectRatioCss: pick('aspectRatioCss', (s) => s.aspectRatioCss),
+      boxSizing: pick('boxSizing', (s) => s.boxSizing),
+      objectFit: pick('objectFit', (s) => s.objectFit),
+      objectPositionCss: pick('objectPositionCss', (s) => s.objectPositionCss),
+      position: pick('position', (s) => s.position),
+      positionCustomCss: pick('positionCustomCss', (s) => s.positionCustomCss),
+      pinTo: pick('pinTo', (s) => s.pinTo),
+      insetTopCss: pick('insetTopCss', (s) => s.insetTopCss),
+      insetRightCss: pick('insetRightCss', (s) => s.insetRightCss),
+      insetBottomCss: pick('insetBottomCss', (s) => s.insetBottomCss),
+      insetLeftCss: pick('insetLeftCss', (s) => s.insetLeftCss),
+      zIndexCss: pick('zIndexCss', (s) => s.zIndexCss),
+      floatCss: pick('floatCss', (s) => s.floatCss),
+      clearCss: pick('clearCss', (s) => s.clearCss),
+      fontFamilyCss: pick('fontFamilyCss', (s) => s.fontFamilyCss),
+      fontWeight: pick('fontWeight', (s) => s.fontWeight),
+      fontWeightCustomCss: pick(
+        'fontWeightCustomCss',
+        (s) => s.fontWeightCustomCss,
+      ),
+      fontSizeCss: pick('fontSizeCss', (s) => s.fontSizeCss),
+      lineHeightCss: pick('lineHeightCss', (s) => s.lineHeightCss),
+      textColor: pick('textColor', (s) => s.textColor),
+      textAlign: pick('textAlign', (s) => s.textAlign),
+      textDecoration: pick('textDecoration', (s) => s.textDecoration),
+      textDecorationLines: pick(
+        'textDecorationLines',
+        (s) => s.textDecorationLines,
+      ),
+      letterSpacingCss: pick('letterSpacingCss', (s) => s.letterSpacingCss),
+      textIndentCss: pick('textIndentCss', (s) => s.textIndentCss),
+      columnsCss: pick('columnsCss', (s) => s.columnsCss),
+      fontStyle: pick('fontStyle', (s) => s.fontStyle),
+      textTransform: pick('textTransform', (s) => s.textTransform),
+      textDirection: pick('textDirection', (s) => s.textDirection),
+      wordBreakingCss: pick('wordBreakingCss', (s) => s.wordBreakingCss),
+      lineBreakingCss: pick('lineBreakingCss', (s) => s.lineBreakingCss),
+      textWrapCss: pick('textWrapCss', (s) => s.textWrapCss),
+      truncate: pick('truncate', (s) => s.truncate),
+      textStrokeWidth: pick('textStrokeWidth', (s) => s.textStrokeWidth),
+      textStrokeColor: pick('textStrokeColor', (s) => s.textStrokeColor),
+      textShadowCss: pick('textShadowCss', (s) => s.textShadowCss),
+      backgroundLayers: pick('backgroundLayers', (s) => s.backgroundLayers),
+      backgroundColor: pick('backgroundColor', (s) => s.backgroundColor),
+      backgroundClipCss: pick('backgroundClipCss', (s) => s.backgroundClipCss),
+      backgroundSizeCss: pick('backgroundSizeCss', (s) => s.backgroundSizeCss),
+      backgroundPositionCss: pick(
+        'backgroundPositionCss',
+        (s) => s.backgroundPositionCss,
+      ),
+      backgroundRepeat: pick('backgroundRepeat', (s) => s.backgroundRepeat),
+      borderRadius: pick('borderRadius', (s) => s.borderRadius),
+      borderRadiusTopLeft: pick(
+        'borderRadiusTopLeft',
+        (s) => s.borderRadiusTopLeft,
+      ),
+      borderRadiusTopRight: pick(
+        'borderRadiusTopRight',
+        (s) => s.borderRadiusTopRight,
+      ),
+      borderRadiusBottomRight: pick(
+        'borderRadiusBottomRight',
+        (s) => s.borderRadiusBottomRight,
+      ),
+      borderRadiusBottomLeft: pick(
+        'borderRadiusBottomLeft',
+        (s) => s.borderRadiusBottomLeft,
+      ),
+      borderSide: pick('borderSide', (s) => s.borderSide),
+      borderStyle: pick('borderStyle', (s) => s.borderStyle),
+      borderWidthAll: pick('borderWidthAll', (s) => s.borderWidthAll),
+      borderColor: pick('borderColor', (s) => s.borderColor),
+      blendModeCss: pick('blendModeCss', (s) => s.blendModeCss),
+      opacity: pick('opacity', (s) => s.opacity),
+      outlineStyle: pick('outlineStyle', (s) => s.outlineStyle),
+      outlineWidth: pick('outlineWidth', (s) => s.outlineWidth),
+      outlineOffset: pick('outlineOffset', (s) => s.outlineOffset),
+      outlineColor: pick('outlineColor', (s) => s.outlineColor),
+      boxShadowCss: pick('boxShadowCss', (s) => s.boxShadowCss),
+      transformCss: pick('transformCss', (s) => s.transformCss),
+      transitionCss: pick('transitionCss', (s) => s.transitionCss),
+      filterCss: pick('filterCss', (s) => s.filterCss),
+      backdropFilterCss: pick('backdropFilterCss', (s) => s.backdropFilterCss),
+      filterFunctions: pick('filterFunctions', (s) => s.filterFunctions),
+      backdropFilterFunctions: pick(
+        'backdropFilterFunctions',
+        (s) => s.backdropFilterFunctions,
+      ),
+      clipCss: pick('clipCss', (s) => s.clipCss),
+      clipMode: pick('clipMode', (s) => s.clipMode),
+      clipPolygonPoints: pick('clipPolygonPoints', (s) => s.clipPolygonPoints),
+      clipInsetTop: pick('clipInsetTop', (s) => s.clipInsetTop),
+      clipInsetRight: pick('clipInsetRight', (s) => s.clipInsetRight),
+      clipInsetBottom: pick('clipInsetBottom', (s) => s.clipInsetBottom),
+      clipInsetLeft: pick('clipInsetLeft', (s) => s.clipInsetLeft),
+      clipRadius: pick('clipRadius', (s) => s.clipRadius),
+      clipEllipseRx: pick('clipEllipseRx', (s) => s.clipEllipseRx),
+      clipEllipseRy: pick('clipEllipseRy', (s) => s.clipEllipseRy),
+      clipShapeCss: pick('clipShapeCss', (s) => s.clipShapeCss),
+      clipCustomCss: pick('clipCustomCss', (s) => s.clipCustomCss),
+      cursorCss: pick('cursorCss', (s) => s.cursorCss),
+      pointerEventsCss: pick('pointerEventsCss', (s) => s.pointerEventsCss),
+      customProperties: pick('customProperties', (s) => s.customProperties),
+      selectorCss: classOnly
+          ? onto.selectorCss
+          : pick('selectorCss', (s) => s.selectorCss),
+      selectorActive: classOnly
+          ? onto.selectorActive
+          : pick('selectorActive', (s) => s.selectorActive),
+      selectorPinned: classOnly
+          ? onto.selectorPinned
+          : pick('selectorPinned', (s) => s.selectorPinned),
+      embedCss: classOnly ? onto.embedCss : pick('embedCss', (s) => s.embedCss),
+      styleSourceCss: classOnly
+          ? onto.styleSourceCss
+          : pick('styleSourceCss', (s) => s.styleSourceCss),
+      variableBindings: pick('variableBindings', (s) => s.variableBindings),
+      settingsAttributes: classOnly
+          ? onto.settingsAttributes
+          : pick('settingsAttributes', (s) => s.settingsAttributes),
     );
   }
 
@@ -1860,46 +1898,17 @@ class StackiStyle {
   /// the same breakpoint(s) when [pseudo] is not resting. Pure and
   /// total; with no overrides it returns `this` unchanged.
   ///
-  /// Overlay rule per field: an override wins when its value differs
-  /// from the type default OR the field was explicitly listed in the
-  /// partial that produced the override. Partials built by
-  /// [partial] always carry defaults for unset fields, so "differs
-  /// from default" is the operative test for numeric/string/enum
-  /// fields; explicit 0/empty overrides against a nonzero base are
-  /// detected by comparing the override's JSON keys (see
-  /// `toJson`), which is why partials must be built via [partial]
-  /// and never hand-assembled with stray non-default values.
+  /// A layer contributes non-default fields. The existing storage
+  /// format treats default-valued fields as unset.
   StackiStyle effectiveAt({
     required double width,
     StackiPseudoState pseudo = StackiPseudoState.none,
   }) {
     if (contextOverrides.isEmpty) return this;
     var result = this;
-    // Breakpoint layers in declaration order (widest first so the
-    // narrowest matching context wins, CSS-cascade-like), then the
-    // pseudo layer for pseudo != none.
-    const order = [
-      StackiBreakpointContext.xxl,
-      StackiBreakpointContext.xl,
-      StackiBreakpointContext.large,
-      StackiBreakpointContext.medium,
-      StackiBreakpointContext.small,
-      StackiBreakpointContext.tiny,
-    ];
-    for (final bp in order) {
-      if (!bp.appliesAtWidth(width)) continue;
-      final layer = contextOverrides[bp.name];
+    for (final key in StackiBreakpointContext.matchingKeys(width, pseudo)) {
+      final layer = contextOverrides[key];
       if (layer != null) result = result._overlay(layer);
-      if (pseudo != StackiPseudoState.none) {
-        final pseudoLayer = contextOverrides['${bp.name}|${pseudo.name}'];
-        if (pseudoLayer != null) result = result._overlay(pseudoLayer);
-      }
-    }
-    // Resting pseudo queries against the base breakpoint still honor
-    // a `main|hover` override authored in the panel.
-    if (pseudo != StackiPseudoState.none) {
-      final basePseudo = contextOverrides['main|${pseudo.name}'];
-      if (basePseudo != null) result = result._overlay(basePseudo);
     }
     return result;
   }
@@ -1920,12 +1929,12 @@ class StackiStyle {
           ? o.justifySelf
           : null,
       order: o.order != StackiOrderMode.defaultOrder ? o.order : null,
-      columnStart: o.columnStart,
-      columnEnd: o.columnEnd,
-      rowStart: o.rowStart,
-      rowEnd: o.rowEnd,
-      gridColumns: o.gridColumns,
-      gridRows: o.gridRows,
+      columnStart: o.columnStart ?? columnStart,
+      columnEnd: o.columnEnd ?? columnEnd,
+      rowStart: o.rowStart ?? rowStart,
+      rowEnd: o.rowEnd ?? rowEnd,
+      gridColumns: o.gridColumns ?? gridColumns,
+      gridRows: o.gridRows ?? gridRows,
       gridDirection: o.gridDirection != StackiGridDirectionMode.horizontal
           ? o.gridDirection
           : null,
@@ -1941,9 +1950,9 @@ class StackiStyle {
           : null,
       flexWrap: o.flexWrap != StackiFlexWrapMode.nowrap ? o.flexWrap : null,
       gridDense: o.gridDense ? true : null,
-      gridGap: o.gridGap,
-      gridGapX: o.gridGapX,
-      gridGapY: o.gridGapY,
+      gridGap: o.gridGap ?? gridGap,
+      gridGapX: o.gridGapX ?? gridGapX,
+      gridGapY: o.gridGapY ?? gridGapY,
       gridJustifyContent:
           o.gridJustifyContent != StackiJustifyContentMode.stretch
           ? o.gridJustifyContent
@@ -1965,7 +1974,7 @@ class StackiStyle {
           : null,
       gridRowTracks: o.gridRowTracks.isNotEmpty ? o.gridRowTracks : null,
       gridAreaCells: o.gridAreaCells.isNotEmpty ? o.gridAreaCells : null,
-      gridAreasCss: o.gridAreasCss,
+      gridAreasCss: o.gridAreasCss ?? gridAreasCss,
       centerHorizontally: o.centerHorizontally ? true : null,
       marginTop: o.marginTop != 0 ? o.marginTop : null,
       marginRight: o.marginRight != 0 ? o.marginRight : null,
@@ -1975,34 +1984,34 @@ class StackiStyle {
       paddingRight: o.paddingRight != 0 ? o.paddingRight : null,
       paddingBottom: o.paddingBottom != 0 ? o.paddingBottom : null,
       paddingLeft: o.paddingLeft != 0 ? o.paddingLeft : null,
-      widthCss: o.widthCss,
-      heightCss: o.heightCss,
-      minWidthCss: o.minWidthCss,
-      minHeightCss: o.minHeightCss,
-      maxWidthCss: o.maxWidthCss,
-      maxHeightCss: o.maxHeightCss,
+      widthCss: o.widthCss ?? widthCss,
+      heightCss: o.heightCss ?? heightCss,
+      minWidthCss: o.minWidthCss ?? minWidthCss,
+      minHeightCss: o.minHeightCss ?? minHeightCss,
+      maxWidthCss: o.maxWidthCss ?? maxWidthCss,
+      maxHeightCss: o.maxHeightCss ?? maxHeightCss,
       overflow: o.overflow != StackiOverflow.visible ? o.overflow : null,
-      overflowX: o.overflowX,
-      overflowY: o.overflowY,
-      aspectRatioCss: o.aspectRatioCss,
+      overflowX: o.overflowX ?? overflowX,
+      overflowY: o.overflowY ?? overflowY,
+      aspectRatioCss: o.aspectRatioCss ?? aspectRatioCss,
       boxSizing: o.boxSizing != StackiBoxSizing.borderBox ? o.boxSizing : null,
       objectFit: o.objectFit != StackiObjectFit.fill ? o.objectFit : null,
-      objectPositionCss: o.objectPositionCss,
+      objectPositionCss: o.objectPositionCss ?? objectPositionCss,
       position: o.position != StackiPositionMode.staticMode ? o.position : null,
-      positionCustomCss: o.positionCustomCss,
+      positionCustomCss: o.positionCustomCss ?? positionCustomCss,
       pinTo: o.pinTo != StackiPinToMode.topLeft ? o.pinTo : null,
-      insetTopCss: o.insetTopCss,
-      insetRightCss: o.insetRightCss,
-      insetBottomCss: o.insetBottomCss,
-      insetLeftCss: o.insetLeftCss,
-      zIndexCss: o.zIndexCss,
-      floatCss: o.floatCss,
-      clearCss: o.clearCss,
-      fontFamilyCss: o.fontFamilyCss,
-      fontWeight: o.fontWeight,
-      fontWeightCustomCss: o.fontWeightCustomCss,
-      fontSizeCss: o.fontSizeCss,
-      lineHeightCss: o.lineHeightCss,
+      insetTopCss: o.insetTopCss ?? insetTopCss,
+      insetRightCss: o.insetRightCss ?? insetRightCss,
+      insetBottomCss: o.insetBottomCss ?? insetBottomCss,
+      insetLeftCss: o.insetLeftCss ?? insetLeftCss,
+      zIndexCss: o.zIndexCss ?? zIndexCss,
+      floatCss: o.floatCss ?? floatCss,
+      clearCss: o.clearCss ?? clearCss,
+      fontFamilyCss: o.fontFamilyCss ?? fontFamilyCss,
+      fontWeight: o.fontWeight ?? fontWeight,
+      fontWeightCustomCss: o.fontWeightCustomCss ?? fontWeightCustomCss,
+      fontSizeCss: o.fontSizeCss ?? fontSizeCss,
+      lineHeightCss: o.lineHeightCss ?? lineHeightCss,
       textColor: col(o.textColor, textColor),
       textAlign: o.textAlign != StackiTextAlignMode.left ? o.textAlign : null,
       textDecoration: o.textDecoration != StackiTextDecorationMode.none
@@ -2011,9 +2020,9 @@ class StackiStyle {
       textDecorationLines: o.textDecorationLines.isNotEmpty
           ? o.textDecorationLines
           : null,
-      letterSpacingCss: o.letterSpacingCss,
-      textIndentCss: o.textIndentCss,
-      columnsCss: o.columnsCss,
+      letterSpacingCss: o.letterSpacingCss ?? letterSpacingCss,
+      textIndentCss: o.textIndentCss ?? textIndentCss,
+      columnsCss: o.columnsCss ?? columnsCss,
       fontStyle: o.fontStyle != StackiFontStyleMode.regular
           ? o.fontStyle
           : null,
@@ -2023,28 +2032,30 @@ class StackiStyle {
       textDirection: o.textDirection != StackiTextDirectionMode.ltr
           ? o.textDirection
           : null,
-      wordBreakingCss: o.wordBreakingCss,
-      lineBreakingCss: o.lineBreakingCss,
-      textWrapCss: o.textWrapCss,
+      wordBreakingCss: o.wordBreakingCss ?? wordBreakingCss,
+      lineBreakingCss: o.lineBreakingCss ?? lineBreakingCss,
+      textWrapCss: o.textWrapCss ?? textWrapCss,
       truncate: o.truncate != StackiTruncateMode.clip ? o.truncate : null,
       textStrokeWidth: o.textStrokeWidth != 0 ? o.textStrokeWidth : null,
       textStrokeColor: col(o.textStrokeColor, textStrokeColor),
-      textShadowCss: o.textShadowCss,
+      textShadowCss: o.textShadowCss ?? textShadowCss,
       backgroundLayers: o.backgroundLayers.isNotEmpty
           ? o.backgroundLayers
           : null,
       backgroundColor: col(o.backgroundColor, backgroundColor),
-      backgroundClipCss: o.backgroundClipCss,
-      backgroundSizeCss: o.backgroundSizeCss,
-      backgroundPositionCss: o.backgroundPositionCss,
+      backgroundClipCss: o.backgroundClipCss ?? backgroundClipCss,
+      backgroundSizeCss: o.backgroundSizeCss ?? backgroundSizeCss,
+      backgroundPositionCss: o.backgroundPositionCss ?? backgroundPositionCss,
       backgroundRepeat: o.backgroundRepeat != StackiBackgroundRepeatMode.repeat
           ? o.backgroundRepeat
           : null,
       borderRadius: o.borderRadius != 0 ? o.borderRadius : null,
-      borderRadiusTopLeft: o.borderRadiusTopLeft,
-      borderRadiusTopRight: o.borderRadiusTopRight,
-      borderRadiusBottomRight: o.borderRadiusBottomRight,
-      borderRadiusBottomLeft: o.borderRadiusBottomLeft,
+      borderRadiusTopLeft: o.borderRadiusTopLeft ?? borderRadiusTopLeft,
+      borderRadiusTopRight: o.borderRadiusTopRight ?? borderRadiusTopRight,
+      borderRadiusBottomRight:
+          o.borderRadiusBottomRight ?? borderRadiusBottomRight,
+      borderRadiusBottomLeft:
+          o.borderRadiusBottomLeft ?? borderRadiusBottomLeft,
       borderSide: o.borderSide != StackiBorderSideMode.all
           ? o.borderSide
           : null,
@@ -2053,7 +2064,7 @@ class StackiStyle {
           : null,
       borderWidthAll: o.borderWidthAll != 0 ? o.borderWidthAll : null,
       borderColor: col(o.borderColor, borderColor),
-      blendModeCss: o.blendModeCss,
+      blendModeCss: o.blendModeCss ?? blendModeCss,
       opacity: o.opacity != 1 ? o.opacity : null,
       outlineStyle: o.outlineStyle != StackiOutlineStyleMode.none
           ? o.outlineStyle
@@ -2061,16 +2072,16 @@ class StackiStyle {
       outlineWidth: o.outlineWidth != 0 ? o.outlineWidth : null,
       outlineOffset: o.outlineOffset != 0 ? o.outlineOffset : null,
       outlineColor: col(o.outlineColor, outlineColor),
-      boxShadowCss: o.boxShadowCss,
-      transformCss: o.transformCss,
-      transitionCss: o.transitionCss,
-      filterCss: o.filterCss,
-      backdropFilterCss: o.backdropFilterCss,
+      boxShadowCss: o.boxShadowCss ?? boxShadowCss,
+      transformCss: o.transformCss ?? transformCss,
+      transitionCss: o.transitionCss ?? transitionCss,
+      filterCss: o.filterCss ?? filterCss,
+      backdropFilterCss: o.backdropFilterCss ?? backdropFilterCss,
       filterFunctions: o.filterFunctions.isNotEmpty ? o.filterFunctions : null,
       backdropFilterFunctions: o.backdropFilterFunctions.isNotEmpty
           ? o.backdropFilterFunctions
           : null,
-      clipCss: o.clipCss,
+      clipCss: o.clipCss ?? clipCss,
       clipMode: o.clipMode != StackiClipMode.none ? o.clipMode : null,
       clipPolygonPoints: o.clipPolygonPoints.isNotEmpty
           ? o.clipPolygonPoints
@@ -2082,18 +2093,18 @@ class StackiStyle {
       clipRadius: o.clipRadius != 50 ? o.clipRadius : null,
       clipEllipseRx: o.clipEllipseRx != 50 ? o.clipEllipseRx : null,
       clipEllipseRy: o.clipEllipseRy != 50 ? o.clipEllipseRy : null,
-      clipShapeCss: o.clipShapeCss,
-      clipCustomCss: o.clipCustomCss,
-      cursorCss: o.cursorCss,
-      pointerEventsCss: o.pointerEventsCss,
+      clipShapeCss: o.clipShapeCss ?? clipShapeCss,
+      clipCustomCss: o.clipCustomCss ?? clipCustomCss,
+      cursorCss: o.cursorCss ?? cursorCss,
+      pointerEventsCss: o.pointerEventsCss ?? pointerEventsCss,
       customProperties: o.customProperties.isNotEmpty
           ? o.customProperties
           : null,
-      selectorCss: o.selectorCss,
+      selectorCss: o.selectorCss ?? selectorCss,
       selectorActive: o.selectorActive ? null : false,
       selectorPinned: o.selectorPinned ? true : null,
-      embedCss: o.embedCss,
-      styleSourceCss: o.styleSourceCss,
+      embedCss: o.embedCss ?? embedCss,
+      styleSourceCss: o.styleSourceCss ?? styleSourceCss,
       variableBindings: o.variableBindings.isNotEmpty
           ? o.variableBindings
           : null,
@@ -2433,8 +2444,8 @@ class StackiStyle {
   }
 
   /// Every layer contributing to [fieldKey] at ([width], [pseudo]),
-  /// in cascade order (base, then xxl→tiny breakpoint layers with
-  /// their pseudo variants, then `main|<pseudo>`), with the winning
+  /// in cascade order (base, matching breakpoints, base pseudo, then
+  /// matching breakpoint pseudo rules), with the winning
   /// layer flagged. A layer contributes a row whenever it *sets* the
   /// field (non-default value for tracked fields); layers that do
   /// not set it are omitted except the base row, which always shows
@@ -2549,53 +2560,19 @@ class StackiStyle {
         isWinning: false,
       ),
     );
-    const order = [
-      StackiBreakpointContext.xxl,
-      StackiBreakpointContext.xl,
-      StackiBreakpointContext.large,
-      StackiBreakpointContext.medium,
-      StackiBreakpointContext.small,
-      StackiBreakpointContext.tiny,
-    ];
-    for (final bp in order) {
-      if (!bp.appliesAtWidth(width)) continue;
-      final layer = contextOverrides[bp.name];
-      if (layer != null && fmt(layer) != null) {
-        rows.add(
-          StackiFieldContributor(
-            source: StackiProvenance.inherited,
-            layerLabel: bp.name,
-            value: fmt(layer),
-            isWinning: false,
-          ),
-        );
-      }
-      if (pseudo != StackiPseudoState.none) {
-        final pseudoLayer = contextOverrides['${bp.name}|${pseudo.name}'];
-        if (pseudoLayer != null && fmt(pseudoLayer) != null) {
-          rows.add(
-            StackiFieldContributor(
-              source: StackiProvenance.inherited,
-              layerLabel: '${bp.name}|${pseudo.name}',
-              value: fmt(pseudoLayer),
-              isWinning: false,
-            ),
-          );
-        }
-      }
-    }
-    if (pseudo != StackiPseudoState.none) {
-      final basePseudo = contextOverrides['main|${pseudo.name}'];
-      if (basePseudo != null && fmt(basePseudo) != null) {
-        rows.add(
-          StackiFieldContributor(
-            source: StackiProvenance.inherited,
-            layerLabel: 'main|${pseudo.name}',
-            value: fmt(basePseudo),
-            isWinning: false,
-          ),
-        );
-      }
+    for (final key in StackiBreakpointContext.matchingKeys(width, pseudo)) {
+      final layer = contextOverrides[key];
+      if (layer == null) continue;
+      final value = fmt(layer);
+      if (value == null) continue;
+      rows.add(
+        StackiFieldContributor(
+          source: StackiProvenance.inherited,
+          layerLabel: key,
+          value: value,
+          isWinning: false,
+        ),
+      );
     }
     final binding = variableBindings[fieldKey];
     if (binding != null) {

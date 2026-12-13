@@ -65,13 +65,19 @@ class CompositeEditorCommand extends EditorCommand {
 class CreateNodeCommand extends EditorCommand {
   final CanvasNode node;
 
-  CreateNodeCommand(this.node);
+  final String? afterId;
+
+  CreateNodeCommand(this.node, {this.afterId});
 
   @override
   String get name => 'Create Node';
 
   @override
   List<CanvasNode> execute(List<CanvasNode> currentNodes) {
+    if (afterId != null) {
+      final index = currentNodes.indexWhere((item) => item.id == afterId);
+      if (index >= 0) return [...currentNodes]..insert(index + 1, node);
+    }
     return [...currentNodes, node];
   }
 

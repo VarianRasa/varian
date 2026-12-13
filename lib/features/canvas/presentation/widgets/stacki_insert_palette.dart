@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
 import '../../../../app/theme.dart';
+import '../../../../app/widgets/ui_primitives.dart' show UiButton, UiButtonSize;
 import '../../state/stacki_preview_provider.dart' show AtelierDragPayload;
 import 'canvas_context_menu_primitives.dart';
 import 'canvas_empty_context_menu.dart';
@@ -38,6 +39,7 @@ class StackiInsertPalette extends StatefulWidget {
   /// to a secondary panel (Interactions, Code & attributes, Project
   /// settings, Audit, Help). Null hides the footer (dialog path).
   final ValueChanged<String>? onFooterAction;
+  final VoidCallback? onAiSection;
 
   /// Host-driven width. Null = expand to the incoming constraints
   /// (follower); the dialog path passes 340.
@@ -53,6 +55,7 @@ class StackiInsertPalette extends StatefulWidget {
     required this.mutationsDisabled,
     required this.onInsert,
     this.onFooterAction,
+    this.onAiSection,
     this.width,
     this.autofocusSearch = true,
   });
@@ -79,17 +82,10 @@ class _PaletteEntry {
   });
 }
 
-/// Palette catalogue (merge plan, batch 9: restructured to mirror
-/// the site-builder Add panel). Elements groups mirror the live
-/// study's Structure / Typography / Links groups with Varian's own
-/// names (no borrowed labels beyond generic element nouns); Media
-/// keeps the studio-native tiles. `CanvasEmptyContextAction` has no
-/// Page Slot (no component-slot page model) and no AI section
-/// banner (the AI composer stays behind its hardened inspect gate)
-/// — both are honestly absent rather than facades.
+/// Web elements appear first, followed by the native canvas tools.
 const List<_PaletteEntry> _entries = [
   // Structure — page boxes/stacks (Webflow: Box, Quick Stack;
-  // Page Slot has no Varian equivalent and is omitted honestly).
+  // and Page Slot for inserting component instances).
   _PaletteEntry(
     action: CanvasEmptyContextAction.addBox,
     label: 'Box',
@@ -97,14 +93,6 @@ const List<_PaletteEntry> _entries = [
     icon: LucideIcons.square,
     htmlTag: 'div',
     keywords: ['div', 'container', 'shape', 'rectangle'],
-  ),
-  _PaletteEntry(
-    action: CanvasEmptyContextAction.addSection,
-    label: 'Section',
-    group: 'Structure',
-    icon: LucideIcons.panelTop,
-    htmlTag: 'section',
-    keywords: ['section', 'band', 'container', 'layout'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addQuickStack,
@@ -115,9 +103,25 @@ const List<_PaletteEntry> _entries = [
     keywords: ['stack', 'column', 'layout'],
   ),
   _PaletteEntry(
+    action: CanvasEmptyContextAction.addPageSlot,
+    label: 'Page Slot',
+    group: 'Structure',
+    icon: LucideIcons.squareDashed,
+    htmlTag: 'div',
+    keywords: ['slot', 'component', 'placeholder'],
+  ),
+  _PaletteEntry(
+    action: CanvasEmptyContextAction.addSection,
+    label: 'Section',
+    group: 'Page layout',
+    icon: LucideIcons.panelTop,
+    htmlTag: 'section',
+    keywords: ['section', 'band', 'container', 'layout'],
+  ),
+  _PaletteEntry(
     action: CanvasEmptyContextAction.addFrame,
     label: 'Frame',
-    group: 'Structure',
+    group: 'Canvas shapes',
     icon: LucideIcons.focus,
     htmlTag: 'div',
     keywords: ['artboard', 'container'],
@@ -125,40 +129,40 @@ const List<_PaletteEntry> _entries = [
   _PaletteEntry(
     action: CanvasEmptyContextAction.addRectangle,
     label: 'Rectangle',
-    group: 'Structure',
+    group: 'Canvas shapes',
     icon: Icons.rectangle_outlined,
     keywords: ['box', 'shape'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addEllipse,
     label: 'Ellipse',
-    group: 'Structure',
+    group: 'Canvas shapes',
     icon: Icons.circle_outlined,
     keywords: ['oval', 'circle'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addDiamond,
     label: 'Diamond',
-    group: 'Structure',
+    group: 'Canvas shapes',
     icon: Icons.diamond_outlined,
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addCylinder,
     label: 'Database',
-    group: 'Structure',
+    group: 'Canvas shapes',
     icon: Icons.storage_outlined,
     keywords: ['cylinder', 'db'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addDiagramShape,
     label: 'Diagram Shape',
-    group: 'Structure',
+    group: 'Canvas shapes',
     icon: Icons.pentagon_outlined,
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addColumnContainer,
     label: 'Column Card',
-    group: 'Structure',
+    group: 'Canvas shapes',
     icon: Icons.view_column_outlined,
     keywords: ['kanban', 'column'],
   ),
@@ -206,34 +210,34 @@ const List<_PaletteEntry> _entries = [
   _PaletteEntry(
     action: CanvasEmptyContextAction.addDocument,
     label: 'Document',
-    group: 'Typography',
+    group: 'Canvas content',
     icon: Icons.description_outlined,
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addStickyNote,
     label: 'Sticky Note',
-    group: 'Typography',
+    group: 'Canvas content',
     icon: Icons.sticky_note_2_outlined,
     keywords: ['note', 'post-it'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addTodoList,
     label: 'To-do List',
-    group: 'Typography',
+    group: 'Canvas content',
     icon: Icons.checklist,
     keywords: ['todo', 'tasks'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addCodeBlock,
     label: 'Code Block',
-    group: 'Typography',
+    group: 'Canvas content',
     icon: Icons.code,
     keywords: ['code', 'snippet'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addMathNode,
     label: 'Math Card',
-    group: 'Typography',
+    group: 'Canvas content',
     icon: Icons.functions,
     keywords: ['math', 'equation'],
   ),
@@ -258,20 +262,18 @@ const List<_PaletteEntry> _entries = [
     action: CanvasEmptyContextAction.addButton,
     label: 'Button',
     group: 'Links',
-    icon: Icons.smart_button_outlined,
-    htmlTag: 'button',
-    keywords: ['cta', 'button'],
+    icon: LucideIcons.rectangleHorizontal,
+    htmlTag: 'a',
+    keywords: ['cta', 'button', 'link'],
   ),
   _PaletteEntry(
     action: CanvasEmptyContextAction.addLinkCard,
     label: 'Link Bookmark',
-    group: 'Links',
+    group: 'Media & Data',
     icon: Icons.bookmark_outline,
     htmlTag: 'a',
     keywords: ['bookmark', 'url'],
   ),
-  // Media & data — studio-native tiles + media elements + static
-  // collection stand-in table.
   _PaletteEntry(
     action: CanvasEmptyContextAction.addImage,
     label: 'Image',
@@ -315,8 +317,9 @@ const List<_PaletteEntry> _entries = [
   _PaletteEntry(
     action: CanvasEmptyContextAction.addCollectionList,
     label: 'Collection List',
-    group: 'Media & Data',
-    icon: Icons.view_list_outlined,
+    group: 'CMS',
+    htmlTag: 'ul',
+    icon: LucideIcons.database,
     keywords: ['collection', 'list', 'cms'],
   ),
   _PaletteEntry(
@@ -417,9 +420,20 @@ const List<_PaletteEntry> _layoutEntries = [
   ),
 ];
 
+/// One source of truth for the tile, hierarchy and HTML export.
+({String name, String? tag})? atelierElementInfo(
+  CanvasEmptyContextAction action,
+) {
+  for (final entry in [..._entries, ..._layoutEntries]) {
+    if (entry.action == action) return (name: entry.label, tag: entry.htmlTag);
+  }
+  return null;
+}
+
 class _StackiInsertPaletteState extends State<StackiInsertPalette> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  final _collapsed = <String>{};
 
   /// Active palette tab (merge plan, batch 9): Elements (default,
   /// mirrors the studied Add panel) vs Layouts (template inserts).
@@ -445,10 +459,22 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
     final tokens = context.appTokens;
     final source = _layoutsTab ? _layoutEntries : _entries;
     final filtered = source.where(_matches).toList(growable: false);
-    final groups = <String, List<_PaletteEntry>>{};
+    final groups = <String, List<_PaletteEntry>>{
+      if (!_layoutsTab)
+        for (final name in [
+          'Structure',
+          'Typography',
+          'Links',
+          'CMS',
+          'Page layout',
+          'Media & Data',
+        ])
+          name: [],
+    };
     for (final e in filtered) {
       groups.putIfAbsent(e.group, () => []).add(e);
     }
+    groups.removeWhere((_, entries) => entries.isEmpty);
     return CanvasMenuSurface(
       semanticsLabel: 'Insert element palette',
       child: SizedBox(
@@ -555,49 +581,85 @@ class _StackiInsertPaletteState extends State<StackiInsertPalette> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          for (final group in groups.entries) ...[
+                          if (!_layoutsTab &&
+                              _query.isEmpty &&
+                              widget.onAiSection != null)
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                AppSpacing.md,
-                                AppSpacing.sm,
-                                AppSpacing.md,
-                                AppSpacing.xxs,
+                              padding: const EdgeInsets.all(AppSpacing.sm),
+                              child: UiButton(
+                                key: const ValueKey('atelier-ai-section'),
+                                size: UiButtonSize.sm,
+                                onPressed: widget.mutationsDisabled
+                                    ? null
+                                    : widget.onAiSection,
+                                prefix: const Icon(
+                                  LucideIcons.sparkles,
+                                  size: AppIconSize.small,
+                                ),
+                                child: const Text('Add a section with AI'),
                               ),
-                              child: Text(
-                                group.key,
-                                style: TextStyle(
-                                  color: tokens.textMuted,
-                                  fontSize: AppTypography.metadataSize,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing:
-                                      AppTypography.menuSectionTracking,
+                            ),
+                          for (final group in groups.entries) ...[
+                            InkWell(
+                              key: ValueKey('atelier-group-${group.key}'),
+                              onTap: _query.isNotEmpty
+                                  ? null
+                                  : () => setState(() {
+                                      if (!_collapsed.add(group.key)) {
+                                        _collapsed.remove(group.key);
+                                      }
+                                    }),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.md,
+                                  vertical: AppSpacing.sm,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        group.key,
+                                        style: TextStyle(
+                                          color: tokens.text,
+                                          fontSize: AppTypography.labelSize,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    if (_query.isEmpty)
+                                      Icon(
+                                        _collapsed.contains(group.key)
+                                            ? LucideIcons.chevronRight
+                                            : LucideIcons.chevronDown,
+                                        color: tokens.textMuted,
+                                        size: AppIconSize.small,
+                                      ),
+                                  ],
                                 ),
                               ),
                             ),
-                            // 3-column tile grid (merge plan,
-                            // batch 9) mirroring the studied Add
-                            // panel; the dialog path (340 px) gets
-                            // the same grid via the width-driven
-                            // column count.
-                            GridView.count(
-                              crossAxisCount: 3,
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              mainAxisSpacing: AppSpacing.sm,
-                              crossAxisSpacing: AppSpacing.sm,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.md,
+                            if (_query.isNotEmpty ||
+                                !_collapsed.contains(group.key))
+                              GridView.count(
+                                crossAxisCount: 3,
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                mainAxisSpacing: AppSpacing.sm,
+                                crossAxisSpacing: AppSpacing.sm,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.md,
+                                ),
+                                mainAxisExtent: AppControlSize.regular * 2,
+                                children: [
+                                  for (final entry in group.value)
+                                    _PaletteTile(
+                                      entry: entry,
+                                      enabled: !widget.mutationsDisabled,
+                                      onTap: () =>
+                                          widget.onInsert(entry.action),
+                                    ),
+                                ],
                               ),
-                              childAspectRatio: 0.92,
-                              children: [
-                                for (final entry in group.value)
-                                  _PaletteTile(
-                                    entry: entry,
-                                    enabled: !widget.mutationsDisabled,
-                                    onTap: () => widget.onInsert(entry.action),
-                                  ),
-                              ],
-                            ),
                           ],
                         ],
                       ),

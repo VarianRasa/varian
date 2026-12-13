@@ -61,6 +61,142 @@ Widget _app(ProviderContainer container, CanvasNode node) => testApp(
 );
 
 void main() {
+  testWidgets('reuse class copies responsive styles without copying identity', (
+    tester,
+  ) async {
+    final node = _textNode();
+    final source = node.copyWith(
+      id: 'source',
+      payload: TextPayload(
+        text: 'Original',
+        stackiStyle: const StackiStyle(
+          selectorCss: '.hero',
+          marginTop: 20,
+          selectorPinned: true,
+          settingsAttributes: StackiSettingsAttributes(htmlId: 'original'),
+          contextOverrides: {'medium': StackiStyle(marginTop: 10)},
+        ),
+      ),
+    );
+    final container = _container(node);
+    container.read(documentNodesProvider.notifier).setNodes([node, source]);
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+    final reuse = find.byKey(const ValueKey('stacki-reuse-class'));
+    await tester.ensureVisible(reuse);
+    await tester.pumpAndSettle();
+    await tester.tap(reuse);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('.hero').last);
+    await tester.pumpAndSettle();
+    final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    final actual = container
+        .read(documentNodesProvider)
+        .first
+        .payload
+        .effectiveStackiStyle;
+    expect(actual.selectorCss, '.hero');
+    expect(actual.marginTop, 20);
+    expect(actual.effectiveAt(width: 820).marginTop, 10);
+    expect(actual.selectorPinned, isFalse);
+    expect(actual.settingsAttributes.htmlId, isNot('original'));
+  });
+
+  testWidgets('shared class edits honor the breakpoint and undo together', (
+    tester,
+  ) async {
+    final node = _textNode().copyWith(
+      payload: TextPayload(
+        text: 'One',
+        stackiStyle: const StackiStyle(
+          selectorCss: '.card',
+          contextOverrides: {'medium': StackiStyle(widthCss: '90px')},
+        ),
+      ),
+    );
+    final peer = node.copyWith(
+      id: 'peer',
+      payload: TextPayload(
+        text: 'Two',
+        stackiStyle: const StackiStyle(
+          selectorCss: '.card',
+          heightCss: '45px',
+          contextOverrides: {'tiny': StackiStyle(paddingTop: 8)},
+        ),
+      ),
+    );
+    final unrelated = node.copyWith(
+      id: 'third',
+      payload: TextPayload(
+        text: 'Three',
+        stackiStyle: const StackiStyle(selectorCss: '.card.featured'),
+      ),
+    );
+    final container = _container(node);
+    container.read(documentNodesProvider.notifier).setNodes([
+      node,
+      peer,
+      unrelated,
+    ]);
+    container.read(stackiContextWidthProvider.notifier).state = 375;
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('stacki-reuse-class')), findsOneWidget);
+    final margin = find.byKey(const ValueKey('stacki-margin-top'));
+    await tester.ensureVisible(margin);
+    await tester.pumpAndSettle();
+    await tester.enterText(margin, '12');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    StackiStyle current(int i) =>
+        container.read(documentNodesProvider)[i].payload.effectiveStackiStyle;
+    expect(current(0).contextOverrides['tiny']!.widthCss, isNull);
+    expect(current(0).effectiveAt(width: 375).widthCss, '90px');
+    expect(current(0).effectiveAt(width: 375).marginTop, 12);
+    expect(current(1).effectiveAt(width: 375).marginTop, 12);
+    expect(current(1).effectiveAt(width: 375).paddingTop, 8);
+    expect(current(1).heightCss, '45px');
+    expect(current(1).marginTop, 0);
+    expect(current(2).effectiveAt(width: 375).marginTop, 0);
+    container.read(documentNodesProvider.notifier).undo();
+    expect(current(0).effectiveAt(width: 375).marginTop, 0);
+    expect(current(1).effectiveAt(width: 375).marginTop, 0);
+  });
+
+  testWidgets('Style follows custom widths and can pin a breakpoint', (
+    tester,
+  ) async {
+    final node = _frameNode();
+    final container = _container(node);
+    final width = container.read(stackiContextWidthProvider.notifier);
+    width.state = 400;
+    await tester.pumpWidget(_app(container, node));
+    await tester.pumpAndSettle();
+    StackiBreakpointContext? selected() => tester
+        .widget<UiSelect<StackiBreakpointContext>>(
+          find.byKey(const ValueKey('stacki-context-breakpoint')),
+        )
+        .value;
+    expect(selected(), StackiBreakpointContext.tiny);
+    width.state = 680;
+    await tester.pumpAndSettle();
+    expect(selected(), StackiBreakpointContext.small);
+    await tester.tap(find.byKey(const ValueKey('stacki-context-follow')));
+    await tester.pumpAndSettle();
+    width.state = 1920;
+    await tester.pumpAndSettle();
+    expect(selected(), StackiBreakpointContext.small);
+  });
+
   testWidgets('tanpa seleksi menampilkan empty state', (tester) async {
     // The panel is a ConsumerStatefulWidget (tab sync watches
     // stackiPanelTabProvider even in the empty state), so it needs a
@@ -281,8 +417,7 @@ void main() {
     // Rebuild from committed state, then try a duplicate key: refused.
     await tester.pumpWidget(_app(container, stored));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Settings').last);
-    await tester.pumpAndSettle();
+    expect(container.read(stackiPanelTabProvider), 1);
     final dupField = find.byKey(const ValueKey('stacki-attr-key-1'));
     await tester.ensureVisible(dupField);
     await tester.pumpAndSettle();
@@ -1291,6 +1426,7 @@ void main() {
         ),
       );
       final container = _container(node);
+      container.read(stackiContextWidthProvider.notifier).state = 1280;
       await tester.pumpWidget(_app(container, node));
       await tester.pumpAndSettle();
 

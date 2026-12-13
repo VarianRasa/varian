@@ -16,6 +16,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'object_context_toolbar.dart';
 import 'canvas_empty_context_menu.dart';
 import 'stacki_insert_palette.dart';
+import 'atelier_heading_settings.dart';
+import 'atelier_link_settings.dart';
 import 'canvas_node_context_menu.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/responsive.dart';
@@ -2393,11 +2395,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     for (final id in selectedIds) {
       CanvasNode? cursor = byId[id];
       final seen = <String>{};
+      CanvasNode? root;
       while (cursor != null && seen.add(cursor.id)) {
-        if (cursor.type == NodeType.frame) return cursor;
+        if (cursor.type == NodeType.frame) root = cursor;
         final parentId = cursor.parentId;
         cursor = parentId == null ? null : byId[parentId];
       }
+      if (root != null) return root;
     }
     for (final n in nodes) {
       if (n.type == NodeType.frame) return n;
@@ -2405,7 +2409,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return null;
   }
 
-  /// Applies a Stacki device preset (keys 1–5): resizes the framed
+  /// Applies a Stacki device preset (keys 1–7): resizes the framed
   /// node and pins the follow-canvas context width. No-op without a
   /// frame, in collaboration read-only, or on a locked frame
   /// (security review: same predicate as every other edit path).
@@ -4593,6 +4597,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return StackiStylePanel2(
       key: _stackiPanelKey,
       selectedNode: selectedNode,
+      onEditLink: canEditNode && _isAtelierLink(selectedNode)
+          ? () => unawaited(_editAtelierLink(selectedNode.id))
+          : null,
       readOnly: _collaborationReadOnly,
       // Live-rule analogue: pending plans write the ephemeral
       // preview the surface paints/layouts pre-Apply.
@@ -4791,7 +4798,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     // Stacki-mode keyboard subset (batch 6): bare S/D switch the
-    // panel tab, Mod+Enter focuses the panel, 1–5 pick devices,
+    // panel tab, Mod+Enter focuses the panel, 1–7 pick devices,
     // Shift+G toggles the column guide. All ride the existing
     // text-field guard (editable focus already returned above), and
     // bare keys stay behind the single-character shortcut preference
@@ -4833,6 +4840,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         LogicalKeyboardKey.digit3,
         LogicalKeyboardKey.digit4,
         LogicalKeyboardKey.digit5,
+        LogicalKeyboardKey.digit6,
+        LogicalKeyboardKey.digit7,
       ];
       final deviceIndex = deviceKeys.indexOf(key);
       if (!primaryModifier &&
@@ -6597,7 +6606,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             : n.copyWith(payload: n.payload.withStackiStyle(resolved));
       }
 
-      final effFrame = withEffStyle(byId[frame.id] ?? frame);
+      final effFrame = withEffStyle(out[frame.id] ?? frame);
       final effChildren = [for (final c in children) withEffStyle(c)];
       // Token + stylesheet-variable resolution (batch 9
       // completion): layout honors --var imports like tokens.
@@ -6668,6 +6677,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     StackiPreviewStyle? preview,
     DesignTokenSet? tokenSet,
   }) {
+    final surfaceBg = _atelierSurfaceColor(
+      node,
+      nodeMap,
+      nodeStyle,
+      preview: preview,
+      tokenSet: tokenSet,
+    );
+    if (surfaceBg != null) {
+      return surfaceBg.computeLuminance() > 0.5
+          ? const Color(0xFF475569)
+          : const Color(0xFFCBD5E1);
+    }
+    return renderTokens.textMuted;
+  }
+
+  Color? _atelierSurfaceColor(
+    CanvasNode node,
+    Map<String, CanvasNode> nodeMap,
+    StackiStyle nodeStyle, {
+    StackiPreviewStyle? preview,
+    DesignTokenSet? tokenSet,
+  }) {
     Color? surfaceBg = _opaqueSurfaceColorFor(node, nodeStyle);
     var parentId = node.parentId;
     final visited = <String>{node.id};
@@ -6682,17 +6713,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       surfaceBg = _opaqueSurfaceColorFor(parent, parentStyle);
       parentId = parent.parentId;
     }
-    if (surfaceBg != null) {
-      return surfaceBg.computeLuminance() > 0.5
-          ? const Color(0xFF475569)
-          : const Color(0xFFCBD5E1);
-    }
-    return renderTokens.textMuted;
+    return surfaceBg;
   }
 
   static Color? _opaqueSurfaceColorFor(CanvasNode node, StackiStyle style) {
-    final cssBg = style.backgroundColor;
-    if (cssBg != null && cssBg.a >= 0.5) return cssBg;
     final payload = node.payload;
     if (payload is FramePayload) {
       for (final fill in payload.effectiveFills.reversed) {
@@ -6701,6 +6725,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
       }
     }
+    // A frame's own paint covers the CSS underlay.
+    final cssBg = style.backgroundColor;
+    if (cssBg != null && cssBg.a >= 0.5) return cssBg;
     return null;
   }
 
@@ -7891,7 +7918,64 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     late Widget child;
 
-    if (node.type == NodeType.linkCard && payload is LinkPayload) {
+    if (isAtelierMode && payload is LinkPayload && _isAtelierLink(node)) {
+      child = IgnorePointer(
+        child: Align(
+          alignment: stackiStyle.backgroundColor == null
+              ? Alignment.centerLeft
+              : Alignment.center,
+          child: Text(
+            payload.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: stackiStyle.textColor ?? renderTokens.text,
+              fontSize: 16 * viewport.zoom,
+              decoration:
+                  stackiStyle.textDecoration ==
+                      StackiTextDecorationMode.underline
+                  ? TextDecoration.underline
+                  : TextDecoration.none,
+            ),
+          ),
+        ),
+      );
+    } else if (isAtelierMode &&
+        payload is TablePayload &&
+        stackiStyle.settingsAttributes.tag == 'ul') {
+      child = IgnorePointer(
+        child: FittedBox(
+          fit: BoxFit.fill,
+          child: SizedBox(
+            width: node.width,
+            height: node.height,
+            child: ColoredBox(
+              color: payload.backgroundColor,
+              child: ListView.builder(
+                primary: false,
+                padding: EdgeInsets.zero,
+                itemCount: payload.rows.length,
+                itemBuilder: (context, index) => Container(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  color: index.isEven
+                      ? payload.backgroundColor
+                      : payload.zebraColor,
+                  child: Text(
+                    payload.rows[index].join('  •  '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: payload.headerTextColor,
+                      fontSize: AppTypography.bodySmallSize,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (node.type == NodeType.linkCard && payload is LinkPayload) {
       child = IgnorePointer(
         ignoring: !selected || _collaborationReadOnly,
         child: Transform.rotate(
@@ -8389,7 +8473,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         !isContents &&
         node.type == NodeType.frame &&
         !hasChildren &&
-        (stackiTag == 'main' || stackiTag == 'section');
+        (stackiTag == 'main' ||
+            stackiTag == 'section' ||
+            stackiTag == 'div' ||
+            stackiTag == 'a');
     child = isContents
         ? styledChild
         : Stack(
@@ -8464,6 +8551,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // insert requests here — the surface is the only mutation door.
     // Re-veto at consume time (TOCTOU): the panel may have been opened
     // before inspect flipped on, or the request may be stale.
+    ref.listen<Set<String>>(selectionProvider, (_, ids) {
+      if (ids.length != 1 || !ids.contains(_openHeadingId)) {
+        _openHeadingId = null;
+      }
+    });
     ref.listen<AtelierInsertRequest?>(atelierInsertRequestProvider, (
       previous,
       next,
@@ -8481,7 +8573,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final centerWorld = ref
           .read(viewportProvider.notifier)
           .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
-      _dispatchEmptyContextAction(action, centerWorld);
+      _dispatchEmptyContextAction(action, centerWorld, fromPanel: true);
     });
     // Atelier Components panel (merge plan, batch 4): consume master
     // spawn requests with the same consume-time vetoes.
@@ -8515,6 +8607,37 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             centerWorld.dy - master.height / 2,
           ),
         );
+        final selectedId = ref.read(selectionProvider).firstOrNull;
+        final slot = nodes
+            .where(
+              (n) =>
+                  n.id == selectedId &&
+                  n.type == NodeType.frame &&
+                  n.payload.effectiveStackiStyle.settingsAttributes.attributes
+                      .any(
+                        (a) =>
+                            a.key == 'data-atelier-slot' && a.value == 'page',
+                      ),
+            )
+            .firstOrNull;
+        if (slot != null) {
+          if (!_editableAtelierPath(slot, {for (final n in nodes) n.id: n})) {
+            return;
+          }
+          ref
+              .read(documentNodesProvider.notifier)
+              .insertPageElement(
+                instance.copyWith(
+                  x: slot.x,
+                  y: slot.y,
+                  parentId: slot.id,
+                  pageId: slot.pageId,
+                  variantOfNodeId: null,
+                ),
+              );
+          ref.read(selectionProvider.notifier).select(instance.id);
+          return;
+        }
         // Security review (batch 8 follow-up): clear inherited
         // page/parent/variant scoping so addNode assigns the active
         // page (mirroring _spawnNodeAt-constructed nodes).
@@ -8669,6 +8792,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     final viewport = ref.watch(viewportProvider);
     final allNodes = ref.watch(documentNodesProvider);
+    final atelierPanelOpen = ref.watch(atelierPanelProvider) != null;
     final nodes = CanvasNavigationMath.nodesForPage(
       allNodes,
       _navigationLoaded ? _navigationState.activePageId : null,
@@ -11026,6 +11150,93 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                         !tagNode.visible) {
                                                       return const SizedBox.shrink();
                                                     }
+                                                    final heading = tagNode;
+                                                    final tag = heading
+                                                        .payload
+                                                        .effectiveStackiStyle
+                                                        .settingsAttributes
+                                                        .tag;
+                                                    if (heading.payload
+                                                            is TextPayload &&
+                                                        RegExp(
+                                                          r'^h[1-6]$',
+                                                        ).hasMatch(tag) &&
+                                                        _canMutateCanvas &&
+                                                        !_stackiInspectBlocksMutation &&
+                                                        _editableAtelierPath(
+                                                          heading,
+                                                          {
+                                                            for (final item
+                                                                in displayNodes)
+                                                              item.id: item,
+                                                          },
+                                                        )) {
+                                                      return Positioned.fill(
+                                                        child: AtelierHeadingSettings(
+                                                          key: ValueKey(
+                                                            'heading-controls-${heading.id}',
+                                                          ),
+                                                          bounds: ref
+                                                              .read(
+                                                                viewportProvider
+                                                                    .notifier,
+                                                              )
+                                                              .toScreenRect(
+                                                                heading.bounds,
+                                                              ),
+                                                          level: int.parse(
+                                                            tag[1],
+                                                          ),
+                                                          text:
+                                                              (heading.payload
+                                                                      as TextPayload)
+                                                                  .text,
+                                                          open:
+                                                              _openHeadingId ==
+                                                              heading.id,
+                                                          onToggle: () => setState(
+                                                            () => _openHeadingId =
+                                                                _openHeadingId ==
+                                                                    heading.id
+                                                                ? null
+                                                                : heading.id,
+                                                          ),
+                                                          onLevel: (level) =>
+                                                              _editHeading(
+                                                                heading.id,
+                                                                level: level,
+                                                              ),
+                                                          onText: (text) =>
+                                                              _editHeading(
+                                                                heading.id,
+                                                                text: text,
+                                                              ),
+                                                          onShowAll: () {
+                                                            setState(
+                                                              () =>
+                                                                  _openHeadingId =
+                                                                      null,
+                                                            );
+                                                            ref
+                                                                    .read(
+                                                                      stackiPanelTabProvider
+                                                                          .notifier,
+                                                                    )
+                                                                    .state =
+                                                                1;
+                                                            if (stackiSheetMode) {
+                                                              ref
+                                                                      .read(
+                                                                        stackiPanelSheetOpenProvider
+                                                                            .notifier,
+                                                                      )
+                                                                      .state =
+                                                                  true;
+                                                            }
+                                                          },
+                                                        ),
+                                                      );
+                                                    }
                                                     final screenPos = ref
                                                         .read(
                                                           viewportProvider
@@ -11044,10 +11255,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           AppControlSize
                                                               .minimumHitTarget -
                                                           AppSpacing.xxs,
-                                                      child:
-                                                          _AtelierSelectionTag(
-                                                            node: tagNode,
-                                                          ),
+                                                      child: _AtelierSelectionTag(
+                                                        node: tagNode,
+                                                        onLinkSettings:
+                                                            _isAtelierLink(
+                                                                  tagNode,
+                                                                ) &&
+                                                                _canMutateCanvas &&
+                                                                !_stackiInspectBlocksMutation &&
+                                                                !tagNode.locked
+                                                            ? () => unawaited(
+                                                                _editAtelierLink(
+                                                                  heading.id,
+                                                                ),
+                                                              )
+                                                            : null,
+                                                      ),
                                                     );
                                                   },
                                                 ),
@@ -12145,7 +12368,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     ),
                                                   ),
                                                 ),
-                                              if (!_collaborationReadOnly)
+                                              if (!_collaborationReadOnly &&
+                                                  !(isAtelierMode &&
+                                                      (atelierPanelOpen ||
+                                                          _openHeadingId !=
+                                                              null)))
                                                 ..._buildObjectContextToolbar(
                                                   canvasSize,
                                                 ),
@@ -13900,6 +14127,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     final selectedId = selectedIds.first;
     final node = nodes.where((n) => n.id == selectedId).firstOrNull;
+    if (node != null && _isProtectedBodyRoot(node)) return const [];
     if (node == null || !node.visible) {
       final edge = ref
           .read(documentEdgesProvider)
@@ -14042,7 +14270,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   : node.payload is FilePayload
                   ? () => unawaited(_promptFileUrl(node))
                   : node.payload is LinkPayload
-                  ? () => unawaited(_promptLinkUrl(node))
+                  ? () => unawaited(
+                      _isAtelierLink(node) &&
+                              ref.read(workspaceStudioModeProvider) ==
+                                  WorkspaceStudioMode.atelier
+                          ? _editAtelierLink(node.id)
+                          : _promptLinkUrl(node),
+                    )
                   : null,
               onPresentFrame: node.payload is FramePayload
                   ? () => _startDeckPresentation(nodes, focusFrame: node)
@@ -15868,6 +16102,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       'addBox': CanvasEmptyContextAction.addBox,
       'addSection': CanvasEmptyContextAction.addSection,
       'addQuickStack': CanvasEmptyContextAction.addQuickStack,
+      'addPageSlot': CanvasEmptyContextAction.addPageSlot,
       'addHeading': CanvasEmptyContextAction.addHeading,
       'addParagraph': CanvasEmptyContextAction.addParagraph,
       'addBlockQuote': CanvasEmptyContextAction.addBlockQuote,
@@ -15892,30 +16127,302 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return insertActions[name];
   }
 
-  /// Spawns a Webflow-mirror insert preset node centered on [center]
-  /// (merge plan, batch 9): same `addNode` page scoping as every
-  /// other creation path (active page assigned by the notifier);
-  /// the inspect/collab vetoes happen in the dispatch above, plus a
-  /// sink veto here (batch 12 round 3) so no direct caller can spawn
-  /// without verified edit rights.
-  void _spawnInsertPresetNode({
+  String? _openHeadingId;
+
+  bool _editableAtelierPath(CanvasNode node, Map<String, CanvasNode> byId) {
+    final seen = <String>{};
+    CanvasNode? cursor = node;
+    while (cursor != null) {
+      if (!seen.add(cursor.id) || cursor.locked || !cursor.visible) {
+        return false;
+      }
+      if (cursor.parentId == null) return true;
+      cursor = byId[cursor.parentId];
+    }
+    return false;
+  }
+
+  void _spawnInsertPresetNode(
+    CanvasEmptyContextAction action,
+    bool fromPanel, {
     required NodeType type,
     required Size size,
     required Offset center,
     required NodePayload payload,
   }) {
     if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final pageId = _activeCanvasPage?.id;
+    final nodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final byId = {for (final n in nodes) n.id: n};
+    final selected = byId[ref.read(selectionProvider).firstOrNull];
+    CanvasNode? parent;
+    CanvasNode? newBody;
+    String? afterId;
+    if (fromPanel) {
+      if (selected != null && !_editableAtelierPath(selected, byId)) return;
+      if (selected?.type == NodeType.frame) {
+        parent = selected;
+      } else if (selected?.parentId != null) {
+        parent = byId[selected!.parentId];
+        afterId = selected.id;
+      } else {
+        parent = nodes.where(_isProtectedBodyRoot).firstOrNull;
+        if (nodes.isEmpty) {
+          final width = ref.read(stackiContextWidthProvider);
+          newBody = _pageStructureBlock(
+            id: const Uuid().v4(),
+            name: 'Body',
+            tag: 'body',
+            topLeft: Offset(center.dx - width / 2, center.dy - 360),
+            size: Size(width, 720),
+          ).copyWith(pageId: pageId);
+          parent = newBody;
+        }
+      }
+    } else {
+      parent = nodes.reversed
+          .where(
+            (n) =>
+                n.type == NodeType.frame &&
+                n.visible &&
+                n.bounds.contains(center),
+          )
+          .firstOrNull;
+    }
+    if (parent != null && !_editableAtelierPath(parent, byId)) return;
+    final info = atelierElementInfo(action);
+    if (info?.tag == 'a') {
+      for (
+        var ancestor = parent;
+        ancestor != null;
+        ancestor = byId[ancestor.parentId]
+      ) {
+        if (_isAtelierLink(ancestor)) {
+          showUiToast(context, 'Choose a container outside the current link.');
+          return;
+        }
+      }
+    }
+    final heading = action == CanvasEmptyContextAction.addHeading;
+    final stack = action == CanvasEmptyContextAction.addQuickStack;
+    final name = heading
+        ? 'Heading 1'
+        : action == CanvasEmptyContextAction.addBox
+        ? 'Div'
+        : info?.name;
+    final block =
+        type == NodeType.frame ||
+        type == NodeType.text ||
+        type == NodeType.document;
+    final padding = parent?.payload is FramePayload
+        ? parent!.payload as FramePayload
+        : null;
+    final available = parent == null
+        ? size.width
+        : math.max(
+            1.0,
+            parent.width -
+                (padding?.paddingLeft ?? 0) -
+                (padding?.paddingRight ?? 0),
+          );
+    final width = block ? available : math.min(size.width, available);
+    if (payload is TextPayload) {
+      final surface = parent == null
+          ? null
+          : _atelierSurfaceColor(
+              parent,
+              byId,
+              parent.payload.effectiveStackiStyle,
+            );
+      final ink = surface == null
+          ? context.appTokens.text
+          : surface.computeLuminance() > 0.4
+          ? const Color(0xFF333333)
+          : Colors.white;
+      payload = payload.copyWith(color: ink);
+    }
+    final style = payload.effectiveStackiStyle;
+    final tag = style.settingsAttributes.tag.isNotEmpty
+        ? style.settingsAttributes.tag
+        : info?.tag;
+    final styled = style.copyWith(
+      widthCss: block && parent != null ? '100%' : style.widthCss,
+      settingsAttributes: style.settingsAttributes.copyWith(tag: tag),
+    );
     final node = CanvasNode(
       id: const Uuid().v4(),
+      name: name,
       type: type,
-      x: center.dx - size.width / 2,
-      y: center.dy - size.height / 2,
-      width: size.width,
+      parentId: parent?.id,
+      pageId: parent?.pageId ?? pageId,
+      x: parent == null
+          ? center.dx - width / 2
+          : parent.x + (padding?.paddingLeft ?? 0),
+      y: parent?.y ?? center.dy - size.height / 2,
+      width: width,
       height: size.height,
-      payload: payload,
+      payload: payload.withStackiStyle(styled),
     );
-    ref.read(documentNodesProvider.notifier).addNode(node);
+    final cells = <CanvasNode>[];
+    if (stack) {
+      for (var i = 0; i < 2; i++) {
+        cells.add(
+          _pageStructureBlock(
+            id: const Uuid().v4(),
+            name: 'Cell ${i + 1}',
+            tag: 'div',
+            topLeft: Offset(node.x, node.y),
+            size: Size(math.max(1, (node.width - 12) / 2), node.height),
+          ),
+        );
+      }
+    }
+    ref
+        .read(documentNodesProvider.notifier)
+        .insertPageElement(
+          node,
+          afterId: afterId,
+          children: cells,
+          newBody: newBody,
+        );
+    _openHeadingId = heading ? node.id : null;
     ref.read(selectionProvider.notifier).select(node.id);
+    if (fromPanel) _revealAtelierElement(node.id);
+  }
+
+  bool _isAtelierLink(CanvasNode node) =>
+      (node.payload is LinkPayload || node.payload is FramePayload) &&
+      node.payload.effectiveStackiStyle.settingsAttributes.tag == 'a';
+
+  Future<void> _editAtelierLink(String id) async {
+    CanvasNode? currentLink() {
+      if (!mounted ||
+          !_canMutateCanvas ||
+          _stackiInspectBlocksMutation ||
+          ref.read(workspaceStudioModeProvider) !=
+              WorkspaceStudioMode.atelier ||
+          !ref.read(selectionProvider).contains(id)) {
+        return null;
+      }
+      final byId = {for (final n in ref.read(documentNodesProvider)) n.id: n};
+      final node = byId[id];
+      return node != null &&
+              _isAtelierLink(node) &&
+              _editableAtelierPath(node, byId)
+          ? node
+          : null;
+    }
+
+    final before = currentLink();
+    if (before == null) return;
+    final initial = before.payload;
+    final edited = await showAtelierLinkSettings(
+      context,
+      label: initial is LinkPayload ? initial.title : null,
+      destination: initial is LinkPayload
+          ? initial.url
+          : initial.effectiveStackiStyle.settingsAttributes.linkDestination,
+    );
+    if (edited == null) return;
+    final node = currentLink();
+    if (node == null) return;
+    final payload = node.payload;
+    final style = payload.effectiveStackiStyle;
+    final attrs = style.settingsAttributes;
+    final NodePayload next;
+    if (payload is LinkPayload &&
+        initial is LinkPayload &&
+        payload.title == initial.title &&
+        payload.url == initial.url) {
+      next = payload.copyWith(title: edited.label, url: edited.destination);
+    } else if (payload is FramePayload &&
+        initial is FramePayload &&
+        attrs.linkDestination ==
+            initial.effectiveStackiStyle.settingsAttributes.linkDestination) {
+      next = payload.withStackiStyle(
+        style.copyWith(
+          settingsAttributes: attrs.copyWith(
+            linkDestination: edited.destination,
+          ),
+        ),
+      );
+    } else {
+      return;
+    }
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(node.copyWith(payload: next));
+  }
+
+  void _editHeading(String id, {int? level, String? text}) {
+    if (!_canMutateCanvas ||
+        _stackiInspectBlocksMutation ||
+        ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.atelier ||
+        !ref.read(selectionProvider).contains(id)) {
+      return;
+    }
+    final nodes = ref.read(documentNodesProvider);
+    final byId = {for (final n in nodes) n.id: n};
+    final current = byId[id];
+    if (current == null || !_editableAtelierPath(current, byId)) return;
+    final payload = current.payload;
+    if (payload is! TextPayload) return;
+    final style = payload.effectiveStackiStyle;
+    final tag = style.settingsAttributes.tag;
+    if (!RegExp(r'^h[1-6]$').hasMatch(tag)) return;
+    final previous = int.parse(tag[1]);
+    final next = level ?? previous;
+    if (next < 1 ||
+        next > 6 ||
+        (previous == next && (text == null || text == payload.text))) {
+      return;
+    }
+    const sizes = [36.0, 30.0, 24.0, 20.0, 18.0, 16.0];
+    final size = payload.fontSize == sizes[previous - 1]
+        ? sizes[next - 1]
+        : payload.fontSize;
+    final updated = payload.copyWith(
+      text: text,
+      fontSize: size,
+      stackiStyle: style.copyWith(
+        settingsAttributes: style.settingsAttributes.copyWith(tag: 'h$next'),
+      ),
+    );
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(
+          current.copyWith(
+            name: current.name == 'Heading $previous'
+                ? 'Heading $next'
+                : current.name,
+            height: current.height == sizes[previous - 1] + 12
+                ? size + 12
+                : current.height,
+            payload: updated,
+          ),
+        );
+  }
+
+  void _revealAtelierElement(String id) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !ref.read(selectionProvider).contains(id)) return;
+      final size = _canvasKey.currentContext?.size;
+      final node = ref
+          .read(documentNodesProvider)
+          .where((n) => n.id == id)
+          .firstOrNull;
+      if (node == null || size == null || size.isEmpty) return;
+      final camera = ref.read(viewportProvider.notifier);
+      final rect = camera.toScreenRect(node.bounds);
+      final left = rect.left.clamp(24.0, math.max(24.0, size.width - 300));
+      final top = rect.top.clamp(64.0, math.max(64.0, size.height - 280));
+      if (left != rect.left || top != rect.top) {
+        camera.pan(left - rect.left, top - rect.top);
+      }
+    });
   }
 
   /// Builds a page-structure block frame (merge plan, batch 10):
@@ -15938,10 +16445,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         settingsAttributes: StackiSettingsAttributes(tag: tag),
       ),
       'header' => StackiStyle(
+        widthCss: '100%',
         minHeightCss: '96px',
         settingsAttributes: StackiSettingsAttributes(tag: tag),
       ),
       'main' => StackiStyle(
+        widthCss: '100%',
         minHeightCss: '720px',
         settingsAttributes: StackiSettingsAttributes(tag: tag),
       ),
@@ -15976,17 +16485,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
-  /// Inserts the page-structure skeleton (merge plan, batch 10):
-  /// a full-width stretched **Body** frame (tag `body`) containing
-  /// **Header** (tag `header`, 96 px) and an empty dashed-drop
-  /// **Main** region (tag `main`) — the same birth structure a
-  /// site-builder page has (screenshot-confirmed: Body > Header
-  /// selected in Navigator, dashed drop zone inside Main). The
-  /// whole skeleton lands as ONE undo transaction. Vetoes: the
-  /// dispatch's inspect set + per-case collab check above, plus the
-  /// sink veto below (batch 12 round 2) so direct callers (load-time
-  /// seed, create-page birth) are covered even before the
-  /// collaboration session has started.
+  /// Seed the page in a single undo step. Select Body so the first
+  /// click in Add creates a page child unless the user chooses a container.
   void _insertPageStructure(Offset center) {
     // Sink veto (security review, batch 12 round 2): never insert
     // without verified edit rights — live session read-only, declared
@@ -16040,7 +16540,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       ),
     );
     notifier.commitTransaction();
-    ref.read(selectionProvider.notifier).select(headerId);
+    ref.read(selectionProvider.notifier).select(bodyId);
   }
 
   /// Dispatches an empty-canvas context action (extracted so the
@@ -16048,8 +16548,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// — including the inspect veto — as the context menu).
   void _dispatchEmptyContextAction(
     CanvasEmptyContextAction choice,
-    Offset worldPos,
-  ) {
+    Offset worldPos, {
+    bool fromPanel = false,
+  }) {
     // Security review (batch 9, round 7): single inspect guard for
     // every mutation case — menu and palette both inherit it
     // regardless of UI state at open time (TOCTOU-safe). View
@@ -16083,6 +16584,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       CanvasEmptyContextAction.addBox,
       CanvasEmptyContextAction.addSection,
       CanvasEmptyContextAction.addQuickStack,
+      CanvasEmptyContextAction.addPageSlot,
       CanvasEmptyContextAction.addHeading,
       CanvasEmptyContextAction.addParagraph,
       CanvasEmptyContextAction.addBlockQuote,
@@ -16141,7 +16643,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         break;
       case CanvasEmptyContextAction.addText:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.text, worldPos);
+        if (ref.read(workspaceStudioModeProvider) ==
+            WorkspaceStudioMode.atelier) {
+          _spawnInsertPresetNode(
+            choice,
+            fromPanel,
+            type: NodeType.text,
+            size: const Size(320, 32),
+            center: worldPos,
+            payload: TextPayload(text: 'Text Block', fontSize: 16),
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.text, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addStickyNote:
         if (_collaborationReadOnly) break;
@@ -16226,21 +16740,52 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // surface-mediated spawn path, preset sizes/payloads. All are
       // in the inspect veto set above; collab checked per-case.
       case CanvasEmptyContextAction.addBox:
-        if (_collaborationReadOnly) break;
+      case CanvasEmptyContextAction.addPageSlot:
+      case CanvasEmptyContextAction.addQuickStack:
+        final stack = choice == CanvasEmptyContextAction.addQuickStack;
+        final slot = choice == CanvasEmptyContextAction.addPageSlot;
         _spawnInsertPresetNode(
-          type: NodeType.rectangle,
-          size: const Size(240, 160),
+          choice,
+          fromPanel,
+          type: NodeType.frame,
+          size: stack ? const Size(360, 240) : const Size(240, 160),
           center: worldPos,
-          payload: ShapePayload(
-            fill: _canvasObjectDefaults.shapeFill,
-            stroke: _canvasObjectDefaults.shapeStroke,
-            strokeWidth: _canvasObjectDefaults.shapeStrokeWidth,
-          ),
+          payload:
+              FramePayload(
+                name: stack
+                    ? 'Quick Stack'
+                    : slot
+                    ? 'Page Slot'
+                    : 'Div',
+                background: Colors.transparent,
+                borderColor: _canvasObjectDefaults.inkMuted,
+                isDashedBorder: true,
+                paddingLeft: 0,
+                paddingRight: 0,
+                paddingTop: 0,
+                paddingBottom: 0,
+                itemSpacing: 0,
+              ).withStackiStyle(
+                StackiStyle(
+                  display: stack ? StackiDisplay.grid : StackiDisplay.block,
+                  gridColumns: stack ? 2 : null,
+                  gridRows: stack ? 1 : null,
+                  gridGap: stack ? 12 : null,
+                  settingsAttributes: StackiSettingsAttributes(
+                    tag: 'div',
+                    attributes: slot
+                        ? const [MapEntry('data-atelier-slot', 'page')]
+                        : const [],
+                  ),
+                ),
+              ),
         );
         break;
       case CanvasEmptyContextAction.addSection:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.frame,
           size: const Size(1440, 420),
           center: worldPos,
@@ -16260,31 +16805,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               ),
         );
         break;
-      case CanvasEmptyContextAction.addQuickStack:
-        if (_collaborationReadOnly) break;
-        _spawnInsertPresetNode(
-          type: NodeType.columnContainer,
-          size: const Size(360, 240),
-          center: worldPos,
-          // Quick Stack: a column-container stack (same kind the
-          // existing Column Card entry spawns, page-box size).
-          payload: ColumnPayload(
-            headerTitle: 'Quick Stack',
-            headerColor: _canvasObjectDefaults.ink,
-            backgroundColor: _canvasObjectDefaults.cardBackground,
-            borderColor: _canvasObjectDefaults.ink,
-            itemTitles: const ['Item one', 'Item two'],
-          ),
-        );
-        break;
       case CanvasEmptyContextAction.addHeading:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.text,
-          size: const Size(480, 72),
+          size: const Size(480, 48),
           center: worldPos,
           payload: TextPayload(
             text: 'Heading',
+
             fontSize: 36,
             fontWeight: FontWeight.w700,
             lineHeight: 1.2,
@@ -16294,6 +16825,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addParagraph:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.text,
           size: const Size(480, 96),
           center: worldPos,
@@ -16309,6 +16842,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addBlockQuote:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.text,
           size: const Size(480, 96),
           center: worldPos,
@@ -16316,6 +16851,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               TextPayload(
                 text:
                     '“Design is not just what it looks like. Design is how it works.”',
+
                 fontSize: 20,
                 fontStyle: FontStyle.italic,
                 lineHeight: 1.4,
@@ -16334,6 +16870,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addRichText:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.document,
           size: const Size(480, 240),
           center: worldPos,
@@ -16343,24 +16881,41 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addLinkBlock:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
-          type: NodeType.linkCard,
+          choice,
+          fromPanel,
+          type: NodeType.frame,
           size: const Size(280, 120),
           center: worldPos,
-          payload: LinkPayload(title: 'Link', url: ''),
+          payload: FramePayload(
+            name: 'Link Block',
+            background: Colors.transparent,
+            borderColor: _canvasObjectDefaults.inkMuted,
+            isDashedBorder: true,
+          ),
         );
         break;
       case CanvasEmptyContextAction.addTextLink:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.linkCard,
           size: const Size(200, 48),
           center: worldPos,
-          payload: LinkPayload(title: 'Text link', url: ''),
+          payload: LinkPayload(
+            title: 'Text link',
+            stackiStyle: const StackiStyle(
+              textColor: Color(0xFF1966D2),
+              textDecoration: StackiTextDecorationMode.underline,
+            ),
+          ),
         );
         break;
       case CanvasEmptyContextAction.addButton:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.linkCard,
           size: const Size(200, 56),
           center: worldPos,
@@ -16375,16 +16930,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addCollectionList:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.tableGrid,
           size: const Size(360, 240),
           center: worldPos,
-          // Collection List: a static table stand-in (there is no
-          // CMS collections model yet — honest tile, real node).
+          // Rows are local to this page and editable with the table editor.
           payload: TablePayload(
-            columns: const ['Item', 'Title', 'Status'],
+            name: 'Collection List',
+            columns: const ['Title', 'Description'],
             rows: const [
-              ['1', 'Untitled', 'Draft'],
-              ['2', 'Untitled', 'Draft'],
+              ['Item 1', 'Description'],
+              ['Item 2', 'Description'],
             ],
             headerBgColor: _canvasObjectDefaults.cardHeaderBackground,
             headerTextColor: _canvasObjectDefaults.ink,
@@ -16397,6 +16954,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addImage:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.image,
           size: const Size(320, 220),
           center: worldPos,
@@ -16406,6 +16965,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addVideo:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.videoCard,
           size: const Size(360, 220),
           center: worldPos,
@@ -16415,6 +16976,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addAudio:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.audioCard,
           size: const Size(320, 110),
           center: worldPos,
@@ -16424,6 +16987,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addMap:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.mapCard,
           size: const Size(360, 240),
           center: worldPos,
@@ -16433,6 +16998,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addEmbed:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.embed,
           size: const Size(360, 240),
           center: worldPos,
@@ -16446,6 +17013,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addHeaderBlock:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.frame,
           size: const Size(1440, 96),
           center: worldPos,
@@ -16468,6 +17037,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addMainBlock:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.frame,
           size: const Size(1440, 720),
           center: worldPos,
@@ -16490,6 +17061,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addFooterBlock:
         if (_collaborationReadOnly) break;
         _spawnInsertPresetNode(
+          choice,
+          fromPanel,
           type: NodeType.frame,
           size: const Size(1440, 160),
           center: worldPos,
@@ -16990,6 +17563,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return;
     }
 
+    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier &&
+        _isAtelierLink(hit)) {
+      unawaited(_editAtelierLink(hit.id));
+      return;
+    }
     if (hit.type == NodeType.frame) {
       _startInlineEdit(hit, frameLabel: true);
       return;
@@ -27300,7 +27878,8 @@ class _ActionButtonInlineEditorState extends State<ActionButtonInlineEditor> {
 class _AtelierSelectionTag extends StatelessWidget {
   final CanvasNode node;
 
-  const _AtelierSelectionTag({required this.node});
+  final VoidCallback? onLinkSettings;
+  const _AtelierSelectionTag({required this.node, this.onLinkSettings});
 
   static String _kindLabel(NodeType type) => switch (type) {
     NodeType.text => 'Text',
@@ -27380,6 +27959,14 @@ class _AtelierSelectionTag extends StatelessWidget {
                   ),
                 ),
               ),
+              if (onLinkSettings != null)
+                UiIconButton(
+                  key: const ValueKey('atelier-link-settings'),
+                  icon: LucideIcons.settings,
+                  tooltip: 'Link settings',
+                  size: UiButtonSize.xs,
+                  onPressed: onLinkSettings,
+                ),
             ],
           ),
         ),
@@ -27460,7 +28047,7 @@ class _AtelierEmptyPageHint extends StatelessWidget {
               Text(
                 readOnly
                     ? 'This page is read-only while Inspect is on. Turn on Interact in the toolbar to build it.'
-                    : 'Add the page structure, drag elements or components from Insert onto this page, or press + in the toolbar to insert at the center.',
+                    : 'Add the page structure, drag elements or components from Insert onto this page, or press + to insert into the selected container.',
                 style: TextStyle(
                   color: tokens.textMuted,
                   fontSize: AppTypography.bodySmallSize,

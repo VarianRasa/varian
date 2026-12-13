@@ -4,6 +4,79 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 
 void main() {
+  test('an unrelated override preserves inherited size and selector', () {
+    const style = StackiStyle(
+      selectorCss: '.card',
+      heightCss: '100px',
+      contextOverrides: {
+        'medium': StackiStyle(widthCss: '80px'),
+        'small': StackiStyle(paddingTop: 10),
+        'tiny|hover': StackiStyle(opacity: 0.5),
+      },
+    );
+    final actual = style.effectiveAt(
+      width: 375,
+      pseudo: StackiPseudoState.hover,
+    );
+    expect(actual.selectorCss, '.card');
+    expect(actual.widthCss, '80px');
+    expect(actual.heightCss, '100px');
+    expect(actual.paddingTop, 10);
+    expect(actual.opacity, 0.5);
+  });
+
+  test('desktop cascades outwards and state specificity matches CSS', () {
+    const style = StackiStyle(
+      widthCss: '100px',
+      contextOverrides: {
+        'large': StackiStyle(widthCss: '120px'),
+        'xl': StackiStyle(widthCss: '140px'),
+        'xxl': StackiStyle(widthCss: '190px'),
+        'medium': StackiStyle(widthCss: '90px'),
+        'small': StackiStyle(widthCss: '70px'),
+        'tiny': StackiStyle(widthCss: '40px'),
+        'main|hover': StackiStyle(widthCss: '110px'),
+        'medium|hover': StackiStyle(widthCss: '80px'),
+        'tiny|hover': StackiStyle(widthCss: '30px'),
+      },
+    );
+    for (final (width, key, value) in [
+      (479, 'tiny', 40),
+      (480, 'small', 70),
+      (767, 'small', 70),
+      (768, 'medium', 90),
+      (991, 'medium', 90),
+      (992, 'main', 100),
+      (1279, 'main', 100),
+      (1280, 'large', 120),
+      (1439, 'large', 120),
+      (1440, 'xl', 140),
+      (1919, 'xl', 140),
+      (1920, 'xxl', 190),
+    ]) {
+      expect(StackiBreakpointContext.forWidth(width.toDouble()).name, key);
+      expect(style.effectiveAt(width: width.toDouble()).widthCss, '${value}px');
+    }
+    for (final (width, key, value) in [
+      (375, 'tiny', 30),
+      (600, 'medium', 80),
+      (1920, 'main', 110),
+    ]) {
+      const hover = StackiPseudoState.hover;
+      expect(
+        style.effectiveAt(width: width.toDouble(), pseudo: hover).widthCss,
+        '${value}px',
+      );
+      expect(
+        style
+            .contributorsOf('widthCss', width: width.toDouble(), pseudo: hover)
+            .singleWhere((c) => c.isWinning)
+            .layerLabel,
+        '$key|hover',
+      );
+    }
+  });
+
   group('Per-axis overflow/gap (batch 9 completion)', () {
     test('overflowX/overflowY JSON round-trip (null omitted)', () {
       const style = StackiStyle(

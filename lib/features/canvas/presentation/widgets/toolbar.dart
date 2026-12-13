@@ -1766,8 +1766,10 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               !widget.aiActive &&
               expandedCategory == null;
           final dockLeft = (constraints.maxWidth - dockWidth) / 2;
+          final inserting =
+              showAtelierPanel && atelierPanel == AtelierPanel.insert;
           final launcherPanelWidth = math.min(
-            468.0,
+            inserting ? 332.0 : 468.0,
             math.max(
               260.0,
               constraints.maxWidth -
@@ -1776,7 +1778,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                   (AppBorder.thin * 2),
             ),
           );
-          final launcherPanelHeight = math.min(maxPopoverHeight, 360.0);
+          final launcherPanelHeight = inserting
+              ? math.min(800.0, math.max(0.0, maxToolbarHeight - AppSpacing.xl))
+              : math.min(maxPopoverHeight, 360.0);
           final panelKey = showLauncherPanel
               ? const ValueKey<String>('tool-launcher')
               : hasFlyoutCategory
@@ -2361,6 +2365,19 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                             mutationsDisabled:
                                                 widget.atelierPanelReadOnly,
                                             autofocusSearch: false,
+                                            onAiSection:
+                                                widget.atelierAiEnabled &&
+                                                    widget.onAtelierOpenAiPanel !=
+                                                        null
+                                                ? () {
+                                                    _closeAtelierPanel();
+                                                    widget
+                                                        .onAtelierInsertRequested
+                                                        ?.call('addSection');
+                                                    widget.onAtelierOpenAiPanel
+                                                        ?.call();
+                                                  }
+                                                : null,
                                             onInsert: (action) {
                                               _closeAtelierPanel();
                                               widget.onAtelierInsertRequested

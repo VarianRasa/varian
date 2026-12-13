@@ -831,8 +831,8 @@ void main() {
     final resized = container
         .read(documentNodesProvider)
         .firstWhere((n) => n.id == frame.id);
-    expect(resized.width, 767);
-    expect(container.read(stackiContextWidthProvider), 767);
+    expect(resized.width, 820);
+    expect(container.read(stackiContextWidthProvider), 820);
 
     // Column-guide toggle flips the provider.
     expect(container.read(stackiGuidesVisibleProvider), isFalse);
@@ -860,8 +860,8 @@ void main() {
     final stepped = container
         .read(documentNodesProvider)
         .firstWhere((n) => n.id == frame.id);
-    expect(stepped.width, 727);
-    expect(container.read(stackiContextWidthProvider), 727);
+    expect(stepped.width, 780);
+    expect(container.read(stackiContextWidthProvider), 780);
     await tester.tap(find.byKey(const ValueKey('stacki-width-step-up')));
     await tester.pumpAndSettle();
     expect(
@@ -869,7 +869,7 @@ void main() {
           .read(documentNodesProvider)
           .firstWhere((n) => n.id == frame.id)
           .width,
-      767,
+      820,
     );
     expect(tester.takeException(), isNull);
   });
@@ -1246,13 +1246,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(stackiGuidesVisibleProvider), isTrue);
 
-    // Digit 3 → Tablet preset (767px frame + context width).
+    // Digit 3 → Tablet preset (820px frame + context width).
     await key(LogicalKeyboardKey.digit3);
     final resized = container
         .read(documentNodesProvider)
         .firstWhere((n) => n.id == frame.id);
-    expect(resized.width, 767);
-    expect(container.read(stackiContextWidthProvider), 767);
+    expect(resized.width, 820);
+    expect(container.read(stackiContextWidthProvider), 820);
     expect(tester.takeException(), isNull);
   });
 
@@ -1314,6 +1314,7 @@ void main() {
       expect(main.payload.effectiveStackiStyle.minHeightCss, '720px');
       expect(header.parentId, body.id);
       expect(main.parentId, body.id);
+      expect(container.read(selectionProvider), {body.id});
       expect(find.text('Drop elements here'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -1475,7 +1476,7 @@ void main() {
       final resized = container
           .read(documentNodesProvider)
           .firstWhere((n) => n.id == body.id);
-      expect(resized.width, 767);
+      expect(resized.width, 820);
       expect(tester.takeException(), isNull);
     },
   );

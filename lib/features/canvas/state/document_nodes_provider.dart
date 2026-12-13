@@ -1244,6 +1244,80 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     );
   }
 
+  /// Insert into an explicit page hierarchy. Geometric capture here would
+  /// reparent overlapping siblings when adding a new container.
+  void insertPageElement(
+    CanvasNode node, {
+    String? afterId,
+    CanvasNode? newBody,
+    List<CanvasNode> children = const [],
+  }) {
+    final maxZ = state.fold<int>(-1, (z, n) => math.max(z, n.zIndex));
+    final page = node.pageId ?? _activePageId;
+    final ownsTransaction = _transactionCommands == null;
+    if (ownsTransaction) beginTransaction(name: 'Insert page element');
+    var z = maxZ;
+    if (newBody != null) {
+      executeCommand(
+        CreateNodeCommand(newBody.copyWith(zIndex: ++z, pageId: page)),
+      );
+    }
+    executeCommand(
+      CreateNodeCommand(
+        node.copyWith(zIndex: z + 1, pageId: page),
+        afterId: afterId,
+      ),
+    );
+    for (final (index, child) in children.indexed) {
+      executeCommand(
+        CreateNodeCommand(
+          child.copyWith(
+            zIndex: z + 2 + index,
+            pageId: page,
+            parentId: node.id,
+          ),
+        ),
+      );
+    }
+    // Size block containers from inside out so appended content stays visible.
+    var parentId = node.parentId;
+    final seen = <String>{};
+    while (parentId != null && seen.add(parentId)) {
+      final parent = state.where((n) => n.id == parentId).firstOrNull;
+      if (parent == null || parent.locked || parent.payload is! FramePayload) {
+        break;
+      }
+      final style = parent.payload.effectiveStackiStyle;
+      if (style.display != StackiDisplay.block || style.heightCss != null) {
+        break;
+      }
+      final frame = parent.payload as FramePayload;
+      final siblings = state
+          .where((n) => n.parentId == parentId && n.visible)
+          .toList();
+      final gap = style.gridGapY ?? style.gridGap ?? frame.itemSpacing;
+      final height =
+          siblings.fold<double>(frame.paddingTop + frame.paddingBottom, (
+            sum,
+            child,
+          ) {
+            final css = child.payload.effectiveStackiStyle;
+            return sum + child.height + css.marginTop + css.marginBottom;
+          }) +
+          math.max(0, siblings.length - 1) * gap;
+      if (height <= parent.height) break;
+      executeCommand(
+        UpdateNodeCommand(
+          oldNode: parent,
+          newNode: parent.copyWith(height: height),
+        ),
+      );
+      parentId = parent.parentId;
+    }
+    _reflowAutoLayoutFrames();
+    if (ownsTransaction) commitTransaction();
+  }
+
   void addNode(CanvasNode node) {
     final maxZ = state.isEmpty
         ? 0
@@ -1492,7 +1566,10 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         for (final updated in updatedChildren) {
           final original = working[updated.id];
           if (original == null ||
-              (original.x == updated.x && original.y == updated.y)) {
+              (original.x == updated.x &&
+                  original.y == updated.y &&
+                  (original.payload.effectiveStackiStyle.widthCss != '100%' ||
+                      original.width == updated.width))) {
             continue;
           }
           working[updated.id] = updated;

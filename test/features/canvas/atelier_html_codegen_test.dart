@@ -37,6 +37,61 @@ CanvasNode _frameNode({
 }
 
 void main() {
+  test(
+    'Link Block retains its destination through JSON and exports a safe anchor',
+    () {
+      const attrs = StackiSettingsAttributes(
+        tag: 'a',
+        linkDestination: 'https://example.org/?a=1&b=2',
+      );
+      final restored = StackiSettingsAttributes.fromJson(attrs.toJson());
+      expect(restored, attrs);
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [
+          _frameNode(
+            id: 'link',
+            style: StackiStyle(settingsAttributes: restored),
+          ),
+          _frameNode(id: 'child', parentId: 'link'),
+        ],
+      );
+      expect(html, contains('href="https://example.org/?a=1&amp;b=2"'));
+      expect(html, contains('</a>'));
+      expect(
+        attrs.copyWith(linkDestination: 'javascript:void(0)').linkDestination,
+        isEmpty,
+      );
+      expect(
+        attrs.copyWith(linkDestination: '//outside.example').linkDestination,
+        isEmpty,
+      );
+    },
+  );
+
+  test('local collection exports one escaped list item per row', () {
+    final list = CanvasNode(
+      id: 'posts',
+      type: NodeType.tableGrid,
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 200,
+      payload: TablePayload(
+        columns: const ['Title'],
+        rows: const [
+          ['<unsafe>'],
+          ['Second'],
+        ],
+        stackiStyle: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(tag: 'ul'),
+        ),
+      ),
+    );
+    final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(nodes: [list]);
+    expect(html, contains('<ul '));
+    expect(html, contains('<li>&lt;unsafe&gt;</li><li>Second</li>'));
+  });
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
