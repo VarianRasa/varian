@@ -66,14 +66,37 @@
 
   function hideBootSnapshot() {
     // Stacki Fase 5 Jalur C: the generic static boot snapshot (see
-    // web/index.html) is removed on the first Flutter frame, reusing
-    // the hidePublicShell pattern above. Nothing is kept in the DOM:
-    // after hiding, the element is dropped entirely.
+    // web/index.html) reveals the first Flutter frame via a smooth
+    // curtain wipe (or drops immediately when reduced motion is active).
     var snapshot = document.getElementById('varian-boot-snapshot');
     if (!snapshot) return;
+    if (snapshot.__varianLeaving) return;
+    snapshot.__varianLeaving = true;
     snapshot.setAttribute('aria-hidden', 'true');
-    snapshot.style.display = 'none';
-    if (snapshot.parentNode) snapshot.parentNode.removeChild(snapshot);
+    snapshot.style.pointerEvents = 'none';
+
+    function dropSnapshot() {
+      snapshot.style.display = 'none';
+      if (snapshot.parentNode) snapshot.parentNode.removeChild(snapshot);
+    }
+
+    var reducedMotion = false;
+    try {
+      reducedMotion = !!(
+        window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+    } catch (_) {
+      reducedMotion = false;
+    }
+
+    if (reducedMotion) {
+      dropSnapshot();
+      return;
+    }
+
+    snapshot.classList.add('is-leaving');
+    window.setTimeout(dropSnapshot, 460);
   }
 
   function setHostRelativeSeoUrls() {
