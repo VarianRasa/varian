@@ -16781,12 +16781,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final selectedIds = ref.read(selectionProvider);
 
     CanvasNode? anchorContainer;
+    const voidContainerTags = {'input', 'hr', 'br', 'img'};
     if (selectedIds.length == 1) {
       final selectedNode = pageNodes
           .where((n) => n.id == selectedIds.first)
           .firstOrNull;
       if (selectedNode != null && selectedNode.payload is FramePayload) {
-        anchorContainer = selectedNode;
+        final selectedTag = selectedNode
+            .payload
+            .effectiveStackiStyle
+            .settingsAttributes
+            .tag
+            .toLowerCase();
+        if (!voidContainerTags.contains(selectedTag)) {
+          anchorContainer = selectedNode;
+        }
       }
     }
     anchorContainer ??= pageNodes.where((n) {

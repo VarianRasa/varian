@@ -772,6 +772,9 @@ struct ${componentName}View: View {
     'a',
     'button',
     'span',
+    'strong',
+    'em',
+    'small',
     'img',
     'video',
     'audio',
@@ -1213,7 +1216,10 @@ struct ${componentName}View: View {
 
     final emittedAttrs = <String>{};
     final payload = node.payload;
-    if (tag == 'a' && (payload is LinkPayload || payload is FramePayload)) {
+    if (tag == 'a' &&
+        (payload is LinkPayload ||
+            payload is FramePayload ||
+            payload is TextPayload)) {
       final safeHref = _sanitizeSafeUrl(
         payload is LinkPayload
             ? payload.url

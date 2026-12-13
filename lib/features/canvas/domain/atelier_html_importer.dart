@@ -33,6 +33,7 @@ class AtelierHtmlImporter {
   static const int maxInputChars = 65536;
   static const int maxNodes = 150;
   static const int maxNestingDepth = 12;
+  static const int maxClassesPerElement = 32;
   static const int maxAttributesPerElement = 32;
   static const int maxAttributeValueLength = 256;
   static const int maxTextLength = 4096;
@@ -118,7 +119,10 @@ class AtelierHtmlImporter {
     'strong',
     'em',
     'code',
+    'pre',
     'small',
+    'option',
+    'legend',
   };
 
   static const Set<String> _safeExactAttributes = {
@@ -130,9 +134,7 @@ class AtelierHtmlImporter {
     'role',
   };
 
-  static final RegExp _classTokenPattern = RegExp(
-    r'^[A-Za-z_-][A-Za-z0-9_-]*$',
-  );
+  static final RegExp _classTokenPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_-]*$');
   static final RegExp _ariaAttrPattern = RegExp(r'^aria-[a-z0-9-]+$');
   static final RegExp _dataAttrPattern = RegExp(r'^data-[a-z0-9_-]+$');
   static final RegExp _safeCssSizePattern = RegExp(
@@ -245,6 +247,7 @@ class AtelierHtmlImporter {
     var htmlId = '';
     var linkDestination = '';
     final classTokens = <String>[];
+    final seenClasses = <String>{};
     var rawInlineStyle = '';
     final safeAttributes = <MapEntry<String, String>>[];
 
@@ -275,10 +278,11 @@ class AtelierHtmlImporter {
       }
       if (lowerKey == 'class') {
         for (final token in rawValue.trim().split(RegExp(r'\s+'))) {
+          if (classTokens.length >= maxClassesPerElement) break;
           if (token.isNotEmpty &&
               token.length <= 64 &&
               _classTokenPattern.hasMatch(token) &&
-              !classTokens.contains(token)) {
+              seenClasses.add(token)) {
             classTokens.add(token);
           }
         }
@@ -691,6 +695,40 @@ class AtelierHtmlImporter {
 
     var pos = 0;
     while (pos < cleaned.length) {
+      while (pos < cleaned.length && cleaned.codeUnitAt(pos) <= 0x20) {
+        pos++;
+      }
+      if (pos >= cleaned.length) break;
+
+      // Skip @-rules (e.g. @media, @supports, @keyframes, @import) cleanly by
+      // tracking brace nesting depth so multi-rule blocks never leak inner rules.
+      if (cleaned.codeUnitAt(pos) == 0x40 /* '@' */ ) {
+        final nextBrace = cleaned.indexOf('{', pos);
+        final nextSemi = cleaned.indexOf(';', pos);
+        if (nextSemi >= 0 && (nextBrace < 0 || nextSemi < nextBrace)) {
+          pos = nextSemi + 1;
+          continue;
+        }
+        if (nextBrace < 0) break;
+        var depth = 0;
+        var cursor = nextBrace;
+        while (cursor < cleaned.length) {
+          final ch = cleaned.codeUnitAt(cursor);
+          if (ch == 0x7B /* '{' */ ) {
+            depth++;
+          } else if (ch == 0x7D /* '}' */ ) {
+            depth--;
+            if (depth == 0) {
+              cursor++;
+              break;
+            }
+          }
+          cursor++;
+        }
+        pos = cursor;
+        continue;
+      }
+
       final openBrace = cleaned.indexOf('{', pos);
       if (openBrace < 0) break;
       final closeBrace = cleaned.indexOf('}', openBrace + 1);
@@ -700,8 +738,7 @@ class AtelierHtmlImporter {
       final bodyChunk = cleaned.substring(openBrace + 1, closeBrace);
       pos = closeBrace + 1;
 
-      // Skip nested at-rules like @media { ... { ... } } cleanly.
-      if (selectorChunk.startsWith('@') || bodyChunk.contains('{')) {
+      if (bodyChunk.contains('{')) {
         continue;
       }
 

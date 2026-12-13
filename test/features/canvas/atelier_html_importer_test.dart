@@ -5,6 +5,7 @@ import 'package:varian/app/widgets/ui_primitives.dart' show UiButton;
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
+import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
 import '../../test_app.dart';
 
@@ -230,6 +231,98 @@ void main() {
         isTrue,
       );
     });
+
+    test(
+      'round-trips imported links, semantic tags, class caps, and multi-rule @media skipping through HTML codegen',
+      () {
+        final manyClasses = List.generate(50, (i) => 'cls_$i').join(' ');
+        final parsed = AtelierHtmlImporter.parse(
+          html:
+              '''
+<section class="$manyClasses">
+  <a href="https://example.com">Web</a>
+  <a href="mailto:hello@example.com">Mail</a>
+  <a href="tel:+15551234567">Call</a>
+  <a href="/pricing">Pricing</a>
+  <a href="#faq">FAQ</a>
+  <strong>Bold</strong>
+  <em>Italic</em>
+  <small>Fine print</small>
+  <select><option>US</option></select>
+  <fieldset><legend>Contact</legend></fieldset>
+  <pre>const x = 1;</pre>
+  <p class="a">Alpha</p>
+  <p class="b">Beta</p>
+  <p class="after">After Media</p>
+</section>
+''',
+          css: '''
+@media (max-width: 768px) {
+  .a { color: #ff0000; }
+  .b { background-color: #00ff00; }
+}
+.after { color: #123456; }
+''',
+        );
+
+        expect(parsed.isNotEmpty, isTrue);
+
+        // Class cap enforced in linear time.
+        final section = parsed.nodes.first;
+        final sectionClasses = section
+            .payload
+            .effectiveStackiStyle
+            .settingsAttributes
+            .cssClass
+            .split(' ');
+        expect(sectionClasses.length, AtelierHtmlImporter.maxClassesPerElement);
+
+        // Multi-rule @media block skipped without leaking .a/.b, while .after applied.
+        final nodeA = parsed.nodes.firstWhere(
+          (n) =>
+              n.payload is TextPayload &&
+              (n.payload as TextPayload).text == 'Alpha',
+        );
+        final nodeB = parsed.nodes.firstWhere(
+          (n) =>
+              n.payload is TextPayload &&
+              (n.payload as TextPayload).text == 'Beta',
+        );
+        final nodeAfter = parsed.nodes.firstWhere(
+          (n) =>
+              n.payload is TextPayload &&
+              (n.payload as TextPayload).text == 'After Media',
+        );
+        expect(nodeA.payload.effectiveStackiStyle.textColor, isNull);
+        expect(nodeB.payload.effectiveStackiStyle.backgroundColor, isNull);
+        expect(
+          nodeAfter.payload.effectiveStackiStyle.textColor,
+          const Color(0xFF123456),
+        );
+
+        // Export via DevFrameworkCodegen preserves hrefs and semantic tags.
+        final exported = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+          nodes: parsed.nodes,
+          pageTitle: 'Round Trip',
+        );
+        expect(exported, contains('href="https://example.com"'));
+        expect(exported, contains('href="mailto:hello@example.com"'));
+        expect(exported, contains('href="tel:+15551234567"'));
+        expect(exported, contains('href="/pricing"'));
+        expect(exported, contains('href="#faq"'));
+        expect(exported, contains('<strong'));
+        expect(exported, contains('<em'));
+        expect(exported, contains('<small'));
+        expect(exported, contains('<select'));
+        expect(exported, contains('<option'));
+        expect(exported, contains('>US</option>'));
+        expect(exported, contains('<fieldset'));
+        expect(exported, contains('<legend'));
+        expect(exported, contains('>Contact</legend>'));
+        expect(exported, contains('<pre'));
+        expect(exported, contains('>const x = 1;</pre>'));
+      },
+    );
   });
 
   group('AtelierCodeAttributesPanel Import HTML / CSS button', () {
