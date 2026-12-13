@@ -2030,8 +2030,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final descriptionController = TextEditingController(
       text: page.metaDescription,
     );
+    final schemaJsonLdController = TextEditingController(
+      text: page.schemaJsonLd,
+    );
+    final headCodeController = TextEditingController(text: page.headCode);
+    final footerCodeController = TextEditingController(text: page.footerCode);
     var excludeFromSearch = page.excludeFromSearch;
     var isUtility = page.isUtility;
+
+    bool isSchemaJsonInvalid(String raw) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) return false;
+      try {
+        jsonDecode(trimmed);
+        return false;
+      } catch (_) {
+        return true;
+      }
+    }
+
+    var schemaJsonInvalid = isSchemaJsonInvalid(page.schemaJsonLd);
 
     final result =
         await showUiDialog<
@@ -2042,6 +2060,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             String metaDescription,
             bool excludeFromSearch,
             bool isUtility,
+            String schemaJsonLd,
+            String headCode,
+            String footerCode,
           })
         >(
           context: context,
@@ -2108,6 +2129,55 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         onChange: (value) =>
                             setDialogState(() => isUtility = value),
                       ),
+                      const SizedBox(height: AppSpacing.md),
+                      UiTextField(
+                        key: const ValueKey('atelier-page-settings-jsonld'),
+                        controller: schemaJsonLdController,
+                        label: 'Schema markup (JSON-LD)',
+                        hint:
+                            '{"@context":"https://schema.org","@type":"WebPage"}',
+                        minLines: 2,
+                        maxLines: 4,
+                        onChanged: (value) {
+                          final invalid = isSchemaJsonInvalid(value);
+                          if (invalid != schemaJsonInvalid) {
+                            setDialogState(() => schemaJsonInvalid = invalid);
+                          }
+                        },
+                      ),
+                      if (schemaJsonInvalid) ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          'Invalid JSON syntax — check before publishing.',
+                          key: const ValueKey(
+                            'atelier-page-settings-jsonld-warning',
+                          ),
+                          style: TextStyle(
+                            color: context.appTokens.warning,
+                            fontSize: AppTypography.metadataSize,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: AppSpacing.sm),
+                      UiTextField(
+                        key: const ValueKey('atelier-page-settings-head-code'),
+                        controller: headCodeController,
+                        label: 'Custom <head> code',
+                        hint: '<meta name="theme-color" content="#0f172a">',
+                        minLines: 2,
+                        maxLines: 4,
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      UiTextField(
+                        key: const ValueKey(
+                          'atelier-page-settings-footer-code',
+                        ),
+                        controller: footerCodeController,
+                        label: 'Custom footer code',
+                        hint: '<script src="/analytics.js" defer></script>',
+                        minLines: 2,
+                        maxLines: 4,
+                      ),
                       const SizedBox(height: AppSpacing.lg),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
@@ -2132,6 +2202,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                     .trim(),
                                 excludeFromSearch: excludeFromSearch,
                                 isUtility: isUtility,
+                                schemaJsonLd: schemaJsonLdController.text
+                                    .trim(),
+                                headCode: headCodeController.text.trim(),
+                                footerCode: footerCodeController.text.trim(),
                               ));
                             },
                             child: const Text('Save'),
@@ -2149,6 +2223,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     slugController.dispose();
     titleController.dispose();
     descriptionController.dispose();
+    schemaJsonLdController.dispose();
+    headCodeController.dispose();
+    footerCodeController.dispose();
 
     if (!mounted || result == null) return;
     if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
@@ -2164,6 +2241,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       metaDescription: result.metaDescription,
                       excludeFromSearch: result.excludeFromSearch,
                       isUtility: result.isUtility,
+                      schemaJsonLd: result.schemaJsonLd,
+                      headCode: result.headCode,
+                      footerCode: result.footerCode,
                     )
                   : item,
             )

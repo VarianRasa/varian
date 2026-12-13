@@ -1913,6 +1913,18 @@ class AtelierCodeAttributesPanel extends ConsumerStatefulWidget {
   /// Whether the active page sets `<meta name="robots" content="noindex">`.
   final bool excludePageFromSearch;
 
+  /// Optional `<meta name="description">` content for the active page.
+  final String pageMetaDescription;
+
+  /// Optional JSON-LD structured data emitted inside `<head>`.
+  final String pageSchemaJsonLd;
+
+  /// Optional custom markup emitted before `</head>`.
+  final String pageHeadCode;
+
+  /// Optional custom markup emitted before `</body>`.
+  final String pageFooterCode;
+
   const AtelierCodeAttributesPanel({
     super.key,
     required this.readOnly,
@@ -1924,6 +1936,10 @@ class AtelierCodeAttributesPanel extends ConsumerStatefulWidget {
     this.activePageId,
     this.pageTitle,
     this.excludePageFromSearch = false,
+    this.pageMetaDescription = '',
+    this.pageSchemaJsonLd = '',
+    this.pageHeadCode = '',
+    this.pageFooterCode = '',
   });
 
   @override
@@ -1968,6 +1984,10 @@ class _AtelierCodeAttributesPanelState
           ? widget.pageTitle!.trim()
           : 'Atelier Page',
       excludePageFromSearch: widget.excludePageFromSearch,
+      metaDescription: widget.pageMetaDescription,
+      schemaJsonLd: widget.pageSchemaJsonLd,
+      headCode: widget.pageHeadCode,
+      footerCode: widget.pageFooterCode,
     );
     final selected = ref.watch(selectionProvider);
     final selectedNode = AtelierInteractionsPanel._singleSelected(

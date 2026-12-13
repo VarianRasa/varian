@@ -7,6 +7,7 @@ import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
+import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
 import 'package:varian/features/canvas/state/design_token_provider.dart';
@@ -692,6 +693,78 @@ void main() {
         );
       },
     );
+
+    test(
+      'CanvasPage JSON round-trips schemaJsonLd, headCode, and footerCode with backward compatibility',
+      () {
+        const page = CanvasPage(
+          id: 'page-seo',
+          name: 'Landing',
+          slug: 'landing',
+          title: 'Landing Page',
+          metaDescription: 'Fast responsive builder',
+          excludeFromSearch: true,
+          schemaJsonLd: '{"@context":"https://schema.org","@type":"WebPage"}',
+          headCode: '<meta name="theme-color" content="#0f172a">',
+          footerCode: '<script src="/analytics.js" defer></script>',
+        );
+
+        final restored = CanvasPage.fromJson(page.toJson());
+        expect(restored.schemaJsonLd, page.schemaJsonLd);
+        expect(restored.headCode, page.headCode);
+        expect(restored.footerCode, page.footerCode);
+
+        final legacy = CanvasPage.fromJson({
+          'id': 'legacy-page',
+          'name': 'Legacy',
+          'slug': 'legacy',
+        });
+        expect(legacy.schemaJsonLd, isEmpty);
+        expect(legacy.headCode, isEmpty);
+        expect(legacy.footerCode, isEmpty);
+      },
+    );
+
+    test(
+      'emits meta description, escaped JSON-LD schema, and custom head/footer code',
+      () {
+        final output = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+          nodes: [_frameNode(id: 'hero')],
+          pageTitle: 'Pricing',
+          metaDescription: 'Plans & "transparent" pricing <2026>',
+          schemaJsonLd:
+              '{"@context":"https://schema.org","name":"</script><!--breakout"}',
+          headCode:
+              '  <link rel="canonical" href="https://example.org/pricing">  ',
+          footerCode: '  <script src="/metrics.js" defer></script>  ',
+        );
+
+        final titleIndex = output.indexOf('<title>Pricing</title>');
+        final metaDescTag =
+            '<meta name="description" content="Plans &amp; &quot;transparent&quot; pricing &lt;2026&gt;">';
+        final metaDescIndex = output.indexOf(metaDescTag);
+        expect(titleIndex, greaterThan(0));
+        expect(metaDescIndex, greaterThan(titleIndex));
+
+        expect(output, contains('<script type="application/ld+json">'));
+        expect(output, contains(r'<\/script><\!--breakout'));
+        expect(output, isNot(contains('</script><!--breakout')));
+
+        final canonicalIndex = output.indexOf(
+          '<link rel="canonical" href="https://example.org/pricing">',
+        );
+        final headCloseIndex = output.indexOf('</head>');
+        expect(canonicalIndex, greaterThan(0));
+        expect(canonicalIndex, lessThan(headCloseIndex));
+
+        final footerIndex = output.indexOf(
+          '<script src="/metrics.js" defer></script>',
+        );
+        final bodyCloseIndex = output.indexOf('</body>');
+        expect(footerIndex, greaterThan(headCloseIndex));
+        expect(footerIndex, lessThan(bodyCloseIndex));
+      },
+    );
   });
 
   group('AtelierCodeAttributesPanel live HTML & CSS viewer', () {
@@ -808,6 +881,66 @@ void main() {
         expect(copiedClipboardText, contains('<title>Home Page</title>'));
         expect(copiedClipboardText, contains('Page One Title'));
         expect(copiedClipboardText, isNot(contains('Page Two Secret')));
+      },
+    );
+
+    testWidgets(
+      'reflects active page meta description, JSON-LD schema, and custom head/footer code',
+      (tester) async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        container.read(documentNodesProvider.notifier).setNodes([
+          _frameNode(id: 'seo-hero', pageId: 'page-1'),
+        ]);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              Scaffold(
+                body: SizedBox(
+                  width: 340,
+                  height: 600,
+                  child: AtelierCodeAttributesPanel(
+                    readOnly: false,
+                    aiEnabled: true,
+                    activePageId: 'page-1',
+                    pageTitle: 'SEO Home',
+                    pageMetaDescription: 'Studio overview for search engines',
+                    pageSchemaJsonLd:
+                        '{"@context":"https://schema.org","@type":"Organization"}',
+                    pageHeadCode: '<meta name="author" content="Varian">',
+                    pageFooterCode: '<script src="/footer.js"></script>',
+                    onOpenAiPanel: () {},
+                    onInsertCodeBlock: () {},
+                    onOpenStyleSettings: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining(
+            '<meta name="description" content="Studio overview for search engines">',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('<script type="application/ld+json">'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('<meta name="author" content="Varian">'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('<script src="/footer.js"></script>'),
+          findsOneWidget,
+        );
       },
     );
   });

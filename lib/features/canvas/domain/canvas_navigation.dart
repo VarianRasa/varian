@@ -62,6 +62,9 @@ class CanvasPage {
   final String metaDescription;
   final bool excludeFromSearch;
   final bool isUtility;
+  final String schemaJsonLd;
+  final String headCode;
+  final String footerCode;
 
   const CanvasPage({
     required this.id,
@@ -74,6 +77,9 @@ class CanvasPage {
     this.metaDescription = '',
     this.excludeFromSearch = false,
     this.isUtility = false,
+    this.schemaJsonLd = '',
+    this.headCode = '',
+    this.footerCode = '',
   });
 
   CanvasPage copyWith({
@@ -87,6 +93,9 @@ class CanvasPage {
     String? metaDescription,
     bool? excludeFromSearch,
     bool? isUtility,
+    String? schemaJsonLd,
+    String? headCode,
+    String? footerCode,
   }) => CanvasPage(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -98,6 +107,9 @@ class CanvasPage {
     metaDescription: metaDescription ?? this.metaDescription,
     excludeFromSearch: excludeFromSearch ?? this.excludeFromSearch,
     isUtility: isUtility ?? this.isUtility,
+    schemaJsonLd: schemaJsonLd ?? this.schemaJsonLd,
+    headCode: headCode ?? this.headCode,
+    footerCode: footerCode ?? this.footerCode,
   );
 
   Map<String, dynamic> toJson() => {
@@ -111,6 +123,9 @@ class CanvasPage {
     'metaDescription': metaDescription,
     'excludeFromSearch': excludeFromSearch,
     'isUtility': isUtility,
+    'schemaJsonLd': schemaJsonLd,
+    'headCode': headCode,
+    'footerCode': footerCode,
   };
 
   factory CanvasPage.fromJson(Map<String, dynamic> json) => CanvasPage(
@@ -124,6 +139,9 @@ class CanvasPage {
     metaDescription: json['metaDescription']?.toString() ?? '',
     excludeFromSearch: json['excludeFromSearch'] as bool? ?? false,
     isUtility: json['isUtility'] as bool? ?? false,
+    schemaJsonLd: json['schemaJsonLd']?.toString() ?? '',
+    headCode: json['headCode']?.toString() ?? '',
+    footerCode: json['footerCode']?.toString() ?? '',
   );
 
   static const Object _sentinel = Object();

@@ -2310,6 +2310,16 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                                   activePage
                                                       ?.excludeFromSearch ??
                                                   false,
+                                              pageMetaDescription:
+                                                  activePage?.metaDescription ??
+                                                  '',
+                                              pageSchemaJsonLd:
+                                                  activePage?.schemaJsonLd ??
+                                                  '',
+                                              pageHeadCode:
+                                                  activePage?.headCode ?? '',
+                                              pageFooterCode:
+                                                  activePage?.footerCode ?? '',
                                               onOpenAiPanel: () {
                                                 _closeAtelierPanel();
                                                 widget.onAtelierOpenAiPanel

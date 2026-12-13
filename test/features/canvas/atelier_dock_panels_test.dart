@@ -2455,4 +2455,107 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Page Settings saves JSON-LD and custom head/footer code with live JSON warning and updates Code panel preview',
+    (tester) async {
+      final container = await pumpSurface(tester, nodes: const []);
+
+      Future<void> enterDialogField(String keyName, String value) async {
+        final field = find.byKey(ValueKey(keyName));
+        await tester.ensureVisible(field);
+        final editable = find.descendant(
+          of: field,
+          matching: find.byType(EditableText),
+        );
+        await tester.enterText(editable, value);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('atelier-dock-pages')),
+      );
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-pages')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-pages-actions-page-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-pages-settings-page-1')),
+      );
+      await tester.pumpAndSettle();
+
+      // Invalid JSON shows non-blocking warning.
+      await enterDialogField('atelier-page-settings-jsonld', '{invalid json');
+      expect(
+        find.text('Invalid JSON syntax — check before publishing.'),
+        findsOneWidget,
+      );
+
+      // Valid JSON clears the warning.
+      const validJsonLd = '{"@context":"https://schema.org","@type":"WebPage"}';
+      await enterDialogField('atelier-page-settings-jsonld', validJsonLd);
+      expect(
+        find.text('Invalid JSON syntax — check before publishing.'),
+        findsNothing,
+      );
+
+      await enterDialogField(
+        'atelier-page-settings-description',
+        'Custom SEO summary',
+      );
+      await enterDialogField(
+        'atelier-page-settings-head-code',
+        '<meta name="theme-color" content="#0f172a">',
+      );
+      await enterDialogField(
+        'atelier-page-settings-footer-code',
+        '<script src="/analytics.js" defer></script>',
+      );
+
+      final saveBtn = find.byKey(const ValueKey('atelier-page-settings-save'));
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      final saved = await container
+          .read(localStorageServiceProvider)
+          .loadCanvasNavigation('atelier-panels-test');
+      final savedPage = saved.pages.firstWhere((p) => p.id == 'page-1');
+      expect(savedPage.metaDescription, 'Custom SEO summary');
+      expect(savedPage.schemaJsonLd, validJsonLd);
+      expect(savedPage.headCode, '<meta name="theme-color" content="#0f172a">');
+      expect(
+        savedPage.footerCode,
+        '<script src="/analytics.js" defer></script>',
+      );
+
+      // Open Code & attributes panel and confirm active page metadata appears in live preview.
+      container.read(atelierPanelProvider.notifier).state =
+          AtelierPanel.codeAttributes;
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining(
+          '<meta name="description" content="Custom SEO summary">',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('<script type="application/ld+json">'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('<meta name="theme-color" content="#0f172a">'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('<script src="/analytics.js" defer></script>'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

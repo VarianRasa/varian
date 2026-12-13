@@ -860,6 +860,10 @@ struct ${componentName}View: View {
     DesignTokenSet tokenSet = const DesignTokenSet(),
     String pageTitle = 'Atelier Page',
     bool excludePageFromSearch = false,
+    String metaDescription = '',
+    String schemaJsonLd = '',
+    String headCode = '',
+    String footerCode = '',
   }) {
     final generatedClassById = _assignGeneratedClasses(nodes);
     final childrenByParent = <String, List<CanvasNode>>{};
@@ -953,8 +957,24 @@ struct ${componentName}View: View {
         '  <meta name="viewport" content="width=device-width, initial-scale=1.0">',
       )
       ..writeln('  <title>$safeTitle</title>');
+    final trimmedDescription = metaDescription.trim();
+    if (trimmedDescription.isNotEmpty) {
+      headBuffer.writeln(
+        '  <meta name="description" content="${_escapeAttr(trimmedDescription)}">',
+      );
+    }
     if (excludePageFromSearch) {
       headBuffer.writeln('  <meta name="robots" content="noindex">');
+    }
+    final trimmedSchema = schemaJsonLd.trim();
+    if (trimmedSchema.isNotEmpty) {
+      final safeSchema = trimmedSchema
+          .replaceAll('</', r'<\/')
+          .replaceAll('<!--', r'<\!--');
+      headBuffer
+        ..writeln('  <script type="application/ld+json">')
+        ..writeln(safeSchema)
+        ..writeln('  </script>');
     }
     if (cssText.isNotEmpty) {
       headBuffer
@@ -962,7 +982,12 @@ struct ${componentName}View: View {
         ..writeln(cssText)
         ..writeln('  </style>');
     }
+    final trimmedHeadCode = headCode.trim();
+    if (trimmedHeadCode.isNotEmpty) {
+      headBuffer.writeln(trimmedHeadCode);
+    }
 
+    final trimmedFooterCode = footerCode.trim();
     final htmlBuffer = StringBuffer()
       ..writeln('<!DOCTYPE html>')
       ..writeln('<html lang="en">')
@@ -970,7 +995,11 @@ struct ${componentName}View: View {
       ..write(headBuffer.toString())
       ..writeln('</head>')
       ..writeln(bodyOpenTag)
-      ..write(bodyBuffer.toString())
+      ..write(bodyBuffer.toString());
+    if (trimmedFooterCode.isNotEmpty) {
+      htmlBuffer.writeln(trimmedFooterCode);
+    }
+    htmlBuffer
       ..writeln('</body>')
       ..write('</html>');
 
