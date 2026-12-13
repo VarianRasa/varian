@@ -332,8 +332,12 @@ class _RuntimeBootstrapState extends ConsumerState<RuntimeBootstrap> {
         routePath == '/plus' ||
         routePath?.startsWith('/project/') == true;
     final useCanvasSurfacePlacement = isCanvasRoute;
+    // Public guides work offline and do not use a cloud session.
+    final isGuide =
+        routePath == '/docs' || routePath?.startsWith('/docs/') == true;
     final notice =
-        visibleState == null ||
+        isGuide ||
+            visibleState == null ||
             visibleState.status == SupabaseBootstrapStatus.ready ||
             visibleState.status == SupabaseBootstrapStatus.deferred ||
             _bootstrapBannerDismissed

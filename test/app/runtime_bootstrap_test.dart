@@ -61,6 +61,37 @@ class _CanvasNoticeTestSurface extends StatelessWidget {
 }
 
 void main() {
+  testWidgets('public guides keep cloud notices scoped to app routes', (
+    tester,
+  ) async {
+    final bootstrap = SupabaseBootstrapController()..markUnavailable();
+    final route = ValueNotifier(
+      RouteInformation(uri: Uri(path: '/docs/model3d')),
+    );
+    addTearDown(route.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: _appWithBootstrap(
+          initialization: Future<void>.value(),
+          bootstrap: bootstrap,
+          routeInformation: route,
+          child: const Text('GUIDE'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Cloud services unavailable. Local projects remain available.'),
+      findsNothing,
+    );
+    route.value = RouteInformation(uri: Uri(path: '/settings'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Cloud services unavailable. Local projects remain available.'),
+      findsOneWidget,
+    );
+  });
+
   test('manual bootstrap diagnostics are redacted to safe text', () {
     final bootstrap = SupabaseBootstrapController();
 

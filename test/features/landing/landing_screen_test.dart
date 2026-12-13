@@ -11,6 +11,7 @@ import 'package:varian/data/local/durable/durable_project_store.dart';
 import 'package:varian/data/local/durable/project_session.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
+import 'package:varian/features/landing/presentation/kinetic_mark.dart';
 import 'package:varian/features/landing/presentation/landing_screen.dart';
 import 'package:varian/main.dart';
 
@@ -77,6 +78,20 @@ void main() {
     expect(
       find.byKey(const ValueKey('landing-open-workspace')),
       findsOneWidget,
+    );
+  });
+
+  testWidgets('rotation focus border stays above the first tour heading', (
+    tester,
+  ) async {
+    await pumpLanding(tester, size: const Size(1280, 800));
+    final object = find.byType(KineticMark);
+    final borderBottom =
+        tester.getBottomLeft(object).dy -
+        tester.widget<KineticMark>(object).focusBottomInset;
+    expect(
+      borderBottom,
+      lessThan(tester.getTopLeft(find.text('One shared canvas.')).dy),
     );
   });
 
@@ -250,6 +265,61 @@ void main() {
     // Play affordances only exist on web (kIsWeb); widget tests run on
     // the desktop harness, so the poster is what must be present here.
     expect(find.byType(Image), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tour moves in both directions and loops', (tester) async {
+    await pumpLanding(tester);
+    expect(find.text('One shared canvas.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tour-previous')));
+    await tester.pumpAndSettle();
+    expect(find.text('Explore in 3D.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tour-next')));
+    await tester.pumpAndSettle();
+    expect(find.text('01 / 04'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('public docs support search, deep links and language changes', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+    final router = GoRouter.of(tester.element(find.byType(LandingScreen)));
+    await tester.tap(find.byKey(const ValueKey('landing-docs')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/docs');
+    final search = find.byKey(const ValueKey('docs-search'));
+    await tester.enterText(search, 'unmatchedXYZ');
+    await tester.pump();
+    expect(find.text('No results. Try another term.'), findsOneWidget);
+    await tester.enterText(search, 'GLB');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('topic-model3d')));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/docs/model3d');
+    expect(find.textContaining('100 MB'), findsOneWidget);
+    await tester.tap(find.text('ID'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cara menggunakan'), findsOneWidget);
+    router.go('/docs/unknown-topic');
+    await tester.pumpAndSettle();
+    expect(find.text('Panduan tidak ditemukan.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact menu opens guides and table of contents', (
+    tester,
+  ) async {
+    await pumpLanding(tester, size: const Size(390, 844));
+    await tester.tap(find.byKey(const ValueKey('landing-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('landing-docs')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('docs-contents')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('topic-guest-save-prompt')));
+    await tester.pumpAndSettle();
+    expect(find.text('Guest drafts'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

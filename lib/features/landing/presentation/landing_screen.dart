@@ -24,15 +24,10 @@ import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/landing/presentation/landing_feature_video.dart';
 
-/// Persuasion surface for the public landing host (`plus.*`) and its
-/// `/plus` path alias on the apex host.
-///
-/// The landing is staged as a kinetic blueprint theatre: a perspective
-/// field carries the colossal outlined VARIAN wordmark, the real live
-/// canvas slab tilts in 3D and unfolds flat on scroll, and the same
-/// spatial grammar carries the feature stories, the live theme dock,
-/// and the manifest footer. Visitors try the actual canvas before
-/// opening the full workspace at the apex root.
+import 'docs_screen.dart';
+import 'feature_guides.dart';
+import 'kinetic_mark.dart';
+
 class LandingScreen extends ConsumerStatefulWidget {
   const LandingScreen({super.key});
 
@@ -40,1334 +35,385 @@ class LandingScreen extends ConsumerStatefulWidget {
   ConsumerState<LandingScreen> createState() => _LandingScreenState();
 }
 
-class _LandingScreenState extends ConsumerState<LandingScreen>
-    with TickerProviderStateMixin {
+class _LandingScreenState extends ConsumerState<LandingScreen> {
   final _scrollController = ScrollController();
-  final _topBarKey = GlobalKey();
   final _canvasDemoKey = GlobalKey();
   final _featureSectionKey = GlobalKey();
+  final _topKey = GlobalKey();
   bool _configureOpen = true;
-
-  // Pointer-driven tilt for the hero slab (hover-tracking perspective).
-  double _pointerTiltX = 0;
-  double _pointerTiltY = 0;
-
-  // Entrance choreography: exponential ease-out from a visible default,
-  // each beat staggered so the stage assembles instead of fading in flat.
-  late final AnimationController _entrance = AnimationController(
-    vsync: this,
-    duration: AppMotion.settle,
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _entrance.forward();
-    });
-  }
 
   @override
   void dispose() {
-    _entrance.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  bool get _reducedMotion => MediaQuery.disableAnimationsOf(context);
-
-  double _scrollProgress() {
-    if (!_scrollController.hasClients) return 0;
-    // Before the first layout the position has no extents yet; reading
-    // maxScrollExtent there throws, so rest at the top until ready.
-    if (!_scrollController.position.hasContentDimensions) return 0;
-    final maxExtent = _scrollController.position.maxScrollExtent;
-    if (maxExtent <= 0) return 0;
-    return (_scrollController.offset / maxExtent).clamp(0.0, 1.0).toDouble();
+  void _scrollTo(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final target =
+        _scrollController.offset +
+        box.localToGlobal(Offset.zero).dy -
+        72 -
+        MediaQuery.paddingOf(context).top;
+    _scrollController.animateTo(
+      target.clamp(0.0, _scrollController.position.maxScrollExtent),
+      curve: AppMotion.settleCurve,
+      duration: AppMotion.durationFor(context, AppMotion.settle),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(authUserProvider).asData?.value;
-    final signedIn = isSignedInUser(user);
-    final width = MediaQuery.sizeOf(context).width;
-    final compact = width < 960;
-
-    final topBar = _buildTopBar(context, compact: compact, signedIn: signedIn);
-    // The pinned bar occupies flow space so the first viewport starts
-    // below it, while the overlay copy stays fixed during scrolling. The
-    // compact bar wraps to two rows, so reserve its measured height and
-    // let the spacer attach to it rather than hard-coding a guess.
-    final topBarHeight = compact ? 124.0 : 68.0;
-
+    final signedIn = isSignedInUser(ref.watch(authUserProvider).asData?.value);
+    final id = CreativeStudioLocalizations.of(context).isIndonesian;
+    final compact = MediaQuery.sizeOf(context).width < 960;
+    final tokens = context.appTokens;
     return Scaffold(
       key: const ValueKey('landing-surface'),
-      backgroundColor: context.appTokens.canvas,
-      body: Stack(
-        children: [
-          // Blueprint field: the world's own material as the ground.
-          Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(
-                painter: _BlueprintFieldPainter(context.appTokens),
-              ),
-            ),
-          ),
-          SingleChildScrollView(
-            controller: _scrollController,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(key: _topBarKey, height: topBarHeight),
-                _buildHero(context, compact: compact),
-                _buildFeatureTheatre(context, compact: compact),
-                _buildManifestFooter(context),
-              ],
-            ),
-          ),
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: context.appTokens.canvas.withValues(alpha: 0.88),
-                border: Border(
-                  bottom: BorderSide(color: context.appTokens.panelBorder),
-                ),
-              ),
-              child: topBar,
-            ),
-          ),
-          // Fold cue: visible on arrival, fades once the visitor starts
-          // scrolling. It lives in the viewport stack (not the scroll
-          // column) so it truly sits at the fold and can receive taps.
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: AppSpacing.xl,
-            child: _buildScrollCue(context),
-          ),
-          // Scroll progress hairline on the leading edge.
-          Positioned(
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: 2,
-            child: IgnorePointer(
-              child: AnimatedBuilder(
-                animation: _scrollController,
-                builder: (context, _) {
-                  final tokens = context.appTokens;
-                  return Align(
-                    alignment: Alignment.topCenter,
-                    child: Container(
-                      width: 2,
-                      height: 120 * _scrollProgress() + 24,
-                      color: tokens.selection.withValues(alpha: 0.9),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _scrollTo(BuildContext context, GlobalKey targetKey) {
-    final target = targetKey.currentContext;
-    if (target == null) return;
-    // Land the target just below the pinned top bar instead of beneath
-    // its overlay. Fall back to a small leading margin before layout.
-    final viewportHeight = MediaQuery.sizeOf(context).height;
-    final barBottom =
-        _topBarKey.currentContext?.findRenderObject() as RenderBox?;
-    final topInset =
-        barBottom != null && barBottom.hasSize && viewportHeight > 0
-        ? (barBottom.localToGlobal(Offset.zero).dy + barBottom.size.height) /
-              viewportHeight
-        : 0.08;
-    Scrollable.ensureVisible(
-      target,
-      duration: AppMotion.durationFor(context, AppMotion.hover),
-      curve: AppMotion.smoothCurve,
-      alignment: topInset.clamp(0.0, 0.85).toDouble(),
-    );
-  }
-
-  /// Viewport-pinned scroll cue. Fades out over the first 120px of
-  /// scrolling and ignores pointers once gone; under reduced motion it
-  /// simply rests at the fold without the entrance beat.
-  Widget _buildScrollCue(BuildContext context) {
-    final tokens = context.appTokens;
-    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-    final cue = _entranceLayer(
-      beat: 5,
-      rise: 10,
-      child: AnimatedBuilder(
-        animation: _scrollController,
-        child: Center(
-          child: UiButton(
-            key: const ValueKey('landing-scroll-cue'),
-            variant: UiButtonVariant.ghost,
-            size: UiButtonSize.sm,
-            semanticsLabel: isIndonesian
-                ? 'Gulir ke fitur'
-                : 'Scroll to features',
-            onPressed: () => _scrollTo(context, _featureSectionKey),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  isIndonesian ? 'Gulir' : 'Scroll',
-                  style: AppTypography.overline(
-                    context,
-                    color: tokens.textMuted,
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Icon(
-                  shadcn.LucideIcons.arrowDown,
-                  size: AppIconSize.compact,
-                  color: tokens.textMuted,
-                ),
-              ],
-            ),
-          ),
-        ),
-        builder: (context, child) {
-          if (_reducedMotion) return child!;
-          final offset = _scrollController.hasClients
-              ? _scrollController.offset
-              : 0.0;
-          final opacity = (1 - (offset / 120)).clamp(0.0, 1.0).toDouble();
-          return IgnorePointer(
-            ignoring: opacity <= 0.05,
-            child: Opacity(opacity: opacity, child: child),
-          );
-        },
-      ),
-    );
-    return cue;
-  }
-
-  Curve _beat(int index) => Interval(
-    (index * 0.12).clamp(0.0, 0.8),
-    ((index * 0.12) + 0.45).clamp(0.0, 1.0),
-    curve: AppMotion.settleCurve,
-  );
-
-  Widget _entranceLayer({
-    required int beat,
-    required double rise,
-    required Widget child,
-  }) {
-    if (_reducedMotion) return child;
-    return AnimatedBuilder(
-      animation: _entrance,
-      child: child,
-      builder: (context, child) {
-        final t = _beat(beat).transform(_entrance.value);
-        return Opacity(
-          opacity: t,
-          child: Transform.translate(
-            offset: Offset(0, (1 - t) * rise),
-            child: child,
-          ),
-        );
-      },
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Top bar — set into the blueprint field, always visible.
-  // ---------------------------------------------------------------------------
-
-  Widget _buildTopBar(
-    BuildContext context, {
-    required bool compact,
-    required bool signedIn,
-  }) {
-    final tokens = context.appTokens;
-    final copy = CreativeStudioLocalizations.of(context);
-    final isIndonesian = copy.isIndonesian;
-    final brand = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const VarianBrandMark(size: 26),
-        const SizedBox(width: AppSpacing.sm),
-        Flexible(
-          child: Text(
-            'VARIAN',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall!.copyWith(
-              color: tokens.text,
-              fontWeight: FontWeight.w700,
-              letterSpacing: AppTypography.brandWordmarkTracking,
-            ),
-          ),
-        ),
-      ],
-    );
-    final featureLink = UiButton(
-      variant: UiButtonVariant.ghost,
-      size: UiButtonSize.sm,
-      onPressed: () => _scrollTo(context, _featureSectionKey),
-      child: Text(isIndonesian ? 'Fitur' : 'Features'),
-    );
-    final canvasLink = UiButton(
-      variant: UiButtonVariant.ghost,
-      size: UiButtonSize.sm,
-      onPressed: () => _scrollTo(context, _canvasDemoKey),
-      child: Text(isIndonesian ? 'Kanvas langsung' : 'Live canvas'),
-    );
-    final appearanceButton = UiButton(
-      key: const ValueKey('landing-open-settings'),
-      variant: UiButtonVariant.ghost,
-      size: UiButtonSize.sm,
-      prefix: Icon(shadcn.LucideIcons.settings, size: AppIconSize.compact),
-      semanticsLabel: isIndonesian
-          ? 'Buka pengaturan tampilan'
-          : 'Open appearance settings',
-      onPressed: () => context.push('/settings/appearance'),
-      child: Text(isIndonesian ? 'Tampilan' : 'Appearance'),
-    );
-    final signInButton = UiButton(
-      key: const ValueKey('landing-sign-in'),
-      variant: UiButtonVariant.outline,
-      size: UiButtonSize.sm,
-      prefix: Icon(shadcn.LucideIcons.logIn, size: AppIconSize.compact),
-      onPressed: () => context.push(
-        '/auth?returnTo=${Uri.encodeComponent(landingReturnPath)}',
-      ),
-      child: Text(isIndonesian ? 'Masuk' : 'Sign in'),
-    );
-    final startButton = UiButton(
-      key: const ValueKey('landing-start-creating'),
-      size: UiButtonSize.sm,
-      prefix: Icon(shadcn.LucideIcons.arrowRight, size: AppIconSize.compact),
-      semanticsLabel: isIndonesian
-          ? 'Mulai membuat di workspace'
-          : 'Start creating in the workspace',
-      onPressed: () => openWorkspaceCanvas(context),
-      child: Text(isIndonesian ? 'Mulai membuat' : 'Start creating'),
-    );
-
-    return SafeArea(
-      bottom: false,
-      child: _entranceLayer(
-        beat: 0,
-        rise: 14,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1280),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                compact ? AppSpacing.lg : AppSpacing.xl * 2,
-                AppSpacing.md,
-                compact ? AppSpacing.lg : AppSpacing.xl * 2,
-                AppSpacing.md,
-              ),
-              child: compact
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: AppSpacing.xs,
-                          runSpacing: AppSpacing.xs,
-                          children: [
-                            brand,
-                            if (!signedIn) signInButton,
-                            startButton,
-                          ],
-                        ),
-                        const SizedBox(height: AppSpacing.xs),
-                        Wrap(
-                          spacing: AppSpacing.xs,
-                          runSpacing: AppSpacing.xs,
-                          children: [featureLink, canvasLink, appearanceButton],
-                        ),
-                      ],
-                    )
-                  : Row(
-                      children: [
-                        brand,
-                        const SizedBox(width: AppSpacing.xl * 2),
-                        featureLink,
-                        canvasLink,
-                        const Spacer(),
-                        appearanceButton,
-                        if (signedIn)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.xs,
-                            ),
-                            child: _buildReturnBar(context),
-                          ),
-                        if (!signedIn) signInButton,
-                        const SizedBox(width: AppSpacing.xs),
-                        startButton,
-                      ],
-                    ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Hero — colossal outlined wordmark + perspective canvas slab.
-  // ---------------------------------------------------------------------------
-
-  Widget _buildHero(BuildContext context, {required bool compact}) {
-    final tokens = context.appTokens;
-    // The wordmark gets a real leading band on both widths so its stroke
-    // never crosses the copy; the live slab still begins inside the
-    // first viewport instead of below it.
-    final heroHeight = compact ? 104.0 : 168.0;
-
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        // Colossal outlined wordmark behind the slab, on every width.
-        Positioned(
-          top: compact ? 0 : 8,
-          left: 0,
-          right: 0,
-          child: IgnorePointer(
-            child: _entranceLayer(
-              beat: 1,
-              rise: 24,
-              child: AnimatedBuilder(
-                animation: _scrollController,
-                child: _ColossalWordmark(tokens: tokens),
-                builder: (context, child) {
-                  final drift = _reducedMotion
-                      ? 0.0
-                      : (_scrollProgress() * -40).clamp(-40.0, 0.0);
-                  return Transform.translate(
-                    offset: Offset(0, drift),
-                    child: child,
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1280),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                compact ? AppSpacing.lg : AppSpacing.xl * 2,
-                compact ? AppSpacing.md : AppSpacing.sm,
-                compact ? AppSpacing.lg : AppSpacing.xl * 2,
-                AppSpacing.xl * 4,
-              ),
-              child: compact
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SizedBox(height: heroHeight),
-                        _entranceLayer(
-                          beat: 2,
-                          rise: 28,
-                          child: _buildHeroCopy(context, compact: true),
-                        ),
-                        const SizedBox(height: AppSpacing.xl * 2),
-                        _entranceLayer(
-                          beat: 3,
-                          rise: 36,
-                          child: _buildCanvasDemo(context, compact: true),
-                        ),
-                        const SizedBox(height: AppSpacing.xl * 2),
-                        _entranceLayer(
-                          beat: 4,
-                          rise: 24,
-                          child: _buildConfigurePanel(context),
-                        ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SizedBox(height: heroHeight),
-                        _entranceLayer(
-                          beat: 2,
-                          rise: 28,
-                          child: _buildHeroCopy(context, compact: false),
-                        ),
-                        const SizedBox(height: AppSpacing.xl * 2),
-                        _entranceLayer(
-                          beat: 3,
-                          rise: 36,
-                          child: _buildCanvasDemo(context, compact: false),
-                        ),
-                        const SizedBox(height: AppSpacing.xl),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: _buildConfigurePanel(context),
-                        ),
-                      ],
-                    ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildHeroCopy(BuildContext context, {required bool compact}) {
-    final tokens = context.appTokens;
-    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 720),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            isIndonesian
-                ? 'Ruang bersama untuk ide visual.'
-                : 'A shared canvas for visual ideas.',
-            style: Theme.of(context).textTheme.displaySmall!.copyWith(
-              color: tokens.text,
-              fontSize: compact ? 36 : 48,
-              fontWeight: FontWeight.w700,
-              height: 1.02,
-              letterSpacing: AppTypography.landingHeroTracking,
-            ),
-          ),
-          const SizedBox(height: AppSpacing.xl),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Text(
-              isIndonesian
-                  ? 'Kumpulkan catatan, bentuk, dan alur dalam satu ruang yang bisa langsung kamu coba — kanvas di bawah ini asli dan bisa diedit.'
-                  : 'Bring notes, shapes, and connected ideas into one workspace you can try right now — the canvas below is real and editable.',
-              style: Theme.of(context).textTheme.bodyLarge!.copyWith(
-                color: tokens.textMuted,
-                height: 1.5,
-              ),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.xl * 2),
-          Wrap(
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.sm,
-            children: [
-              UiButton(
-                key: const ValueKey('landing-hero-start-creating'),
-                size: UiButtonSize.md,
-                prefix: Icon(
-                  shadcn.LucideIcons.arrowRight,
-                  size: AppIconSize.compact,
-                ),
-                semanticsLabel: isIndonesian
-                    ? 'Mulai membuat di workspace'
-                    : 'Start creating in the workspace',
-                onPressed: () => openWorkspaceCanvas(context),
-                child: Text(isIndonesian ? 'Mulai membuat' : 'Start creating'),
-              ),
-              UiButton(
-                variant: UiButtonVariant.outline,
-                size: UiButtonSize.md,
-                onPressed: () => _scrollTo(context, _featureSectionKey),
-                child: Text(
-                  isIndonesian ? 'Jelajahi fitur' : 'Explore features',
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Perspective slab carrying the live canvas. Tilts toward the pointer
-  /// and unfolds flat as the visitor scrolls into the demo; under
-  /// reduced-motion it rests flat and plainly.
-  Widget _buildCanvasDemo(BuildContext context, {required bool compact}) {
-    final tokens = context.appTokens;
-    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-    final previewHeight = compact ? 380.0 : 540.0;
-    final reduced = _reducedMotion;
-
-    return MouseRegion(
-      onExit: (_) => setState(() {
-        _pointerTiltX = 0;
-        _pointerTiltY = 0;
-      }),
-      onHover: reduced
-          ? null
-          : (event) {
-              final box = context.findRenderObject() as RenderBox?;
-              if (box == null || !box.hasSize) return;
-              final local = box.globalToLocal(event.position);
-              final nx = ((local.dx / box.size.width) - 0.5).clamp(-0.5, 0.5);
-              final ny = ((local.dy / box.size.height) - 0.5).clamp(-0.5, 0.5);
-              setState(() {
-                _pointerTiltX = nx * 0.10;
-                _pointerTiltY = ny * -0.08;
-              });
-            },
-      child: Column(
-        key: _canvasDemoKey,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(
-              left: AppSpacing.xs,
-              right: AppSpacing.xs,
-              bottom: AppSpacing.sm,
-            ),
-            // Wrap (not a bare Row) so the heading pair survives 2x text
-            // scaling on compact widths without overflowing.
-            child: Wrap(
-              spacing: AppSpacing.lg,
-              runSpacing: AppSpacing.xs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: tokens.success,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    Flexible(
-                      child: Text(
-                        isIndonesian ? 'Kanvas langsung' : 'Live canvas',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelLarge!.copyWith(
-                          color: tokens.text,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                Text(
-                  isIndonesian ? 'Bisa dicoba' : 'Ready to explore',
-                  style: AppTypography.bodySmall(
-                    context,
-                    color: tokens.textMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          AnimatedBuilder(
-            animation: _scrollController,
-            child: Container(
-              height: previewHeight,
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                color: tokens.canvas,
-                borderRadius: BorderRadius.circular(tokens.panelRadius),
-                border: Border.all(color: tokens.panelBorder),
-                boxShadow: AppShadows.popover(
-                  tokens,
-                  dark: Theme.of(context).brightness == Brightness.dark,
-                ),
-              ),
+      backgroundColor: tokens.canvas,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _header(id, signedIn, compact),
+            Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final previewSize = Size(
-                    constraints.maxWidth,
-                    constraints.maxHeight,
-                  );
-                  return MediaQuery(
-                    data: MediaQuery.of(context).copyWith(size: previewSize),
-                    child: CanvasScreen(
-                      key: const ValueKey('landing-live-canvas'),
-                      projectId: 'landing-live-canvas',
-                      projectName: 'Untitled Project',
-                      initialDocument: _landingDocument(context, previewSize),
-                      services: CanvasEditorServices.root.copyWith(
-                        enableCloudSync: false,
-                        enableCollaboration: false,
-                        stackPanelsOnCompact: true,
-                      ),
+                  return SingleChildScrollView(
+                    controller: _scrollController,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _Tour(
+                          key: _topKey,
+                          scroll: _scrollController,
+                          viewport: constraints.biggest,
+                          onExplore: () => _scrollTo(_canvasDemoKey),
+                        ),
+                        Center(
+                          child: Container(
+                            key: _canvasDemoKey,
+                            constraints: const BoxConstraints(maxWidth: 1344),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 16 : 48,
+                              vertical: 48,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  runSpacing: 16,
+                                  children: [
+                                    _sectionTitle(
+                                      id
+                                          ? 'Coba kanvasnya.'
+                                          : 'Try the canvas.',
+                                      compact,
+                                    ),
+                                    FilledButton.icon(
+                                      key: const ValueKey(
+                                        'landing-hero-start-creating',
+                                      ),
+                                      onPressed: () =>
+                                          openWorkspaceCanvas(context),
+                                      icon: const Icon(
+                                        shadcn.LucideIcons.arrowUpRight,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        id ? 'Mulai membuat' : 'Start creating',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  id
+                                      ? 'Edit contoh di bawah. Buka ruang kerja untuk membuat dan menyimpan papan sendiri.'
+                                      : 'Edit this example. Open the workspace to create and save your own board.',
+                                  style: TextStyle(
+                                    color: tokens.textMuted,
+                                    fontSize: 16,
+                                    height: 1.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 24),
+                                _buildCanvasDemo(context, compact: compact),
+                                const SizedBox(height: 24),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: _buildConfigurePanel(context),
+                                ),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    key: const ValueKey(
+                                      'landing-open-settings',
+                                    ),
+                                    onPressed: () =>
+                                        context.push('/settings/appearance'),
+                                    icon: const Icon(
+                                      shadcn.LucideIcons.settings,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      id
+                                          ? 'Pengaturan tampilan'
+                                          : 'Appearance settings',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        _FeatureIndex(key: _featureSectionKey),
+                        ColoredBox(
+                          color: AppTokens.exhibitBlue,
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 20 : 54,
+                              vertical: 64,
+                            ),
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              runSpacing: 24,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  id
+                                      ? 'Buat papan Anda.'
+                                      : 'Start your own board.',
+                                  style: TextStyle(
+                                    fontSize: compact ? 36 : 56,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -1.4,
+                                    color: AppTokens.exhibitPaper,
+                                  ),
+                                ),
+                                FilledButton.icon(
+                                  key: const ValueKey(
+                                    'landing-footer-start-creating',
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: AppTokens.exhibitPaper,
+                                    foregroundColor: AppTokens.exhibitInk,
+                                    minimumSize: const Size(140, 52),
+                                  ),
+                                  onPressed: () => openWorkspaceCanvas(context),
+                                  icon: const Icon(
+                                    shadcn.LucideIcons.arrowUpRight,
+                                  ),
+                                  label: Text(
+                                    id ? 'Mulai membuat' : 'Start creating',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   );
                 },
               ),
             ),
-            builder: (context, child) {
-              if (reduced) return child!;
-              // Unfold: ~16° rest tilt eases to flat over the first
-              // quarter of the page scroll; pointer tilt layers on top.
-              final unfold = (_scrollProgress() / 0.25).clamp(0.0, 1.0);
-              final restX = (1 - unfold) * 0.28;
-              final restY = (1 - unfold) * -0.06;
-              final eased = Curves.easeOutCubic.transform(unfold);
-              final matrix = Matrix4.identity()
-                ..setEntry(3, 2, 0.0012)
-                ..rotateX(restX * (1 - eased) + _pointerTiltX)
-                ..rotateY(restY * (1 - eased) + _pointerTiltY);
-              return Transform(
-                transform: matrix,
-                alignment: Alignment.center,
-                child: child,
-              );
-            },
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header(bool id, bool signedIn, bool compact) {
+    final links = <({String label, VoidCallback action, String key})>[
+      (
+        label: id ? 'Kanvas langsung' : 'Live canvas',
+        action: () => _scrollTo(_canvasDemoKey),
+        key: 'landing-canvas-link',
+      ),
+      (
+        label: id ? 'Fitur' : 'Features',
+        action: () => _scrollTo(_featureSectionKey),
+        key: 'landing-features',
+      ),
+      (
+        label: id ? 'Panduan' : 'Docs',
+        action: () => context.go('/docs'),
+        key: 'landing-docs',
+      ),
+      if (signedIn)
+        (
+          label: id ? 'Proyek saya' : 'My projects',
+          action: () => context.push('/library'),
+          key: 'landing-return-projects',
+        )
+      else
+        (
+          label: id ? 'Masuk' : 'Sign in',
+          action: () => context.push(
+            '/auth?returnTo=${Uri.encodeComponent(landingReturnPath)}',
           ),
-          const SizedBox(height: AppSpacing.sm),
-          _buildHintBar(context),
+          key: 'landing-sign-in',
+        ),
+    ];
+    final tiny =
+        MediaQuery.sizeOf(context).width < 568 ||
+        MediaQuery.textScalerOf(context).scale(16) > 19;
+    final shortLabel =
+        MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.textScalerOf(context).scale(16) > 19;
+    final condensed =
+        compact || MediaQuery.textScalerOf(context).scale(16) > 19;
+    Widget link(int index) => TextButton(
+      key: ValueKey(links[index].key),
+      onPressed: links[index].action,
+      style: TextButton.styleFrom(
+        foregroundColor: AppTokens.exhibitInk,
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        textStyle: const TextStyle(
+          fontFamily: AppTypography.primaryFamily,
+          fontWeight: FontWeight.w600,
+          fontSize: 16,
+        ),
+      ),
+      child: Text(links[index].label),
+    );
+    return Container(
+      height: 72,
+      color: AppTokens.exhibitPaper,
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : MediaQuery.sizeOf(context).width * .03,
+      ),
+      child: Row(
+        children: [
+          TextButton.icon(
+            onPressed: () => _scrollTo(_topKey),
+            icon: VarianBrandMark(size: tiny ? 30 : 40),
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(44, 48),
+              foregroundColor: AppTokens.exhibitInk,
+            ),
+            label: tiny
+                ? const SizedBox.shrink()
+                : const Text(
+                    'Varian',
+                    style: TextStyle(
+                      fontSize: 28,
+                      letterSpacing: -1.1,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+          ),
+          const Spacer(flex: 2),
+          if (!condensed) ...[
+            link(0),
+            link(1),
+            link(2),
+            const Spacer(),
+            link(3),
+          ],
+          const GuideLanguageButton(color: AppTokens.exhibitInk),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: tiny ? MediaQuery.sizeOf(context).width - 176 : 240,
+            ),
+            child: FilledButton.icon(
+              key: const ValueKey('landing-start-creating'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTokens.exhibitBlue,
+                foregroundColor: AppTokens.exhibitPaper,
+                minimumSize: const Size(0, 48),
+                shape: const StadiumBorder(),
+                visualDensity: VisualDensity.standard,
+                padding: EdgeInsets.symmetric(horizontal: tiny ? 12 : 22),
+              ),
+              onPressed: () => openWorkspaceCanvas(context),
+              iconAlignment: IconAlignment.end,
+              icon: const Icon(shadcn.LucideIcons.arrowUpRight, size: 19),
+              label: Text(
+                shortLabel
+                    ? (id ? 'Mulai' : 'Start')
+                    : (id ? 'Mulai membuat' : 'Start creating'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: tiny ? 14 : 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          if (condensed)
+            PopupMenuButton<int>(
+              key: const ValueKey('landing-menu'),
+              icon: const Icon(
+                shadcn.LucideIcons.menu,
+                color: AppTokens.exhibitInk,
+              ),
+              onSelected: (i) => links[i].action(),
+              itemBuilder: (_) => [
+                for (final (i, item) in links.indexed)
+                  PopupMenuItem(
+                    value: i,
+                    key: ValueKey(item.key),
+                    child: Text(item.label),
+                  ),
+              ],
+            ),
         ],
       ),
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Feature theatre — two anchored stories over the blueprint field.
-  // ---------------------------------------------------------------------------
-
-  Widget _buildFeatureTheatre(BuildContext context, {required bool compact}) {
+  Widget _buildCanvasDemo(BuildContext context, {required bool compact}) {
     final tokens = context.appTokens;
-    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-
-    return Container(
-      key: _featureSectionKey,
-      color: tokens.panel.withValues(alpha: 0.55),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1280),
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              compact ? AppSpacing.lg : AppSpacing.xl * 2,
-              AppSpacing.xl * 4,
-              compact ? AppSpacing.lg : AppSpacing.xl * 2,
-              AppSpacing.xl * 4,
+    final previewHeight = compact ? 410.0 : 530.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        RepaintBoundary(
+          child: Container(
+            height: previewHeight,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: tokens.canvas,
+              borderRadius: BorderRadius.circular(tokens.panelRadius),
+              border: Border.all(color: tokens.panelBorder),
             ),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final narrow = constraints.maxWidth < 880;
-                final firstStory = _buildFeatureStory(
-                  context,
-                  title: isIndonesian
-                      ? 'Mulai dari catatan, bentuk, atau ide yang belum rapi.'
-                      : 'Start with a note, a shape, or an unfinished thought.',
-                  description: isIndonesian
-                      ? 'Letakkan ide di kanvas, susun ulang sesukamu, lalu hubungkan bagian yang perlu terlihat bersama.'
-                      : 'Place ideas on the canvas, arrange them as they evolve, and connect the parts that belong together.',
-                  actionLabel: isIndonesian
-                      ? 'Coba di kanvas'
-                      : 'Try it on the canvas',
-                  visual: LandingFeatureVideo(
-                    slug: 'connectors',
-                    title: isIndonesian ? 'Hubungkan gagasan' : 'Connect ideas',
-                    description: isIndonesian
-                        ? 'Tarik panah antar frame — keputusan dan alur menjadi terbaca.'
-                        : 'Draw arrows between frames — decisions and flows read at a glance.',
-                    playLabel: isIndonesian
-                        ? 'Putar video Menghubungkan gagasan'
-                        : 'Play video: Connect ideas',
-                    pauseLabel: isIndonesian
-                        ? 'Jeda video Menghubungkan gagasan'
-                        : 'Pause video: Connect ideas',
-                    unavailableLabel: isIndonesian
-                        ? 'Video tidak dapat dimuat.'
-                        : 'Video unavailable.',
-                  ),
-                  visualFirst: false,
-                  narrow: narrow,
+                final previewSize = Size(
+                  constraints.maxWidth,
+                  constraints.maxHeight,
                 );
-                final secondStory = _buildFeatureStory(
-                  context,
-                  title: isIndonesian
-                      ? 'Jaga detail tetap dekat dengan gambaran besarnya.'
-                      : 'Keep the details close to the bigger picture.',
-                  description: isIndonesian
-                      ? 'Gunakan frame, layer, dan inspector untuk menata isi tanpa kehilangan konteks papan.'
-                      : 'Use frames, layers, and inspectors to organize the work without losing sight of the board.',
-                  actionLabel: isIndonesian
-                      ? 'Jelajahi workspace'
-                      : 'Explore the workspace',
-                  visual: LandingFeatureVideo(
-                    slug: 'frames-layers',
-                    title: isIndonesian ? 'Frame & layer' : 'Frames & layers',
-                    description: isIndonesian
-                        ? 'Susun frame bersarang, atur warnanya, dan buka panel layer untuk melihat strukturnya.'
-                        : 'Nest frames, tint them, and open the layers panel to see the structure.',
-                    playLabel: isIndonesian
-                        ? 'Putar video Frame dan layer'
-                        : 'Play video: Frames and layers',
-                    pauseLabel: isIndonesian
-                        ? 'Jeda video Frame dan layer'
-                        : 'Pause video: Frames and layers',
-                    unavailableLabel: isIndonesian
-                        ? 'Video tidak dapat dimuat.'
-                        : 'Video unavailable.',
-                  ),
-                  visualFirst: true,
-                  narrow: narrow,
-                );
-
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 760),
-                        child: Text(
-                          isIndonesian
-                              ? 'Beri ruang pada setiap gagasan.'
-                              : 'Give every idea room to take shape.',
-                          style: Theme.of(context).textTheme.headlineMedium!
-                              .copyWith(
-                                color: tokens.text,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 34,
-                                height: 1.08,
-                                letterSpacing:
-                                    AppTypography.landingHeroTracking,
-                              ),
-                        ),
-                      ),
+                return MediaQuery(
+                  data: MediaQuery.of(context).copyWith(size: previewSize),
+                  child: CanvasScreen(
+                    key: const ValueKey('landing-live-canvas'),
+                    projectId: 'landing-live-canvas',
+                    projectName: 'Untitled Project',
+                    initialDocument: _landingDocument(context, previewSize),
+                    services: CanvasEditorServices.root.copyWith(
+                      enableCloudSync: false,
+                      enableCollaboration: false,
+                      stackPanelsOnCompact: true,
                     ),
-                    const SizedBox(height: AppSpacing.xl * 3),
-                    firstStory,
-                    SizedBox(height: AppSpacing.xl * 4),
-                    secondStory,
-                    SizedBox(height: AppSpacing.xl * 4),
-                    _buildFeatureVideoGrid(context, narrow: narrow),
-                  ],
+                  ),
                 );
               },
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  /// Per-feature clips recorded from the real app on a local guest
-  /// profile. Every card is a genuine screen recording of the working
-  /// feature — no mockups, no fabricated results.
-  Widget _buildFeatureVideoGrid(BuildContext context, {required bool narrow}) {
-    final tokens = context.appTokens;
-    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-
-    ({
-      String slug,
-      String titleEn,
-      String titleId,
-      String descEn,
-      String descId,
-    })
-    card(String slug, String en, String id, String descEn, String descId) =>
-        (slug: slug, titleEn: en, titleId: id, descEn: descEn, descId: descId);
-
-    final cards = <({String slug, String titleEn, String titleId, String descEn, String descId})>[
-      card(
-        'canvas-basics',
-        'Start anywhere on the canvas',
-        'Mulai dari mana saja di kanvas',
-        'Frames, flyouts, and tools — the board is ready before you are.',
-        'Frame, flyout, dan tool — papan siap sebelum kamu mulai.',
-      ),
-      card(
-        'canvas-search',
-        'Find anything on the board',
-        'Temukan apa saja di papan',
-        'Search the canvas by text and jump straight to the node.',
-        'Cari di kanvas berdasarkan teks dan lompat langsung ke node-nya.',
-      ),
-      card(
-        'freehand-drawing',
-        'Sketch right on the board',
-        'Sketsa langsung di papan',
-        'Brush strokes land on the canvas like ink on paper.',
-        'Goresan brush mendarat di kanvas seperti tinta di kertas.',
-      ),
-      card(
-        'drawing-studio',
-        'Drawing Paper Studio',
-        'Studio Kertas Gambar',
-        'A dedicated paper workspace with size, opacity, and stabilizer.',
-        'Ruang kertas khusus dengan ukuran, opasitas, dan stabilizer.',
-      ),
-      card(
-        'charts',
-        'Charts on the board',
-        'Chart di papan',
-        'Turn numbers into a chart you can edit in place.',
-        'Ubah angka menjadi chart yang bisa kamu edit di tempat.',
-      ),
-      card(
-        'mermaid',
-        'Mermaid diagrams, live',
-        'Diagram Mermaid, langsung',
-        'Write Mermaid code and watch the diagram render.',
-        'Tulis kode Mermaid dan lihat diagramnya ter-render.',
-      ),
-      card(
-        'document-blocks',
-        'Document blocks',
-        'Blok dokumen',
-        'Drop a document block on the board and open it in a full editor.',
-        'Letakkan blok dokumen di papan dan buka di editor lengkap.',
-      ),
-      card(
-        'present-mode',
-        'Present mode',
-        'Mode presentasi',
-        'Present the board fullscreen, one frame at a time.',
-        'Presentasikan papan fullscreen, satu frame setiap kali.',
-      ),
-      card(
-        'planning-nodes',
-        'Planning nodes',
-        'Node perencanaan',
-        'To-do lists and tables keep the plan next to the ideas.',
-        'Daftar to-do dan tabel menjaga rencana tetap di samping ide.',
-      ),
-      card(
-        'history-undo',
-        'Undo and redo',
-        'Undo dan redo',
-        'One keystroke back, one forward — the board keeps up.',
-        'Satu keystroke kembali, satu maju — papan mengikuti.',
-      ),
-      card(
-        'capture-inbox',
-        'Capture inbox',
-        'Kotak tangkapan',
-        'Catch a thought now, place it on a canvas when ready.',
-        'Tangkap ide sekarang, tempatkan di kanvas saat siap.',
-      ),
-      card(
-        'notes-writing',
-        'Private notes vault',
-        'Vault catatan pribadi',
-        'Your notes live privately on this device — create a page in one click.',
-        'Catatanmu hidup pribadi di perangkat ini — buat halaman dalam satu klik.',
-      ),
-      card(
-        'appearance',
-        'Make it yours',
-        'Sesuaikan dengan gayamu',
-        'Palettes, corner radius, and scaling — tune the studio live.',
-        'Palet, radius sudut, dan skala — atur studio secara langsung.',
-      ),
-      card(
-        'ai-panel',
-        'AI panel',
-        'Panel AI',
-        'Your own endpoint, your own model — configure it when ready.',
-        'Endpoint milikmu, model milikmu — konfigurasikan kapan siap.',
-      ),
-      card(
-        'guest-save-prompt',
-        'No account needed to start',
-        'Tanpa akun untuk memulai',
-        'Start as a guest — your board saves on this device.',
-        'Mulai sebagai tamu — papanmu tersimpan di perangkat ini.',
-      ),
-      card(
-        'sign-in-form',
-        'Sign in when you are ready',
-        'Masuk saat kamu siap',
-        'Pick up your visual work where you left off.',
-        'Lanjutkan pekerjaan visualmu dari tempat terakhir.',
-      ),
-      card(
-        'project-library',
-        'Project library',
-        'Pustaka proyek',
-        'Your local canvas projects in one place. Search by name, sort, and filter by Active, Archived, or Trash.',
-        'Semua proyek canvas lokalmu di satu tempat. Cari berdasarkan nama, urutkan, dan saring menurut Aktif, Arsip, atau Sampah.',
-      ),
-      card(
-        'onboarding-dialog',
-        'Work locally first',
-        'Bekerja lokal terlebih dahulu',
-        'Create and edit projects on this device even when cloud services are unavailable — start blank or from a template.',
-        'Buat dan edit proyek di perangkat ini meskipun layanan cloud tidak tersedia — mulai dari kosong atau template.',
-      ),
-      card(
-        'quick-capture',
-        'Command palette (Ctrl+K)',
-        'Palette perintah (Ctrl+K)',
-        'The command palette opens from the keyboard — jump to any canvas action without hunting through menus.',
-        'Palette perintah terbuka dari keyboard — lompat ke aksi kanvas mana pun tanpa berburu di menu.',
-      ),
-      card(
-        'import-dialog',
-        'Import a diagram or document',
-        'Impor diagram atau dokumen',
-        'Paste Mermaid code, preview the node and asset counts, then import onto this canvas — locally in your browser.',
-        'Tempel kode Mermaid, pratinjau jumlah node dan asetnya, lalu impor ke kanvas ini — lokal di browsermu.',
-      ),
-      card(
-        'components',
-        'Reusable components',
-        'Komponen reusable',
-        'Press K to place a master on the board, then publish it and insert instances from the Component Library.',
-        'Tekan K untuk menaruh master di papan, lalu publikasikan dan sisipkan instansinya dari Pustaka Komponen.',
-      ),
-      card(
-        'math-swatches',
-        'Math and color swatches',
-        'Matematika dan swatch warna',
-        'Math formulas and color swatches drop straight onto the board — no account needed.',
-        'Rumus matematika dan swatch warna langsung mendarat di papan — tanpa perlu akun.',
-      ),
-      card(
-        'engage-activities',
-        'Engage activities',
-        'Aktivitas engagement',
-        'A team poll and a spinner wheel you can spin — inserted and run locally on this board.',
-        'Poll tim dan roda spinner yang bisa kamu putar — disisipkan dan berjalan lokal di papan ini.',
-      ),
-      card(
-        'inspect-handoff',
-        'Inspect and hand off',
-        'Inspect dan serahkan',
-        'Inspect any selection and hand it off as CSS, Flutter, SVG, or JSON.',
-        'Inspect seleksi mana pun dan serahkan sebagai CSS, Flutter, SVG, atau JSON.',
-      ),
-      card(
-        'export-center',
-        'Export center',
-        'Pusat export',
-        'Choose what to export — the current canvas, a selection, or a frame — and a format like PNG, SVG, or JSON, right in the browser.',
-        'Pilih yang akan diexport — kanvas saat ini, seleksi, atau frame — dan format seperti PNG, SVG, atau JSON, langsung di browser.',
-      ),
-      card(
-        'canvas-chrome',
-        'Bookmarks and precision',
-        'Bookmark dan presisi',
-        'Viewport bookmarks save named camera positions, and precision settings bring back rulers and grid — the chrome that keeps big boards tidy.',
-        'Bookmark viewport menyimpan posisi kamera bernama, dan pengaturan presisi mengembalikan ruler dan grid — chrome yang menjaga papan besar tetap rapi.',
-      ),
-      card(
-        'project-templates',
-        'Start from a template',
-        'Mulai dari template',
-        'Choose a structured starter, or use the advanced wizard to name your project and pick a template — creation stays on this device.',
-        'Pilih starter terstruktur, atau pakai wizard lanjutan untuk memberi nama proyek dan memilih template — pembuatan tetap di perangkat ini.',
-      ),
-      card(
-        'notes-templates-trash',
-        'Notes templates and trash',
-        'Template dan sampah catatan',
-        'Create a reusable Markdown template with {{date}} tokens — deleted notes stay restorable from Trash. Guest notes never leave this browser.',
-        'Buat template Markdown reusable dengan token {{date}} — catatan terhapus tetap bisa dipulihkan dari Sampah. Catatan tamu tidak pernah meninggalkan browser ini.',
-      ),
-      card(
-        'media-cards',
-        'Images on the board',
-        'Gambar di papan',
-        'Drop an image onto the board and it lands as a card you can resize and crop.',
-        'Taruh gambar di papan dan gambar itu menjadi kartu yang bisa kamu ubah ukuran dan potong.',
-      ),
-      card(
-        'pdf-viewer',
-        'PDFs, read on the board',
-        'PDF, dibaca di papan',
-        'Attach a PDF and read it right on the card — then open it in the full viewer.',
-        'Lampirkan PDF dan baca langsung di kartunya — lalu buka di penampil penuh.',
-      ),
-      card(
-        'asset-library-local',
-        'Asset Library, on-device',
-        'Pustaka aset, di perangkat',
-        'The Asset Library ships ready-made graphics you can insert onto the canvas with one click — and they stay on this device.',
-        'Pustaka Aset menyediakan grafis siap pakai yang bisa kamu sisipkan ke kanvas dengan satu klik — dan tetap di perangkat ini.',
-      ),
-      card(
-        'notes-graph',
-        'Knowledge graph',
-        'Graf pengetahuan',
-        'Your notes become nodes, and [[wiki-links]] become edges between them — filter by tag or note and explore how ideas connect.',
-        'Catatanmu menjadi node, dan tautan [[wiki]] menjadi edge di antaranya — saring berdasarkan tag atau catatan dan jelajahi cara ide-ide terhubung.',
-      ),
-      card(
-        'language-switch',
-        'English and Bahasa Indonesia',
-        'Bahasa Inggris dan Bahasa Indonesia',
-        'The whole interface is available in English and Bahasa Indonesia.',
-        'Seluruh antarmuka tersedia dalam Bahasa Inggris dan Bahasa Indonesia.',
-      ),
-      card(
-        'model3d',
-        'Interactive 3D on the board',
-        '3D interaktif di papan',
-        'Import a .glb file and see it live right on the canvas — open it in the 3D Studio when you want more room.',
-        'Impor file .glb dan lihat langsung di kanvas — buka di 3D Studio saat kamu membutuhkan ruang lebih.',
-      ),
-      card(
-        'embed-map',
-        'Maps and embeds',
-        'Peta dan embed',
-        'Embed a video right on the board — or pin a real map location and pan and zoom it in place.',
-        'Sematkan video langsung di papan — atau sematkan lokasi peta nyata dan geser serta zoom di tempat.',
-      ),
-    ];
-
-    Widget buildCard(
-      ({
-        String slug,
-        String titleEn,
-        String titleId,
-        String descEn,
-        String descId,
-      })
-      item,
-    ) {
-      final title = isIndonesian ? item.titleId : item.titleEn;
-      return LandingFeatureVideo(
-        key: ValueKey('landing-feature-video-card-${item.slug}'),
-        slug: item.slug,
-        title: title,
-        description: isIndonesian ? item.descId : item.descEn,
-        playLabel: isIndonesian
-            ? 'Putar video $title'
-            : 'Play video: ${item.titleEn}',
-        pauseLabel: isIndonesian
-            ? 'Jeda video $title'
-            : 'Pause video: ${item.titleEn}',
-        unavailableLabel: isIndonesian
-            ? 'Video tidak dapat dimuat.'
-            : 'Video unavailable.',
-      );
-    }
-
-    final columns = narrow ? 1 : 2;
-    final rows = <Widget>[];
-    for (var i = 0; i < cards.length; i += columns) {
-      final slice = cards.sublist(i, (i + columns).clamp(0, cards.length));
-      rows.add(
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var j = 0; j < slice.length; j++) ...[
-              Expanded(child: buildCard(slice[j])),
-              if (j < slice.length - 1)
-                const SizedBox(width: AppSpacing.xl * 2),
-            ],
-          ],
-        ),
-      );
-      if (i + columns < cards.length) {
-        rows.add(const SizedBox(height: AppSpacing.xl * 3));
-      }
-    }
-
-    return Column(
-      key: const ValueKey('landing-feature-videos-section'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: Text(
-              isIndonesian
-                  ? 'Lihat setiap fitur bekerja.'
-                  : 'See every feature at work.',
-              style: Theme.of(context).textTheme.headlineMedium!.copyWith(
-                color: tokens.text,
-                fontWeight: FontWeight.w700,
-                fontSize: 30,
-                height: 1.12,
-                letterSpacing: AppTypography.landingHeroTracking,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xl * 2),
-        ...rows,
-      ],
-    );
-  }
-
-  Widget _buildFeatureStory(
-    BuildContext context, {
-    required String title,
-    required String description,
-    required String actionLabel,
-    required Widget visual,
-    required bool visualFirst,
-    required bool narrow,
-  }) {
-    final copy = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: Theme.of(context).textTheme.headlineSmall!.copyWith(
-            color: context.appTokens.text,
-            fontWeight: FontWeight.w600,
-            height: 1.16,
-          ),
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        Text(
-          description,
-          style: Theme.of(context).textTheme.bodyLarge!.copyWith(
-            color: context.appTokens.textMuted,
-            height: 1.5,
-          ),
-        ),
-        const SizedBox(height: AppSpacing.xl),
-        UiButton(
-          variant: UiButtonVariant.ghost,
-          size: UiButtonSize.md,
-          prefix: Icon(
-            shadcn.LucideIcons.arrowRight,
-            size: AppIconSize.compact,
-          ),
-          onPressed: () => _scrollTo(context, _canvasDemoKey),
-          child: Text(actionLabel),
-        ),
-      ],
-    );
-
-    if (narrow) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (visualFirst) visual,
-          if (visualFirst) const SizedBox(height: AppSpacing.xl * 2),
-          copy,
-          if (!visualFirst) const SizedBox(height: AppSpacing.xl * 2),
-          if (!visualFirst) visual,
-        ],
-      );
-    }
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        if (visualFirst) Expanded(flex: 6, child: visual),
-        if (visualFirst) const SizedBox(width: AppSpacing.xl * 3),
-        Expanded(flex: 5, child: copy),
-        if (!visualFirst) const SizedBox(width: AppSpacing.xl * 3),
-        if (!visualFirst) Expanded(flex: 6, child: visual),
-      ],
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Manifest footer — the close, set as one token panel.
-  // ---------------------------------------------------------------------------
-
-  Widget _buildManifestFooter(BuildContext context) {
-    final tokens = context.appTokens;
-    final isIndonesian = CreativeStudioLocalizations.of(context).isIndonesian;
-    final compact = MediaQuery.sizeOf(context).width < 640;
-    final startButton = UiButton(
-      key: const ValueKey('landing-footer-start-creating'),
-      size: UiButtonSize.md,
-      prefix: Icon(shadcn.LucideIcons.arrowRight, size: AppIconSize.compact),
-      semanticsLabel: isIndonesian
-          ? 'Mulai membuat di workspace'
-          : 'Start creating in the workspace',
-      onPressed: () => openWorkspaceCanvas(context),
-      child: Text(isIndonesian ? 'Mulai membuat' : 'Start creating'),
-    );
-
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1280),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            compact ? AppSpacing.lg : AppSpacing.xl * 2,
-            AppSpacing.xl * 3,
-            compact ? AppSpacing.lg : AppSpacing.xl * 2,
-            AppSpacing.xl * 4,
-          ),
-          child: Container(
-            padding: EdgeInsets.all(
-              compact ? AppSpacing.xl : AppSpacing.xl * 2,
-            ),
-            decoration: BoxDecoration(
-              color: tokens.panelElevated,
-              borderRadius: BorderRadius.circular(tokens.panelRadius),
-              border: Border.all(color: tokens.panelBorder),
-              boxShadow: AppShadows.popover(
-                tokens,
-                dark: Theme.of(context).brightness == Brightness.dark,
-              ),
-            ),
-            child: compact
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildFooterCopy(context, tokens, isIndonesian),
-                      const SizedBox(height: AppSpacing.xl),
-                      startButton,
-                    ],
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: _buildFooterCopy(context, tokens, isIndonesian),
-                      ),
-                      const SizedBox(width: AppSpacing.xl),
-                      startButton,
-                    ],
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFooterCopy(
-    BuildContext context,
-    AppTokens tokens,
-    bool isIndonesian,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          isIndonesian
-              ? 'Bawa ide berikutnya ke kanvas.'
-              : 'Bring your next idea to the canvas.',
-          style: Theme.of(context).textTheme.headlineSmall!.copyWith(
-            color: tokens.text,
-            fontWeight: FontWeight.w700,
-            fontSize: 26,
-            height: 1.12,
-            letterSpacing: AppTypography.landingHeroTracking,
-          ),
-        ),
         const SizedBox(height: AppSpacing.sm),
-        Text(
-          isIndonesian
-              ? 'Mulai dari ruang kosong dan bentuk sesuai kebutuhanmu.'
-              : 'Start with an open space and shape it around your work.',
-          style: Theme.of(
-            context,
-          ).textTheme.bodyMedium!.copyWith(color: tokens.textMuted),
-        ),
+        _buildHintBar(context),
       ],
     );
   }
-
-  // ---------------------------------------------------------------------------
-  // Live theme configuration dock (same providers Settings uses).
-  // ---------------------------------------------------------------------------
 
   Widget _buildConfigurePanel(BuildContext context) {
     final copy = CreativeStudioLocalizations.of(context);
@@ -1505,26 +551,6 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
     );
   }
 
-  Widget _buildReturnBar(BuildContext context) {
-    final copy = CreativeStudioLocalizations.of(context);
-    final isIndonesian = copy.isIndonesian;
-    return AppFloatingBar(
-      elevated: true,
-      padding: const EdgeInsets.all(AppSpacing.xs),
-      child: UiButton(
-        key: const ValueKey('landing-return-projects'),
-        variant: UiButtonVariant.ghost,
-        size: UiButtonSize.sm,
-        prefix: Icon(shadcn.LucideIcons.folderOpen, size: AppIconSize.compact),
-        semanticsLabel: isIndonesian
-            ? 'Kembali ke proyek saya'
-            : 'Return to my projects',
-        onPressed: () => context.push('/library'),
-        child: Text(isIndonesian ? 'Proyek saya' : 'My projects'),
-      ),
-    );
-  }
-
   /// Seeded starter document for the live landing canvas.
   ///
   /// Labeled synthetic demonstration content: a frame holding a sticky note,
@@ -1569,7 +595,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
               ? 'Seret catatan ini. Edit teksnya.'
               : 'Drag this note. Edit its text.',
           backgroundColor: tokens.warning.withValues(alpha: 0.85),
-          textColor: tokens.text,
+          textColor: AppTokens.paperTextureShade,
           fontSize: 14,
         ),
       ),
@@ -1587,7 +613,9 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
           strokeWidth: 1.5,
           cornerRadius: tokens.controlRadius,
           label: isIndonesian ? 'Bentuk' : 'Shape',
-          labelColor: CanvasObjectDefaults.forTokens(tokens).shapeLabelInk,
+          labelColor: shapeFill.computeLuminance() < .18
+              ? AppTokens.paperTextureHighlight
+              : AppTokens.paperTextureShade,
           labelFontSize: 13,
         ),
       ),
@@ -1649,123 +677,431 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
   }
 }
 
-/// Colossal outlined VARIAN wordmark — the stage's graphic thesis.
-/// Stroke-only type over the blueprint field; value comes from the
-/// token border color, never a hardcoded hue.
-class _ColossalWordmark extends StatelessWidget {
-  final AppTokens tokens;
+Widget _sectionTitle(String text, bool compact) => Semantics(
+  header: true,
+  child: Text(
+    text,
+    style: TextStyle(
+      fontSize: compact ? 36 : 56,
+      letterSpacing: -1.35,
+      height: 1.08,
+      fontWeight: FontWeight.w800,
+    ),
+  ),
+);
 
-  const _ColossalWordmark({required this.tokens});
+class _Tour extends StatefulWidget {
+  const _Tour({
+    super.key,
+    required this.scroll,
+    required this.viewport,
+    required this.onExplore,
+  });
+  final ScrollController scroll;
+  final Size viewport;
+  final VoidCallback onExplore;
+  @override
+  State<_Tour> createState() => _TourState();
+}
+
+class _TourState extends State<_Tour> {
+  int _index = 0;
 
   @override
   Widget build(BuildContext context) {
-    final strokeColor = tokens.selection.withValues(alpha: 0.55);
-    // Size by measured text width so VARIAN always fits one line at any
-    // viewport (no clipped overflow), capped at a colossal display size.
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final maxWidth = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : MediaQuery.sizeOf(context).width;
-        var fontSize = 420.0;
-        TextStyle styleFor(double size) => TextStyle(
-          fontFamily: AppTypography.primaryFamily,
-          fontFamilyFallback: AppTypography.primaryFallback,
-          fontSize: size,
-          fontWeight: FontWeight.w800,
-          height: 0.9,
-          letterSpacing: -fontSize * 0.02,
-        );
-        final painter = TextPainter(
-          text: TextSpan(text: 'VARIAN', style: styleFor(fontSize)),
-          textDirection: TextDirection.ltr,
-          maxLines: 1,
-        )..layout();
-        if (painter.width > maxWidth && painter.width > 0) {
-          fontSize = (fontSize * maxWidth / painter.width).clamp(48.0, 420.0);
-        }
-        painter.dispose();
-        // Purely theatrical type: keep it out of the accessibility tree so
-        // screen-reader users only hear the real brand text in the top bar.
-        return ExcludeSemantics(
-          child: SizedBox(
-            width: double.infinity,
-            child: Text(
-              'VARIAN',
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.visible,
-              style: styleFor(fontSize).copyWith(
-                foreground: Paint()
-                  ..style = PaintingStyle.stroke
-                  ..strokeWidth = math.max(1.2, fontSize * 0.006)
-                  ..color = strokeColor,
+    final id = CreativeStudioLocalizations.of(context).isIndonesian;
+    final stories = id
+        ? const [
+            (
+              'Satu kanvas bersama.',
+              'Buat sketsa, hubungkan ide, dan susun rencana bersama tim.',
+            ),
+            (
+              'Hubungkan ide.',
+              'Tarik panah dari satu catatan ke catatan lain untuk memetakan alur pengguna.',
+            ),
+            (
+              'Susun lapisan.',
+              'Kelompokkan sketsa dalam bingkai dan urutkan lapisan untuk presentasi.',
+            ),
+            (
+              'Lihat dari setiap sisi.',
+              'Taruh model GLB di papan lalu putar untuk memeriksa detail desain.',
+            ),
+          ]
+        : const [
+            (
+              'One shared canvas.',
+              'Sketch, connect ideas and plan your next project with your team.',
+            ),
+            (
+              'Connect the dots.',
+              'Draw arrows between notes to map a user journey from start to finish.',
+            ),
+            (
+              'Work in layers.',
+              'Group sketches in frames and reorder layers to prepare a presentation.',
+            ),
+            (
+              'Explore in 3D.',
+              'Drop a GLB model on the board and rotate it to review the details.',
+            ),
+          ];
+    final w = widget.viewport.width;
+    final narrow = w < 800 || MediaQuery.textScalerOf(context).scale(16) > 20;
+    final gap = narrow ? 20.0 : w * .03;
+    final description = Semantics(
+      liveRegion: true,
+      child: AnimatedSwitcher(
+        duration: AppMotion.durationFor(context, AppMotion.standard),
+        child: Column(
+          key: ValueKey(_index),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                stories[_index].$1,
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: AppTokens.exhibitInk,
+                  height: 1.06,
+                  letterSpacing: narrow ? -1 : -1.55,
+                  fontSize: narrow ? 32 : (w * .034).clamp(28, 55),
+                ),
               ),
             ),
+            const SizedBox(height: 8),
+            Text(
+              stories[_index].$2,
+              style: TextStyle(
+                fontSize: narrow ? 16 : (w * .014).clamp(16, 22),
+                color: AppTokens.exhibitInk,
+                height: 1.34,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    Widget step(int delta) => IconButton.outlined(
+      key: ValueKey(delta < 0 ? 'tour-previous' : 'tour-next'),
+      tooltip: delta < 0
+          ? (id ? 'Sebelumnya' : 'Previous example')
+          : (id ? 'Berikutnya' : 'Next example'),
+      onPressed: () =>
+          setState(() => _index = (_index + delta) % stories.length),
+      style: IconButton.styleFrom(
+        side: const BorderSide(color: AppTokens.exhibitInk, width: 1.4),
+        foregroundColor: AppTokens.exhibitInk,
+        minimumSize: Size.square(narrow ? 46 : 52),
+        shape: const CircleBorder(),
+      ),
+      icon: Icon(
+        delta < 0
+            ? shadcn.LucideIcons.arrowLeft
+            : shadcn.LucideIcons.arrowRight,
+        size: 24,
+      ),
+    );
+    final pager = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '0${_index + 1} / 04',
+          style: TextStyle(
+            fontFeatures: const [FontFeature.tabularFigures()],
+            fontSize: narrow ? 15 : 19,
+            color: AppTokens.exhibitInk,
+            fontWeight: FontWeight.w500,
           ),
+        ),
+        SizedBox(width: narrow ? 12 : 24),
+        step(-1),
+        const SizedBox(width: 12),
+        step(1),
+      ],
+    );
+    final cue = AnimatedBuilder(
+      animation: widget.scroll,
+      builder: (context, child) {
+        final opacity = widget.scroll.hasClients
+            ? (1 - widget.scroll.offset / 120).clamp(0.0, 1.0)
+            : 1.0;
+        return IgnorePointer(
+          ignoring: opacity == 0,
+          child: Opacity(opacity: opacity, child: child),
         );
       },
+      child: TextButton(
+        key: const ValueKey('landing-scroll-cue'),
+        onPressed: widget.onExplore,
+        style: TextButton.styleFrom(foregroundColor: AppTokens.exhibitInk),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              id ? 'Gulir' : 'Scroll down',
+              style: TextStyle(
+                fontSize: narrow ? 14 : 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 5),
+            const Icon(shadcn.LucideIcons.arrowDown, size: 24),
+          ],
+        ),
+      ),
+    );
+    return ColoredBox(
+      color: AppTokens.exhibitPaper,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: widget.viewport.height),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            SizedBox(
+              height: math.max(
+                narrow ? 300.0 : 345.0,
+                widget.viewport.height -
+                    (narrow ? 212 : (w * .1).clamp(145, 190)),
+              ),
+              child: LayoutBuilder(
+                builder: (context, area) {
+                  final h = area.maxHeight;
+                  final markWidth = math.min(w * (narrow ? 1 : .733), h * 1.53);
+                  final markHeight = markWidth * .67;
+                  final markTop =
+                      (h - markHeight) * .5 + h * (narrow ? .16 : .061);
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      Positioned(
+                        left: w * .008,
+                        right: w * .008,
+                        top: h * (narrow ? 0.075 : .004),
+                        height: h * (narrow ? 0.53 : .89),
+                        child: ExcludeSemantics(
+                          child: FittedBox(
+                            fit: BoxFit.fill,
+                            child: Text(
+                              'VARIAN',
+                              textScaler: TextScaler.noScaling,
+                              style: const TextStyle(
+                                color: AppTokens.exhibitInk,
+                                fontSize: 160,
+                                fontWeight: FontWeight.w900,
+                                fontVariations: [FontVariation('wght', 900)],
+                                letterSpacing: -6.4,
+                                height: .86,
+                                fontFamily: AppTypography.primaryFamily,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: markTop,
+                        width: markWidth,
+                        height: markHeight,
+                        child: KineticMark(
+                          // Only the painted shadow may extend into the caption.
+                          focusBottomInset: math.max(
+                            0.0,
+                            markTop + markHeight - h,
+                          ),
+                          slide: _index,
+                          scroll: widget.scroll,
+                          label: id ? 'Putar objek 3D' : 'Rotate 3D object',
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(gap, 8, gap, narrow ? 22 : 26),
+              child: narrow
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        description,
+                        const SizedBox(height: 22),
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [cue, pager],
+                        ),
+                      ],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: description),
+                        SizedBox(
+                          width: w * .18,
+                          child: Padding(
+                            padding: EdgeInsets.only(top: w * .023),
+                            child: Center(child: cue),
+                          ),
+                        ),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: Padding(
+                              padding: EdgeInsets.only(top: w * .023),
+                              child: pager,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
 
-/// Blueprint drafting field painted behind the whole landing: a fine
-/// token grid with a soft accent wash near the horizon. All colors
-/// come from [AppTokens], so palette changes re-draft the field live.
-class _BlueprintFieldPainter extends CustomPainter {
-  final AppTokens tokens;
-
-  const _BlueprintFieldPainter(this.tokens);
-
+class _FeatureIndex extends StatefulWidget {
+  const _FeatureIndex({super.key});
   @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final fill = Paint()..color = tokens.canvas;
-    canvas.drawRect(Offset.zero & size, fill);
+  State<_FeatureIndex> createState() => _FeatureIndexState();
+}
 
-    // Full-strength token grid at drafting-board density: perceptible as
-    // material at shipping sizes without inventing a non-token hue.
-    final gridPaint = Paint()
-      ..color = tokens.canvasGrid
-      ..strokeWidth = 1;
-    const step = 40.0;
-    final path = Path();
-    for (double x = 0; x <= size.width; x += step) {
-      path.moveTo(x, 0);
-      path.lineTo(x, size.height);
+class _FeatureIndexState extends State<_FeatureIndex> {
+  static final _clips = featureGuides.where((guide) => guide.hasVideo).toList()
+    ..sort((a, b) => _rank(a).compareTo(_rank(b)));
+  static int _rank(FeatureGuide guide) => switch (guide.slug) {
+    'connectors' => -4,
+    'canvas-search' => -3,
+    'frames-layers' => -2,
+    'model3d' => -1,
+    _ => featureGuides.indexOf(guide),
+  };
+  int _page = 0;
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final id = CreativeStudioLocalizations.of(context).isIndonesian;
+    final compact = MediaQuery.sizeOf(context).width < 860;
+    const perPage = 4;
+    final count = (_clips.length / perPage).ceil();
+    Widget clip(FeatureGuide guide) {
+      final title = guide.title.localize(id);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LandingFeatureVideo(
+            key: ValueKey('landing-feature-video-card-${guide.slug}'),
+            slug: guide.slug,
+            title: title,
+            description: guide.summary.localize(id),
+            playLabel: id ? 'Putar $title' : 'Play $title',
+            pauseLabel: id ? 'Jeda $title' : 'Pause $title',
+            unavailableLabel: id
+                ? 'Rekaman tidak tersedia.'
+                : 'Recording unavailable.',
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => context.go('/docs/${guide.slug}'),
+              iconAlignment: IconAlignment.end,
+              icon: const Icon(shadcn.LucideIcons.arrowRight, size: 16),
+              label: Text(id ? 'Baca panduan' : 'Read guide'),
+            ),
+          ),
+        ],
+      );
     }
-    for (double y = 0; y <= size.height; y += step) {
-      path.moveTo(0, y);
-      path.lineTo(size.width, y);
-    }
-    canvas.drawPath(path, gridPaint);
 
-    // Accent wash pooled along the lower third — the stage floor.
-    final washTop = size.height * 0.62;
-    final washPaint = Paint()
-      ..shader =
-          LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              tokens.selection.withValues(alpha: 0),
-              tokens.selection.withValues(alpha: 0.10),
-              tokens.selection.withValues(alpha: 0.16),
+    final clips = _clips.skip(_page * perPage).take(perPage).toList();
+    return ColoredBox(
+      color: tokens.panel,
+      child: Center(
+        child: Container(
+          key: const ValueKey('landing-feature-videos-section'),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 16 : 48,
+            vertical: 48,
+          ),
+          constraints: const BoxConstraints(maxWidth: 1344),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: 16,
+                children: [
+                  _sectionTitle(
+                    id ? 'Jelajahi fitur.' : 'Explore features.',
+                    compact,
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(shadcn.LucideIcons.bookOpen),
+                    onPressed: () => context.go('/docs'),
+                    label: Text(id ? 'Semua panduan' : 'All guides'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              for (int i = 0; i < clips.length; i += compact ? 1 : 2) ...[
+                if (compact)
+                  clip(clips[i])
+                else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: clip(clips[i])),
+                      const SizedBox(width: 32),
+                      Expanded(
+                        child: i + 1 < clips.length
+                            ? clip(clips[i + 1])
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
+                const SizedBox(height: 24),
+              ],
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton.outlined(
+                    tooltip: id ? 'Sebelumnya' : 'Previous videos',
+                    onPressed: _page == 0 ? null : () => _change(-1),
+                    icon: const Icon(shadcn.LucideIcons.arrowLeft),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 22),
+                    child: Text('${_page + 1} / $count'),
+                  ),
+                  IconButton.outlined(
+                    tooltip: id ? 'Berikutnya' : 'Next videos',
+                    onPressed: _page + 1 == count ? null : () => _change(1),
+                    icon: const Icon(shadcn.LucideIcons.arrowRight),
+                  ),
+                ],
+              ),
             ],
-            stops: const [0, 0.55, 1],
-          ).createShader(
-            Rect.fromLTWH(0, washTop, size.width, size.height - washTop),
-          );
-    canvas.drawRect(
-      Rect.fromLTWH(0, washTop, size.width, size.height - washTop),
-      washPaint,
+          ),
+        ),
+      ),
     );
   }
 
-  @override
-  bool shouldRepaint(covariant _BlueprintFieldPainter oldDelegate) =>
-      oldDelegate.tokens != tokens;
+  void _change(int delta) {
+    setState(() => _page += delta);
+    Scrollable.ensureVisible(
+      context,
+      duration: AppMotion.durationFor(context, AppMotion.settle),
+      curve: AppMotion.settleCurve,
+    );
+  }
 }
 
 class _LandingAppearanceControls extends ConsumerWidget {

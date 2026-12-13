@@ -44,6 +44,7 @@ import 'features/canvas/state/autosave_controller.dart';
 import 'features/collaboration/presentation/join_room_screen.dart';
 import 'features/home/presentation/home_screen.dart';
 import 'features/home/presentation/project_route_screen.dart';
+import 'features/landing/presentation/docs_screen.dart';
 import 'features/landing/presentation/landing_screen.dart';
 import 'features/notes/data/local_notes_vault_repository.dart';
 import 'features/notes/presentation/notes_route_screen.dart';
@@ -305,6 +306,12 @@ final _router = GoRouter(
           : const GuestCanvasRouteScreen(),
     ),
     GoRoute(path: '/plus', builder: (context, state) => const LandingScreen()),
+    GoRoute(path: '/docs', builder: (context, state) => const DocsScreen()),
+    GoRoute(
+      path: '/docs/:topic',
+      builder: (context, state) =>
+          DocsScreen(topic: state.pathParameters['topic']),
+    ),
     GoRoute(path: '/library', builder: (context, state) => const HomeScreen()),
     GoRoute(
       path: '/capture',
@@ -519,6 +526,25 @@ Brightness _resolveActiveBrightness(
   shadcn.ThemeMode.system => systemBrightness,
 };
 
+/// The bundled shadcn delegate only includes English. Keep its built-in
+/// controls usable when the surrounding Varian interface is Indonesian.
+class _ShadcnFallback
+    extends LocalizationsDelegate<shadcn.ShadcnLocalizations> {
+  const _ShadcnFallback();
+
+  @override
+  bool isSupported(Locale locale) =>
+      locale.languageCode == 'id' &&
+      !shadcn.ShadcnLocalizations.delegate.isSupported(locale);
+
+  @override
+  Future<shadcn.ShadcnLocalizations> load(Locale locale) =>
+      shadcn.ShadcnLocalizations.delegate.load(const Locale('en'));
+
+  @override
+  bool shouldReload(_ShadcnFallback old) => false;
+}
+
 class CreativeCanvasApp extends ConsumerWidget {
   const CreativeCanvasApp({super.key});
 
@@ -569,6 +595,7 @@ class CreativeCanvasApp extends ConsumerWidget {
       routerConfig: _router,
       localizationsDelegates: [
         shadcn.ShadcnLocalizations.delegate,
+        const _ShadcnFallback(),
         ...GlobalMaterialLocalizations.delegates,
         FlutterQuillLocalizations.delegate,
         CreativeStudioLocalizations.delegate,

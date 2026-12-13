@@ -28,10 +28,8 @@ import 'landing_video_coordinator.dart';
 /// grace period), and never starts for reduced-motion or Save-Data
 /// visitors — those keep poster-first with visible controls and play
 /// on an explicit tap. Tapping a poster card at capacity evicts the
-/// least-recently-used autoplay clip. The play/pause control fades in
-/// only while the pointer hovers the video; tapping anywhere on the
-/// video toggles playback for touch users, and a thin progress bar
-/// under the video shows position within the clip while it plays.
+/// least-recently-used autoplay clip. Playback controls remain visible
+/// on touch and keyboard. Guides always wait for an explicit play action.
 class LandingFeatureVideo extends StatefulWidget {
   const LandingFeatureVideo({
     super.key,
@@ -42,11 +40,13 @@ class LandingFeatureVideo extends StatefulWidget {
     required this.pauseLabel,
     required this.unavailableLabel,
     this.coordinator,
+    this.autoplay = true,
   });
 
   /// Asset stem, e.g. `canvas-basics` for
   /// `feature-videos/landing-canvas-basics.mp4`.
   final String slug;
+  final bool autoplay;
   final String title;
   final String description;
   final String playLabel;
@@ -84,7 +84,6 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
   bool _playing = false;
   bool _failed = false;
   bool _posterFailed = false;
-  bool _hovered = false;
   double _progress = 0;
   int _generation = 0;
 
@@ -283,25 +282,13 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
 
   Rect _occludedViewportRect({required int expansion}) {
     final size = MediaQuery.sizeOf(context);
-    // The landing's pinned top bar (68px desktop / 124px compact)
-    // occludes the top of the viewport while scrolling; count only
-    // the genuinely visible band so cards under the bar do not
-    // autoplay unseen.
-    final compactTopBar = size.width < 960;
-    final topInset = compactTopBar ? 124.0 : 68.0;
+    const topInset = 72.0;
     final top =
         MediaQuery.viewPaddingOf(context).top +
         topInset -
         expansion * size.height;
     final bottom = size.height + expansion * size.height;
-    final verticalTop = top.clamp(0.0, size.height);
-    final verticalBottom = bottom.clamp(verticalTop, size.height);
-    return Rect.fromLTWH(
-      0,
-      verticalTop,
-      size.width,
-      verticalBottom - verticalTop,
-    );
+    return Rect.fromLTRB(0, top, size.width, bottom);
   }
 
   void _applyVisibility(bool visible) {
@@ -328,6 +315,8 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
 
   bool get _autoplayAllowed =>
       kIsWeb &&
+      widget.autoplay &&
+      _settleTimer?.isActive != true &&
       mounted &&
       _isVisible &&
       _lifecycleResumed &&
@@ -770,12 +759,7 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final controller = _controller;
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final initialized = controller != null && controller.value.isInitialized;
-    // The control is hover-driven once the clip runs; before that
-    // (poster state, queued, failure, reduced motion, Save-Data) it
-    // must stay visible so the clip remains reachable without a hover.
-    final showControl = _hovered || disableAnimations || !initialized;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -790,147 +774,132 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
                 color: tokens.canvas,
                 border: Border.all(color: tokens.panelBorder),
               ),
-              child: MouseRegion(
-                onEnter: (_) => setState(() => _hovered = true),
-                onExit: (_) => setState(() => _hovered = false),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Once initialized, the video element stays mounted so
-                    // pausing freezes the current frame instead of snapping
-                    // back to the poster; position is retained by the
-                    // controller either way.
-                    if (initialized)
-                      ExcludeSemantics(
-                        child: FittedBox(
-                          fit: BoxFit.cover,
-                          child: SizedBox(
-                            width: controller.value.size.width,
-                            height: controller.value.size.height,
-                            child: VideoPlayer(controller),
-                          ),
-                        ),
-                      )
-                    else if (!kIsWeb || _nearVisible)
-                      // The poster stays mounted even when it fails to load
-                      // (the errorBuilder renders empty); the unavailable
-                      // label below is the distinct failure state layered
-                      // over it, so a broken asset never reads as a blank.
-                      // On web the poster only mounts near the viewport so
-                      // below-the-fold cards fetch nothing at page open.
-                      Image.network(
-                        'feature-videos/landing-${widget.slug}.webp',
-                        key: ValueKey('landing-feature-video-${widget.slug}'),
-                        semanticLabel: widget.title,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Once initialized, the video element stays mounted so
+                  // pausing freezes the current frame instead of snapping
+                  // back to the poster; position is retained by the
+                  // controller either way.
+                  if (initialized)
+                    ExcludeSemantics(
+                      child: FittedBox(
                         fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) {
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted && !_posterFailed) {
-                              setState(() => _posterFailed = true);
-                            }
-                          });
-                          return const SizedBox.shrink();
-                        },
-                      )
-                    else
-                      const SizedBox.expand(),
-                    // Tap anywhere on the video to pause/resume — the touch
-                    // equivalent of the hover-revealed control below.
-                    if (kIsWeb && !_starting)
-                      Positioned.fill(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: _togglePlayback,
-                          child: const SizedBox.expand(),
+                        child: SizedBox(
+                          width: controller.value.size.width,
+                          height: controller.value.size.height,
+                          child: VideoPlayer(controller),
                         ),
                       ),
-                    if (!initialized && (_failed || _posterFailed))
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(AppSpacing.lg),
-                          child: Text(
-                            widget.unavailableLabel,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: tokens.textMuted),
-                          ),
+                    )
+                  else if (!kIsWeb || _nearVisible)
+                    // The poster stays mounted even when it fails to load
+                    // (the errorBuilder renders empty); the unavailable
+                    // label below is the distinct failure state layered
+                    // over it, so a broken asset never reads as a blank.
+                    // On web the poster only mounts near the viewport so
+                    // below-the-fold cards fetch nothing at page open.
+                    Image.network(
+                      'feature-videos/landing-${widget.slug}.webp',
+                      key: ValueKey('landing-feature-video-${widget.slug}'),
+                      semanticLabel: widget.title,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && !_posterFailed) {
+                            setState(() => _posterFailed = true);
+                          }
+                        });
+                        return const SizedBox.shrink();
+                      },
+                    )
+                  else
+                    const SizedBox.expand(),
+                  // Tap anywhere on the video to pause/resume — the touch
+                  // equivalent of the persistent control below.
+                  if (kIsWeb && !_starting)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _togglePlayback,
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  if (!initialized && (_failed || _posterFailed))
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(AppSpacing.lg),
+                        child: Text(
+                          widget.unavailableLabel,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: tokens.textMuted),
                         ),
                       ),
-                    if (_starting)
-                      const Center(child: CircularProgressIndicator()),
-                    if (kIsWeb)
-                      Positioned(
-                        right: 0,
-                        bottom: 0,
-                        child: IgnorePointer(
-                          ignoring: !showControl,
-                          child: AnimatedOpacity(
-                            opacity: showControl ? 1 : 0,
-                            duration: AppMotion.durationFor(
-                              context,
-                              AppMotion.hover,
+                    ),
+                  if (_starting)
+                    const Center(child: CircularProgressIndicator()),
+                  if (kIsWeb)
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Padding(
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        child: Semantics(
+                          button: true,
+                          label: _playing
+                              ? widget.pauseLabel
+                              : widget.playLabel,
+                          child: Material(
+                            color: tokens.panel,
+                            shape: CircleBorder(
+                              side: BorderSide(color: tokens.panelBorder),
                             ),
-                            curve: AppMotion.smoothCurve,
-                            child: Padding(
-                              padding: const EdgeInsets.all(AppSpacing.md),
-                              child: Semantics(
-                                button: true,
-                                label: _playing
-                                    ? widget.pauseLabel
-                                    : widget.playLabel,
-                                child: Material(
-                                  color: tokens.panel,
-                                  shape: CircleBorder(
-                                    side: BorderSide(color: tokens.panelBorder),
-                                  ),
-                                  child: InkWell(
-                                    key: ValueKey(
-                                      'landing-feature-video-play-${widget.slug}',
-                                    ),
-                                    customBorder: const CircleBorder(),
-                                    onTap: _togglePlayback,
-                                    child: SizedBox(
-                                      width: 44,
-                                      height: 44,
-                                      child: Icon(
-                                        _playing
-                                            ? shadcn.LucideIcons.pause
-                                            : shadcn.LucideIcons.play,
-                                        size: AppIconSize.large,
-                                        color: tokens.text,
-                                      ),
-                                    ),
-                                  ),
+                            child: InkWell(
+                              key: ValueKey(
+                                'landing-feature-video-play-${widget.slug}',
+                              ),
+                              customBorder: const CircleBorder(),
+                              onTap: _togglePlayback,
+                              child: SizedBox(
+                                width: 44,
+                                height: 44,
+                                child: Icon(
+                                  _playing
+                                      ? shadcn.LucideIcons.pause
+                                      : shadcn.LucideIcons.play,
+                                  size: AppIconSize.large,
+                                  color: tokens.text,
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    if (initialized)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: ExcludeSemantics(
-                          child: SizedBox(
-                            height: 4,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                ColoredBox(color: tokens.panelBorder),
-                                FractionallySizedBox(
-                                  alignment: Alignment.centerLeft,
-                                  widthFactor: _progress,
-                                  child: ColoredBox(color: tokens.text),
-                                ),
-                              ],
-                            ),
+                    ),
+                  if (initialized)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: ExcludeSemantics(
+                        child: SizedBox(
+                          height: 4,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ColoredBox(color: tokens.panelBorder),
+                              FractionallySizedBox(
+                                alignment: Alignment.centerLeft,
+                                widthFactor: _progress,
+                                child: ColoredBox(color: tokens.text),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
           ),
