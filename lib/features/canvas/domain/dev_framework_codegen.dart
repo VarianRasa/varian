@@ -970,7 +970,10 @@ struct ${componentName}View: View {
     if (trimmedSchema.isNotEmpty) {
       final safeSchema = trimmedSchema
           .replaceAll('</', r'<\/')
-          .replaceAll('<!--', r'<\!--');
+          .replaceAll('<!--', r'\u003c!--')
+          .replaceAll('-->', r'--\u003e')
+          .replaceAll('\u2028', r'\u2028')
+          .replaceAll('\u2029', r'\u2029');
       headBuffer
         ..writeln('  <script type="application/ld+json">')
         ..writeln(safeSchema)

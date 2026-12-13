@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -726,29 +728,49 @@ void main() {
     );
 
     test(
-      'emits meta description, escaped JSON-LD schema, and custom head/footer code',
+      'emits meta description, RFC 8259 escaped JSON-LD schema, and custom head/footer code',
       () {
+        const rawSchemaName = '</script><!--breakout-->\u2028line\u2029';
+        final rawSchema = jsonEncode({
+          '@context': 'https://schema.org',
+          'name': rawSchemaName,
+        });
         final output = DevFrameworkCodegen.generateAtelierPageHtmlCss(
           nodes: [_frameNode(id: 'hero')],
           pageTitle: 'Pricing',
           metaDescription: 'Plans & "transparent" pricing <2026>',
-          schemaJsonLd:
-              '{"@context":"https://schema.org","name":"</script><!--breakout"}',
+          schemaJsonLd: rawSchema,
           headCode:
               '  <link rel="canonical" href="https://example.org/pricing">  ',
           footerCode: '  <script src="/metrics.js" defer></script>  ',
         );
 
         final titleIndex = output.indexOf('<title>Pricing</title>');
-        final metaDescTag =
+        const metaDescTag =
             '<meta name="description" content="Plans &amp; &quot;transparent&quot; pricing &lt;2026&gt;">';
         final metaDescIndex = output.indexOf(metaDescTag);
         expect(titleIndex, greaterThan(0));
         expect(metaDescIndex, greaterThan(titleIndex));
 
-        expect(output, contains('<script type="application/ld+json">'));
-        expect(output, contains(r'<\/script><\!--breakout'));
-        expect(output, isNot(contains('</script><!--breakout')));
+        final scriptMatch = RegExp(
+          r'<script type="application/ld\+json">\n([\s\S]*?)\n  </script>',
+        ).firstMatch(output);
+        expect(scriptMatch, isNotNull);
+        final emittedSchemaBody = scriptMatch!.group(1)!;
+        expect(emittedSchemaBody, isNot(contains('</script>')));
+        expect(emittedSchemaBody, isNot(contains('<!--')));
+        expect(emittedSchemaBody, isNot(contains('-->')));
+        expect(emittedSchemaBody, isNot(contains('\u2028')));
+        expect(emittedSchemaBody, isNot(contains('\u2029')));
+        expect(emittedSchemaBody, contains(r'<\/script>'));
+        expect(emittedSchemaBody, contains(r'\u003c!--'));
+        expect(emittedSchemaBody, contains(r'--\u003e'));
+        expect(emittedSchemaBody, contains(r'\u2028'));
+        expect(emittedSchemaBody, contains(r'\u2029'));
+
+        final decoded = jsonDecode(emittedSchemaBody) as Map<String, dynamic>;
+        expect(decoded['@context'], 'https://schema.org');
+        expect(decoded['name'], rawSchemaName);
 
         final canonicalIndex = output.indexOf(
           '<link rel="canonical" href="https://example.org/pricing">',
@@ -763,6 +785,17 @@ void main() {
         final bodyCloseIndex = output.indexOf('</body>');
         expect(footerIndex, greaterThan(headCloseIndex));
         expect(footerIndex, lessThan(bodyCloseIndex));
+
+        final blankOutput = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+          nodes: [_frameNode(id: 'hero')],
+          metaDescription: '   \n\t  ',
+          schemaJsonLd: '   \n  ',
+        );
+        expect(blankOutput, isNot(contains('<meta name="description"')));
+        expect(
+          blankOutput,
+          isNot(contains('<script type="application/ld+json">')),
+        );
       },
     );
   });

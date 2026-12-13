@@ -2051,199 +2051,217 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     var schemaJsonInvalid = isSchemaJsonInvalid(page.schemaJsonLd);
 
-    final result =
-        await showUiDialog<
-          ({
-            String name,
-            String slug,
-            String title,
-            String metaDescription,
-            bool excludeFromSearch,
-            bool isUtility,
-            String schemaJsonLd,
-            String headCode,
-            String footerCode,
-          })
-        >(
-          context: context,
-          builder: (dialogContext) => StatefulBuilder(
-            builder: (context, setDialogState) => UiDialog(
-              key: const ValueKey('atelier-page-settings-dialog'),
-              semanticsLabel: 'Page settings',
-              constraints: const BoxConstraints(maxWidth: 460),
-              builder: (context, style) => Padding(
-                padding: const EdgeInsets.all(AppSpacing.pageWide),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text('Page settings', style: style.titleTextStyle),
-                      const SizedBox(height: AppSpacing.md),
-                      UiTextField(
-                        key: const ValueKey('atelier-page-settings-name'),
-                        controller: nameController,
-                        label: 'Page name',
-                        hint: 'Home',
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      UiTextField(
-                        key: const ValueKey('atelier-page-settings-slug'),
-                        controller: slugController,
-                        label: 'Slug',
-                        hint: 'about',
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      UiTextField(
-                        key: const ValueKey('atelier-page-settings-title'),
-                        controller: titleController,
-                        label: 'SEO title',
-                        hint: 'Page title for search engines',
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      UiTextField(
-                        key: const ValueKey(
-                          'atelier-page-settings-description',
+    ({
+      String name,
+      String slug,
+      String title,
+      String metaDescription,
+      bool excludeFromSearch,
+      bool isUtility,
+      String schemaJsonLd,
+      String headCode,
+      String footerCode,
+    })?
+    result;
+    try {
+      result =
+          await showUiDialog<
+            ({
+              String name,
+              String slug,
+              String title,
+              String metaDescription,
+              bool excludeFromSearch,
+              bool isUtility,
+              String schemaJsonLd,
+              String headCode,
+              String footerCode,
+            })
+          >(
+            context: context,
+            builder: (dialogContext) => StatefulBuilder(
+              builder: (context, setDialogState) => UiDialog(
+                key: const ValueKey('atelier-page-settings-dialog'),
+                semanticsLabel: 'Page settings',
+                constraints: const BoxConstraints(maxWidth: 460),
+                builder: (context, style) => Padding(
+                  padding: const EdgeInsets.all(AppSpacing.pageWide),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('Page settings', style: style.titleTextStyle),
+                        const SizedBox(height: AppSpacing.md),
+                        UiTextField(
+                          key: const ValueKey('atelier-page-settings-name'),
+                          controller: nameController,
+                          label: 'Page name',
+                          hint: 'Home',
                         ),
-                        controller: descriptionController,
-                        label: 'Meta description',
-                        hint: 'Brief summary for search results',
-                        minLines: 2,
-                        maxLines: 3,
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      UiSwitch(
-                        key: const ValueKey(
-                          'atelier-page-settings-exclude-search',
+                        const SizedBox(height: AppSpacing.sm),
+                        UiTextField(
+                          key: const ValueKey('atelier-page-settings-slug'),
+                          controller: slugController,
+                          label: 'Slug',
+                          hint: 'about',
                         ),
-                        value: excludeFromSearch,
-                        label: const Text('Exclude from search'),
-                        onChange: (value) =>
-                            setDialogState(() => excludeFromSearch = value),
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-                      UiSwitch(
-                        key: const ValueKey('atelier-page-settings-utility'),
-                        value: isUtility,
-                        label: const Text('Utility page'),
-                        onChange: (value) =>
-                            setDialogState(() => isUtility = value),
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      UiTextField(
-                        key: const ValueKey('atelier-page-settings-jsonld'),
-                        controller: schemaJsonLdController,
-                        label: 'Schema markup (JSON-LD)',
-                        hint:
-                            '{"@context":"https://schema.org","@type":"WebPage"}',
-                        minLines: 2,
-                        maxLines: 4,
-                        onChanged: (value) {
-                          final invalid = isSchemaJsonInvalid(value);
-                          if (invalid != schemaJsonInvalid) {
-                            setDialogState(() => schemaJsonInvalid = invalid);
-                          }
-                        },
-                      ),
-                      if (schemaJsonInvalid) ...[
-                        const SizedBox(height: AppSpacing.xs),
-                        Text(
-                          'Invalid JSON syntax — check before publishing.',
+                        const SizedBox(height: AppSpacing.sm),
+                        UiTextField(
+                          key: const ValueKey('atelier-page-settings-title'),
+                          controller: titleController,
+                          label: 'SEO title',
+                          hint: 'Page title for search engines',
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        UiTextField(
                           key: const ValueKey(
-                            'atelier-page-settings-jsonld-warning',
+                            'atelier-page-settings-description',
                           ),
-                          style: TextStyle(
-                            color: context.appTokens.warning,
-                            fontSize: AppTypography.metadataSize,
-                          ),
+                          controller: descriptionController,
+                          label: 'Meta description',
+                          hint: 'Brief summary for search results',
+                          minLines: 2,
+                          maxLines: 3,
                         ),
-                      ],
-                      const SizedBox(height: AppSpacing.sm),
-                      UiTextField(
-                        key: const ValueKey('atelier-page-settings-head-code'),
-                        controller: headCodeController,
-                        label: 'Custom <head> code',
-                        hint: '<meta name="theme-color" content="#0f172a">',
-                        minLines: 2,
-                        maxLines: 4,
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      UiTextField(
-                        key: const ValueKey(
-                          'atelier-page-settings-footer-code',
-                        ),
-                        controller: footerCodeController,
-                        label: 'Custom footer code',
-                        hint: '<script src="/analytics.js" defer></script>',
-                        minLines: 2,
-                        maxLines: 4,
-                      ),
-                      const SizedBox(height: AppSpacing.lg),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          UiButton(
-                            onPressed: () => Navigator.pop(dialogContext),
-                            variant: UiButtonVariant.ghost,
-                            child: const Text('Cancel'),
+                        const SizedBox(height: AppSpacing.md),
+                        UiSwitch(
+                          key: const ValueKey(
+                            'atelier-page-settings-exclude-search',
                           ),
-                          const SizedBox(width: AppSpacing.sm),
-                          UiButton(
-                            key: const ValueKey('atelier-page-settings-save'),
-                            onPressed: () {
-                              final trimmedName = nameController.text.trim();
-                              Navigator.pop(dialogContext, (
-                                name: trimmedName.isEmpty
-                                    ? page.name
-                                    : trimmedName,
-                                slug: slugController.text.trim(),
-                                title: titleController.text.trim(),
-                                metaDescription: descriptionController.text
-                                    .trim(),
-                                excludeFromSearch: excludeFromSearch,
-                                isUtility: isUtility,
-                                schemaJsonLd: schemaJsonLdController.text
-                                    .trim(),
-                                headCode: headCodeController.text.trim(),
-                                footerCode: footerCodeController.text.trim(),
-                              ));
-                            },
-                            child: const Text('Save'),
+                          value: excludeFromSearch,
+                          label: const Text('Exclude from search'),
+                          onChange: (value) =>
+                              setDialogState(() => excludeFromSearch = value),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        UiSwitch(
+                          key: const ValueKey('atelier-page-settings-utility'),
+                          value: isUtility,
+                          label: const Text('Utility page'),
+                          onChange: (value) =>
+                              setDialogState(() => isUtility = value),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        UiTextField(
+                          key: const ValueKey('atelier-page-settings-jsonld'),
+                          controller: schemaJsonLdController,
+                          label: 'Schema markup (JSON-LD)',
+                          hint:
+                              '{"@context":"https://schema.org","@type":"WebPage"}',
+                          minLines: 2,
+                          maxLines: 4,
+                          onChanged: (value) {
+                            final invalid = isSchemaJsonInvalid(value);
+                            if (invalid != schemaJsonInvalid) {
+                              setDialogState(() => schemaJsonInvalid = invalid);
+                            }
+                          },
+                        ),
+                        if (schemaJsonInvalid) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
+                            'Invalid JSON syntax — check before publishing.',
+                            key: const ValueKey(
+                              'atelier-page-settings-jsonld-warning',
+                            ),
+                            style: TextStyle(
+                              color: context.appTokens.warning,
+                              fontSize: AppTypography.metadataSize,
+                            ),
                           ),
                         ],
-                      ),
-                    ],
+                        const SizedBox(height: AppSpacing.sm),
+                        UiTextField(
+                          key: const ValueKey(
+                            'atelier-page-settings-head-code',
+                          ),
+                          controller: headCodeController,
+                          label: 'Custom <head> code',
+                          hint: '<meta name="theme-color" content="#0f172a">',
+                          minLines: 2,
+                          maxLines: 4,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        UiTextField(
+                          key: const ValueKey(
+                            'atelier-page-settings-footer-code',
+                          ),
+                          controller: footerCodeController,
+                          label: 'Custom footer code',
+                          hint: '<script src="/analytics.js" defer></script>',
+                          minLines: 2,
+                          maxLines: 4,
+                        ),
+                        const SizedBox(height: AppSpacing.lg),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            UiButton(
+                              onPressed: () => Navigator.pop(dialogContext),
+                              variant: UiButtonVariant.ghost,
+                              child: const Text('Cancel'),
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            UiButton(
+                              key: const ValueKey('atelier-page-settings-save'),
+                              onPressed: () {
+                                final trimmedName = nameController.text.trim();
+                                Navigator.pop(dialogContext, (
+                                  name: trimmedName.isEmpty
+                                      ? page.name
+                                      : trimmedName,
+                                  slug: slugController.text.trim(),
+                                  title: titleController.text.trim(),
+                                  metaDescription: descriptionController.text
+                                      .trim(),
+                                  excludeFromSearch: excludeFromSearch,
+                                  isUtility: isUtility,
+                                  schemaJsonLd: schemaJsonLdController.text
+                                      .trim(),
+                                  headCode: headCodeController.text.trim(),
+                                  footerCode: footerCodeController.text.trim(),
+                                ));
+                              },
+                              child: const Text('Save'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-    nameController.dispose();
-    slugController.dispose();
-    titleController.dispose();
-    descriptionController.dispose();
-    schemaJsonLdController.dispose();
-    headCodeController.dispose();
-    footerCodeController.dispose();
+          );
+    } finally {
+      nameController.dispose();
+      slugController.dispose();
+      titleController.dispose();
+      descriptionController.dispose();
+      schemaJsonLdController.dispose();
+      headCodeController.dispose();
+      footerCodeController.dispose();
+    }
 
     if (!mounted || result == null) return;
     if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final savedResult = result;
     _commitCanvasNavigation(
       _navigationState.copyWith(
         pages: _navigationState.pages
             .map(
-              (item) => item.id == pageId
+              (item) => item.id == pageId && !item.archived
                   ? item.copyWith(
-                      name: result.name,
-                      slug: result.slug,
-                      title: result.title,
-                      metaDescription: result.metaDescription,
-                      excludeFromSearch: result.excludeFromSearch,
-                      isUtility: result.isUtility,
-                      schemaJsonLd: result.schemaJsonLd,
-                      headCode: result.headCode,
-                      footerCode: result.footerCode,
+                      name: savedResult.name,
+                      slug: savedResult.slug,
+                      title: savedResult.title,
+                      metaDescription: savedResult.metaDescription,
+                      excludeFromSearch: savedResult.excludeFromSearch,
+                      isUtility: savedResult.isUtility,
+                      schemaJsonLd: savedResult.schemaJsonLd,
+                      headCode: savedResult.headCode,
+                      footerCode: savedResult.footerCode,
                     )
                   : item,
             )
