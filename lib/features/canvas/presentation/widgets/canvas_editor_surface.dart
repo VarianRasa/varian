@@ -2515,10 +2515,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _pointerDownLocalPosition = event.localPosition;
     _lastCanvasPointerLocalPosition = null;
     _suppressNextSecondaryTapUp = false;
+    final isPrimaryButton =
+        event.buttons == 0 || (event.buttons & kPrimaryButton) != 0;
+    if (isPrimaryButton &&
+        ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier) {
+      final viewport = ref.read(viewportProvider);
+      final world = ref
+          .read(viewportProvider.notifier)
+          .toWorld(event.localPosition);
+      final hitNodeId = CanvasHitTester.hitTest(
+        ref.read(documentNodesProvider),
+        world,
+        zoom: viewport.zoom,
+      )?.id;
+      if (ref.read(atelierPressedNodeIdProvider) != hitNodeId) {
+        ref.read(atelierPressedNodeIdProvider.notifier).state = hitNodeId;
+      }
+    }
     final precision = ref.read(canvasPrecisionProvider(widget.projectId));
     if (precision.switchToolByInputType && !_collaborationReadOnly) {
-      final isPrimaryButton =
-          event.buttons == 0 || (event.buttons & kPrimaryButton) != 0;
       if (isPrimaryButton) {
         final currentTool = ref.read(activeToolProvider);
         if (event.kind == PointerDeviceKind.stylus) {
@@ -2602,6 +2617,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _handleCanvasPointerUp(PointerUpEvent event) {
     _lastCanvasPointerLocalPosition = event.localPosition;
+    if (ref.read(atelierPressedNodeIdProvider) != null) {
+      ref.read(atelierPressedNodeIdProvider.notifier).state = null;
+    }
     if (event.pointer == _mousePanPointer) {
       _endMousePan();
     }
@@ -6489,6 +6507,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }) {
     final byId = {for (final n in nodes) n.id: n};
     final out = <String, CanvasNode>{for (final n in nodes) n.id: n};
+    final tokenSetHere = ref.read(designTokenSetProvider);
     // Subgrid inheritance (batch 7): resolve parent grids first so a
     // subgrid frame laid out below inherits the parent's tracks in
     // the ephemeral pass too (layoutAll already does this for the
@@ -6498,7 +6517,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (frame.type != NodeType.frame || frame.payload is! FramePayload) {
         continue;
       }
-      final style = _effectivePaintStyle(frame, preview: preview);
+      final style = _effectivePaintStyle(
+        frame,
+        preview: preview,
+        tokenSet: tokenSetHere,
+      );
       final subgrid =
           style.gridColumnsMode == StackiGridTrackMode.subgrid ||
           style.gridRowsMode == StackiGridTrackMode.subgrid;
@@ -6507,7 +6530,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ? null
           : byId[frame.parentId] == null
           ? null
-          : _effectivePaintStyle(byId[frame.parentId]!, preview: preview);
+          : _effectivePaintStyle(
+              byId[frame.parentId]!,
+              preview: preview,
+              tokenSet: tokenSetHere,
+            );
       final parentFrame = frame.parentId == null ? null : byId[frame.parentId];
       if (parentStyle == null || parentFrame == null) continue;
       tracksByFrameId[frame.id] = StackiLayoutEngine.resolveFrameTracks(
@@ -6534,7 +6561,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // Preview substitution: frame style (display/gap) and child
       // payloads read the pending style when this is the previewed
       // node — engine layout follows live edits pre-Apply.
-      final effFrameStyle = _effectivePaintStyle(frame, preview: preview);
+      final effFrameStyle = _effectivePaintStyle(
+        frame,
+        preview: preview,
+        tokenSet: tokenSetHere,
+      );
       final display = effFrameStyle.display;
       final isFlexOrGrid =
           display == StackiDisplay.flex ||
@@ -6552,17 +6583,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       );
       if (!isFlexOrGrid && !hasStyledChild) continue;
       // The engine reads effectiveStackiStyle off payloads; hand it
-      // preview-substituted payloads so frame display and child
-      // margins/order reflect the pending edit.
-      CanvasNode withEffStyle(CanvasNode n) =>
-          preview != null && preview.nodeId == n.id
-          ? n.copyWith(payload: n.payload.withStackiStyle(preview.style))
-          : n;
+      // resolved/preview-substituted payloads so frame display,
+      // breakpoint/pseudo overrides, and child margins/order reflect
+      // live ephemeral state.
+      CanvasNode withEffStyle(CanvasNode n) {
+        final resolved = _effectivePaintStyle(
+          n,
+          preview: preview,
+          tokenSet: tokenSetHere,
+        );
+        return resolved == n.payload.effectiveStackiStyle
+            ? n
+            : n.copyWith(payload: n.payload.withStackiStyle(resolved));
+      }
+
       final effFrame = withEffStyle(byId[frame.id] ?? frame);
       final effChildren = [for (final c in children) withEffStyle(c)];
       // Token + stylesheet-variable resolution (batch 9
       // completion): layout honors --var imports like tokens.
-      final tokenSetHere = ref.read(designTokenSetProvider);
       final laidOut = StackiLayoutEngine.layoutFrame(
         frame: effFrame,
         children: effChildren,
@@ -6579,18 +6617,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   /// The style to paint for [node]: ephemeral preview (pending plan,
-  /// before Apply) wins over the committed store; its transition
-  /// replay still applies on top while running. Null [preview] means
-  /// no preview is in flight (the common path). Bound fields resolve
-  /// against [tokenSet] at paint time (batch 4).
+  /// before Apply) wins over the committed store, then resolves
+  /// breakpoint context + live pseudo-state (`:active` on pointer press,
+  /// `:hover` on pointer hover, else [stackiPseudoStateProvider]),
+  /// token/variable bindings, and transition replay.
   StackiStyle _effectivePaintStyle(
     CanvasNode node, {
     StackiPreviewStyle? preview,
     DesignTokenSet? tokenSet,
   }) {
+    final isAtelier =
+        ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier;
+    final contextWidth = ref.read(stackiContextWidthProvider);
+    final pressedId = isAtelier ? ref.read(atelierPressedNodeIdProvider) : null;
+    final hoveredId = isAtelier
+        ? (ref.read(atelierHoveredNodeIdProvider) ?? _hoveredNodeId)
+        : null;
+    final effectivePseudo = pressedId == node.id
+        ? StackiPseudoState.active
+        : hoveredId == node.id
+        ? StackiPseudoState.hover
+        : ref.read(stackiPseudoStateProvider);
     var to = (preview != null && preview.nodeId == node.id)
         ? preview.style
         : node.payload.effectiveStackiStyle;
+    to = to.effectiveAt(width: contextWidth, pseudo: effectivePseudo);
     if (tokenSet != null && to.variableBindings.isNotEmpty) {
       // Batch 9 completion: token resolution also consults
       // stylesheet-imported CSS variables (var(--x)/--x) so
@@ -6605,6 +6656,52 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final t = _transitionT[node.id];
     if (from == null || t == null) return to;
     return StackiStylePainter.transitionedStyle(from, to, t);
+  }
+
+  /// Picks a legible muted slate color for [_AtelierEmptyContainerCue]
+  /// based on the container's own or ancestor surface background.
+  Color _atelierEmptyCueColor(
+    CanvasNode node,
+    Map<String, CanvasNode> nodeMap,
+    StackiStyle nodeStyle,
+    CanvasRenderTokens renderTokens, {
+    StackiPreviewStyle? preview,
+    DesignTokenSet? tokenSet,
+  }) {
+    Color? surfaceBg = _opaqueSurfaceColorFor(node, nodeStyle);
+    var parentId = node.parentId;
+    final visited = <String>{node.id};
+    while (surfaceBg == null && parentId != null && visited.add(parentId)) {
+      final parent = nodeMap[parentId];
+      if (parent == null) break;
+      final parentStyle = _effectivePaintStyle(
+        parent,
+        preview: preview,
+        tokenSet: tokenSet,
+      );
+      surfaceBg = _opaqueSurfaceColorFor(parent, parentStyle);
+      parentId = parent.parentId;
+    }
+    if (surfaceBg != null) {
+      return surfaceBg.computeLuminance() > 0.5
+          ? const Color(0xFF475569)
+          : const Color(0xFFCBD5E1);
+    }
+    return renderTokens.textMuted;
+  }
+
+  static Color? _opaqueSurfaceColorFor(CanvasNode node, StackiStyle style) {
+    final cssBg = style.backgroundColor;
+    if (cssBg != null && cssBg.a > 0.1) return cssBg;
+    final payload = node.payload;
+    if (payload is FramePayload) {
+      for (final fill in payload.effectiveFills.reversed) {
+        if (fill.visible && fill.opacity > 0.1 && fill.color.a > 0.1) {
+          return fill.color;
+        }
+      }
+    }
+    return null;
   }
 
   @override
@@ -7582,6 +7679,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final studioMode = ref.watch(workspaceStudioModeProvider);
     ref.watch(stackiInteractModeProvider);
     final isAtelierMode = studioMode == WorkspaceStudioMode.atelier;
+    final showEmptyElements =
+        isAtelierMode && ref.watch(atelierShowEmptyElementsProvider);
+    final textZoomScale = isAtelierMode
+        ? ref.watch(atelierTextZoomScaleProvider)
+        : 1.0;
     final parentIdsWithChildren = <String>{
       for (final n in nodes)
         if (n.parentId != null) n.parentId!,
@@ -7614,6 +7716,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             useLiveAudio: node.id == liveAudioId,
             useLiveVideo: node.id == liveVideoId,
             isAtelierMode: isAtelierMode,
+            showEmptyElements: showEmptyElements,
+            textZoomScale: textZoomScale,
+            nodeMap: nodeMap,
             hasChildren: parentIdsWithChildren.contains(node.id),
           ),
     ];
@@ -7695,6 +7800,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required bool useLiveAudio,
     required bool useLiveVideo,
     required bool isAtelierMode,
+    required bool showEmptyElements,
+    required double textZoomScale,
+    required Map<String, CanvasNode> nodeMap,
     required bool hasChildren,
   }) {
     final screenPos = ref
@@ -7763,6 +7871,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       );
     } else {
       nodeToPaint = renderNode;
+    }
+    // Stacki CSS store consumption (widget path): the direct-paint path
+    // consumes the same store inside NodePainter.paint. Widget-path
+    // nodes (link/audio/video/chart/…) get hide/opacity/clip/filter/
+    // transform/underlay here so both renderers agree. Flow geometry
+    // (margin/position offsets) is owned by StackiLayoutEngine at edit
+    // time — not re-applied here, or it would double-count. The
+    // ephemeral preview (pending plan) paints through the same stack.
+    final previewStyle = ref.watch(stackiPreviewStyleProvider);
+    final tokenSet = ref.watch(designTokenSetProvider);
+    final stackiStyle = _effectivePaintStyle(
+      node,
+      preview: previewStyle,
+      tokenSet: tokenSet,
+    );
+    if (StackiStylePainter.hidesNode(stackiStyle)) {
+      return const SizedBox.shrink();
     }
     late Widget child;
 
@@ -8190,24 +8315,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             designTokens: designTokens,
             zoom: viewport.zoom,
             imageCache: _imageCache,
+            stackiStyleOverride: stackiStyle,
+            textZoomScale: textZoomScale,
           ),
         ),
       );
-    }
-    // Stacki CSS store consumption (widget path): the direct-paint path
-    // consumes the same store inside NodePainter.paint. Widget-path
-    // nodes (link/audio/video/chart/…) get hide/opacity/clip/filter/
-    // transform/underlay here so both renderers agree. Flow geometry
-    // (margin/position offsets) is owned by StackiLayoutEngine at edit
-    // time — not re-applied here, or it would double-count. The
-    // ephemeral preview (pending plan) paints through the same stack.
-    final stackiStyle = _effectivePaintStyle(
-      node,
-      preview: ref.watch(stackiPreviewStyleProvider),
-      tokenSet: ref.watch(designTokenSetProvider),
-    );
-    if (StackiStylePainter.hidesNode(stackiStyle)) {
-      return const SizedBox.shrink();
     }
     // display:contents: no own box — skip underlay/effects entirely;
     // children are separate layers in _buildCanvasNodeLayers.
@@ -8273,6 +8385,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final stackiTag = stackiStyle.settingsAttributes.tag.trim().toLowerCase();
     final showAtelierEmptyCue =
         isAtelierMode &&
+        showEmptyElements &&
         !isContents &&
         node.type == NodeType.frame &&
         !hasChildren &&
@@ -8296,7 +8409,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 Positioned.fill(
                   child: IgnorePointer(
                     child: _AtelierEmptyContainerCue(
-                      color: renderTokens.textMuted,
+                      color: _atelierEmptyCueColor(
+                        node,
+                        nodeMap,
+                        stackiStyle,
+                        renderTokens,
+                        preview: previewStyle,
+                        tokenSet: tokenSet,
+                      ),
                       zoom: viewport.zoom,
                       box: nodeBox,
                     ),
@@ -10132,12 +10252,57 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                           // the same raw x/y. A pending stacki
                                           // preview substitutes its style here
                                           // so reflow previews pre-Apply.
+                                          final isAtelierMode =
+                                              studioMode ==
+                                              WorkspaceStudioMode.atelier;
+                                          final previewStyle = ref.watch(
+                                            stackiPreviewStyleProvider,
+                                          );
+                                          final atelierShowEdges =
+                                              isAtelierMode &&
+                                              ref.watch(
+                                                atelierShowEdgesProvider,
+                                              );
+                                          final atelierShowEmptyElements =
+                                              isAtelierMode &&
+                                              ref.watch(
+                                                atelierShowEmptyElementsProvider,
+                                              );
+                                          final atelierXrayMode =
+                                              isAtelierMode &&
+                                              ref.watch(
+                                                atelierXrayModeProvider,
+                                              );
+                                          final atelierShowSpacingOverlay =
+                                              isAtelierMode &&
+                                              ref.watch(
+                                                atelierShowSpacingOverlayProvider,
+                                              );
+                                          final atelierTextZoomScale =
+                                              isAtelierMode
+                                              ? ref.watch(
+                                                  atelierTextZoomScaleProvider,
+                                                )
+                                              : 1.0;
+                                          if (isAtelierMode) {
+                                            ref.watch(stackiMultiFrameProvider);
+                                            ref.watch(
+                                              stackiContextWidthProvider,
+                                            );
+                                            ref.watch(
+                                              stackiPseudoStateProvider,
+                                            );
+                                            ref.watch(
+                                              atelierHoveredNodeIdProvider,
+                                            );
+                                            ref.watch(
+                                              atelierPressedNodeIdProvider,
+                                            );
+                                          }
                                           final laidOutNodes =
                                               _layoutStyledFrames(
                                                 nodes,
-                                                preview: ref.watch(
-                                                  stackiPreviewStyleProvider,
-                                                ),
+                                                preview: previewStyle,
                                               );
                                           final displayNodes =
                                               studioMode ==
@@ -10154,6 +10319,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   motionTimelineState,
                                                 )
                                               : laidOutNodes;
+                                          final atelierStyleOverrides =
+                                              isAtelierMode
+                                              ? <String, StackiStyle>{
+                                                  for (final n in displayNodes)
+                                                    n.id: _effectivePaintStyle(
+                                                      n,
+                                                      preview: previewStyle,
+                                                      tokenSet: designTokens,
+                                                    ),
+                                                }
+                                              : null;
                                           CanvasPainter buildCanvasPainter({
                                             required bool renderEdges,
                                             required bool renderNodes,
@@ -10285,6 +10461,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     WorkspaceStudioMode.atelier
                                                 ? _hoveredContainerId
                                                 : null,
+                                            atelierShowEdges: atelierShowEdges,
+                                            atelierShowEmptyElements:
+                                                atelierShowEmptyElements,
+                                            atelierXrayMode: atelierXrayMode,
+                                            atelierShowSpacingOverlay:
+                                                atelierShowSpacingOverlay,
+                                            atelierTextZoomScale:
+                                                atelierTextZoomScale,
+                                            styleOverrides:
+                                                atelierStyleOverrides,
                                           );
                                           return Stack(
                                             clipBehavior: Clip.none,
@@ -10299,6 +10485,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       nodes,
                                                     ),
                                                 onExit: (_) {
+                                                  if (ref.read(
+                                                        atelierHoveredNodeIdProvider,
+                                                      ) !=
+                                                      null) {
+                                                    ref
+                                                            .read(
+                                                              atelierHoveredNodeIdProvider
+                                                                  .notifier,
+                                                            )
+                                                            .state =
+                                                        null;
+                                                  }
                                                   if (_hoverHandleCursor !=
                                                           null ||
                                                       _hoveredNodeId != null ||
@@ -10456,6 +10654,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           _hoveredContainerId ||
                                                       nextHoverCursor !=
                                                           _hoverHandleCursor) {
+                                                    if (ref.read(
+                                                          atelierHoveredNodeIdProvider,
+                                                        ) !=
+                                                        nextStackiHover) {
+                                                      ref
+                                                              .read(
+                                                                atelierHoveredNodeIdProvider
+                                                                    .notifier,
+                                                              )
+                                                              .state =
+                                                          nextStackiHover;
+                                                    }
                                                     setState(() {
                                                       if (needsMouseWorldPos) {
                                                         _mouseWorldPos = world;
@@ -10491,6 +10701,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   onPointerUp:
                                                       _handleCanvasPointerUp,
                                                   onPointerCancel: (_) {
+                                                    if (ref.read(
+                                                          atelierPressedNodeIdProvider,
+                                                        ) !=
+                                                        null) {
+                                                      ref
+                                                              .read(
+                                                                atelierPressedNodeIdProvider
+                                                                    .notifier,
+                                                              )
+                                                              .state =
+                                                          null;
+                                                    }
                                                     _pointerDownLocalPosition =
                                                         null;
                                                     _lastCanvasPointerLocalPosition =
@@ -27389,6 +27611,8 @@ class _CanvasNodeLayerPainter extends CustomPainter {
   final DesignTokenSet designTokens;
   final double zoom;
   final CanvasImageCache imageCache;
+  final StackiStyle? stackiStyleOverride;
+  final double textZoomScale;
 
   const _CanvasNodeLayerPainter({
     required this.node,
@@ -27396,6 +27620,8 @@ class _CanvasNodeLayerPainter extends CustomPainter {
     required this.designTokens,
     required this.zoom,
     required this.imageCache,
+    this.stackiStyleOverride,
+    this.textZoomScale = 1.0,
   });
 
   @override
@@ -27409,6 +27635,8 @@ class _CanvasNodeLayerPainter extends CustomPainter {
       renderTokens: renderTokens,
       designTokens: designTokens,
       imageCache: imageCache,
+      stackiStyleOverride: stackiStyleOverride,
+      textZoomScale: textZoomScale,
     );
     canvas.restore();
   }
@@ -27419,6 +27647,8 @@ class _CanvasNodeLayerPainter extends CustomPainter {
         oldDelegate.renderTokens != renderTokens ||
         oldDelegate.designTokens != designTokens ||
         oldDelegate.zoom != zoom ||
+        oldDelegate.stackiStyleOverride != stackiStyleOverride ||
+        oldDelegate.textZoomScale != textZoomScale ||
         !identical(oldDelegate.imageCache, imageCache);
   }
 }
@@ -27805,7 +28035,7 @@ class _AtelierEmptyContainerCue extends StatelessWidget {
                   child: Text(
                     'Drop elements here',
                     style: TextStyle(
-                      color: color.withValues(alpha: 0.72),
+                      color: color.withValues(alpha: 0.85),
                       fontSize: AppTypography.metadataSize,
                       fontWeight: FontWeight.w500,
                     ),
@@ -27836,7 +28066,7 @@ class _AtelierDashedBorderPainter extends CustomPainter {
     );
     final path = Path()..addRRect(rrect);
     final paint = Paint()
-      ..color = color.withValues(alpha: 0.35)
+      ..color = color.withValues(alpha: 0.45)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0;
     const dashWidth = 6.0;

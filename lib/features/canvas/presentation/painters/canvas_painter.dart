@@ -1,8 +1,8 @@
 import 'dart:math';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide Viewport;
 import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/collaboration.dart';
@@ -32,6 +32,7 @@ import 'package:varian/features/collaboration/domain/facilitation_session.dart';
 import 'package:varian/features/collaboration/presentation/painters/cursor_painter.dart';
 import 'edge_painter.dart';
 import 'node_painter.dart';
+import 'stacki_style_painter.dart';
 
 class CanvasPainter extends CustomPainter {
   final List<CanvasNode> nodes;
@@ -102,6 +103,17 @@ class CanvasPainter extends CustomPainter {
   /// insertion line (no insertion-index model exists; plan).
   final String? atelierHoveredContainerId;
 
+  /// Atelier Canvas Settings view toggles (active only in Atelier mode).
+  final bool atelierShowEdges;
+  final bool atelierShowEmptyElements;
+  final bool atelierXrayMode;
+  final bool atelierShowSpacingOverlay;
+  final double atelierTextZoomScale;
+
+  /// Pre-resolved effective styles keyed by node id (e.g., breakpoint,
+  /// hover/active pseudo-state, token bindings).
+  final Map<String, StackiStyle>? styleOverrides;
+
   const CanvasPainter({
     required this.nodes,
     this.edges = const [],
@@ -147,6 +159,12 @@ class CanvasPainter extends CustomPainter {
     this.stackiFramedNodeIds = const {},
     this.hoveredNodeId,
     this.atelierHoveredContainerId,
+    this.atelierShowEdges = false,
+    this.atelierShowEmptyElements = false,
+    this.atelierXrayMode = false,
+    this.atelierShowSpacingOverlay = false,
+    this.atelierTextZoomScale = 1.0,
+    this.styleOverrides,
   });
 
   @override
@@ -372,6 +390,8 @@ class CanvasPainter extends CustomPainter {
           // NodePainter applies the ancestor projection itself; do not
           // also apply _projectedCanvasMatrix above (double transform).
           frameAncestors: projectionAncestors,
+          stackiStyleOverride: styleOverrides?[nodeToPaint.id],
+          textZoomScale: atelierTextZoomScale,
         );
         if (privateModeMaskStickies &&
             nodeToPaint.type == NodeType.stickyNote) {
@@ -1956,9 +1976,17 @@ class CanvasPainter extends CustomPainter {
         ? viewport.zoom
         : 1.0;
     final byId = {for (final n in nodes) n.id: n};
+    final parentIds = CanvasSelectionMath.effectiveParentIds(nodes);
+
+    StackiStyle effectiveStyleOf(CanvasNode node) =>
+        styleOverrides?[node.id] ?? node.payload.effectiveStackiStyle;
 
     void withNodeTransform(CanvasNode node, VoidCallback body) {
-      final ancestors = FrameProjection.ancestorsFor(node, byId);
+      final ancestors = FrameProjection.ancestorsFor(
+        node,
+        byId,
+        parentIds: parentIds,
+      );
       final matrix = _projectedCanvasMatrix(node, ancestors);
       canvas.save();
       if (matrix != null) {
@@ -1973,6 +2001,77 @@ class CanvasPainter extends CustomPainter {
       }
       body();
       canvas.restore();
+    }
+
+    // Subtle 1px element boundary hairlines (Atelier Show element edges).
+    if (atelierShowEdges && !atelierXrayMode) {
+      final edgePaint = Paint()
+        ..color = palette.selection.withValues(alpha: 0.25)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0 / zoom;
+      for (final node in nodes) {
+        if (!CanvasSelectionMath.isVisibleInTree(
+          node,
+          byId,
+          parentIds: parentIds,
+        )) {
+          continue;
+        }
+        if (StackiStylePainter.hidesNode(effectiveStyleOf(node))) continue;
+        withNodeTransform(node, () {
+          canvas.drawRect(
+            Rect.fromLTWH(0, 0, node.width, node.height),
+            edgePaint,
+          );
+        });
+      }
+    }
+
+    // X-ray wireframe outlines: outer bounds + inner padding box if any.
+    if (atelierXrayMode) {
+      final outerStroke = Paint()
+        ..color = palette.selection.withValues(alpha: 0.78)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0 / zoom;
+      final outerTint = Paint()
+        ..color = palette.selection.withValues(alpha: 0.03)
+        ..style = PaintingStyle.fill;
+      final innerStroke = Paint()
+        ..color = palette.accent.withValues(alpha: 0.58)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0 / zoom;
+      for (final node in nodes) {
+        if (!CanvasSelectionMath.isVisibleInTree(
+          node,
+          byId,
+          parentIds: parentIds,
+        )) {
+          continue;
+        }
+        final style = effectiveStyleOf(node);
+        if (StackiStylePainter.hidesNode(style)) continue;
+        withNodeTransform(node, () {
+          final box = Rect.fromLTWH(0, 0, node.width, node.height);
+          canvas.drawRect(box, outerTint);
+          canvas.drawRect(box, outerStroke);
+          final hasPadding =
+              style.paddingLeft > 0 ||
+              style.paddingTop > 0 ||
+              style.paddingRight > 0 ||
+              style.paddingBottom > 0;
+          if (hasPadding) {
+            final inner = Rect.fromLTRB(
+              style.paddingLeft,
+              style.paddingTop,
+              node.width - style.paddingRight,
+              node.height - style.paddingBottom,
+            );
+            if (inner.width > 0 && inner.height > 0) {
+              canvas.drawRect(inner, innerStroke);
+            }
+          }
+        });
+      }
     }
 
     // Framed-device outlines + width grips.
@@ -2007,7 +2106,7 @@ class CanvasPainter extends CustomPainter {
     if (selectedNodeIds.length == 1) {
       final node = byId[selectedNodeIds.first];
       if (node != null && node.visible) {
-        final style = node.payload.effectiveStackiStyle;
+        final style = effectiveStyleOf(node);
         final pts = _stackiClipHandlePoints(
           style,
           Size(node.width, node.height),
@@ -2061,55 +2160,86 @@ class CanvasPainter extends CustomPainter {
       }
     }
 
-    // Hover spacing diagram: margin (outside) + padding (inside).
+    // Hover spacing diagram + persistent selected-node spacing bands.
     final hoverId = hoveredNodeId;
     if (hoverId != null) {
       final node = byId[hoverId];
       if (node != null && node.visible) {
-        final style = node.payload.effectiveStackiStyle;
-        final hasSpacing =
-            style.marginTop != 0 ||
-            style.marginRight != 0 ||
-            style.marginBottom != 0 ||
-            style.marginLeft != 0 ||
-            style.paddingTop != 0 ||
-            style.paddingRight != 0 ||
-            style.paddingBottom != 0 ||
-            style.paddingLeft != 0;
-        if (hasSpacing) {
-          withNodeTransform(node, () {
-            final box = Rect.fromLTWH(0, 0, node.width, node.height);
-            final marginBox = Rect.fromLTRB(
-              -style.marginLeft,
-              -style.marginTop,
-              node.width + style.marginRight,
-              node.height + style.marginBottom,
-            );
-            final paddingBox = Rect.fromLTRB(
-              style.paddingLeft,
-              style.paddingTop,
-              node.width - style.paddingRight,
-              node.height - style.paddingBottom,
-            );
-            final marginPaint = Paint()
-              ..color = palette.warning.withValues(alpha: 0.25)
-              ..style = PaintingStyle.fill;
-            final marginStroke = Paint()
-              ..color = palette.warning
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.0 / zoom;
-            canvas.drawRect(marginBox, marginPaint);
-            canvas.drawRect(marginBox, marginStroke);
-            final paddingStroke = Paint()
-              ..color = palette.selection
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.0 / zoom;
-            canvas.drawRect(paddingBox, paddingStroke);
-            _paintSpacingLabels(canvas, style, box, palette, zoom);
-          });
-        }
+        _paintNodeSpacingDiagram(
+          canvas,
+          node,
+          effectiveStyleOf(node),
+          palette,
+          zoom,
+          withNodeTransform,
+        );
       }
     }
+    if (atelierShowSpacingOverlay) {
+      for (final selectedId in selectedNodeIds) {
+        if (selectedId == hoverId) continue;
+        final node = byId[selectedId];
+        if (node == null || !node.visible) continue;
+        _paintNodeSpacingDiagram(
+          canvas,
+          node,
+          effectiveStyleOf(node),
+          palette,
+          zoom,
+          withNodeTransform,
+        );
+      }
+    }
+  }
+
+  void _paintNodeSpacingDiagram(
+    Canvas canvas,
+    CanvasNode node,
+    StackiStyle style,
+    CanvasRenderTokens palette,
+    double zoom,
+    void Function(CanvasNode node, VoidCallback body) withNodeTransform,
+  ) {
+    final hasSpacing =
+        style.marginTop != 0 ||
+        style.marginRight != 0 ||
+        style.marginBottom != 0 ||
+        style.marginLeft != 0 ||
+        style.paddingTop != 0 ||
+        style.paddingRight != 0 ||
+        style.paddingBottom != 0 ||
+        style.paddingLeft != 0;
+    if (!hasSpacing) return;
+    withNodeTransform(node, () {
+      final box = Rect.fromLTWH(0, 0, node.width, node.height);
+      final marginBox = Rect.fromLTRB(
+        -style.marginLeft,
+        -style.marginTop,
+        node.width + style.marginRight,
+        node.height + style.marginBottom,
+      );
+      final paddingBox = Rect.fromLTRB(
+        style.paddingLeft,
+        style.paddingTop,
+        node.width - style.paddingRight,
+        node.height - style.paddingBottom,
+      );
+      final marginPaint = Paint()
+        ..color = palette.warning.withValues(alpha: 0.25)
+        ..style = PaintingStyle.fill;
+      final marginStroke = Paint()
+        ..color = palette.warning
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0 / zoom;
+      canvas.drawRect(marginBox, marginPaint);
+      canvas.drawRect(marginBox, marginStroke);
+      final paddingStroke = Paint()
+        ..color = palette.selection
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0 / zoom;
+      canvas.drawRect(paddingBox, paddingStroke);
+      _paintSpacingLabels(canvas, style, box, palette, zoom);
+    });
   }
 
   /// Clip handle positions in node-local coords, mirroring
@@ -2547,6 +2677,12 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.stackiFramedNodeIds != stackiFramedNodeIds ||
         oldDelegate.hoveredNodeId != hoveredNodeId ||
         oldDelegate.atelierHoveredContainerId != atelierHoveredContainerId ||
+        oldDelegate.atelierShowEdges != atelierShowEdges ||
+        oldDelegate.atelierShowEmptyElements != atelierShowEmptyElements ||
+        oldDelegate.atelierXrayMode != atelierXrayMode ||
+        oldDelegate.atelierShowSpacingOverlay != atelierShowSpacingOverlay ||
+        oldDelegate.atelierTextZoomScale != atelierTextZoomScale ||
+        !mapEquals(oldDelegate.styleOverrides, styleOverrides) ||
         oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides;
   }
 }

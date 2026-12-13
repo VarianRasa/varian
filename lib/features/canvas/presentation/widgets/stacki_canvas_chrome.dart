@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -103,7 +105,8 @@ StackiDevicePreset? stackiDevicePresetForWidth(double width) {
 /// field, scale status, Fit. Rendered only in Stacki mode.
 class StackiCanvasToolbar extends ConsumerWidget {
   /// The framed node (usually the topmost selected frame, else the
-  /// first frame). Null → device controls disabled.
+  /// first frame). Null → device controls allow preview context switching;
+  /// width field and Fit disabled.
   final CanvasNode? frameNode;
 
   /// Fits the canvas viewport to [frameNode] (Stacki `Fit`).
@@ -219,6 +222,8 @@ class StackiCanvasToolbar extends ConsumerWidget {
             onPressed: node == null ? null : onFit,
             child: const Text('Fit'),
           ),
+          const SizedBox(width: AppSpacing.xxs),
+          const _AtelierCanvasSettingsButton(),
         ],
       ),
     );
@@ -389,6 +394,386 @@ class _ChromeToggle extends StatelessWidget {
             icon,
             size: AppIconSize.regular,
             color: value ? tokens.accent : tokens.textMuted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AtelierCanvasSettingsButton extends ConsumerStatefulWidget {
+  const _AtelierCanvasSettingsButton();
+
+  @override
+  ConsumerState<_AtelierCanvasSettingsButton> createState() =>
+      _AtelierCanvasSettingsButtonState();
+}
+
+class _AtelierCanvasSettingsButtonState
+    extends ConsumerState<_AtelierCanvasSettingsButton> {
+  final OverlayPortalController _portalController = OverlayPortalController();
+  final Object _tapRegionGroupId = Object();
+
+  void _toggle() {
+    setState(() {
+      if (_portalController.isShowing) {
+        _portalController.hide();
+      } else {
+        _portalController.show();
+      }
+    });
+  }
+
+  void _close() {
+    if (!_portalController.isShowing) return;
+    setState(() => _portalController.hide());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final hasNonDefault =
+        !ref.watch(atelierShowEdgesProvider) ||
+        !ref.watch(atelierShowEmptyElementsProvider) ||
+        ref.watch(atelierXrayModeProvider) ||
+        ref.watch(atelierShowSpacingOverlayProvider) ||
+        ref.watch(stackiGuidesVisibleProvider) ||
+        ref.watch(stackiMultiFrameProvider) ||
+        (ref.watch(atelierTextZoomScaleProvider) - 1.0).abs() > 0.01;
+    final active = _portalController.isShowing || hasNonDefault;
+
+    return TapRegion(
+      groupId: _tapRegionGroupId,
+      onTapOutside: (_) => _close(),
+      child: OverlayPortal.overlayChildLayoutBuilder(
+        controller: _portalController,
+        overlayChildBuilder: (overlayContext, info) {
+          final anchorRect = MatrixUtils.transformRect(
+            info.childPaintTransform,
+            Offset.zero & info.childSize,
+          );
+          return CustomSingleChildLayout(
+            delegate: _CanvasSettingsPopoverLayoutDelegate(
+              anchorRect: anchorRect,
+            ),
+            child: TapRegion(
+              groupId: _tapRegionGroupId,
+              child: Material(
+                color: Colors.transparent,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: tokens.panelElevated,
+                    borderRadius: BorderRadius.circular(tokens.panelRadius),
+                    border: Border.all(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.24),
+                        blurRadius: 16,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: const SingleChildScrollView(
+                    child: _AtelierCanvasSettingsPopover(),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+        child: Tooltip(
+          message: 'Canvas settings',
+          child: InkWell(
+            key: const ValueKey('atelier-canvas-settings-btn'),
+            onTap: _toggle,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            child: Container(
+              width: AppControlSize.minimumHitTarget,
+              height: AppControlSize.minimumHitTarget,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: active ? tokens.accent.withValues(alpha: 0.18) : null,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+              ),
+              child: Icon(
+                LucideIcons.slidersHorizontal,
+                size: AppIconSize.regular,
+                color: active ? tokens.accent : tokens.textMuted,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CanvasSettingsPopoverLayoutDelegate extends SingleChildLayoutDelegate {
+  final Rect anchorRect;
+  static const double _margin = 12.0;
+  static const double _gap = 6.0;
+
+  const _CanvasSettingsPopoverLayoutDelegate({required this.anchorRect});
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final maxW = math.max(0.0, constraints.maxWidth - _margin * 2);
+    final maxH = math.max(0.0, constraints.maxHeight - _margin * 2);
+    return BoxConstraints.loose(Size(maxW, maxH));
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final maxX = math.max(_margin, size.width - childSize.width - _margin);
+    final x = (anchorRect.right - childSize.width).clamp(_margin, maxX);
+    final belowY = anchorRect.bottom + _gap;
+    final aboveY = anchorRect.top - _gap - childSize.height;
+    final fitsBelow = belowY + childSize.height <= size.height - _margin;
+    final fitsAbove = aboveY >= _margin;
+    final rawY = (fitsBelow || !fitsAbove) ? belowY : aboveY;
+    final maxY = math.max(_margin, size.height - childSize.height - _margin);
+    final y = rawY.clamp(_margin, maxY);
+    return Offset(x, y);
+  }
+
+  @override
+  bool shouldRelayout(
+    covariant _CanvasSettingsPopoverLayoutDelegate oldDelegate,
+  ) => oldDelegate.anchorRect != anchorRect;
+}
+
+class _AtelierCanvasSettingsPopover extends ConsumerWidget {
+  const _AtelierCanvasSettingsPopover();
+
+  static const List<(String label, double scale, String keyId)> _zoomPresets = [
+    ('100%', 1.0, 'atelier-cs-zoom-100'),
+    ('125%', 1.25, 'atelier-cs-zoom-125'),
+    ('150%', 1.5, 'atelier-cs-zoom-150'),
+  ];
+
+  void _resetAll(WidgetRef ref) {
+    ref.read(atelierShowEdgesProvider.notifier).state = true;
+    ref.read(atelierShowEmptyElementsProvider.notifier).state = true;
+    ref.read(atelierXrayModeProvider.notifier).state = false;
+    ref.read(atelierShowSpacingOverlayProvider.notifier).state = false;
+    ref.read(stackiGuidesVisibleProvider.notifier).state = false;
+    ref.read(stackiMultiFrameProvider.notifier).state = false;
+    ref.read(atelierTextZoomScaleProvider.notifier).state = 1.0;
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    final showEdges = ref.watch(atelierShowEdgesProvider);
+    final showEmpty = ref.watch(atelierShowEmptyElementsProvider);
+    final xray = ref.watch(atelierXrayModeProvider);
+    final showSpacing = ref.watch(atelierShowSpacingOverlayProvider);
+    final guides = ref.watch(stackiGuidesVisibleProvider);
+    final multiFrame = ref.watch(stackiMultiFrameProvider);
+    final textZoom = ref.watch(atelierTextZoomScaleProvider);
+
+    return SizedBox(
+      key: const ValueKey('atelier-canvas-settings-popover'),
+      width: 268,
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  LucideIcons.slidersHorizontal,
+                  size: AppIconSize.compact,
+                  color: tokens.textMuted,
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Text(
+                    'Canvas settings',
+                    style: TextStyle(
+                      color: tokens.text,
+                      fontSize: AppTypography.labelSize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                UiButton(
+                  key: const ValueKey('atelier-cs-reset'),
+                  variant: UiButtonVariant.ghost,
+                  size: UiButtonSize.xs,
+                  onPressed: () => _resetAll(ref),
+                  child: const Text('Reset'),
+                ),
+              ],
+            ),
+            const Divider(height: AppSpacing.md),
+            UiSwitch(
+              key: const ValueKey('atelier-cs-edges'),
+              value: showEdges,
+              enabled: true,
+              semanticsLabel: 'Show element edges',
+              label: Text(
+                'Show element edges',
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: AppTypography.bodySmallSize,
+                ),
+              ),
+              onChange: (v) =>
+                  ref.read(atelierShowEdgesProvider.notifier).state = v,
+            ),
+            UiSwitch(
+              key: const ValueKey('atelier-cs-empty'),
+              value: showEmpty,
+              enabled: true,
+              semanticsLabel: 'Show empty elements',
+              label: Text(
+                'Show empty elements',
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: AppTypography.bodySmallSize,
+                ),
+              ),
+              onChange: (v) =>
+                  ref.read(atelierShowEmptyElementsProvider.notifier).state = v,
+            ),
+            UiSwitch(
+              key: const ValueKey('atelier-cs-xray'),
+              value: xray,
+              enabled: true,
+              semanticsLabel: 'X-ray mode',
+              label: Text(
+                'X-ray mode',
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: AppTypography.bodySmallSize,
+                ),
+              ),
+              onChange: (v) =>
+                  ref.read(atelierXrayModeProvider.notifier).state = v,
+            ),
+            UiSwitch(
+              key: const ValueKey('atelier-cs-spacing'),
+              value: showSpacing,
+              enabled: true,
+              semanticsLabel: 'Show spacing on canvas',
+              label: Text(
+                'Show spacing on canvas',
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: AppTypography.bodySmallSize,
+                ),
+              ),
+              onChange: (v) =>
+                  ref.read(atelierShowSpacingOverlayProvider.notifier).state =
+                      v,
+            ),
+            UiSwitch(
+              key: const ValueKey('atelier-cs-guides'),
+              value: guides,
+              enabled: true,
+              semanticsLabel: 'Column guides',
+              label: Text(
+                'Column guides',
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: AppTypography.bodySmallSize,
+                ),
+              ),
+              onChange: (v) =>
+                  ref.read(stackiGuidesVisibleProvider.notifier).state = v,
+            ),
+            UiSwitch(
+              key: const ValueKey('atelier-cs-multiframe'),
+              value: multiFrame,
+              enabled: true,
+              semanticsLabel: 'Multi-frame outlines',
+              label: Text(
+                'Multi-frame outlines',
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: AppTypography.bodySmallSize,
+                ),
+              ),
+              onChange: (v) =>
+                  ref.read(stackiMultiFrameProvider.notifier).state = v,
+            ),
+            const Divider(height: AppSpacing.md),
+            Text(
+              'Text zoom preview',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Row(
+              children: [
+                for (var i = 0; i < _zoomPresets.length; i++) ...[
+                  if (i > 0) const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: _TextZoomPresetButton(
+                      key: ValueKey(_zoomPresets[i].$3),
+                      label: _zoomPresets[i].$1,
+                      active: (textZoom - _zoomPresets[i].$2).abs() < 0.01,
+                      onPressed: () =>
+                          ref
+                                  .read(atelierTextZoomScaleProvider.notifier)
+                                  .state =
+                              _zoomPresets[i].$2,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TextZoomPresetButton extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onPressed;
+
+  const _TextZoomPresetButton({
+    super.key,
+    required this.label,
+    required this.active,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return InkWell(
+      onTap: onPressed,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: Container(
+        height: 30,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? tokens.accent.withValues(alpha: 0.18) : tokens.panel,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          border: Border.all(
+            color: active ? tokens.accent : tokens.panelBorder,
+            width: AppBorder.thin,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? tokens.accent : tokens.text,
+            fontSize: AppTypography.metadataSize,
+            fontWeight: active ? FontWeight.w600 : FontWeight.normal,
           ),
         ),
       ),

@@ -55,6 +55,34 @@ final stackiPseudoStateProvider = StateProvider<StackiPseudoState>(
   (ref) => StackiPseudoState.none,
 );
 
+/// Atelier Canvas Settings view preference: draw subtle 1px element
+/// boundary hairlines for visible nodes (on by default).
+final atelierShowEdgesProvider = StateProvider<bool>((ref) => true);
+
+/// Atelier Canvas Settings view preference: show the dashed placeholder
+/// cue inside empty `main` / `section` containers (on by default).
+final atelierShowEmptyElementsProvider = StateProvider<bool>((ref) => true);
+
+/// Atelier Canvas Settings view preference: wireframe X-ray overlay over
+/// every visible node (outer bounds + inner padding box).
+final atelierXrayModeProvider = StateProvider<bool>((ref) => false);
+
+/// Atelier Canvas Settings view preference: paint margin and padding
+/// spacing bands for all selected nodes.
+final atelierShowSpacingOverlayProvider = StateProvider<bool>((ref) => false);
+
+/// Atelier Canvas Settings view preference: ephemeral text zoom preview
+/// multiplier (`1.0`, `1.25`, `1.5`) without mutating document nodes.
+final atelierTextZoomScaleProvider = StateProvider<double>((ref) => 1.0);
+
+/// Node currently hovered on the Atelier canvas, driving live `:hover`
+/// pseudo-state resolution and spacing overlays.
+final atelierHoveredNodeIdProvider = StateProvider<String?>((ref) => null);
+
+/// Node currently pressed on the Atelier canvas, driving live `:active`
+/// pseudo-state resolution until pointer up or cancel.
+final atelierPressedNodeIdProvider = StateProvider<String?>((ref) => null);
+
 /// Column-guide overlay visibility (Stacki `Column guide` switch /
 /// Shift+G). Ephemeral chrome state — the guide *parameters* live on
 /// the frame's [FrameLayoutGuide]; this only toggles their paint in

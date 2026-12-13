@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,7 @@ import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
+import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
@@ -1959,6 +1961,331 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('atelier-dock-components')));
       await tester.pumpAndSettle();
       expect(find.textContaining('Shortcut: Ctrl+Shift+A'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Atelier Canvas Settings popover toggles X-ray, spacing, empty elements, text zoom, and Reset (including under Inspect)',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final body = CanvasNode(
+        id: 'cs-body',
+        type: NodeType.frame,
+        name: 'Body',
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 800,
+        payload: FramePayload(name: 'Body', background: Colors.transparent)
+            .withStackiStyle(
+              const StackiStyle(
+                backgroundColor: Color(0xFFFFFFFF),
+                settingsAttributes: StackiSettingsAttributes(tag: 'body'),
+              ),
+            ),
+      );
+      final main = CanvasNode(
+        id: 'cs-main',
+        type: NodeType.frame,
+        name: 'Main',
+        parentId: 'cs-body',
+        x: 0,
+        y: 80,
+        width: 1440,
+        height: 400,
+        payload: FramePayload(name: 'Main', background: Colors.transparent)
+            .withStackiStyle(
+              const StackiStyle(
+                paddingTop: 16,
+                paddingRight: 16,
+                paddingBottom: 16,
+                paddingLeft: 16,
+                marginTop: 8,
+                settingsAttributes: StackiSettingsAttributes(tag: 'main'),
+              ),
+            ),
+      );
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes([body, main]);
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.atelier;
+      container.read(selectionProvider.notifier).select(main.id);
+      // Verify toggles stay usable even while Inspect/read-only is active.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const CanvasEditorSurface(
+              projectId: 'atelier-canvas-settings-test',
+              services: CanvasEditorServices(
+                showProjectHeader: true,
+                showLayersByDefault: false,
+                enableAutosave: false,
+                enableCloudSync: false,
+                enableCollaboration: false,
+                enableAiStudio: false,
+                trackVideoObjectUrls: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Empty container cue is visible initially.
+      expect(find.text('Drop elements here'), findsOneWidget);
+
+      // Canvas Settings button uses LucideIcons.slidersHorizontal.
+      final settingsBtn = find.byKey(
+        const ValueKey('atelier-canvas-settings-btn'),
+      );
+      expect(settingsBtn, findsOneWidget);
+      final btnIcon = tester.widget<Icon>(
+        find.descendant(of: settingsBtn, matching: find.byType(Icon)),
+      );
+      expect(btnIcon.icon, LucideIcons.slidersHorizontal);
+
+      // Open popover.
+      await tester.tap(settingsBtn);
+      await tester.pumpAndSettle();
+      final popover = find.byKey(
+        const ValueKey('atelier-canvas-settings-popover'),
+      );
+      expect(popover, findsOneWidget);
+
+      // Zero Stacki/Webflow in user-visible popover copy.
+      final popoverTexts = tester
+          .widgetList<Text>(
+            find.descendant(of: popover, matching: find.byType(Text)),
+          )
+          .map((t) => t.data ?? '')
+          .join(' ');
+      expect(popoverTexts.toLowerCase(), isNot(contains('stacki')));
+      expect(popoverTexts.toLowerCase(), isNot(contains('webflow')));
+
+      // Toggle X-ray mode on.
+      await tester.tap(find.byKey(const ValueKey('atelier-cs-xray')));
+      await tester.pumpAndSettle();
+      expect(container.read(atelierXrayModeProvider), isTrue);
+
+      // Toggle Spacing on canvas on.
+      await tester.tap(find.byKey(const ValueKey('atelier-cs-spacing')));
+      await tester.pumpAndSettle();
+      expect(container.read(atelierShowSpacingOverlayProvider), isTrue);
+
+      // Toggle Show empty elements off -> cue hides.
+      await tester.tap(find.byKey(const ValueKey('atelier-cs-empty')));
+      await tester.pumpAndSettle();
+      expect(container.read(atelierShowEmptyElementsProvider), isFalse);
+      expect(find.text('Drop elements here'), findsNothing);
+
+      // Select Text zoom 125%.
+      await tester.tap(find.text('125%'));
+      await tester.pumpAndSettle();
+      expect(container.read(atelierTextZoomScaleProvider), 1.25);
+
+      // Verify CanvasPainter received the Atelier view flags.
+      final foregroundPainter = tester
+          .widgetList<CustomPaint>(
+            find.descendant(
+              of: find.byKey(const ValueKey('canvas-render-stack')),
+              matching: find.byType(CustomPaint),
+            ),
+          )
+          .map((cp) => cp.painter)
+          .whereType<CanvasPainter>()
+          .last;
+      expect(foregroundPainter.atelierXrayMode, isTrue);
+      expect(foregroundPainter.atelierShowSpacingOverlay, isTrue);
+      expect(foregroundPainter.atelierShowEmptyElements, isFalse);
+      expect(foregroundPainter.atelierTextZoomScale, 1.25);
+
+      // Switching to non-Atelier Canvas mode keeps CanvasPainter neutral.
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.canvas;
+      await tester.pumpAndSettle();
+      final canvasModePainter = tester
+          .widgetList<CustomPaint>(
+            find.descendant(
+              of: find.byKey(const ValueKey('canvas-render-stack')),
+              matching: find.byType(CustomPaint),
+            ),
+          )
+          .map((cp) => cp.painter)
+          .whereType<CanvasPainter>()
+          .last;
+      expect(canvasModePainter.atelierShowEdges, isFalse);
+      expect(canvasModePainter.atelierXrayMode, isFalse);
+      expect(canvasModePainter.atelierShowSpacingOverlay, isFalse);
+      expect(canvasModePainter.atelierTextZoomScale, 1.0);
+      expect(canvasModePainter.styleOverrides, isNull);
+
+      // Switch back to Atelier mode, reopen popover, and press Reset.
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.atelier;
+      await tester.pumpAndSettle();
+      await tester.tap(settingsBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('atelier-cs-reset')));
+      await tester.pumpAndSettle();
+
+      expect(container.read(atelierShowEdgesProvider), isTrue);
+      expect(container.read(atelierShowEmptyElementsProvider), isTrue);
+      expect(container.read(atelierXrayModeProvider), isFalse);
+      expect(container.read(atelierShowSpacingOverlayProvider), isFalse);
+      expect(container.read(stackiGuidesVisibleProvider), isFalse);
+      expect(container.read(stackiMultiFrameProvider), isFalse);
+      expect(container.read(atelierTextZoomScaleProvider), 1.0);
+      expect(find.text('Drop elements here'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Atelier mode: live :hover and :active pseudo-state styles render on canvas pointer hover/press and revert on exit',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      const restingColor = Color(0xFF1E293B);
+      const hoverColor = Color(0xFFEF4444);
+      const activeColor = Color(0xFF22C55E);
+
+      final card = CanvasNode(
+        id: 'hover-card-1',
+        type: NodeType.rectangle,
+        name: 'Hover Card',
+        x: 200,
+        y: 200,
+        width: 240,
+        height: 140,
+        payload:
+            ShapePayload(
+              fill: Colors.transparent,
+              stroke: Colors.transparent,
+              strokeWidth: 0,
+            ).withStackiStyle(
+              const StackiStyle(
+                backgroundColor: restingColor,
+                contextOverrides: {
+                  'main|hover': StackiStyle(backgroundColor: hoverColor),
+                  'main|active': StackiStyle(backgroundColor: activeColor),
+                },
+              ),
+            ),
+      );
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes([card]);
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.atelier;
+      container.read(stackiInteractModeProvider.notifier).state = true;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const CanvasEditorSurface(
+              projectId: 'atelier-live-hover-test',
+              services: CanvasEditorServices(
+                showProjectHeader: false,
+                showLayersByDefault: false,
+                enableAutosave: false,
+                enableCloudSync: false,
+                enableCollaboration: false,
+                enableAiStudio: false,
+                trackVideoObjectUrls: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final cardFinder = find.byKey(
+        const ValueKey('canvas-node-layer-hover-card-1'),
+      );
+      expect(cardFinder, findsOneWidget);
+      final cardCenter = tester.getCenter(cardFinder);
+
+      Future<Color> sampleCardCenterPixel() async {
+        final boundaryFinder = find.ancestor(
+          of: find.byKey(const ValueKey('canvas-render-stack')),
+          matching: find.byType(RepaintBoundary),
+        );
+        final boundary =
+            tester.renderObject(boundaryFinder.first) as RenderRepaintBoundary;
+        final boundaryOrigin = boundary.localToGlobal(Offset.zero);
+        final localPt = cardCenter - boundaryOrigin;
+        final color = await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 1.0);
+          final data = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          final px = _pixel(
+            data!,
+            image.width,
+            localPt.dx.round(),
+            localPt.dy.round(),
+          );
+          image.dispose();
+          return px;
+        });
+        return color!;
+      }
+
+      // 1. Resting state.
+      expect(container.read(atelierHoveredNodeIdProvider), isNull);
+      expect(container.read(atelierPressedNodeIdProvider), isNull);
+      expect(
+        (await sampleCardCenterPixel()).toARGB32(),
+        restingColor.toARGB32(),
+      );
+
+      // 2. Pointer hover over node -> :hover style applies live.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(10, 10));
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+
+      await mouse.moveTo(cardCenter);
+      await tester.pumpAndSettle();
+      expect(container.read(atelierHoveredNodeIdProvider), card.id);
+      expect((await sampleCardCenterPixel()).toARGB32(), hoverColor.toARGB32());
+
+      // 3. Pointer down on node -> :active style takes precedence over :hover.
+      await mouse.down(cardCenter);
+      await tester.pumpAndSettle();
+      expect(container.read(atelierPressedNodeIdProvider), card.id);
+      expect(
+        (await sampleCardCenterPixel()).toARGB32(),
+        activeColor.toARGB32(),
+      );
+
+      // 4. Pointer up -> reverts to :hover.
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(container.read(atelierPressedNodeIdProvider), isNull);
+      expect((await sampleCardCenterPixel()).toARGB32(), hoverColor.toARGB32());
+
+      // 5. Pointer moves away -> reverts to resting style.
+      await mouse.moveTo(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(container.read(atelierHoveredNodeIdProvider), isNull);
+      expect(
+        (await sampleCardCenterPixel()).toARGB32(),
+        restingColor.toARGB32(),
+      );
       expect(tester.takeException(), isNull);
     },
   );

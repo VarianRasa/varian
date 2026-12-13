@@ -23,6 +23,7 @@ import 'package:varian/features/canvas/domain/frame_projection.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/stacki_style.dart';
 import '../../utils/brush_path_smoother.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'arrowhead_painter.dart';
@@ -54,6 +55,8 @@ class NodePainter {
     CanvasImageCache? imageCache,
     List<CanvasNode> frameAncestors = const [],
     int nestedDepth = 0,
+    StackiStyle? stackiStyleOverride,
+    double textZoomScale = 1.0,
   }) {
     final cache = imageCache ?? CanvasImageCache.instance;
     if (!node.visible) return;
@@ -104,7 +107,7 @@ class NodePainter {
     // StackiLayoutEngine, which writes final x/y at edit time — so
     // paint must NOT add margin/position offsets again (double-offset).
     // Widget-path nodes get the same treatment in _buildCanvasNodeLayer.
-    final stackiStyle = StackiStylePainter.styleOf(node);
+    final stackiStyle = stackiStyleOverride ?? StackiStylePainter.styleOf(node);
     if (StackiStylePainter.hidesNode(stackiStyle)) {
       canvas.restore();
       return;
@@ -196,7 +199,13 @@ class NodePainter {
         _paintStickyStack(canvas, node);
         break;
       case NodeType.text:
-        _paintText(canvas, node, textPathNode: textPathNode);
+        _paintText(
+          canvas,
+          node,
+          textPathNode: textPathNode,
+          stackiStyle: stackiStyle,
+          textZoomScale: textZoomScale,
+        );
         break;
       case NodeType.frame:
         _paintFrame(canvas, node);
@@ -2572,11 +2581,34 @@ class NodePainter {
     Canvas canvas,
     CanvasNode node, {
     CanvasNode? textPathNode,
+    StackiStyle? stackiStyle,
+    double textZoomScale = 1.0,
   }) {
-    final payload = node.payload as TextPayload;
+    final rawPayload = node.payload as TextPayload;
+    final resolvedStyle = stackiStyle ?? StackiStylePainter.styleOf(node);
+    final effectiveScale = textZoomScale.isFinite && textZoomScale > 0
+        ? textZoomScale
+        : 1.0;
+    final effectiveFontSize =
+        (resolvedStyle.fontSizeCss ?? rawPayload.fontSize) * effectiveScale;
+    final effectiveColor = resolvedStyle.textColor ?? rawPayload.color;
+    final payload =
+        (effectiveFontSize != rawPayload.fontSize ||
+            effectiveColor != rawPayload.color)
+        ? rawPayload.copyWith(
+            fontSize: effectiveFontSize,
+            color: effectiveColor,
+          )
+        : rawPayload;
 
     if (payload.textPathNodeId != null && textPathNode != null) {
-      _paintTextOnPath(canvas, node, textPathNode);
+      _paintTextOnPath(
+        canvas,
+        node,
+        textPathNode,
+        stackiStyle: resolvedStyle,
+        textZoomScale: effectiveScale,
+      );
       return;
     }
 
@@ -2590,13 +2622,13 @@ class NodePainter {
         payload.text.contains(
           RegExp(r'(\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|<u>[^<]+<\/u>|`[^`]+`)'),
         )) {
-      _paintMarkdownText(canvas, node, payload);
+      _paintMarkdownText(canvas, node, payload, stackiStyle: resolvedStyle);
       if (clipText) canvas.restore();
       return;
     }
 
     if (payload.isRichText) {
-      _paintRichText(canvas, node, payload);
+      _paintRichText(canvas, node, payload, textZoomScale: effectiveScale);
       if (clipText) canvas.restore();
       return;
     }
@@ -2629,9 +2661,7 @@ class NodePainter {
     // Stacki store text-shadow (painted under the native payload
     // shadow so the store twin is never inert).
     shadows.addAll(
-      StackiStylePainter.parseTextShadows(
-        StackiStylePainter.styleOf(node).textShadowCss,
-      ),
+      StackiStylePainter.parseTextShadows(resolvedStyle.textShadowCss),
     );
 
     final decorations = <TextDecoration>[];
@@ -2761,9 +2791,16 @@ class NodePainter {
   static void _paintTextOnPath(
     Canvas canvas,
     CanvasNode node,
-    CanvasNode pathNode,
-  ) {
-    final placements = textPathGlyphPlacements(node, pathNode);
+    CanvasNode pathNode, {
+    StackiStyle? stackiStyle,
+    double textZoomScale = 1.0,
+  }) {
+    final placements = textPathGlyphPlacements(
+      node,
+      pathNode,
+      stackiStyle: stackiStyle,
+      textZoomScale: textZoomScale,
+    );
     if (placements.isEmpty) return;
 
     canvas.save();
@@ -2795,13 +2832,30 @@ class NodePainter {
   /// visible glyphs instead of the text node's unrelated rectangular bounds.
   static List<TextPathGlyphPlacement> textPathGlyphPlacements(
     CanvasNode node,
-    CanvasNode pathNode,
-  ) {
-    final payload = node.payload;
+    CanvasNode pathNode, {
+    StackiStyle? stackiStyle,
+    double textZoomScale = 1.0,
+  }) {
+    final rawPayload = node.payload;
     final pathPayload = pathNode.payload;
-    if (payload is! TextPayload || pathPayload is! VectorPathPayload) {
+    if (rawPayload is! TextPayload || pathPayload is! VectorPathPayload) {
       return const [];
     }
+    final resolvedStyle = stackiStyle ?? StackiStylePainter.styleOf(node);
+    final effectiveScale = textZoomScale.isFinite && textZoomScale > 0
+        ? textZoomScale
+        : 1.0;
+    final effectiveFontSize =
+        (resolvedStyle.fontSizeCss ?? rawPayload.fontSize) * effectiveScale;
+    final effectiveColor = resolvedStyle.textColor ?? rawPayload.color;
+    final payload =
+        (effectiveFontSize != rawPayload.fontSize ||
+            effectiveColor != rawPayload.color)
+        ? rawPayload.copyWith(
+            fontSize: effectiveFontSize,
+            color: effectiveColor,
+          )
+        : rawPayload;
     final style = _resolveTextStyle(
       fontFamily: payload.fontFamily,
       fontSize: payload.fontSize,
@@ -2842,7 +2896,7 @@ class NodePainter {
               span.fontSize != null &&
                   span.fontSize!.isFinite &&
                   span.fontSize! > 0
-              ? span.fontSize!
+              ? span.fontSize! * effectiveScale
               : _blockFontSize(block.type, payload.fontSize);
           final spanStyle = _resolveTextStyle(
             fontFamily: spanFontFamily == null || spanFontFamily.isEmpty
@@ -3049,10 +3103,11 @@ class NodePainter {
   static void _paintMarkdownText(
     Canvas canvas,
     CanvasNode node,
-    TextPayload payload,
-  ) {
+    TextPayload payload, {
+    StackiStyle? stackiStyle,
+  }) {
     final stackiShadows = StackiStylePainter.parseTextShadows(
-      StackiStylePainter.styleOf(node).textShadowCss,
+      (stackiStyle ?? StackiStylePainter.styleOf(node)).textShadowCss,
     );
     final double padding = payload.backgroundColor != null
         ? payload.backgroundPadding
@@ -3200,8 +3255,12 @@ class NodePainter {
   static void _paintRichText(
     Canvas canvas,
     CanvasNode node,
-    TextPayload payload,
-  ) {
+    TextPayload payload, {
+    double textZoomScale = 1.0,
+  }) {
+    final effectiveScale = textZoomScale.isFinite && textZoomScale > 0
+        ? textZoomScale
+        : 1.0;
     final baseFontSize = payload.fontSize;
     final baseColor = payload.color;
     final double padding = payload.backgroundColor != null
@@ -3260,7 +3319,7 @@ class NodePainter {
             span.fontSize != null &&
                 span.fontSize!.isFinite &&
                 span.fontSize! > 0
-            ? span.fontSize!
+            ? span.fontSize! * effectiveScale
             : blockFontSize;
         final spanStyle = _resolveTextStyle(
           fontFamily: spanFontFamily == null || spanFontFamily.isEmpty
