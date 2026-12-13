@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../domain/models/component_payload.dart';
@@ -5,9 +7,10 @@ import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/document_asset.dart';
 import '../../../domain/models/document_asset_dependencies.dart';
 import '../../../domain/models/node.dart';
-import '../../../domain/models/node_payload.dart' show NodeType;
+import '../../../domain/models/node_payload.dart' show LinkPayload, NodeType;
 import '../../../domain/models/stacki_style.dart';
 import 'board_a11y_checker.dart';
+import 'canvas_navigation.dart';
 
 /// Severity classification for a page-audit finding (typed mirror of
 /// [BoardA11ySeverity] so the audit panel can group uniformly).
@@ -74,12 +77,13 @@ class PageAuditIssue {
 class PageAudit {
   const PageAudit._();
 
-  /// Runs the full audit over [nodes] against [tokenSet] and the
-  /// document asset [manifest].
+  /// Runs the full audit over [nodes] against [tokenSet], the
+  /// document asset [manifest], and optional [activePage] metadata.
   static List<PageAuditIssue> audit({
     required List<CanvasNode> nodes,
     required DesignTokenSet tokenSet,
     required DocumentAssetManifest manifest,
+    CanvasPage? activePage,
   }) {
     final issues = <PageAuditIssue>[];
 
@@ -458,6 +462,75 @@ class PageAudit {
               'and anchors target the right element.',
         ),
       );
+    }
+
+    // --- Empty link destinations ------------------------------------
+    for (final node in nodes) {
+      final attrs = node.payload.effectiveStackiStyle.settingsAttributes;
+      final isAnchorTag = attrs.tag.trim().toLowerCase() == 'a';
+      final linkPayload = node.payload is LinkPayload
+          ? node.payload as LinkPayload
+          : null;
+      if (!isAnchorTag && linkPayload == null) continue;
+      final hasDestination =
+          attrs.linkDestination.trim().isNotEmpty ||
+          (linkPayload != null && linkPayload.url.trim().isNotEmpty) ||
+          attrs.attributes.any(
+            (attr) =>
+                attr.key.trim().toLowerCase() == 'href' &&
+                attr.value.trim().isNotEmpty,
+          );
+      if (hasDestination) continue;
+      issues.add(
+        PageAuditIssue(
+          id: '${node.id}:empty_link',
+          nodeId: node.id,
+          severity: PageAuditSeverity.warning,
+          rule: 'empty_link',
+          message: 'Link element "${node.name ?? node.id}" has no destination.',
+          suggestion:
+              'Set a URL, page, section, email, or phone target in Link '
+              'settings.',
+        ),
+      );
+    }
+
+    // --- Page-level SEO & JSON-LD checks ----------------------------
+    if (activePage != null) {
+      final schema = activePage.schemaJsonLd.trim();
+      if (schema.isNotEmpty) {
+        try {
+          jsonDecode(schema);
+        } on FormatException {
+          issues.add(
+            PageAuditIssue(
+              id: 'page:${activePage.id}:invalid_json_ld',
+              nodeId: null,
+              severity: PageAuditSeverity.error,
+              rule: 'invalid_json_ld',
+              message:
+                  'Page "${activePage.name}" has invalid JSON-LD schema markup.',
+              suggestion:
+                  'Fix the JSON syntax in Page settings → Schema markup '
+                  '(JSON-LD).',
+            ),
+          );
+        }
+      }
+      if (!activePage.isUtility && activePage.metaDescription.trim().isEmpty) {
+        issues.add(
+          PageAuditIssue(
+            id: 'page:${activePage.id}:missing_page_meta_description',
+            nodeId: null,
+            severity: PageAuditSeverity.info,
+            rule: 'missing_page_meta_description',
+            message: 'Page "${activePage.name}" has no meta description.',
+            suggestion:
+                'Add a concise summary in Page settings to improve search '
+                'snippets.',
+          ),
+        );
+      }
     }
 
     return issues;

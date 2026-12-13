@@ -977,4 +977,55 @@ void main() {
       },
     );
   });
+
+  test(
+    'HTML codegen emits extended pseudo-states at base and inside @media blocks',
+    () {
+      final style = const StackiStyle(
+        selectorCss: '.field-control',
+        opacity: 1,
+        contextOverrides: {
+          'main|focusVisible': StackiStyle(opacity: 0.9),
+          'main|focusWithin': StackiStyle(opacity: 0.8),
+          'main|placeholder': StackiStyle(opacity: 0.6),
+          'main|before': StackiStyle(opacity: 0.4),
+          'main|after': StackiStyle(opacity: 0.2),
+          'medium|focusVisible': StackiStyle(opacity: 0.85),
+          'medium|before': StackiStyle(opacity: 0.35),
+        },
+      );
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [_frameNode(id: 'ctrl', style: style)],
+      );
+
+      expect(
+        html,
+        contains('.field-control:focus-visible {\n  opacity: 0.9;\n}'),
+      );
+      expect(
+        html,
+        contains('.field-control:focus-within {\n  opacity: 0.8;\n}'),
+      );
+      expect(
+        html,
+        contains('.field-control::placeholder {\n  opacity: 0.6;\n}'),
+      );
+      expect(html, contains('.field-control::before {\n  opacity: 0.4;\n}'));
+      expect(html, contains('.field-control::after {\n  opacity: 0.2;\n}'));
+
+      expect(
+        html,
+        contains(
+          '@media (max-width: 991px) {\n'
+          '  .field-control:focus-visible {\n'
+          '    opacity: 0.85;\n'
+          '  }\n'
+          '  .field-control::before {\n'
+          '    opacity: 0.35;\n'
+          '  }\n'
+          '}',
+        ),
+      );
+    },
+  );
 }

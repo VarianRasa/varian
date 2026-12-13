@@ -714,6 +714,58 @@ void main() {
       expect(StackiStyleContext.tryParse('main')?.isBase, isTrue);
     });
 
+    test('all 9 StackiPseudoState values round-trip in contextOverrides', () {
+      expect(StackiPseudoState.values, hasLength(9));
+      expect(StackiPseudoState.focusVisible.suffix, ':focus-visible');
+      expect(StackiPseudoState.focusVisible.label, ':focus-visible');
+      expect(StackiPseudoState.focusWithin.suffix, ':focus-within');
+      expect(StackiPseudoState.focusWithin.label, ':focus-within');
+      expect(StackiPseudoState.placeholder.suffix, '::placeholder');
+      expect(StackiPseudoState.placeholder.label, '::placeholder');
+      expect(StackiPseudoState.before.suffix, '::before');
+      expect(StackiPseudoState.before.label, '::before');
+      expect(StackiPseudoState.after.suffix, '::after');
+      expect(StackiPseudoState.after.label, '::after');
+
+      var styled = StackiStyle.empty;
+      for (final pseudo in StackiPseudoState.values) {
+        if (pseudo == StackiPseudoState.none) continue;
+        final ctx = StackiStyleContext(
+          breakpoint: StackiBreakpointContext.main,
+          pseudo: pseudo,
+        );
+        expect(StackiStyleContext.tryParse(ctx.key), ctx);
+        expect(StackiStyleContext.tryParse('main|${pseudo.suffix}'), ctx);
+        styled = styled.withContextOverride(
+          ctx,
+          StackiStyle.empty.partial({'opacity'}).copyWith(opacity: 0.5),
+        );
+      }
+
+      final restored = StackiStyle.fromJson(styled.toJson());
+      for (final pseudo in StackiPseudoState.values) {
+        if (pseudo == StackiPseudoState.none) continue;
+        expect(
+          restored.contextOverrides.containsKey('main|${pseudo.name}'),
+          isTrue,
+        );
+        expect(restored.effectiveAt(width: 1200, pseudo: pseudo).opacity, 0.5);
+      }
+
+      // Suffix-form JSON keys canonicalize to enum-name keys on fromJson.
+      final fromSuffixJson = StackiStyle.fromJson({
+        'contextOverrides': {
+          'main|:focus-visible': {'opacity': 0.75},
+          'medium|::before': {'opacity': 0.25},
+        },
+      });
+      expect(
+        fromSuffixJson.contextOverrides['main|focusVisible']?.opacity,
+        0.75,
+      );
+      expect(fromSuffixJson.contextOverrides['medium|before']?.opacity, 0.25);
+    });
+
     test('resolveBindings substitutes token values; provenance/reset', () {
       const styled = StackiStyle(
         widthCss: '100px',

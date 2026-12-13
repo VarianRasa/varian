@@ -358,20 +358,31 @@ enum StackiBreakpointContext {
   };
 }
 
-/// Pseudo-state context (Stacki pseudo map `{"":undefined, ":hover",
-/// ":focus", ":active"}` combined into the context key). `none` is the
-/// resting state; hover/focus/active overrides layer on top.
+/// Pseudo-state context (`{"":undefined, ":hover", ":focus", ":active",
+/// ":focus-visible", ":focus-within", "::placeholder", "::before",
+/// "::after"}` combined into the context key). `none` is the resting
+/// state; pseudo-state overrides layer on top.
 enum StackiPseudoState {
   none,
   hover,
   focus,
-  active;
+  active,
+  focusVisible,
+  focusWithin,
+  placeholder,
+  before,
+  after;
 
   String get suffix => switch (this) {
     StackiPseudoState.none => '',
     StackiPseudoState.hover => ':hover',
     StackiPseudoState.focus => ':focus',
     StackiPseudoState.active => ':active',
+    StackiPseudoState.focusVisible => ':focus-visible',
+    StackiPseudoState.focusWithin => ':focus-within',
+    StackiPseudoState.placeholder => '::placeholder',
+    StackiPseudoState.before => '::before',
+    StackiPseudoState.after => '::after',
   };
 
   String get label => switch (this) {
@@ -379,6 +390,11 @@ enum StackiPseudoState {
     StackiPseudoState.hover => ':hover',
     StackiPseudoState.focus => ':focus',
     StackiPseudoState.active => ':active',
+    StackiPseudoState.focusVisible => ':focus-visible',
+    StackiPseudoState.focusWithin => ':focus-within',
+    StackiPseudoState.placeholder => '::placeholder',
+    StackiPseudoState.before => '::before',
+    StackiPseudoState.after => '::after',
   };
 }
 
@@ -537,7 +553,9 @@ final class StackiStyleContext {
     }
     StackiPseudoState? ps;
     for (final v in StackiPseudoState.values) {
-      if (v.name == parts[1]) ps = v;
+      if (v.name == parts[1] || (v.suffix.isNotEmpty && v.suffix == parts[1])) {
+        ps = v;
+      }
     }
     if (ps == null) return null;
     return StackiStyleContext(breakpoint: bp, pseudo: ps);
@@ -3285,8 +3303,9 @@ class StackiStyle {
         if (key.isEmpty || entry.value is! Map) continue;
         // Keys must parse as a valid context; unknown keys are data
         // rot to drop, never a crash (totality contract).
-        if (StackiStyleContext.tryParse(key) == null) continue;
-        overrides[key] = StackiStyle.fromJson(
+        final parsed = StackiStyleContext.tryParse(key);
+        if (parsed == null) continue;
+        overrides[parsed.key] = StackiStyle.fromJson(
           Map<String, dynamic>.from(entry.value as Map),
         );
       }

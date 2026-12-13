@@ -2512,7 +2512,14 @@ class AtelierAuditPanel extends ConsumerStatefulWidget {
   /// Focuses the issue's node (surface: select + zoomToNode).
   final ValueChanged<String> onFocusNode;
 
-  const AtelierAuditPanel({super.key, required this.onFocusNode});
+  /// Active page for page-level SEO / JSON-LD audit rules (optional).
+  final CanvasPage? activePage;
+
+  const AtelierAuditPanel({
+    super.key,
+    required this.onFocusNode,
+    this.activePage,
+  });
 
   @override
   ConsumerState<AtelierAuditPanel> createState() => _AtelierAuditPanelState();
@@ -2528,16 +2535,19 @@ class _AtelierAuditPanelState extends ConsumerState<AtelierAuditPanel> {
   List<CanvasNode>? _cachedNodes;
   DesignTokenSet? _cachedTokenSet;
   DocumentAssetManifest? _cachedManifest;
+  CanvasPage? _cachedActivePage;
   List<PageAuditIssue>? _cachedIssues;
 
   List<PageAuditIssue> _issuesFor(
     List<CanvasNode> nodes,
     DesignTokenSet tokenSet,
     DocumentAssetManifest manifest,
+    CanvasPage? activePage,
   ) {
     if (identical(_cachedNodes, nodes) &&
         identical(_cachedTokenSet, tokenSet) &&
         identical(_cachedManifest, manifest) &&
+        identical(_cachedActivePage, activePage) &&
         _cachedIssues != null) {
       return _cachedIssues!;
     }
@@ -2545,10 +2555,12 @@ class _AtelierAuditPanelState extends ConsumerState<AtelierAuditPanel> {
       nodes: nodes,
       tokenSet: tokenSet,
       manifest: manifest,
+      activePage: activePage,
     );
     _cachedNodes = nodes;
     _cachedTokenSet = tokenSet;
     _cachedManifest = manifest;
+    _cachedActivePage = activePage;
     _cachedIssues = issues;
     return issues;
   }
@@ -2559,7 +2571,7 @@ class _AtelierAuditPanelState extends ConsumerState<AtelierAuditPanel> {
     final nodes = ref.watch(documentNodesProvider);
     final tokenSet = ref.watch(designTokenSetProvider);
     final manifest = ref.watch(documentAssetsProvider);
-    final issues = _issuesFor(nodes, tokenSet, manifest);
+    final issues = _issuesFor(nodes, tokenSet, manifest, widget.activePage);
 
     final errors = issues
         .where((i) => i.severity == PageAuditSeverity.error)

@@ -2346,6 +2346,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                           )
                                         : atelierPanel == AtelierPanel.audit
                                         ? AtelierAuditPanel(
+                                            activePage: _activeAtelierPage(),
                                             onFocusNode: (nodeId) {
                                               _closeAtelierPanel();
                                               widget.onAtelierFocusIssueNode

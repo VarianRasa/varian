@@ -1349,13 +1349,16 @@ struct ${componentName}View: View {
       }
 
       if (style != null) {
-        for (final pseudo in const ['hover', 'focus', 'active']) {
-          final override = style.contextOverrides['main|$pseudo'];
+        for (final pseudo in StackiPseudoState.values) {
+          if (pseudo == StackiPseudoState.none) continue;
+          final override =
+              style.contextOverrides['main|${pseudo.name}'] ??
+              style.contextOverrides['main|${pseudo.suffix}'];
           if (override == null) continue;
           final delta = _deltaCssDeclarations(override);
           if (delta.isNotEmpty) {
             blocks.add(
-              '$selector:$pseudo {\n${delta.map((d) => '  $d').join('\n')}\n}',
+              '$selector${pseudo.suffix} {\n${delta.map((d) => '  $d').join('\n')}\n}',
             );
           }
         }
@@ -1378,13 +1381,16 @@ struct ${componentName}View: View {
             );
           }
         }
-        for (final pseudo in const ['hover', 'focus', 'active']) {
-          final override = style.contextOverrides['${bp.key}|$pseudo'];
+        for (final pseudo in StackiPseudoState.values) {
+          if (pseudo == StackiPseudoState.none) continue;
+          final override =
+              style.contextOverrides['${bp.key}|${pseudo.name}'] ??
+              style.contextOverrides['${bp.key}|${pseudo.suffix}'];
           if (override == null) continue;
           final delta = _deltaCssDeclarations(override);
           if (delta.isNotEmpty) {
             bpBlocks.add(
-              '  $selector:$pseudo {\n${delta.map((d) => '    $d').join('\n')}\n  }',
+              '  $selector${pseudo.suffix} {\n${delta.map((d) => '    $d').join('\n')}\n  }',
             );
           }
         }

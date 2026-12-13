@@ -609,6 +609,138 @@ void main() {
     expect(dupIssues.single.message, contains('hero-section'));
   });
 
+  test(
+    'PageAudit checks empty_link, invalid_json_ld, and missing_page_meta_description',
+    () {
+      CanvasNode anchorNode(
+        String id,
+        String name, {
+        String destination = '',
+        List<MapEntry<String, String>> attributes = const [],
+      }) => CanvasNode(
+        id: id,
+        type: NodeType.frame,
+        name: name,
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 40,
+        payload: FramePayload(name: name).withStackiStyle(
+          StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(
+              tag: 'a',
+              linkDestination: destination,
+              attributes: attributes,
+            ),
+          ),
+        ),
+      );
+
+      final emptyLinkCard = CanvasNode(
+        id: 'card-empty',
+        type: NodeType.linkCard,
+        name: 'Broken Card',
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 40,
+        payload: LinkPayload(title: 'Broken', url: ''),
+      );
+      final validLinkCard = CanvasNode(
+        id: 'card-valid',
+        type: NodeType.linkCard,
+        name: 'Good Card',
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 40,
+        payload: LinkPayload(title: 'Good', url: 'https://example.org'),
+      );
+
+      final badPage = CanvasPage(
+        id: 'p-home',
+        name: 'Home',
+        metaDescription: '   ',
+        schemaJsonLd: '{"@context": "https://schema.org", broken}',
+      );
+
+      final issues = PageAudit.audit(
+        nodes: [
+          anchorNode('a-empty', 'Empty CTA'),
+          anchorNode('a-dest', 'Valid CTA', destination: '/pricing'),
+          anchorNode(
+            'a-href',
+            'Href CTA',
+            attributes: const [MapEntry('href', '#features')],
+          ),
+          emptyLinkCard,
+          validLinkCard,
+        ],
+        tokenSet: const DesignTokenSet(),
+        manifest: const DocumentAssetManifest(),
+        activePage: badPage,
+      );
+
+      final emptyLinks = issues.where((i) => i.rule == 'empty_link').toList();
+      expect(emptyLinks.map((i) => i.nodeId), ['a-empty', 'card-empty']);
+      expect(
+        emptyLinks.every((i) => i.severity == PageAuditSeverity.warning),
+        isTrue,
+      );
+
+      final jsonLdIssues = issues
+          .where((i) => i.rule == 'invalid_json_ld')
+          .toList();
+      expect(jsonLdIssues, hasLength(1));
+      expect(jsonLdIssues.single.severity, PageAuditSeverity.error);
+      expect(jsonLdIssues.single.nodeId, isNull);
+
+      final metaIssues = issues
+          .where((i) => i.rule == 'missing_page_meta_description')
+          .toList();
+      expect(metaIssues, hasLength(1));
+      expect(metaIssues.single.severity, PageAuditSeverity.info);
+      expect(metaIssues.single.nodeId, isNull);
+
+      // Valid JSON-LD and non-empty meta description produce neither issue.
+      final goodPage = CanvasPage(
+        id: 'p-about',
+        name: 'About',
+        metaDescription: 'About our studio.',
+        schemaJsonLd: '{"@context":"https://schema.org","@type":"AboutPage"}',
+      );
+      final goodIssues = PageAudit.audit(
+        nodes: const [],
+        tokenSet: const DesignTokenSet(),
+        manifest: const DocumentAssetManifest(),
+        activePage: goodPage,
+      );
+      expect(goodIssues.where((i) => i.rule == 'invalid_json_ld'), isEmpty);
+      expect(
+        goodIssues.where((i) => i.rule == 'missing_page_meta_description'),
+        isEmpty,
+      );
+
+      // Utility pages (e.g. 404) do not trigger missing_page_meta_description.
+      final utilityPage = CanvasPage(
+        id: 'p-404',
+        name: '404',
+        isUtility: true,
+        metaDescription: '',
+      );
+      final utilityIssues = PageAudit.audit(
+        nodes: const [],
+        tokenSet: const DesignTokenSet(),
+        manifest: const DocumentAssetManifest(),
+        activePage: utilityPage,
+      );
+      expect(
+        utilityIssues.where((i) => i.rule == 'missing_page_meta_description'),
+        isEmpty,
+      );
+    },
+  );
+
   testWidgets('Project settings panel: import writes; read-only disables', (
     tester,
   ) async {
