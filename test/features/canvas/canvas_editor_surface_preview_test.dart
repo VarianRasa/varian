@@ -7,16 +7,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/stacki_canvas_chrome.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
@@ -1135,13 +1139,16 @@ void main() {
       await tester.pump();
     }
 
-    // Inspect (interact off, the default): rectangle drag creates
-    // nothing — the gate coerces the tool to hand before dispatch.
+    // Interact on by default: toggle Inspect on (false) and verify
+    // rectangle drag creates nothing — the gate coerces to hand.
+    expect(container.read(stackiInteractModeProvider), isTrue);
+    await tester.tap(find.byKey(const ValueKey('stacki-toggle-interact')));
+    await tester.pumpAndSettle();
     expect(container.read(stackiInteractModeProvider), isFalse);
     await dragCreate();
     expect(container.read(documentNodesProvider), hasLength(before));
 
-    // Interact on: the same drag creates the rectangle.
+    // Toggle Interact back on (true): the same drag creates the rectangle.
     await tester.tap(find.byKey(const ValueKey('stacki-toggle-interact')));
     await tester.pumpAndSettle();
     expect(container.read(stackiInteractModeProvider), isTrue);
@@ -1242,6 +1249,303 @@ void main() {
         .firstWhere((n) => n.id == frame.id);
     expect(resized.width, 767);
     expect(container.read(stackiContextWidthProvider), 767);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Atelier mode switch on empty page auto-seeds Body > Header + Main '
+    'with white frame and drop cue',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.canvas;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const CanvasEditorSurface(
+              projectId: 'atelier-switch-seed-editable',
+              services: CanvasEditorServices(
+                showProjectHeader: true,
+                showLayersByDefault: false,
+                enableAutosave: false,
+                enableCloudSync: false,
+                enableCollaboration: false,
+                enableAiStudio: false,
+                trackVideoObjectUrls: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(documentNodesProvider), isEmpty);
+
+      await tester.tap(
+        find.byKey(const ValueKey('workspace-studio-tab-atelier')),
+      );
+      await tester.pumpAndSettle();
+
+      final seeded = container.read(documentNodesProvider);
+      expect(seeded, hasLength(3));
+      final byName = {for (final n in seeded) n.name: n};
+      final body = byName['Body']!;
+      final header = byName['Header']!;
+      final main = byName['Main']!;
+      expect(
+        body.payload.effectiveStackiStyle.backgroundColor,
+        const Color(0xFFFFFFFF),
+      );
+      expect(
+        body.payload.effectiveStackiStyle.overflow,
+        StackiOverflow.visible,
+      );
+      expect(header.payload.effectiveStackiStyle.minHeightCss, '96px');
+      expect(main.payload.effectiveStackiStyle.minHeightCss, '720px');
+      expect(header.parentId, body.id);
+      expect(main.parentId, body.id);
+      expect(find.text('Drop elements here'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Atelier mode switch on empty page stays empty under Inspect gate',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final inspectContainer = ProviderContainer();
+      addTearDown(inspectContainer.dispose);
+      inspectContainer.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.canvas;
+      inspectContainer.read(stackiInteractModeProvider.notifier).state = false;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: inspectContainer,
+          child: testApp(
+            const CanvasEditorSurface(
+              projectId: 'atelier-switch-seed-inspect',
+              services: CanvasEditorServices(
+                showProjectHeader: true,
+                showLayersByDefault: false,
+                enableAutosave: false,
+                enableCloudSync: false,
+                enableCollaboration: false,
+                enableAiStudio: false,
+                trackVideoObjectUrls: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('workspace-studio-tab-atelier')),
+      );
+      await tester.pumpAndSettle();
+      expect(inspectContainer.read(documentNodesProvider), isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Atelier mode switch on empty page stays empty for viewer role',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final viewerContainer = ProviderContainer();
+      addTearDown(viewerContainer.dispose);
+      viewerContainer.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.canvas;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: viewerContainer,
+          child: testApp(
+            const CanvasEditorSurface(
+              projectId: 'atelier-switch-seed-viewer',
+              collaborationRole: CollaborationRole.viewer,
+              services: CanvasEditorServices(
+                showProjectHeader: true,
+                showLayersByDefault: false,
+                enableAutosave: false,
+                enableCloudSync: false,
+                enableCollaboration: false,
+                enableAiStudio: false,
+                trackVideoObjectUrls: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('workspace-studio-tab-atelier')),
+      );
+      await tester.pumpAndSettle();
+      expect(viewerContainer.read(documentNodesProvider), isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Atelier mode: Body-tagged frame cannot be drag-moved on canvas',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final body = CanvasNode(
+        id: 'atelier-body-root',
+        type: NodeType.frame,
+        name: 'Body',
+        x: 100,
+        y: 80,
+        width: 1440,
+        height: 816,
+        payload: FramePayload(name: 'Body').withStackiStyle(
+          const StackiStyle(
+            backgroundColor: Color(0xFFFFFFFF),
+            settingsAttributes: StackiSettingsAttributes(tag: 'body'),
+          ),
+        ),
+      );
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes([body]);
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.atelier;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const CanvasEditorSurface(
+              projectId: 'atelier-body-protect-test',
+              services: CanvasEditorServices(
+                showProjectHeader: true,
+                showLayersByDefault: false,
+                enableAutosave: false,
+                enableCloudSync: false,
+                enableCollaboration: false,
+                enableAiStudio: false,
+                trackVideoObjectUrls: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final canvas = find.byKey(const ValueKey('canvas-pointer-surface'));
+      final center = tester.getCenter(canvas);
+      final drag = await tester.startGesture(center);
+      await tester.pump(const Duration(milliseconds: 50));
+      await drag.moveBy(const Offset(120, 90));
+      await tester.pump();
+      await drag.moveBy(const Offset(60, 40));
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+
+      final afterDrag = container
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == body.id);
+      expect(afterDrag.x, 100);
+      expect(afterDrag.y, 80);
+      expect(container.read(selectionProvider), contains(body.id));
+
+      // Device-bar width resize still works on the Body frame.
+      await tester.tap(find.byKey(const ValueKey('stacki-device-medium')));
+      await tester.pumpAndSettle();
+      final resized = container
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == body.id);
+      expect(resized.width, 767);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('StackiCanvasToolbar and Navigator use LucideIcons', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final lockedFrame = CanvasNode(
+      id: 'lucide-check-frame',
+      type: NodeType.frame,
+      name: 'Body',
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 800,
+      locked: true,
+      payload: FramePayload(name: 'Body'),
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(documentNodesProvider.notifier).setNodes([lockedFrame]);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          Column(
+            children: [
+              StackiCanvasToolbar(frameNode: lockedFrame, canEdit: true),
+              const Expanded(child: StackiNavigatorPanel()),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final toolbarIcons = tester.widgetList<Icon>(
+      find.descendant(
+        of: find.byType(StackiCanvasToolbar),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(toolbarIcons, isNotEmpty);
+    for (final icon in toolbarIcons) {
+      expect(icon.icon, isNotNull);
+      expect(icon.icon!.fontFamily, isNot('MaterialIcons'));
+    }
+    expect(
+      toolbarIcons.map((i) => i.icon),
+      containsAll([
+        LucideIcons.columns2,
+        LucideIcons.listTree,
+        LucideIcons.mousePointerClick,
+        LucideIcons.minus,
+        LucideIcons.plus,
+      ]),
+    );
+
+    final navigatorIcons = tester.widgetList<Icon>(
+      find.descendant(
+        of: find.byType(StackiNavigatorPanel),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(
+      navigatorIcons.map((i) => i.icon),
+      containsAll([LucideIcons.listTree, LucideIcons.crop, LucideIcons.lock]),
+    );
     expect(tester.takeException(), isNull);
   });
 }

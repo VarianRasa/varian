@@ -71,11 +71,11 @@ final stackiNavigatorVisibleProvider = StateProvider<bool>((ref) => false);
 /// tab bar. The panel listens and mirrors changes into its state.
 final stackiPanelTabProvider = StateProvider<int>((ref) => 0);
 
-/// Interact-with-canvas switch (Stacki `Interact with canvas`, batch
-/// 9): when on, the Stacki-mode canvas passes pointer input through
-/// to node interaction (Stacki's live-preview behaviour); when off,
-/// the canvas stays in inspect/pan mode. Ephemeral chrome state.
-final stackiInteractModeProvider = StateProvider<bool>((ref) => false);
+/// Interact-with-canvas switch (batch 9): defaults to true so
+/// Atelier opens interactive and ready to build; when off, the canvas
+/// stays in inspect/pan mode (surface gates creation/drag tools).
+/// Ephemeral chrome state.
+final stackiInteractModeProvider = StateProvider<bool>((ref) => true);
 
 /// Hide-global-selectors filter (Stacki Base section, batch 9):
 /// hides context layers that declare a global selector from the

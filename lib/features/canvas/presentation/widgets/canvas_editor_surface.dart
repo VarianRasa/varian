@@ -2214,6 +2214,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier &&
       !ref.read(stackiInteractModeProvider);
 
+  /// Root `body`-tagged frames stay anchored as the page root in
+  /// Atelier mode so pointer drags cannot displace the page off-canvas.
+  bool _isProtectedBodyRoot(CanvasNode node) =>
+      ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier &&
+      node.payload.effectiveStackiStyle.settingsAttributes.tag
+              .trim()
+              .toLowerCase() ==
+          'body';
+
   /// Stacki `Fit`: zoom the canvas to the framed node.
   void _fitStackiFrame(List<CanvasNode> nodes, Set<String> selectedIds) {
     final frame = _stackiFrameNode(nodes, selectedIds);
@@ -7243,6 +7252,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
     }
 
+    final studioMode = ref.watch(workspaceStudioModeProvider);
+    final isAtelierMode = studioMode == WorkspaceStudioMode.atelier;
+    final parentIdsWithChildren = <String>{
+      for (final n in nodes)
+        if (n.parentId != null) n.parentId!,
+    };
+
     return [
       for (final node in orderedNodes)
         if (!((_editingTodoList ||
@@ -7269,6 +7285,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ),
             useLiveAudio: node.id == liveAudioId,
             useLiveVideo: node.id == liveVideoId,
+            isAtelierMode: isAtelierMode,
+            hasChildren: parentIdsWithChildren.contains(node.id),
           ),
     ];
   }
@@ -7348,6 +7366,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required List<CanvasNode> clipFrames,
     required bool useLiveAudio,
     required bool useLiveVideo,
+    required bool isAtelierMode,
+    required bool hasChildren,
   }) {
     final screenPos = ref
         .read(viewportProvider.notifier)
@@ -7922,6 +7942,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         child: styledChild,
       );
     }
+    final stackiTag = stackiStyle.settingsAttributes.tag.trim().toLowerCase();
+    final showAtelierEmptyCue =
+        isAtelierMode &&
+        !isContents &&
+        node.type == NodeType.frame &&
+        !hasChildren &&
+        (stackiTag == 'main' || stackiTag == 'section');
     child = isContents
         ? styledChild
         : Stack(
@@ -7937,6 +7964,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 ),
               ),
               Positioned.fill(child: styledChild),
+              if (showAtelierEmptyCue)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: _AtelierEmptyContainerCue(
+                      color: renderTokens.textMuted,
+                      zoom: viewport.zoom,
+                      box: nodeBox,
+                    ),
+                  ),
+                ),
             ],
           );
     var clippedChild = child;
@@ -8139,6 +8176,46 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             currentTool == CanvasTool.eraser) {
           ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
         }
+      }
+      if (next == WorkspaceStudioMode.atelier &&
+          _navigationLoaded &&
+          _canMutateCanvas &&
+          !_stackiInspectBlocksMutation &&
+          CanvasNavigationMath.nodesForPage(
+            ref.read(documentNodesProvider),
+            _navigationState.activePageId,
+          ).isEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              ref.read(workspaceStudioModeProvider) !=
+                  WorkspaceStudioMode.atelier ||
+              !_navigationLoaded ||
+              !_canMutateCanvas ||
+              _stackiInspectBlocksMutation) {
+            return;
+          }
+          final activePageId = _navigationState.activePageId;
+          if (CanvasNavigationMath.nodesForPage(
+            ref.read(documentNodesProvider),
+            activePageId,
+          ).isNotEmpty) {
+            return;
+          }
+          if (activePageId != null) {
+            ref
+                .read(documentNodesProvider.notifier)
+                .setActivePageId(activePageId);
+          }
+          final viewportSize = _canvasKey.currentContext?.size;
+          final center = viewportSize == null || viewportSize.isEmpty
+              ? const Offset(720, 408)
+              : ref
+                    .read(viewportProvider.notifier)
+                    .toWorld(
+                      Offset(viewportSize.width / 2, viewportSize.height / 2),
+                    );
+          _insertPageStructure(center);
+        });
       }
     });
     if (widget.services.enableCollaboration) {
@@ -15143,6 +15220,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required Size size,
     String? parentId,
   }) {
+    final style = switch (tag) {
+      'body' => StackiStyle(
+        backgroundColor: const Color(0xFFFFFFFF),
+        overflow: StackiOverflow.visible,
+        settingsAttributes: StackiSettingsAttributes(tag: tag),
+      ),
+      'header' => StackiStyle(
+        minHeightCss: '96px',
+        settingsAttributes: StackiSettingsAttributes(tag: tag),
+      ),
+      'main' => StackiStyle(
+        minHeightCss: '720px',
+        settingsAttributes: StackiSettingsAttributes(tag: tag),
+      ),
+      _ => StackiStyle(settingsAttributes: StackiSettingsAttributes(tag: tag)),
+    };
     return CanvasNode(
       id: id,
       type: NodeType.frame,
@@ -15152,26 +15245,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       width: size.width,
       height: size.height,
       parentId: parentId,
-      payload:
-          FramePayload(
-            name: name,
-            background: const Color(0x00000000),
-            borderColor: _canvasObjectDefaults.inkMuted,
-            borderWidth: 1,
-            isDashedBorder: true,
-            // The skeleton is edge-to-edge (Batch 10): zero the
-            // FramePayload defaults (16px padding / spacing) so the
-            // styled-children reflow in StackiLayoutEngine's block
-            // path — which every tagged block triggers — stacks
-            // Header flush at the Body edge instead of 16px inside.
-            paddingLeft: 0,
-            paddingTop: 0,
-            paddingRight: 0,
-            paddingBottom: 0,
-            itemSpacing: 0,
-          ).withStackiStyle(
-            StackiStyle(settingsAttributes: StackiSettingsAttributes(tag: tag)),
-          ),
+      payload: FramePayload(
+        name: name,
+        background: const Color(0x00000000),
+        borderColor: _canvasObjectDefaults.inkMuted,
+        borderWidth: 1,
+        isDashedBorder: true,
+        // The skeleton is edge-to-edge (Batch 10): zero the
+        // FramePayload defaults (16px padding / spacing) so the
+        // styled-children reflow in StackiLayoutEngine's block
+        // path — which every tagged block triggers — stacks
+        // Header flush at the Body edge instead of 16px inside.
+        paddingLeft: 0,
+        paddingTop: 0,
+        paddingRight: 0,
+        paddingBottom: 0,
+        itemSpacing: 0,
+      ).withStackiStyle(style),
     );
   }
 
@@ -24323,6 +24413,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         if (!selectedIds.contains(hit.id)) {
           ref.read(selectionProvider.notifier).select(hit.id);
         }
+        if (_isProtectedBodyRoot(hit)) {
+          _isDraggingNodes = false;
+          _dragStart = null;
+          return;
+        }
         _isDraggingNodes = true;
         final motionState = ref.read(motionTimelineProvider);
         if (ref.read(workspaceStudioModeProvider) ==
@@ -25179,9 +25274,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         final zoom = ref.read(viewportProvider).zoom;
         final selectedIds = ref.read(selectionProvider).toList();
         final nodes = ref.read(documentNodesProvider);
+        final movableIds = [
+          for (final n in nodes)
+            if (selectedIds.contains(n.id) && !_isProtectedBodyRoot(n)) n.id,
+        ];
+        if (movableIds.isEmpty) return;
 
-        if (selectedIds.length == 1) {
-          final singleNode = nodes.firstWhere((n) => n.id == selectedIds.first);
+        if (movableIds.length == 1) {
+          final singleNode = nodes.firstWhere((n) => n.id == movableIds.first);
           final otherNodes = nodes.where((n) => n.id != singleNode.id).toList();
           final origin = _dragOriginBounds;
           final rawDx = details.delta.dx / zoom;
@@ -25191,7 +25291,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           if (origin == null) {
             ref
                 .read(documentNodesProvider.notifier)
-                .moveNodes(selectedIds, rawDx, rawDy);
+                .moveNodes(movableIds, rawDx, rawDy);
             return;
           }
 
@@ -25247,7 +25347,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           if (nextX != 0 || nextY != 0) {
             ref
                 .read(documentNodesProvider.notifier)
-                .moveNodes(selectedIds, nextX, nextY);
+                .moveNodes(movableIds, nextX, nextY);
           }
         } else {
           _activeSnapGuides = [];
@@ -25255,7 +25355,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ref
               .read(documentNodesProvider.notifier)
               .moveNodes(
-                selectedIds,
+                movableIds,
                 details.delta.dx / zoom,
                 details.delta.dy / zoom,
               );
@@ -25263,7 +25363,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         final nextDropZone = AutoLayoutEngine.resolveDropZone(
           dragWorldCenter: worldPos,
           allNodes: ref.read(documentNodesProvider),
-          draggingNodeIds: selectedIds.toSet(),
+          draggingNodeIds: movableIds.toSet(),
         );
         if (nextDropZone != _activeDropZone) {
           setState(() {
@@ -27090,4 +27190,84 @@ class _TldrawInteractiveOverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _TldrawInteractiveOverlayPainter oldDelegate) =>
       true;
+}
+
+/// Subtle dashed drop-zone cue rendered inside empty `main` / `section`
+/// containers in Atelier mode.
+class _AtelierEmptyContainerCue extends StatelessWidget {
+  final Color color;
+  final double zoom;
+  final Size box;
+
+  const _AtelierEmptyContainerCue({
+    required this.color,
+    required this.zoom,
+    required this.box,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final screenW = box.width * zoom;
+    final screenH = box.height * zoom;
+    final showLabel = screenW >= 96 && screenH >= 40;
+    return CustomPaint(
+      painter: _AtelierDashedBorderPainter(color: color, zoom: zoom),
+      child: showLabel
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Drop elements here',
+                    style: TextStyle(
+                      color: color.withValues(alpha: 0.72),
+                      fontSize: AppTypography.metadataSize,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
+    );
+  }
+}
+
+class _AtelierDashedBorderPainter extends CustomPainter {
+  final Color color;
+  final double zoom;
+
+  const _AtelierDashedBorderPainter({required this.color, required this.zoom});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 4 || size.height <= 4) return;
+    final inset = math.min(8.0 * zoom, math.min(size.width, size.height) * 0.2);
+    final rect = Rect.fromLTWH(0, 0, size.width, size.height).deflate(inset);
+    if (rect.width <= 2 || rect.height <= 2) return;
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(AppRadius.control * zoom.clamp(0.5, 2.0)),
+    );
+    final path = Path()..addRRect(rrect);
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.35)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    const dashWidth = 6.0;
+    const dashSpace = 4.0;
+    for (final metric in path.computeMetrics()) {
+      double distance = 0;
+      while (distance < metric.length) {
+        final next = math.min(distance + dashWidth, metric.length);
+        canvas.drawPath(metric.extractPath(distance, next), paint);
+        distance += dashWidth + dashSpace;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AtelierDashedBorderPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.zoom != zoom;
 }

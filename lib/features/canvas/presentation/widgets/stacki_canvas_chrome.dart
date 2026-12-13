@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
@@ -29,12 +30,14 @@ class StackiDevicePreset {
   final double widthPx;
   final String label;
   final String? shortcut;
+  final String? tooltip;
 
   const StackiDevicePreset({
     required this.breakpoint,
     required this.widthPx,
     required this.label,
     this.shortcut,
+    this.tooltip,
   });
 }
 
@@ -48,30 +51,35 @@ const List<StackiDevicePreset> stackiDevicePresets = [
     widthPx: 1440,
     label: 'Desktop',
     shortcut: '1',
+    tooltip: 'Desktop — Base breakpoint (1)',
   ),
   StackiDevicePreset(
     breakpoint: StackiBreakpointContext.large,
     widthPx: 1023,
     label: 'Laptop',
     shortcut: '2',
+    tooltip: 'Laptop — 1023px and down (2)',
   ),
   StackiDevicePreset(
     breakpoint: StackiBreakpointContext.medium,
     widthPx: 767,
     label: 'Tablet',
     shortcut: '3',
+    tooltip: 'Tablet — 767px and down (3)',
   ),
   StackiDevicePreset(
     breakpoint: StackiBreakpointContext.small,
     widthPx: 479,
     label: 'Phone',
     shortcut: '4',
+    tooltip: 'Phone — 479px and down (4)',
   ),
   StackiDevicePreset(
     breakpoint: StackiBreakpointContext.tiny,
     widthPx: 360,
     label: 'Canvas',
     shortcut: '5',
+    tooltip: 'Canvas — 360px (5)',
   ),
 ];
 
@@ -122,12 +130,11 @@ class StackiCanvasToolbar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.appTokens;
     final node = frameNode;
+    final contextWidth = ref.watch(stackiContextWidthProvider);
     final frameWidth = node == null
         ? null
         : (frameWidthPxOf?.call(node) ?? node.width);
-    final activePreset = frameWidth == null
-        ? null
-        : stackiDevicePresetForWidth(frameWidth);
+    final activePreset = stackiDevicePresetForWidth(frameWidth ?? contextWidth);
     final guidesOn = ref.watch(stackiGuidesVisibleProvider);
     final navigatorOn = ref.watch(stackiNavigatorVisibleProvider);
     final interactOn = ref.watch(stackiInteractModeProvider);
@@ -150,7 +157,7 @@ class StackiCanvasToolbar extends ConsumerWidget {
           const SizedBox(width: AppSpacing.md),
           _ChromeToggle(
             key: const ValueKey('stacki-toggle-guides'),
-            icon: Icons.view_column_outlined,
+            icon: LucideIcons.columns2,
             tooltip: 'Column guide (Shift+G)',
             value: guidesOn,
             onChanged: (v) =>
@@ -159,19 +166,19 @@ class StackiCanvasToolbar extends ConsumerWidget {
           const SizedBox(width: AppSpacing.xxs),
           _ChromeToggle(
             key: const ValueKey('stacki-toggle-navigator'),
-            icon: Icons.account_tree_outlined,
+            icon: LucideIcons.listTree,
             tooltip: 'Navigator',
             value: navigatorOn,
             onChanged: (v) =>
                 ref.read(stackiNavigatorVisibleProvider.notifier).state = v,
           ),
           const SizedBox(width: AppSpacing.xxs),
-          // Interact-with-canvas (batch 9, Stacki live-preview
-          // analogue): on = canvas stays on the active tool; off =
-          // inspect/pan only (surface gates creation/drag tools).
+          // Interact-with-canvas (batch 9): on = canvas stays on the
+          // active tool; off = inspect/pan only (surface gates
+          // creation/drag tools).
           _ChromeToggle(
             key: const ValueKey('stacki-toggle-interact'),
-            icon: Icons.touch_app_outlined,
+            icon: LucideIcons.mousePointerClick,
             tooltip: 'Interact with canvas',
             value: interactOn,
             onChanged: (v) =>
@@ -182,10 +189,8 @@ class StackiCanvasToolbar extends ConsumerWidget {
             _DeviceButton(
               preset: preset,
               active: activePreset == preset,
-              enabled: node != null && canEdit && !node.locked,
-              onPressed: node == null
-                  ? null
-                  : () => _applyDevice(ref, node, preset),
+              enabled: node == null ? true : (canEdit && !node.locked),
+              onPressed: () => _applyDevice(ref, node, preset),
             ),
             const SizedBox(width: AppSpacing.xxs),
           ],
@@ -217,7 +222,15 @@ class StackiCanvasToolbar extends ConsumerWidget {
     );
   }
 
-  void _applyDevice(WidgetRef ref, CanvasNode node, StackiDevicePreset preset) {
+  void _applyDevice(
+    WidgetRef ref,
+    CanvasNode? node,
+    StackiDevicePreset preset,
+  ) {
+    if (node == null) {
+      ref.read(stackiContextWidthProvider.notifier).state = preset.widthPx;
+      return;
+    }
     // Gated centrally in resizeStackiFrame (canEdit + locked); the
     // context pin only follows a resize that was allowed to land.
     resizeStackiFrame(ref, node, preset.widthPx, canEdit: canEdit);
@@ -397,9 +410,11 @@ class _DeviceButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final hint = preset.shortcut == null
-        ? preset.label
-        : '${preset.label} (${preset.shortcut})';
+    final hint =
+        preset.tooltip ??
+        (preset.shortcut == null
+            ? preset.label
+            : '${preset.label} (${preset.shortcut})');
     return Tooltip(
       message: hint,
       child: InkWell(
@@ -532,7 +547,7 @@ class _WidthFieldState extends ConsumerState<_WidthField> {
       children: [
         _WidthStepButton(
           key: const ValueKey('stacki-width-step-down'),
-          icon: Icons.remove,
+          icon: LucideIcons.minus,
           tooltip: 'Decrease canvas width',
           enabled: stepEnabled,
           onPressed: () => _step(-40),
@@ -564,7 +579,7 @@ class _WidthFieldState extends ConsumerState<_WidthField> {
         ),
         _WidthStepButton(
           key: const ValueKey('stacki-width-step-up'),
-          icon: Icons.add,
+          icon: LucideIcons.plus,
           tooltip: 'Increase canvas width',
           enabled: stepEnabled,
           onPressed: () => _step(40),
@@ -679,7 +694,7 @@ class StackiNavigatorPanel extends ConsumerWidget {
               ),
               if (node.locked)
                 Icon(
-                  Icons.lock_outline,
+                  LucideIcons.lock,
                   size: AppIconSize.small,
                   color: tokens.textMuted,
                 ),
@@ -738,7 +753,7 @@ class StackiNavigatorPanel extends ConsumerWidget {
             child: Row(
               children: [
                 Icon(
-                  Icons.account_tree_outlined,
+                  LucideIcons.listTree,
                   size: AppIconSize.regular,
                   color: tokens.textMuted,
                 ),
@@ -783,17 +798,17 @@ class StackiNavigatorPanel extends ConsumerWidget {
   }
 
   static IconData _iconFor(CanvasNode node) => switch (node.type) {
-    NodeType.frame => Icons.crop_outlined,
-    NodeType.text => Icons.text_fields,
+    NodeType.frame => LucideIcons.crop,
+    NodeType.text => LucideIcons.type,
     NodeType.rectangle ||
     NodeType.ellipse ||
     NodeType.diamond ||
     NodeType.cylinder ||
-    NodeType.parallelogram => Icons.pentagon_outlined,
-    NodeType.image => Icons.image_outlined,
-    NodeType.stickyNote => Icons.sticky_note_2_outlined,
-    NodeType.line || NodeType.arrow => Icons.linear_scale_outlined,
-    NodeType.group || NodeType.columnContainer => Icons.folder_outlined,
-    _ => Icons.lens_outlined,
+    NodeType.parallelogram => LucideIcons.pentagon,
+    NodeType.image => LucideIcons.image,
+    NodeType.stickyNote => LucideIcons.stickyNote,
+    NodeType.line || NodeType.arrow => LucideIcons.gitCommitHorizontal,
+    NodeType.group || NodeType.columnContainer => LucideIcons.folder,
+    _ => LucideIcons.circle,
   };
 }
