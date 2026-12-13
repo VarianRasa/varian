@@ -1135,6 +1135,47 @@ void main() {
           ),
         ),
       );
+      final lineBreak = _frameNode(
+        id: 'form-break',
+        parentId: 'contact-form',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(tag: 'br'),
+        ),
+      );
+      final divider = _frameNode(
+        id: 'form-divider',
+        parentId: 'contact-form',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(tag: 'hr'),
+        ),
+      );
+      final strayInputChild = CanvasNode(
+        id: 'stray-input-child',
+        type: NodeType.text,
+        parentId: 'email-input',
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 20,
+        payload: TextPayload(text: 'Should not render inside void input'),
+      );
+      final textVoidInput = CanvasNode(
+        id: 'text-void-input',
+        type: NodeType.text,
+        parentId: 'contact-form',
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 40,
+        payload: TextPayload(text: 'Stray inner text').withStackiStyle(
+          const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(
+              tag: 'input',
+              attributes: [MapEntry('type', 'email')],
+            ),
+          ),
+        ),
+      );
 
       final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
         nodes: [
@@ -1143,6 +1184,10 @@ void main() {
           legend,
           label,
           input,
+          strayInputChild,
+          textVoidInput,
+          lineBreak,
+          divider,
           textarea,
           select,
           option,
@@ -1164,7 +1209,14 @@ void main() {
           '<input class="el-email-input" type="text" placeholder="Enter text...">',
         ),
       );
+      expect(html, contains('<input class="el-text-void-input" type="email">'));
       expect(html, isNot(contains('</input>')));
+      expect(html, isNot(contains('Should not render inside void input')));
+      expect(html, isNot(contains('Stray inner text')));
+      expect(html, contains('<br class="el-form-break">'));
+      expect(html, isNot(contains('</br>')));
+      expect(html, contains('<hr class="el-form-divider">'));
+      expect(html, isNot(contains('</hr>')));
       expect(
         html,
         contains(

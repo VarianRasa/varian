@@ -789,6 +789,8 @@ struct ${componentName}View: View {
     'fieldset',
     'legend',
     'dialog',
+    'br',
+    'hr',
   };
 
   static const Set<String> _voidHtmlTags = {
